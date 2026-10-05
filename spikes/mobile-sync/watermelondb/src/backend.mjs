@@ -105,6 +105,7 @@ export class PilotBackend {
           const raw = this.clean(table, value, schemaVersion);
           const existing = await this.get(db, table, raw.id);
           const project = table === 'projects' ? raw.id : table === 'tasks' ? raw.project_id : (await this.get(db, 'tasks', raw.task_id))?.project_id;
+          if (table === 'projects' && existing && raw.owner !== existing.raw.owner) { rejected[table].push(raw.id); continue; }
           const creatingProject = table === 'projects' && !existing && raw.owner === account;
           if ((!creatingProject && !await this.accessible(db, account, project)) || (existing && existing.project_id !== project)) {
             rejected[table].push(raw.id); continue;
@@ -114,6 +115,7 @@ export class PilotBackend {
           }
           if (existing && Number(existing.revision) > lastPulledAt) throw this.error(409, 'Record changed after pull; retry synchronization');
           if (table === 'tasks') {
+            if (raw.recurring && raw.due_at === null) { rejected[table].push(raw.id); continue; }
             if (!await this.get(db, 'projects', project)) { rejected[table].push(raw.id); continue; }
             if (raw.parent_id && (await this.get(db, 'tasks', raw.parent_id))?.project_id !== project) { rejected[table].push(raw.id); continue; }
             if (existing?.raw.recurring && raw.status === 'completed') { rejected[table].push(raw.id); continue; }

@@ -10,7 +10,7 @@ const { schemaMigrations } = require('@nozbe/watermelondb/Schema/migrations');
 const { schema, migrations, classes } = require('./schema.cjs');
 export { Q };
 export function openClient(root, account = 'owner', device = 'a', version = 1) {
-  if (!/^[a-z0-9_-]+$/.test(account + device)) throw new Error('Invalid database scope');
+  if (!['owner', 'collaborator', 'outsider'].includes(account) || !/^[a-z0-9_-]+$/.test(device)) throw new Error('Invalid database scope');
   mkdirSync(root, { recursive: true });
   const dbName = join(root, `${account}-${device}.db`);
   const adapter = new SQLiteAdapter({ schema: schema(version), migrations: version >= 2 ? migrations : schemaMigrations({ migrations: [] }), dbName, jsi: false });
@@ -98,12 +98,18 @@ export async function raw(client, table, id) {
   return { ...(await client.database.get(table).find(id))._raw };
 }
 export async function sync(client, hooks = {}) {
+  const session = { account: client.account, token: client.token };
+  const assertSession = () => {
+    if (client.account !== session.account || client.token !== session.token || (['owner', 'collaborator', 'outsider'].includes(session.token) && session.token !== session.account)) throw new Error('Account session changed; pending work retained');
+  };
   const request = async (route, body) => {
+    assertSession();
     const json = JSON.stringify(body);
     const response = await fetch(`${client.endpoint}/${route}`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${client.token}` }, body: json,
     });
     const text = await response.text();
+    assertSession();
     client.bytes += Buffer.byteLength(json) + Buffer.byteLength(text);
     if (!response.ok) throw Object.assign(new Error(text), { status: response.status });
     return JSON.parse(text);
@@ -114,6 +120,7 @@ export async function sync(client, hooks = {}) {
       const result = await request('pull', args);
       await tagDeletedIntents(client, result.changes);
       await hooks.afterPull?.(result);
+      assertSession();
       return result;
     },
     pushChanges: async args => {
@@ -121,6 +128,7 @@ export async function sync(client, hooks = {}) {
       const changes = Object.fromEntries(Object.entries(args.changes).filter(([table]) => table !== 'recoveries'));
       const result = await request('push', { ...args, changes, schemaVersion: client.version });
       await hooks.afterPush?.(result);
+      assertSession();
       return result;
     },
   });

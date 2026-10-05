@@ -150,8 +150,11 @@ test('WatermelonDB SDK observations (includes documented acceptance gaps)', asyn
       await create(outsider, 'projects', { id: 'outsider-project', name: 'Outsider', owner: 'outsider' });
       await create(outsider, 'tasks', task('outsider-task', 'outsider-project')); await sync(outsider);
       assert.equal((await backend.pool.query("SELECT count(*)::int AS n FROM records WHERE id='owner-pending'")).rows[0].n, 0);
-      await sync(owner); assert.equal((await rows(owner)).some(row => row.id === 'outsider-task'), false);
-      return 'Separate account+device filenames and server membership filters prevented read/upload crossover while owner had pending work. Real session switch during in-flight network work is untested.';
+      await assert.rejects(sync(owner, { afterPull: () => { owner.token = 'outsider'; } }), /session changed/);
+      assert.equal((await raw(owner, 'tasks', 'owner-pending'))._status, 'created');
+      owner.token = 'owner'; await sync(owner); assert.equal((await rows(owner)).some(row => row.id === 'outsider-task'), false);
+      assert.equal((await recoveries(outsider)).some(row => row.id === 'owner-pending'), false);
+      return 'Separate account+device filenames and server membership filters prevented read/upload crossover while owner had pending work. Synthetic account switch after pull aborted before apply/upload; local-only recovery records also stayed isolated. Clerk/mobile navigation remains untested.';
     });
     await scenario('permission-revoked', async ({ open }) => {
       const collaborator = open('collaborator'); await sync(collaborator);

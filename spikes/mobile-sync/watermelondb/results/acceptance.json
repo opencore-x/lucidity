@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-10-05T12:05:13.903Z",
+  "measuredAt": "2026-10-05T12:06:13.390Z",
   "command": "npm test",
   "sdk": "@nozbe/watermelondb@0.28.0",
   "storage": "better-sqlite3@13.0.3; PostgreSQL16 localhost",
@@ -93,7 +93,7 @@
       "id": "account-isolation",
       "state": "passed",
       "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
-      "detail": "Separate account+device filenames and server membership filters prevented read/upload crossover while owner had pending work. Real session switch during in-flight network work is untested."
+      "detail": "Separate account+device filenames and server membership filters prevented read/upload crossover while owner had pending work. Synthetic account switch after pull aborted before apply/upload; local-only recovery records also stayed isolated. Clerk/mobile navigation remains untested."
     },
     {
       "id": "permission-revoked",
@@ -123,10 +123,10 @@
   "measurements": [
     {
       "fixtureSize": 1000,
-      "initialSyncMs": 15.811791999999514,
-      "coldLocalReadMs": 1.2927090000002863,
-      "localWriteMs": 0.6998750000002474,
-      "reconnectMs": 4.479666000000179,
+      "initialSyncMs": 15.429291999999805,
+      "coldLocalReadMs": 1.230957999999191,
+      "localWriteMs": 0.49341699999968114,
+      "reconnectMs": 2.8531659999998737,
       "bytesTransferred": 787,
       "initialSyncBytes": 280467,
       "localDatabaseBytes": 274432,
@@ -136,10 +136,10 @@
     },
     {
       "fixtureSize": 10000,
-      "initialSyncMs": 149.5754590000006,
-      "coldLocalReadMs": 9.834791000000223,
-      "localWriteMs": 0.8935840000003736,
-      "reconnectMs": 12.83904099999927,
+      "initialSyncMs": 146.8057090000002,
+      "coldLocalReadMs": 10.515875000000051,
+      "localWriteMs": 0.9629170000007434,
+      "reconnectMs": 4.415957999999591,
       "bytesTransferred": 791,
       "initialSyncBytes": 2800468,
       "localDatabaseBytes": 2134016,
