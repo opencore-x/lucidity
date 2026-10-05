@@ -19,23 +19,40 @@ export function setTokenGetter(getToken: TokenGetter): () => void {
   };
 }
 
-function assertCurrent(session: RequestSession | null): asserts session is RequestSession {
+function assertCurrent(
+  session: RequestSession | null,
+): asserts session is RequestSession {
   if (!session || currentSession !== session) {
     throw new AuthSessionChangedError();
   }
 }
 
 /** Keep a request and its response bound to the session that started it. */
-export async function sessionFetch(url: string, options: RequestInit = {}): Promise<Response> {
+export async function sessionFetch(
+  url: string,
+  options: RequestInit = {},
+): Promise<Response> {
+  return captureSessionFetch()(url, options);
+}
+
+/** A durable sender keeps the account that opened it, even between separate uploads. */
+export function captureSessionFetch() {
   const session = currentSession;
   assertCurrent(session);
-  const token = await session.getToken();
-  assertCurrent(session);
-  const headers = new Headers(options.headers);
-  headers.set('Content-Type', 'application/json');
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-  else headers.delete('Authorization');
-  const response = await fetch(url, { ...options, headers, cache: 'no-store' });
-  assertCurrent(session);
-  return response;
+  return async (url: string, options: RequestInit = {}): Promise<Response> => {
+    assertCurrent(session);
+    const token = await session.getToken();
+    assertCurrent(session);
+    const headers = new Headers(options.headers);
+    headers.set('Content-Type', 'application/json');
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    else headers.delete('Authorization');
+    const response = await fetch(url, {
+      ...options,
+      headers,
+      cache: 'no-store',
+    });
+    assertCurrent(session);
+    return response;
+  };
 }
