@@ -125,14 +125,26 @@ measurements. Exact runtime/source hashes and receipts are in
 
 The full Android build on `55867e26` is still compiling. Several other jobs expired
 without acquiring runners during GitHub's
-[Actions assignment incident](https://stspg.io/c11dc9nb1zdq); those jobs executed
-no tests. A separate
-[iOS build on an Intel host](https://github.com/opencore-x/lucidity/actions/runs/37367235649)
-uses snapshot `10bffa76` and still targets the arm64 Simulator. Its temporary CI
-ref preserves the active Android build; the working/PR branch is unchanged.
-Inspect current conclusions before claiming full native acceptance. Local bundle
-replacement records native and JavaScript source revisions separately and keeps
-the app's account data. Default native fixture jobs now test PowerSync;
+[Actions incident](https://stspg.io/c11dc9nb1zdq); those jobs executed no tests.
+The [full iOS build on an Intel host](https://github.com/opencore-x/lucidity/actions/runs/37367235649)
+compiled and passed embedded-configuration/package verification on `10bffa76`,
+targeting the arm64 Simulator. Its artifact upload then failed after five
+`CreateArtifact` timeouts; no downloadable artifact exists. Compilation success
+therefore does not yet supply a runnable local acceptance binary.
+
+Commit `099486f5` adds a package-only recovery cache and a second artifact-upload
+attempt. Its [replacement iOS run](https://github.com/opencore-x/lucidity/actions/runs/37373560854)
+was refused before any steps because GitHub reported an account billing/spending
+limit. Read-only billing checks found a zero paid-usage budget with usage blocking
+enabled; they did not establish exhausted included minutes or a failed payment.
+GitHub's 21:09 UTC incident update also reports licensing and billing-page issues,
+so the refusal may be affected by the outage. The user was asked to check billing
+or identify an existing build machine; a budget increase is not yet established
+as necessary. No budget or payment setting was changed. These temporary CI refs preserve the active Android
+build; the working/PR branch is unchanged. Inspect current conclusions before
+claiming full native acceptance. Local bundle replacement records native and
+JavaScript source revisions separately and keeps the app's account data.
+Default native fixture jobs now test PowerSync;
 manual `include_watermelon` retains the completed comparison workflow.
 
 The public Clerk publishable key is configured as
