@@ -99,7 +99,7 @@ if (platform === 'ios') {
 }
 assert.equal(config.extra.taskSyncEnabled, true);
 assert.equal(config.extra.APP_ENV, 'development');
-assert.equal(config.extra.apiUrl, 'http://localhost:3001');
+assert.equal(config.extra.apiUrl, 'http://localhost:58081');
 assert.equal(
   config[platform].bundleIdentifier ?? config[platform].package,
   'com.lucidity.app.dev',

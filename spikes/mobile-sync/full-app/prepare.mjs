@@ -10,7 +10,7 @@ assert(['ios', 'android', 'android-local-api'].includes(platform));
 assert.equal(process.env.CI, 'true', 'Only run in the disposable CI checkout');
 assert.equal(process.env.APP_ENV, 'development');
 assert.equal(process.env.EXPO_PUBLIC_TASK_SYNC_ENABLED, '1');
-assert.equal(process.env.EXPO_PUBLIC_API_URL, 'http://localhost:3001');
+assert.equal(process.env.EXPO_PUBLIC_API_URL, 'http://localhost:58081');
 const repository = resolve(import.meta.dirname, '../../..');
 const mobile = join(repository, 'apps/mobile');
 const require = createRequire(join(mobile, 'package.json'));
@@ -74,7 +74,7 @@ const config = JSON.parse(raw);
 assert.equal(config.ios.bundleIdentifier, 'com.lucidity.app.dev');
 assert.equal(config.android.package, 'com.lucidity.app.dev');
 assert.equal(config.extra.taskSyncEnabled, true);
-assert.equal(config.extra.apiUrl, 'http://localhost:3001');
+assert.equal(config.extra.apiUrl, 'http://localhost:58081');
 assert.equal(config.extra.APP_ENV, 'development');
 assert.equal(config.extra.notesStorage, 'local');
 assert(

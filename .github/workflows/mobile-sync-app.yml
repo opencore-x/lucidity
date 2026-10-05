@@ -34,7 +34,7 @@ env:
   EXPO_NO_DOTENV: '1'
   DOTENV_CONFIG_QUIET: 'true'
   EXPO_PUBLIC_TASK_SYNC_ENABLED: '1'
-  EXPO_PUBLIC_API_URL: http://localhost:3001
+  EXPO_PUBLIC_API_URL: http://localhost:58081
   # This is public client configuration. No Clerk backend key enters either build.
   EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key || vars.MOBILE_SYNC_CLERK_PUBLISHABLE_KEY || 'pk_test_bG9jYWwtc3luYy5pbnZhbGlkJA' }}
   LUCIDITY_ICLOUD_VAULT: '0'
