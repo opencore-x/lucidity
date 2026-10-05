@@ -1,16 +1,17 @@
 import type { TaskFilter } from '../../api/tasks';
+import { occurrenceProjection } from './task-occurrence-source';
 
 export type LocalQuery = { sql: string; parameters: unknown[] };
 
-const taskProjection = `WITH projected_tasks AS NOT MATERIALIZED (
+const taskProjection = `WITH ${occurrenceProjection}, projected_tasks AS NOT MATERIALIZED (
     SELECT base.*, chosen.id AS local_occurrence_id,
       chosen.due_date AS local_occurrence_due, chosen.one_time_reminder_at AS local_occurrence_reminder,
       CASE WHEN chosen.id IS NOT NULL AND chosen.id IS NOT base.current_occurrence_id THEN 'pending' ELSE base.status END AS effective_status,
       coalesce(chosen.due_date || 'T00:00:00Z', base.due_date) AS effective_due
     FROM tasks base
     LEFT JOIN task_recurrence_clock clock ON clock.id = base.recurrence_time_zone
-    LEFT JOIN task_occurrences chosen ON chosen.id = (
-      SELECT candidate.id FROM task_occurrences candidate
+    LEFT JOIN occurrence_rows chosen ON chosen.id = (
+      SELECT candidate.id FROM occurrence_rows candidate
       WHERE candidate.task_id = base.id AND candidate.version = base.recurrence_version
         AND candidate.state = 'pending' AND candidate.due_date >= coalesce(clock.today, date('now'))
         AND base.recurring_frequency IS NOT NULL AND base.deleted_at IS NULL
@@ -85,13 +86,14 @@ export function taskTrashQuery(offset = 0, now = new Date()): LocalQuery {
 }
 export function taskOccurrencesQuery(taskId: string, offset = 0): LocalQuery {
   return {
-    sql: 'SELECT * FROM task_occurrences WHERE task_id = ? ORDER BY scheduled_date DESC, id DESC LIMIT 51 OFFSET ?',
+    sql: `${taskProjection} SELECT occurrence_rows.* FROM occurrence_rows JOIN projected_tasks task ON task.id = occurrence_rows.task_id
+      WHERE task_id = ? ORDER BY occurrence_rows.id = coalesce(task.local_occurrence_id, task.current_occurrence_id) DESC, scheduled_date DESC, occurrence_rows.id DESC LIMIT 51 OFFSET ?`,
     parameters: [taskId, clamp(offset, Number.MAX_SAFE_INTEGER)],
   };
 }
 export function taskOccurrenceQuery(taskId: string, id: string): LocalQuery {
   return {
-    sql: `SELECT * FROM task_occurrences WHERE task_id = ? AND (id = ? OR (version, ordinal) IN (SELECT version, ordinal FROM task_occurrence_aliases WHERE id = ? AND task_id = ?)) ORDER BY id = ? DESC LIMIT 1`,
+    sql: `WITH ${occurrenceProjection} SELECT * FROM occurrence_rows WHERE task_id = ? AND (id = ? OR (version, ordinal) IN (SELECT version, ordinal FROM task_occurrence_aliases WHERE id = ? AND task_id = ?)) ORDER BY id = ? DESC LIMIT 1`,
     parameters: [taskId, id, id, taskId, id],
   };
 }
@@ -134,5 +136,14 @@ export function milestoneProgressQuery(id: string): LocalQuery {
     CASE WHEN COUNT(*) = 0 THEN 0 ELSE ROUND(100.0 * SUM(effective_status = 'completed') / COUNT(*)) END AS percent
     FROM projected_tasks WHERE deleted_at IS NULL AND milestone_id = ?`,
     parameters: [id, id],
+  };
+}
+
+/** Count intents, including unsupported entries, rather than the number of rows in a cascade. */
+export function pendingTaskCommandsQuery(): LocalQuery {
+  return {
+    sql: `SELECT COUNT(DISTINCT coalesce(CASE WHEN json_valid(json_extract(data, '$.metadata'))
+    THEN json_extract(json_extract(data, '$.metadata'), '$.operationId') END, 'crud:' || id)) AS count FROM ps_crud`,
+    parameters: [],
   };
 }

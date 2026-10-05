@@ -15,6 +15,8 @@ import { occurrenceFromRow, taskFromRow } from './task-rows';
 import {
   milestoneProgressQuery,
   taskCountsByProjectQuery,
+  taskOccurrencesQuery,
+  pendingTaskCommandsQuery,
   taskListQuery,
   taskOccurrenceQuery,
   taskQuery,
@@ -378,6 +380,136 @@ test('project, milestone and subtask progress use the same current occurrence as
   assert.equal(
     taskFromRow(await f.database.get(parentQuery.sql, parentQuery.parameters))
       .subtaskCompleted,
+    0,
+  );
+});
+
+test('a long offline interval derives the current occurrence without uploads and promotes only the user action', async (t) => {
+  const f = await fixture(t);
+  const today = recurrenceToday('UTC');
+  const created = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Long trip',
+      status: 'pending',
+      priority: 500,
+      dueDate: new Date(`${today}T00:00:00Z`),
+      recurringFrequency: 'daily',
+    },
+  });
+  const before = await f.database.getAll('SELECT * FROM ps_crud');
+  const later = recurrenceDate(today, 'daily', 100),
+    future = new Date(`${later}T12:00:00Z`);
+  t.mock.timers.enable({ apis: ['Date'], now: future });
+  await refreshLocalRecurrenceClock(f.database, future);
+  const query = taskQuery(created.task.id);
+  const current = taskFromRow(
+    await f.database.get(query.sql, query.parameters),
+  );
+  assert.equal(current.dueDate?.toISOString().slice(0, 10), later);
+  assert.notEqual(
+    current.currentOccurrenceId,
+    created.task.currentOccurrenceId,
+  );
+  assert.deepEqual(await f.database.getAll('SELECT * FROM ps_crud'), before);
+  const historyQuery = taskOccurrencesQuery(created.task.id);
+  assert.equal(
+    (
+      await f.database.get<{ id: string }>(
+        historyQuery.sql,
+        historyQuery.parameters,
+      )
+    ).id,
+    current.currentOccurrenceId,
+  );
+  await f.reopen();
+  const saved = await saveTaskAction(f.database, userId, {
+    kind: 'complete',
+    taskId: created.task.id,
+    state: 'completed',
+  });
+  assert.equal(
+    saved.task.dueDate?.toISOString().slice(0, 10),
+    recurrenceDate(later, 'daily', 1),
+  );
+  const promoted = await f.database.get<{ state: string; ordinal: number }>(
+    'SELECT state, ordinal FROM task_occurrences WHERE id = ?',
+    [current.currentOccurrenceId],
+  );
+  assert.deepEqual(promoted, { state: 'completed', ordinal: 100 });
+  const count = pendingTaskCommandsQuery();
+  assert.equal(
+    (await f.database.get<{ count: number }>(count.sql, count.parameters))
+      .count,
+    2,
+  );
+});
+
+test('derived occurrences become unreadable immediately after a remote series change or task revocation', async (t) => {
+  const f = await fixture(t);
+  const today = recurrenceToday('UTC');
+  const created = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Private series',
+      status: 'pending',
+      priority: 500,
+      dueDate: new Date(`${today}T00:00:00Z`),
+      recurringFrequency: 'daily',
+    },
+  });
+  const future = new Date(`${recurrenceDate(today, 'daily', 100)}T12:00:00Z`);
+  await refreshLocalRecurrenceClock(f.database, future);
+  const derived = await f.database.get<{ id: string }>(
+    'SELECT id FROM task_derived_occurrences WHERE task_id = ?',
+    [created.task.id],
+  );
+  const query = taskOccurrenceQuery(created.task.id, derived.id);
+  assert.equal(
+    (await f.database.getAll(query.sql, query.parameters)).length,
+    1,
+  );
+  // A second device replaces the recurrence rule in a sync checkpoint.
+  await f.database.execute(
+    `UPDATE ps_data__tasks SET data = json_set(data, '$.recurrence_version', 2) WHERE id = ?`,
+    [created.task.id],
+  );
+  assert.equal(
+    (await f.database.getAll(query.sql, query.parameters)).length,
+    0,
+  );
+  await refreshLocalRecurrenceClock(f.database, future);
+  assert.equal(
+    (
+      await f.database.getAll(
+        'SELECT id FROM task_derived_occurrences WHERE version = 1',
+      )
+    ).length,
+    0,
+  );
+  const replacement = await f.database.get<{ id: string }>(
+    'SELECT id FROM task_derived_occurrences WHERE task_id = ?',
+    [created.task.id],
+  );
+  await f.database.execute('DELETE FROM ps_data__tasks WHERE id = ?', [
+    created.task.id,
+  ]);
+  const replacementQuery = taskOccurrenceQuery(created.task.id, replacement.id);
+  assert.equal(
+    (await f.database.getAll(replacementQuery.sql, replacementQuery.parameters))
+      .length,
+    0,
+  );
+  const history = taskOccurrencesQuery(created.task.id);
+  assert.equal(
+    (await f.database.getAll(history.sql, history.parameters)).length,
+    0,
+  );
+  await refreshLocalRecurrenceClock(f.database, future);
+  assert.equal(
+    (await f.database.getAll('SELECT id FROM task_derived_occurrences')).length,
     0,
   );
 });

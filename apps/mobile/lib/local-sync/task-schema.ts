@@ -95,6 +95,10 @@ export const taskSyncSchema = new Schema({
     indexes: { task: ['task_id', 'version', 'ordinal'] },
   }),
   project_access: new Table({ user_access: column.text }),
+  task_derived_occurrences: new Table(occurrenceColumns, {
+    localOnly: true,
+    indexes: { task: ['task_id', 'version', 'ordinal'] },
+  }),
   task_occurrence_aliases: new Table(
     { task_id: column.text, version: column.integer, ordinal: column.integer },
     { localOnly: true },

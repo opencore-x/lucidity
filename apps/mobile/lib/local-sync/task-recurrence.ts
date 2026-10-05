@@ -6,7 +6,8 @@ import type {
   UpdateOccurrence,
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
-import { occurrenceFromRow } from './task-rows';
+import { columnsFor, occurrenceFromRow, taskFromRow } from './task-rows';
+import { occurrenceProjection } from './task-occurrence-source';
 import { occurrenceColumns } from './task-schema';
 import { writeRow, writeTask } from './task-persistence';
 
@@ -114,15 +115,112 @@ export async function refreshLocalRecurrenceClock(
   database: AbstractPowerSyncDatabase,
   now = new Date(),
 ) {
-  const zones = await database.getAll<{ recurrence_time_zone: string }>(
-    'SELECT DISTINCT recurrence_time_zone FROM tasks WHERE recurring_frequency IS NOT NULL',
-  );
   await database.writeTransaction(async (tx) => {
-    for (const { recurrence_time_zone: zone } of zones) {
-      const today = recurrenceToday(zone || 'UTC', now);
-      await writeClock(tx, zone || 'UTC', today);
+    await tx.execute(`DELETE FROM task_derived_occurrences WHERE NOT EXISTS (SELECT 1 FROM tasks t
+      WHERE t.id = task_derived_occurrences.task_id AND t.deleted_at IS NULL
+        AND t.recurring_frequency IS NOT NULL AND t.recurrence_version = task_derived_occurrences.version)`);
+    const series = (
+      await tx.getAll<Record<string, unknown>>(
+        'SELECT * FROM tasks WHERE recurring_frequency IS NOT NULL AND deleted_at IS NULL',
+      )
+    ).map(taskFromRow);
+    for (const task of series) {
+      const zone = task.recurrenceTimeZone ?? 'UTC';
+      const today = recurrenceToday(zone, now);
+      await writeClock(tx, zone, today);
+      await tx.execute(
+        `DELETE FROM task_derived_occurrences WHERE task_id = ? AND (due_date < ? OR EXISTS (
+        SELECT 1 FROM task_occurrences o WHERE o.task_id = task_derived_occurrences.task_id AND o.version = task_derived_occurrences.version AND o.ordinal = task_derived_occurrences.ordinal))`,
+        [task.id, today],
+      );
+      const chosen = await tx.getOptional(
+        `WITH ${occurrenceProjection} SELECT id FROM occurrence_rows WHERE task_id = ? AND version = ? AND state = 'pending' AND due_date >= ? LIMIT 1`,
+        [task.id, task.recurrenceVersion, today],
+      );
+      if (chosen || !task.recurrenceAnchor || !task.recurringFrequency)
+        continue;
+      const latest = await tx.getOptional<{ ordinal: number | null }>(
+        "SELECT max(ordinal) AS ordinal FROM task_occurrences WHERE task_id = ? AND version = ? AND state IN ('completed', 'skipped')",
+        [task.id, task.recurrenceVersion],
+      );
+      let ordinal = firstOrdinal(
+        task.recurrenceAnchor,
+        task.recurringFrequency,
+        today,
+        latest?.ordinal ?? 0,
+      );
+      // Only a derived next row is needed. A user command materializes the full SDK-owned forward window.
+      for (
+        let scanned = 0;
+        scanned < 100_002 && ordinal <= 100_000;
+        scanned++, ordinal++
+      ) {
+        const dueDate = recurrenceDate(
+          task.recurrenceAnchor,
+          task.recurringFrequency,
+          ordinal,
+        );
+        if (
+          dueDate < today ||
+          (await tx.getOptional(
+            'SELECT id FROM task_occurrences WHERE task_id = ? AND version = ? AND ordinal = ?',
+            [task.id, task.recurrenceVersion, ordinal],
+          ))
+        )
+          continue;
+        const row: TaskOccurrence = {
+          id: uuidv7(),
+          taskId: task.id,
+          version: task.recurrenceVersion ?? 1,
+          ordinal,
+          scheduledDate: dueDate,
+          dueDate,
+          state: 'pending',
+          completedAt: null,
+          oneTimeReminderAt: null,
+          reminderAt: localOccurrenceReminder(
+            dueDate,
+            task.recurringReminder,
+            zone,
+          ),
+          createdAt: now,
+        };
+        const entries = columnsFor(row, occurrenceColumns);
+        await tx.execute(
+          `INSERT INTO task_derived_occurrences (${entries.map(([key]) => key).join(',')}) VALUES (${entries.map(() => '?').join(',')})`,
+          entries.map(([, value]) => value),
+        );
+        await tx.execute(
+          'INSERT OR REPLACE INTO task_occurrence_aliases(id, task_id, version, ordinal) VALUES (?, ?, ?, ?)',
+          [row.id, task.id, row.version, ordinal],
+        );
+        break;
+      }
     }
   });
+}
+
+function firstOrdinal(
+  anchor: string,
+  frequency: NonNullable<Task['recurringFrequency']>,
+  today: string,
+  completedOrdinal = 0,
+) {
+  const start = new Date(`${anchor}T00:00:00Z`),
+    date = new Date(`${today}T00:00:00Z`);
+  return Math.max(
+    0,
+    completedOrdinal,
+    frequency === 'daily'
+      ? Math.floor((date.getTime() - start.getTime()) / DAY)
+      : frequency === 'weekly'
+        ? Math.trunc((date.getTime() - start.getTime()) / (7 * DAY))
+        : frequency === 'monthly'
+          ? (date.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+            date.getUTCMonth() -
+            start.getUTCMonth()
+          : date.getUTCFullYear() - start.getUTCFullYear(),
+  );
 }
 
 export async function prepareLocalRecurrence(
@@ -246,8 +344,12 @@ export async function maintainLocalOccurrences(
   ])) {
     if (existing.has(ordinal)) continue;
     const dueDate = recurrenceDate(anchor, frequency, ordinal);
+    const derived = await tx.getOptional<{ id: string }>(
+      'SELECT id FROM task_derived_occurrences WHERE task_id = ? AND version = ? AND ordinal = ?',
+      [task.id, version, ordinal],
+    );
     const occurrence: TaskOccurrence = {
-      id: uuidv7(),
+      id: derived?.id ?? uuidv7(),
       taskId: task.id,
       version,
       ordinal,
@@ -341,7 +443,7 @@ export async function captureLocalOccurrence(
   if (!action.occurrenceId)
     throw new Error('Choose the occurrence to complete this repeating task.');
   let row = await tx.getOptional<Record<string, unknown>>(
-    'SELECT * FROM task_occurrences WHERE id = ? AND task_id = ?',
+    `WITH ${occurrenceProjection} SELECT * FROM occurrence_rows WHERE id = ? AND task_id = ?`,
     [action.occurrenceId, taskId],
   );
   if (!row) {
@@ -353,7 +455,7 @@ export async function captureLocalOccurrence(
       ));
     if (identity)
       row = await tx.getOptional<Record<string, unknown>>(
-        'SELECT * FROM task_occurrences WHERE task_id = ? AND version = ? AND ordinal = ?',
+        `WITH ${occurrenceProjection} SELECT * FROM occurrence_rows WHERE task_id = ? AND version = ? AND ordinal = ?`,
         [taskId, identity.version, identity.ordinal],
       );
   }
@@ -402,7 +504,18 @@ export async function updateLocalOccurrence(
       task.recurringReminder,
       task.recurrenceTimeZone ?? 'UTC',
     );
-  await writeRow(tx, 'task_occurrences', occurrenceColumns, next, metadata);
+  const exists = await tx.getOptional(
+    'SELECT id FROM task_occurrences WHERE id = ?',
+    [next.id],
+  );
+  await writeRow(
+    tx,
+    'task_occurrences',
+    occurrenceColumns,
+    next,
+    metadata,
+    !exists,
+  );
   const projected = await maintainLocalOccurrences(tx, task, metadata, now);
   await writeTask(tx, projected, metadata);
   return projected;

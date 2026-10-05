@@ -7,6 +7,7 @@ import {
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import { taskFromRow } from './task-rows';
+import { taskQuery } from './task-queries';
 import {
   prepareLocalRecurrence,
   captureLocalOccurrence,
@@ -267,8 +268,16 @@ export async function saveTaskAction(
         }
         case 'complete':
           if (current.recurringFrequency || action.occurrenceId) {
-            if (!action.occurrenceId)
-              action.occurrenceId = current.currentOccurrenceId ?? undefined;
+            if (!action.occurrenceId) {
+              const query = taskQuery(id);
+              const visible = taskFromRow(
+                await tx.get<Record<string, unknown>>(
+                  query.sql,
+                  query.parameters,
+                ),
+              );
+              action.occurrenceId = visible.currentOccurrenceId ?? undefined;
+            }
             const occurrence = await captureLocalOccurrence(tx, id, action);
             metadata = JSON.stringify({ version: 1, operationId, action });
             await updateLocalOccurrence(
