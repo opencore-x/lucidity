@@ -123,6 +123,11 @@ jobs:
         working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native
     steps:
       - uses: actions/checkout@v4
+      - name: Reserve disk for native compilation and the emulator
+        run: |
+          # These preinstalled toolchains are unused by this disposable Android job.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h .
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -138,6 +143,12 @@ jobs:
       - name: Build embedded release bundle for the emulator
         run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon --max-workers=2
         working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native/android
+      - name: Remove completed build intermediates before installing the emulator
+        run: |
+          test -f android/app/build/outputs/apk/release/app-release.apk
+          rm -rf android/.gradle android/.cxx android/app/.cxx android/app/build/intermediates node_modules
+          rm -rf "$HOME/.gradle/caches"
+          df -h .
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
