@@ -15,6 +15,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  headless:
+    name: Postgres sync / ${{ matrix.candidate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - candidate: powersync
+            database: pilot_powersync
+            script: pilot
+          - candidate: watermelondb
+            database: pilot_watermelon
+            script: test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: pilot-local-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PILOT_DATABASE_URL: postgresql://postgres:pilot-local-only@127.0.0.1:5432/${{ matrix.database }}
+      PILOT_STORAGE_URL: postgresql://postgres:pilot-local-only@127.0.0.1:5432/pilot_powersync_storage
+    defaults:
+      run:
+        working-directory: spikes/mobile-sync/${{ matrix.candidate }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare disposable logical replication database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" psql -U postgres -c "ALTER SYSTEM SET wal_level = logical"
+          docker restart "$POSTGRES_CONTAINER"
+          for attempt in {1..30}; do
+            if docker exec "$POSTGRES_CONTAINER" pg_isready -U postgres; then break; fi
+            sleep 1
+          done
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres ${{ matrix.database }}
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres pilot_powersync_storage
+      - run: npm ci --workspaces=false --no-audit --no-fund
+      - run: npm run ${{ matrix.script }}
+      - if: matrix.candidate == 'powersync'
+        run: npm run performance
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: headless-${{ matrix.candidate }}
+          path: spikes/mobile-sync/${{ matrix.candidate }}/results
+
   ios:
     name: iOS SQLite / ${{ matrix.candidate }}
     runs-on: macos-26
