@@ -53,3 +53,17 @@ export function startOccurrenceWorker() {
     onError: error => { console.error('Occurrence maintenance failed', error); },
   });
 }
+
+/** Offline rows capture the server's immutable series identity before a UUID is downloaded. */
+export async function resolveSyncOccurrence(taskId: string, occurrenceId: string, identity?: { version: number; ordinal: number }) {
+  const [byId] = await db.select().from(taskOccurrences).where(and(eq(taskOccurrences.id, occurrenceId), eq(taskOccurrences.taskId, taskId)));
+  if (byId) {
+    if (identity && (byId.version !== identity.version || byId.ordinal !== identity.ordinal)) {
+      throw createError('SYNC_OCCURRENCE_CHANGED', 'The selected occurrence identity changed.', 409);
+    }
+    return byId;
+  }
+  if (!identity) return undefined;
+  const [byIdentity] = await db.select().from(taskOccurrences).where(and(eq(taskOccurrences.taskId, taskId), eq(taskOccurrences.version, identity.version), eq(taskOccurrences.ordinal, identity.ordinal)));
+  return byIdentity;
+}

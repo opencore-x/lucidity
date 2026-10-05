@@ -41,7 +41,10 @@ export const taskSyncUpload: MiddlewareHandler = async (c, next) => {
         if (receipt?.requestHash !== requestHash) throw createError('SYNC_ID_REUSED', 'This upload ID was already used for another change.', 409);
         return;
       }
-      if (action.kind !== 'create') {
+      if (action.kind === 'reorder') {
+        // A stable lock order also covers overlapping reordered sets.
+        await db.execute(sql`SELECT id FROM ${tasks} WHERE id IN (${sql.join(action.taskIds.map(id => sql`${id}::uuid`), sql`, `)}) ORDER BY id FOR UPDATE`);
+      } else if ('taskId' in action) {
         // Domain handlers read the current task after acquiring its mutation lock.
         await db.execute(sql`SELECT id FROM ${tasks} WHERE id = ${action.taskId}::uuid FOR UPDATE`);
       }

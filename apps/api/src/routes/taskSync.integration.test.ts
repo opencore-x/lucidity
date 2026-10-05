@@ -127,6 +127,43 @@ describe('durable task uploads', { skip: !hasDb && 'set TEST_DATABASE_URL' }, ()
     assert.equal((await alice('GET', `/api/tasks/${task.id}`)).body.currentOccurrenceId, advanced.currentOccurrenceId);
   });
 
+  test('offline project, milestone, parent and child IDs survive retries and preserve ordering', async () => {
+    const projectId = uuidv7(), milestoneId = uuidv7(), parentId = uuidv7(), childId = uuidv7();
+    const changes: TaskSyncCommand[] = [
+      command({ kind: 'create_project', data: { id: projectId, name: 'Queued project', isArchived: false, aiReviewDepth: 'light' } }),
+      command({ kind: 'create_milestone', data: { id: milestoneId, projectId, name: 'Queued milestone' } }),
+      command({ kind: 'create', data: { id: parentId, projectId, milestoneId, title: 'Parent', status: 'pending', priority: 500 } }),
+      command({ kind: 'create', data: { id: childId, projectId, parentTaskId: parentId, title: 'Child', status: 'pending', priority: 500 } }),
+    ];
+    for (const change of changes) {
+      assert.equal((await upload(change)).status, 200);
+      assert.equal((await upload(change)).status, 200);
+    }
+    assert.equal((await alice('GET', `/api/tasks/${childId}`)).body.parentTaskId, parentId);
+    assert.equal((await alice('GET', `/api/tasks/${parentId}`)).body.milestoneId, milestoneId);
+    assert.equal((await alice('GET', '/api/projects')).body.length, 1);
+    const reorder = command({ kind: 'reorder', taskIds: [childId, parentId] });
+    assert.equal((await upload(reorder)).status, 200);
+    assert.equal((await upload(reorder)).status, 200);
+    assert.equal((await upload(command({ kind: 'reorder', taskIds: [childId, parentId] }), BOB)).status, 403);
+  });
+
+  test('provisional offline occurrence UUID resolves only its captured series identity', async () => {
+    const task = (await alice('POST', '/api/tasks', {
+      title: 'Offline repeat', dueDate: '2030-01-01T00:00:00Z', recurringFrequency: 'daily', recurrenceAnchor: '2030-01-01', recurrenceTimeZone: 'UTC',
+    })).body;
+    const identity = { version: 1, ordinal: 0 };
+    const value = command({ kind: 'complete', taskId: task.id, occurrenceId: uuidv7(), occurrenceIdentity: identity, state: 'completed' });
+    assert.equal((await upload(value)).status, 200);
+    assert.equal((await upload(value)).status, 200);
+    const history = (await alice('GET', `/api/tasks/${task.id}/occurrences`)).body.occurrences;
+    assert.equal(history.find((row: any) => row.ordinal === 0).state, 'completed');
+    const mismatched = command({ kind: 'complete', taskId: task.id, occurrenceId: task.currentOccurrenceId, occurrenceIdentity: { version: 1, ordinal: 1 }, state: 'pending' });
+    assert.equal((await upload(mismatched)).status, 409);
+    const unknown = command({ kind: 'complete', taskId: task.id, occurrenceId: uuidv7(), occurrenceIdentity: { version: 999, ordinal: 0 }, state: 'completed' });
+    assert.equal((await upload(unknown)).status, 404);
+  });
+
   test('unsupported versions and implicit toggles are rejected before mutating', async () => {
     const task = (await alice('POST', '/api/tasks', { title: 'Unchanged' })).body;
     const value = command({ kind: 'complete', taskId: task.id, state: 'completed' });

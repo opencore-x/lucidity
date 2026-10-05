@@ -1,3 +1,5 @@
+import { OccurrenceIdentitySchema } from '@lucidity/shared';
+import { resolveSyncOccurrence } from '../lib/taskOccurrences.js';
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
@@ -218,6 +220,9 @@ router.patch('/reorder', async (c) => {
     ),
   );
 
+  if (c.req.header(TASK_SYNC_OPERATION_HEADER) && updates.flat().length !== taskIds.length) {
+    return c.json({ error: 'Some tasks are no longer writable.', code: 'SYNC_REORDER_ACCESS' }, 403);
+  }
   return c.json({ updated: updates.flat().length });
 });
 
@@ -399,7 +404,7 @@ router.patch('/:id/complete', async (c) => {
   await assertTaskAccess(user.id, task, 'write');
 
   const body = await c.req.json().catch(() => ({}));
-  const parsed = z.object({ occurrenceId: z.uuid().optional(), state: z.enum(['pending', 'completed']).optional() }).safeParse(body);
+  const parsed = z.object({ occurrenceId: z.uuid().optional(), occurrenceIdentity: OccurrenceIdentitySchema.optional(), state: z.enum(['pending', 'completed']).optional() }).safeParse(body);
   if (!parsed.success) return c.json({ error: 'Invalid completion request' }, 400);
   if (task.recurringFrequency || parsed.data.occurrenceId) {
     if (!parsed.data.occurrenceId || !parsed.data.state) return c.json({
@@ -407,10 +412,7 @@ router.patch('/:id/complete', async (c) => {
       code: 'OCCURRENCE_REQUIRED', task,
     }, 409);
     // Route through the same access/identity validation as individual occurrence editing.
-    const { taskOccurrences } = await import('@lucidity/db');
-    const [occurrence] = await db.select().from(taskOccurrences).where(and(
-      eq(taskOccurrences.id, parsed.data.occurrenceId), eq(taskOccurrences.taskId, id),
-    ));
+    const occurrence = await resolveSyncOccurrence(id, parsed.data.occurrenceId, c.req.header(TASK_SYNC_OPERATION_HEADER) ? parsed.data.occurrenceIdentity : undefined);
     if (!occurrence) return c.json({ error: 'Occurrence not found' }, 404);
     if (occurrence.state === 'cancelled') return c.json({ error: 'This occurrence was cancelled by a series edit' }, 409);
     const result = await updateOccurrence(id, occurrence.id, { state: parsed.data.state }, taskActor(c, user.id));
