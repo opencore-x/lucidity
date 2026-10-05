@@ -1,22 +1,113 @@
 # Mobile interactions and synchronization
 
-Status: **first Card Studio slice implemented**, 17 September 2026. The broader
-application rollout remains under parent #25. See the implementation record below;
-subsequent sections retain the architecture and rollout direction.
+Status, 5 October 2026: **PowerSync selected; task integration in progress**.
+The user authorized implementation after comparing both pilots. Track the work
+in Lucidity **M13: Local-first sync**, under existing parent **#25**. Card Studio
+child #449 is complete and retains its own sender. Notes/iCloud retains its separate
+storage contract. The live task service is authoritative for subsequent status.
 
-5 October 2026: two agents have implemented the task pilots in isolated Git worktrees. Both use the shared acceptance contract in `spikes/mobile-sync/acceptance.json`. Real SQLite/Postgres tests run locally; native adapter builds run in GitHub CI because local disk space was insufficient for parallel native builds. Neither candidate has completed mobile acceptance. The Card Studio implementation remains the shipped baseline; its results are not evidence for either candidate.
+The first task implementation covers local command persistence, authenticated
+upload retries and replication credentials. **Task screens still use their existing
+API hooks.** Authorized downloads, the account provider, recovery UI and native
+airplane-mode acceptance are required before enabling or releasing the new path.
+Production Neon and the released app have not changed.
 
-Lucidity tracking: **#25 — Local sync: instant interactions and durable offline
-changes** is the existing parent, expanded with this design. **#449 — Card
-Studio: instant interactions and durable preference sync** is its attached child.
-After #449 finishes, return to #25 with validation and remaining cases. Keep the
-parent open for the feature audit and additional agent-created subtasks. The
-essential proposal is also stored in the tickets so agents can work without this
-local document.
+## Current implementation checkpoint
+
+Work is on `ankitsejwal/offline-first-mobile-app` in
+[draft PR #437](https://github.com/opencore-x/lucidity/pull/437). Implementation
+commits through `a960e71e` are separate from the earlier synthetic pilots.
+
+| Task | Status at this checkpoint | Remaining boundary |
+| --- | --- | --- |
+| #478 Retry-safe task uploads | Implementation complete | Apply migration and deploy with the staged rollout |
+| #479 Account-scoped local replication | In progress | Download authorization, mounted provider, offline account bootstrap and retention |
+| #480 Task reads from the device | Pending | Lists, details, Today, Week, search and supporting project/milestone records |
+| #481 Offline edits, completion and Undo | Pending; command foundation added | Connect screens, local cascades, recurrence projection and project dependencies |
+| #482 Pending sync and recovery | Pending; durable rejection archive added | User-visible status and recover/retry/discard flows |
+| #483 Native offline acceptance | Pending | Complete Lucidity flow on iOS and Android, account changes, storage and performance |
+| #484 Hosted sync and staged release | Pending | Coordinate existing hosting #471; no new service provisioned |
+
+### Implemented and verified
+
+- `packages/shared/src/taskSync.ts` defines versioned task commands with stable
+  operation IDs. The opt-in protocol uses existing task, occurrence and Trash API
+  handlers. Ordinary REST clients keep their response shapes.
+- API transaction context covers existing domain helpers, activity and receipts.
+  `0060_task_sync_receipts.sql` records account-scoped operation IDs and request
+  hashes atomically with task effects. Lost acknowledgments cannot duplicate an
+  operation. A replay returns only its acknowledgment, never a stale or newly
+  unauthorized task snapshot. Trash and Undo capture the deletion batch.
+- `POST /api/sync/credentials` signs five-minute tokens for the authenticated
+  Lucidity user UUID. `/api/sync/keys` supplies public JWKS. Both require server
+  configuration; no private signing material goes to the mobile app. The service
+  audience is `lucidity-sync`.
+- `apps/mobile/lib/local-sync/task-*` adds the real PowerSync schema, database
+  factory, domain command writer, account session and upload connector. SQLite
+  commits task changes and command metadata together; PowerSync's CRUD queue is
+  the sole durable retry owner. Database filenames include API/account scope.
+- A sender captures its account's authentication once and aborts when closed.
+  Temporary/auth/version errors keep pending work. Permanent rejection is archived
+  locally before advancing the queue; failed recovery persistence retains the
+  original operation. Recovery presentation is not implemented yet.
+- Pinned RN SDK 2.3.1 / OP-SQLite 18.2.5 match the native pilot. Native runtime
+  boundaries are Android `6-android-powersync`, iOS `6-watch-powersync`, or
+  `8-icloud-journal-watch-powersync` with iCloud enabled. Full-app native builds
+  are still required; these changes cannot ship to older binaries by OTA.
+
+Validation: **375 API tests**, **427 mobile tests**, API/mobile type checks and
+changed-file mobile lint pass. One additional cross-package test drives the real
+PowerSync SQLite upload queue through the real task API and PostgreSQL, drops a
+response after commit, then retries, edits, trashes and restores without duplication.
+This test verifies uploads; it does not exercise the PowerSync download stream.
+CI runs it after the API suite to avoid concurrent fixture resets. Five CI scope
+tests and the runner dry-run also pass.
+
+Reproduce against a dedicated disposable PostgreSQL database, never production:
+
+```sh
+TEST_DATABASE_URL=postgresql://sync_pilot@127.0.0.1:55085/lucidity_sync_test \
+  pnpm --filter @lucidity/api test
+pnpm --filter @lucidity/mobile test
+TEST_DATABASE_URL=postgresql://sync_pilot@127.0.0.1:55085/lucidity_sync_test \
+  pnpm --filter @lucidity/mobile exec tsx --test --test-force-exit \
+  ../../spikes/mobile-sync/powersync/task-api.test.mts
+pnpm --filter @lucidity/api --filter @lucidity/mobile check-types
+```
+
+Use repository pnpm 10.28.1. Local logs live under ignored
+`.context/sync-pilot/`. Migration 0060 was applied only to the isolated test
+database. The local PostgreSQL cluster uses port 55085 and logical WAL for the
+retained pilot slots; its data can be reused for further development.
+
+### Next implementation gate
+
+Continue **#479** with download rules and one account provider before **#480**
+switches task reads. Match the API's `taskPrivacyCondition` and project/org access
+rules: private requests protect recursive descendants, suspended memberships
+lose access, public link visibility does not grant enumeration, and Trash has
+additional write/retention rules. Test sharing changes and revocation through
+the real replication service. Do not substitute a broad project-membership stream.
+
+The provider must own one database handle, connection and lifecycle per account,
+support launch using the previously authenticated account while offline, close
+before reopening that scope, and define sign-out/account-deletion retention.
+Then move task reads and mutations to SQLite together, preserving independent
+TanStack Query ownership for unmigrated domains. Local descendant cascades,
+occurrence projections and supporting project writes need explicit integration;
+the current command writer does not claim those flows are complete.
+
+Acceptance remains: after initial sign-in/download, airplane-mode task reads and
+edits survive force quit/reopen; reconnecting uploads saved edits without losing
+newer intent, and other-client changes arrive. Background delivery while a mobile
+OS has terminated the app is not guaranteed. Hosted provisioning and production
+deployment belong to #484 after native acceptance.
 
 ## Task sync pilots, 5 October 2026
 
-I want to compare PowerSync and WatermelonDB on the same small task workflow before choosing the app's sync engine. The existing parent #25 is still pending, verified through the task service on 5 October. This comparison evaluates the implementation of its durability contract; it does not replace the separate Notes/iCloud storage contract.
+The completed comparison evaluated PowerSync and WatermelonDB on the same small
+task workflow. The following criteria and evidence explain the selection above;
+the original pilot scope did not replace the separate Notes/iCloud storage contract.
 
 Both pilots should use one task-list/editor workflow, the same synthetic accounts and fixture sizes, and separate local databases. Keep them under `spikes/mobile-sync/`, outside the release app. Run candidate development in parallel in isolated Git worktrees, with one agent per engine and a coordinator reviewing the same acceptance cases. Coordinate native builds and simulator use separately. Reuse Lucidity's domain validation for task writes where possible and record every required API change. The engines can have different transport endpoints, but must obey the same permissions and task behavior.
 
@@ -41,9 +132,9 @@ Correctness and native compatibility are pass/fail requirements. Among candidate
 
 Use installed local Postgres for lightweight checks and existing CI for service containers and heavyweight build checks. The Mac was down to about 2.9 GiB free at planning time. Do not rebuild local Docker images under the current hosting preference; use a temporary remote test service if the PowerSync service cannot run within the available setup. Keep production database settings and paid provisioning outside this pilot setup.
 
-The deliverable is reproducible pilot code, a results table separating passed, failed and untested cases, and one recommendation with remaining risks. PowerSync was the initial hypothesis because more replication machinery is provided. The pilot supports it as the preferred next integration candidate, subject to hosting and full mobile acceptance below; production selection is still open. Migration of tasks/projects and their Today, Week and search views follows the selection, with one durable sender owning each migrated write.
+The deliverable was reproducible pilot code, a results table separating passed, failed and untested cases, and one recommendation with remaining risks. PowerSync was the initial hypothesis because more replication machinery is provided. The pilot supported it as the preferred integration candidate; the user subsequently selected it. Migration of tasks/projects and their Today, Week and search views is tracked above, with one durable sender owning each migrated write.
 
-### Current pilot checkpoint
+### Completed pilot evidence
 
 Work is in [draft PR #437](https://github.com/opencore-x/lucidity/pull/437), branch `ankitsejwal/offline-first-mobile-app`. Separate agent branches are `pilot/powersync` and `pilot/watermelondb`; their Git worktrees live under this workspace's ignored `.context/pilots/`. These are Git worktrees, not additional Conductor sidebar workspaces.
 
@@ -53,7 +144,7 @@ Work is in [draft PR #437](https://github.com/opencore-x/lucidity/pull/437), bra
 - The native apps are small adapter probes pinned to Expo 57.0.21 / RN 0.86.3. CI must build, launch, terminate and reopen the same committed SQLite record. Those checks do not prove native replication, the task editor, Clerk account switching or production API integration.
 - [CI run 37310073122](https://github.com/opencore-x/lucidity/actions/runs/37310073122) on implementation commit `984dcdb2` passed both backend suites and all four iOS/Android compile/launch/terminate/reopen checks. PowerSync Android passed on attempt 2 after an emulator ADB connection closed before app launch on attempt 1. Earlier runner disk failures were fixed in `c0b5af07`. WatermelonDB's Android emulator reported System UI/Google services ANRs before app launch, while both pilot processes produced successful durability evidence; these checks do not measure UI responsiveness. [Regular repository CI](https://github.com/opencore-x/lucidity/actions/runs/37310073094) also passed.
 - The saved native JSON includes CI run, attempt, artifact ID and source commit. A rerun can leave multiple artifacts with the same name; use the recorded artifact ID when retrieving the exact evidence. Final documentation/evidence commits do not change the tested executable code.
-- The local isolated PostgreSQL cluster under `.context/sync-pilot/postgres` on port 55085 has been stopped; its data and candidate dependencies remain available. Next: resolve the hosting choice and integrate one complete native task flow using the recommendation below. Do not migrate the release app based on headless pass counts or native adapter probes alone.
+- The local isolated PostgreSQL cluster under `.context/sync-pilot/postgres` on port 55085 and candidate dependencies remain available. The API implementation tests use a separate `lucidity_sync_test` database in that cluster. Do not migrate the release app based on headless pass counts or native adapter probes alone.
 
 Candidate source and detailed evidence belong under `spikes/mobile-sync/{powersync,watermelondb}/`. `node spikes/mobile-sync/report.mjs spikes/mobile-sync/results` validates the shared result IDs and combines headless results with the saved native CI evidence. Each native result includes its source commit, CI run and attempt. Running without the argument reports the headless results alone and leaves native rows blocked. The existing app's occurrence-specific completion and Trash/restore contracts should be reused during integration. The pilot backends intentionally implement only the synthetic subset needed to compare engines.
 
@@ -69,9 +160,9 @@ Candidate source and detailed evidence belong under `spikes/mobile-sync/{powersy
 
 Both candidates pass the 19 prototype cases. The size figures describe different native packaging formats and are not store download sizes or incremental costs in Lucidity's existing app. Desktop timing boundaries differ, so this pilot does not establish a performance winner.
 
-### Recommendation for the next integration
+### Selection rationale
 
-Prefer PowerSync for the next task-screen integration, subject to the hosting tradeoff below. Lucidity has mobile, API, web and MCP writers; PostgreSQL change capture and distribution are substantial parts of the system that PowerSync already provides. Its real service worked in this pilot, and its local queue retained edits across crashes, rejected uploads and client upgrades. We still own domain commands, permissions, receipts and recovery UX.
+PowerSync is selected for the task-screen integration, with the hosting tradeoff below recorded. Lucidity has mobile, API, web and MCP writers; PostgreSQL change capture and distribution are substantial parts of the system that PowerSync already provides. Its real service worked in this pilot, and its local queue retained edits across crashes, rejected uploads and client upgrades. We still own domain commands, permissions, receipts and recovery UX.
 
 WatermelonDB is a viable alternative when preserving request-driven hosting and Neon scale-to-zero is the deciding constraint. Its SDK worked with the same runtime, and the adapted backend passes the same functional cases. The extra responsibility is concrete: consistent cursors, deletion history, permission fan-out, changes from every writer, and retry races such as the resurrection bug found during review. The pilot's globally locked change cursor also needs a production concurrency design before scaling.
 
@@ -79,13 +170,16 @@ For migrated task screens, reads come from the chosen local database and a succe
 
 The next acceptance gate is a complete native task flow: read initially synchronized tasks, create/edit/complete/trash/restore while offline, terminate/reopen, reconnect and observe another client. Wire that flow through the existing occurrence and Trash services, then exercise real Clerk sign-in expiration and account switching with in-flight uploads. Phone performance, battery/background behavior, recovery UI, retention and the full recurrence/permission model remain untested. Desktop timing boundaries differ between these harnesses, so their timings do not establish an engine performance ranking.
 
-### Hosting assumptions to verify before selection
+### Hosting assumptions to verify before deployment
 
 The existing account and hosting preferences remain in the shared hosting memory; no new service has been provisioned. PowerSync's persistent logical replication subscriber keeps a Neon compute active while connected, according to [Neon's scale-to-zero documentation](https://github.com/neondatabase/website/blob/main/content/docs/introduction/scale-to-zero.md). WatermelonDB can use request-driven synchronization through our API, though frequent polling can also prevent sleep. This is a deployment tradeoff, not a measured bill from the local tests.
 
 [PowerSync Cloud](https://powersync.com/pricing) currently offers a free tier (50 peak clients, 2 GB/month synced, 500 MB hosted, deactivation after a week of inactivity) and Pro from $49/month. As an illustrative paid deployment, continuous 0.25 CU Neon compute at the published [Launch rate](https://github.com/neondatabase/website/blob/main/content/docs/introduction/plans.md) of $0.106/CU-hour is about $19.35 for 730 hours, or about $68.35/month with PowerSync Pro before storage, traffic, API hosting and taxes. This does not establish our account's actual rate, workload or incremental bill. Self-hosting PowerSync removes that Cloud subscription but adds an operated sync process and storage; the local npm service proves feasibility, not production capacity. WatermelonDB avoids a separate replication service and shifts cursor correctness, tombstones, permission fan-out and change capture into code we maintain.
 
 ## Implementation record — 17 September 2026
+
+This historical section describes Card Studio. Its custom outbox/TanStack
+projection remains in that domain; PowerSync owns the task domain described above.
 
 - One account-keyed `CardStudioProvider` owns hydration, reads, foreground refresh,
   and background sending. `CardStore` projects pending commands over confirmed
