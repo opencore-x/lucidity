@@ -69,6 +69,7 @@ import { taskTimeline } from '@/lib/taskActivity';
 import { TaskActivityRow } from './TaskActivityRow';
 import { useUser } from '@clerk/clerk-expo';
 import { StatusPill } from '@/components/TaskSheet/StatusPill';
+import { splitTaskInput } from '@/lib/taskInput';
 import { SmartCaptureSection } from './SmartCaptureSection';
 import { EditableField } from '@/components/native/EditableField';
 import { MarkdownView } from '@/components/native/MarkdownView';
@@ -540,7 +541,7 @@ function Composer({
   const handleSubmit = (v: string) => {
     if (mode === 'subtask') {
       createTask.mutate({
-        title: v,
+        ...splitTaskInput(v),
         projectId: task.projectId,
         parentTaskId: task.id,
         status: 'pending',

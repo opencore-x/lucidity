@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { splitTaskInput } from '@/lib/taskInput';
 import {
   Column,
   Row,
@@ -273,7 +274,7 @@ function TaskDetails({
             if (!text.trim()) throw new Error('Enter some text first.');
             if (mode === 'subtask')
               await createTask.mutateAsync({
-                title: text.trim(),
+                ...splitTaskInput(text),
                 parentTaskId: task.id,
                 projectId: task.projectId,
                 status: 'pending',
