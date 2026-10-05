@@ -513,3 +513,120 @@ test('derived occurrences become unreadable immediately after a remote series ch
     0,
   );
 });
+
+test('clock refresh keeps SQLite round trips bounded for 1100 active series and emits no changes when current', async (t) => {
+  const f = await fixture(t);
+  const today = recurrenceToday('UTC');
+  const base = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Recurring scale',
+      status: 'pending',
+      priority: 500,
+      dueDate: new Date(`${today}T00:00:00Z`),
+      recurringFrequency: 'daily',
+    },
+  });
+  const taskData = JSON.parse(
+    (
+      await f.database.get<{ data: string }>(
+        'SELECT data FROM ps_data__tasks WHERE id = ?',
+        [base.task.id],
+      )
+    ).data,
+  );
+  const occurrenceData = JSON.parse(
+    (
+      await f.database.get<{ data: string }>(
+        'SELECT data FROM ps_data__task_occurrences WHERE id = ?',
+        [base.task.currentOccurrenceId],
+      )
+    ).data,
+  );
+  const tasks: [string, string][] = [],
+    occurrences: [string, string][] = [];
+  for (let n = 1; n < 1100; n++) {
+    const id = uuidv7(),
+      firstId = uuidv7();
+    tasks.push([
+      id,
+      JSON.stringify({ ...taskData, current_occurrence_id: firstId }),
+    ]);
+    for (let ordinal = 0; ordinal < 10; ordinal++)
+      occurrences.push([
+        ordinal === 0 ? firstId : uuidv7(),
+        JSON.stringify({
+          ...occurrenceData,
+          task_id: id,
+          ordinal,
+          due_date: recurrenceDate(today, 'daily', ordinal),
+          scheduled_date: recurrenceDate(today, 'daily', ordinal),
+        }),
+      ]);
+  }
+  await f.database.writeTransaction(async (tx) => {
+    await tx.executeBatch(
+      'INSERT INTO ps_data__tasks(id, data) VALUES (?, ?)',
+      tasks,
+    );
+    await tx.executeBatch(
+      'INSERT INTO ps_data__task_occurrences(id, data) VALUES (?, ?)',
+      occurrences,
+    );
+  });
+  // Let the fixture's earlier update notifications drain before observing no-op refreshes.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  let changes = 0;
+  const dispose = f.database.onChange(
+    {
+      onChange: () => {
+        changes++;
+      },
+    },
+    { throttleMs: 1, triggerImmediate: false },
+  );
+  t.after(dispose);
+  const original = f.database.writeTransaction.bind(f.database);
+  let queries = 0;
+  const mocked = t.mock.method(
+    f.database,
+    'writeTransaction',
+    (run: Parameters<typeof original>[0]) =>
+      original((tx) =>
+        run(
+          new Proxy(tx, {
+            get(target, key, receiver) {
+              const value = Reflect.get(target, key, receiver);
+              if (typeof value !== 'function') return value;
+              return (...args: unknown[]) => {
+                if (
+                  ['execute', 'get', 'getOptional', 'getAll'].includes(
+                    String(key),
+                  )
+                )
+                  queries++;
+                return Reflect.apply(value, target, args);
+              };
+            },
+          }),
+        ),
+      ),
+  );
+  const before = performance.now();
+  await refreshLocalRecurrenceClock(f.database);
+  const refreshMs = performance.now() - before;
+  mocked.mock.restore();
+  assert.ok(queries <= 7, `Expected bounded SQL statements, got ${queries}`);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(changes, 0);
+  const query = taskListQuery({ projectId: null, rootOnly: true, limit: 50 });
+  const start = performance.now();
+  assert.equal(
+    (await f.database.getAll(query.sql, query.parameters)).length,
+    50,
+  );
+  t.diagnostic(
+    `1100 series / 11036 occurrences: refresh ${refreshMs.toFixed(1)} ms in ${queries} SQL statements; first 50 task rows ${(performance.now() - start).toFixed(1)} ms (desktop, not a phone benchmark).`,
+  );
+});

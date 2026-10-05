@@ -119,26 +119,29 @@ export async function refreshLocalRecurrenceClock(
     await tx.execute(`DELETE FROM task_derived_occurrences WHERE NOT EXISTS (SELECT 1 FROM tasks t
       WHERE t.id = task_derived_occurrences.task_id AND t.deleted_at IS NULL
         AND t.recurring_frequency IS NOT NULL AND t.recurrence_version = task_derived_occurrences.version)`);
+    const zones = await tx.getAll<{ zone: string }>(
+      "SELECT DISTINCT coalesce(recurrence_time_zone, 'UTC') AS zone FROM tasks WHERE recurring_frequency IS NOT NULL AND deleted_at IS NULL",
+    );
+    for (const { zone } of zones)
+      await writeClock(tx, zone, recurrenceToday(zone, now));
+    await tx.execute(`DELETE FROM task_derived_occurrences WHERE due_date < (
+      SELECT clock.today FROM tasks t JOIN task_recurrence_clock clock ON clock.id = coalesce(t.recurrence_time_zone, 'UTC')
+      WHERE t.id = task_derived_occurrences.task_id
+    ) OR EXISTS (SELECT 1 FROM task_occurrences o WHERE o.task_id = task_derived_occurrences.task_id
+      AND o.version = task_derived_occurrences.version AND o.ordinal = task_derived_occurrences.ordinal)`);
     const series = (
-      await tx.getAll<Record<string, unknown>>(
-        'SELECT * FROM tasks WHERE recurring_frequency IS NOT NULL AND deleted_at IS NULL',
-      )
+      await tx.getAll<
+        Record<string, unknown>
+      >(`WITH ${occurrenceProjection} SELECT t.* FROM tasks t
+      JOIN task_recurrence_clock clock ON clock.id = coalesce(t.recurrence_time_zone, 'UTC')
+      WHERE t.recurring_frequency IS NOT NULL AND t.recurrence_anchor IS NOT NULL AND t.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM occurrence_rows o WHERE o.task_id = t.id AND o.version = t.recurrence_version
+          AND o.state = 'pending' AND o.due_date >= clock.today)`)
     ).map(taskFromRow);
     for (const task of series) {
+      if (!task.recurrenceAnchor || !task.recurringFrequency) continue;
       const zone = task.recurrenceTimeZone ?? 'UTC';
       const today = recurrenceToday(zone, now);
-      await writeClock(tx, zone, today);
-      await tx.execute(
-        `DELETE FROM task_derived_occurrences WHERE task_id = ? AND (due_date < ? OR EXISTS (
-        SELECT 1 FROM task_occurrences o WHERE o.task_id = task_derived_occurrences.task_id AND o.version = task_derived_occurrences.version AND o.ordinal = task_derived_occurrences.ordinal))`,
-        [task.id, today],
-      );
-      const chosen = await tx.getOptional(
-        `WITH ${occurrenceProjection} SELECT id FROM occurrence_rows WHERE task_id = ? AND version = ? AND state = 'pending' AND due_date >= ? LIMIT 1`,
-        [task.id, task.recurrenceVersion, today],
-      );
-      if (chosen || !task.recurrenceAnchor || !task.recurringFrequency)
-        continue;
       const latest = await tx.getOptional<{ ordinal: number | null }>(
         "SELECT max(ordinal) AS ordinal FROM task_occurrences WHERE task_id = ? AND version = ? AND state IN ('completed', 'skipped')",
         [task.id, task.recurrenceVersion],
