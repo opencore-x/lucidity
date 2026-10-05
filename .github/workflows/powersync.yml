@@ -45,6 +45,8 @@ jobs:
       - run: pnpm install --filter @lucidity/api... --frozen-lockfile --ignore-scripts
       - run: pnpm --filter @lucidity/api... build
       - run: npm ci --prefix spikes/mobile-sync/powersync --ignore-scripts --workspaces=false --no-audit --no-fund
+      - name: Prepare the SDK SQLite native driver
+        run: npm rebuild --prefix spikes/mobile-sync/powersync better-sqlite3 --workspaces=false
       - name: Build the pinned production service
         run: docker build -t lucidity-powersync:test infra/powersync
       - name: Prepare disposable replication databases
