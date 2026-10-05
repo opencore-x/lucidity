@@ -694,7 +694,7 @@ function TextEditor({
         }}
         minLines={mode === 'title' || mode === 'subtask' ? 2 : 4}
         maxLines={8}
-        maxLength={mode === 'title' || mode === 'subtask' ? 500 : undefined}
+        maxLength={mode === 'title' ? 500 : undefined}
         keyboardOptions={{ capitalization: 'sentences', imeAction: 'default' }}
         textStyle={{ fontFamily: FONTS.regular, fontSize: 17, lineHeight: 25 }}
         modifiers={[fillMaxWidth(), testID('task-text-editor')]}>
