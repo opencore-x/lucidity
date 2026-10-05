@@ -5,3 +5,4 @@ native/ios/
 native/android/
 native/.expo/
 native/dist/
+.probes/

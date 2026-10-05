@@ -1,0 +1,19 @@
+{
+  "name": "lucidity-powersync-pilot",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "service": "powersync-service start -c .runtime/service.yaml",
+    "setup": "node src/setup.mjs",
+    "api": "node src/api.mjs"
+  },
+  "dependencies": {
+    "@powersync/node": "1.1.1",
+    "@powersync/common": "2.3.1",
+    "@powersync/service-image": "1.27.0",
+    "better-sqlite3": "13.0.3",
+    "pg": "8.23.1",
+    "jose": "6.2.12"
+  }
+}
