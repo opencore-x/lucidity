@@ -1,0 +1,309 @@
+{
+  "candidate": "powersync",
+  "platform": "ios",
+  "status": "passed",
+  "scope": "Full Lucidity task UI on iOS Simulator, disposable local API/PostgreSQL/PowerSync services, and real Clerk sessions. Product task, account, query and recovery code is unchanged by the acceptance harness.",
+  "authentication": "Existing real-Clerk development ticket hook enabled only through a context export resolver. Tickets are exchanged through normal Clerk sign-in; account providers and API authentication are not mocked.",
+  "offlineScope": "API and PowerSync services were stopped and probes failed. Simulator networking remained available, including Clerk authentication. This proves service-outage behavior, not physical airplane mode.",
+  "automation": "XCTest taps, native accessibility assertions and screenshots. Context-only quiescence override avoids waiting indefinitely on the connected sync UI. Service snapshots and fresh independent SDK clients verify server outcomes.",
+  "native": {
+    "sourceRevision": "38f8054c9ed45a64962e4b37babd5fdbd9649072",
+    "buildProvider": "EAS",
+    "configuration": "local-sync-acceptance",
+    "runtime": "iOS 26.5 arm64 Simulator",
+    "packages": {
+      "@powersync/react-native": "2.3.1",
+      "@powersync/common": "2.3.1",
+      "@op-engineering/op-sqlite": "18.2.5",
+      "react-native": "0.86.3"
+    },
+    "executableUnchangedForJavaScriptReexports": true
+  },
+  "javascriptBundles": {
+    "initialOffline": {
+      "sourceRevision": "2bd7aea4ce0276c6a71aa89b4c80e14fb699f440",
+      "sha256": "6c79ba4a0d6ac0376bf8364e7e9af67da4dc89ad4fdad73cd4da7fb198038702",
+      "bytes": 10906824,
+      "sourceMapSha256": "6fe17acdc64b6b53c1da66f054b8e8ae3ed152dad5b0dcd6296a36a9e22fbbc2",
+      "exactOverrideInSourceMap": true,
+      "originalHookAbsentFromSourceMap": true
+    },
+    "current": {
+      "sourceRevision": "bafa2a8b00bd83afdb11e29343aec1a8220893ea",
+      "sha256": "b231cfd225bfa25be09c4a39ac5b0c031f1ef8245334ddeaa79b9f09e414f35d",
+      "bytes": 13611549,
+      "sourceMapSha256": "dcec0b5143c8982b0a3b5c0a3a68e2e38fdf3a8262624163bdb8df16d96dbfee",
+      "exactOverrideInSourceMap": true,
+      "originalHookAbsentFromSourceMap": true
+    }
+  },
+  "configuration": {
+    "apiUrl": "http://localhost:58081",
+    "taskSyncEnabled": true,
+    "updatesEnabled": false,
+    "runtimeVersion": "6-watch-powersync"
+  },
+  "checks": [
+    {
+      "name": "offline_unopened_project_create_edit_complete_reopen",
+      "status": "passed",
+      "bundle": "initialOffline",
+      "observed": [
+        "Previously downloaded project opened for the first time during the outage.",
+        "Created and edited a task through the native composer and task sheet.",
+        "Completed the task and reopened it to pending through the native context menu.",
+        "Edited task remained available from its project after process restart."
+      ],
+      "evidence": [
+        {
+          "run": "2026-10-05T22-39-20-265Z-unopened-offline",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T22:39:25.249Z"
+        },
+        {
+          "run": "2026-10-05T22-40-01-970Z-offline-create",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T22:40:12.630Z"
+        },
+        {
+          "run": "2026-10-05T22-42-31-794Z-offline-edit-selected",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T22:42:45.150Z"
+        },
+        {
+          "run": "2026-10-05T22-42-58-028Z-offline-complete",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T22:43:15.781Z"
+        },
+        {
+          "run": "2026-10-05T22-49-19-879Z-offline-restart-project",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T22:49:27.417Z"
+        }
+      ]
+    },
+    {
+      "name": "offline_immediate_trash_undo",
+      "status": "passed",
+      "bundle": "current",
+      "observed": [
+        "Active-row swipe Delete followed by immediate Undo restored the visible row without navigation; Active count returned to 4.",
+        "Completed-row swipe Delete followed by Undo restored the visible row and Completed count 1.",
+        "The same task could then be reopened to pending."
+      ],
+      "evidence": [
+        {
+          "run": "2026-10-05T22-58-09-842Z-offline-undo-revocation",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T22:59:01.004Z"
+        }
+      ]
+    },
+    {
+      "name": "pending_writes_account_switch_and_reconnect",
+      "status": "passed",
+      "bundle": "current",
+      "sameProcess": true,
+      "observed": {
+        "accountAPendingBeforeSwitch": 14,
+        "accountBVisiblePrivateTasks": 1,
+        "accountAPendingWhileBActive": 14,
+        "accountAUploadsWhileBActive": 0,
+        "accountAReceiptsAfterReturn": 13,
+        "accountBReceipts": 0,
+        "accountAPendingAfterReturn": 0,
+        "accountARecoveriesAfterReturn": 1,
+        "revokedSourceTaskUnchanged": true,
+        "freshAccountASdkMatchesSource": true,
+        "freshAccountBSdkMatchesSource": true,
+        "freshSdkErrors": 0
+      },
+      "evidence": [
+        {
+          "run": "2026-10-05T22-59-09-860Z-a-pending-signout",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T22:59:14.805Z"
+        },
+        {
+          "run": "2026-10-05T23-00-24-038Z-b-pending-isolation-signed",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:00:35.221Z"
+        },
+        {
+          "run": "2026-10-05T23-01-40-057Z-b-reconnected-signout",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:01:51.200Z"
+        },
+        {
+          "run": "2026-10-05T23-02-11-488Z-a-reconnected",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:02:21.591Z"
+        }
+      ],
+      "supportingReceipts": [
+        "ios-local-after-undo-revocation.json",
+        "ios-local-b-signed-in-offline.json",
+        "ios-local-b-reconnected.json",
+        "b-active-reconnect-isolation.json",
+        "ios-local-a-returned.json",
+        "a-return-reconnect-isolation.json"
+      ]
+    },
+    {
+      "name": "revoked_access_recovery_ui",
+      "status": "passed",
+      "bundle": "current",
+      "observed": {
+        "rejectedChangeVisible": true,
+        "retryMissingTaskShowsExplicitError": true,
+        "retryLeavesRecoveryAndQueuesNothing": true,
+        "nativeShareSheetObserved": true,
+        "exportClipboardValidJson": true,
+        "exportClipboardBytes": 1744,
+        "copyToInboxConfirmedOnSource": true,
+        "copyAddsOneReceipt": true,
+        "discardCancelPreservesRecovery": true,
+        "discardConfirmClearsRecovery": true
+      },
+      "evidence": [
+        {
+          "run": "2026-10-05T23-02-22-255Z-recovery-visible",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:02:28.657Z"
+        },
+        {
+          "run": "2026-10-05T23-04-58-236Z-recovery-copy-discard-cell",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:05:19.915Z"
+        }
+      ],
+      "supportingReceipts": [
+        "recovery-export-clipboard.json",
+        "native-recovery-copy-source.json",
+        "ios-local-recovery-resolved.json"
+      ]
+    },
+    {
+      "name": "account_switch_while_acknowledgment_is_held",
+      "status": "passed",
+      "bundle": "current",
+      "sameProcess": true,
+      "observed": {
+        "sourceCommittedBeforeSwitch": true,
+        "acknowledgmentsHeld": 1,
+        "oldAccountRequestAborted": true,
+        "accountAPendingAfterReleaseWhileBActive": 1,
+        "accountBVisiblePrivateTasks": 1,
+        "sourceDomainUnchangedWhileBActive": true,
+        "accountATaskVisibleOnReturn": true,
+        "acknowledgmentsAfterAccountAReturn": 1,
+        "sourceDomainIdenticalAfterRetry": true,
+        "matchingOperationReceiptCount": 1,
+        "accountAPendingAfterReturn": 0,
+        "accountARecoveriesAfterReturn": 0,
+        "freshAccountASdkMatchesSource": true,
+        "freshAccountBSdkMatchesSource": true,
+        "freshSdkErrors": 0
+      },
+      "evidence": [
+        {
+          "run": "2026-10-05T23-07-25-122Z-gate-save-signout",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:07:38.242Z"
+        },
+        {
+          "run": "2026-10-05T23-08-02-390Z-b-held-ack-isolated",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:08:13.224Z"
+        },
+        {
+          "run": "2026-10-05T23-09-05-089Z-b-after-ack-release-signout",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:09:16.355Z"
+        },
+        {
+          "run": "2026-10-05T23-09-42-200Z-a-held-ack-return",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:09:49.647Z"
+        }
+      ],
+      "supportingReceipts": [
+        "ios-local-held-ack-after-signout.json",
+        "ios-local-b-while-a-ack-held.json",
+        "ios-local-b-after-a-ack-release.json",
+        "native-held-ack-b-release-proof.json",
+        "ios-local-a-after-ack-return.json",
+        "native-held-ack-a-return-proof.json"
+      ]
+    },
+    {
+      "name": "recurrence_completion_and_captured_undo",
+      "status": "passed",
+      "bundle": "current",
+      "observed": {
+        "completedAndUndoneThroughUiWhileServicesStopped": true,
+        "queuedSdkCrudRows": 4,
+        "queuedTransactions": 2,
+        "uniqueCommands": 2,
+        "completeAndUndoTargetSameCapturedOccurrence": true,
+        "occurrenceIdentity": {
+          "version": 1,
+          "ordinal": 0
+        },
+        "eachOperationReceiptedOnce": true,
+        "taskStatusAfterReconnect": "pending",
+        "occurrenceCompletedAtAfterReconnect": null,
+        "pendingAfterReconnect": 0,
+        "recoveriesAfterReconnect": 0,
+        "freshSdkMatchesSource": true,
+        "freshSdkErrors": 0
+      },
+      "evidence": [
+        {
+          "run": "2026-10-05T23-10-51-070Z-recurrence-offline-undo",
+          "exitCode": 0,
+          "completedAt": "2026-10-05T23:11:00.775Z"
+        }
+      ],
+      "supportingReceipts": [
+        "ios-local-recurrence-offline-queued.json",
+        "ios-local-recurrence-after-reconnect.json",
+        "native-recurrence-reconnect-proof.json"
+      ]
+    }
+  ],
+  "evidenceLocation": ".context/native-acceptance/; UI run IDs refer to ui-runs/<run>/. Raw receipts remain gitignored because they include account and device details.",
+  "limitations": [
+    "iOS Simulator only; no physical-device airplane-mode claim.",
+    "Offline creation, editing and cold restart used the initial bundle; the corrected current bundle separately passed immediate Undo and account/recovery flows.",
+    "JavaScript was reexported into the existing EAS native binary for acceptance; this is not a store release or production deployment.",
+    "No physical-device battery measurement or native dependency upgrade was exercised."
+  ],
+  "cleanup": {
+    "normalApplicationBundleRestored": true,
+    "sourceRevision": "be563a6906a0b366e736fde7fc53268013eaf3b3",
+    "sha256": "de801e459de93b0b269ba4f19d34b60aca6e8b5131a4bb523720f690ce5404bd",
+    "bytes": 13599486,
+    "sourceMapSha256": "a9654714167193853ff3f7ba0b2db177da5183f69796cac832acb16085465dae",
+    "originalAuthHookAndProductionGuardVerified": true,
+    "contextAppModulesAbsent": true,
+    "productModulesMatchSourceRevision": true,
+    "nativeExecutableUnchanged": true,
+    "previousOfflineTaskVisibleAfterLaunch": true,
+    "finalAccountATasks": 12,
+    "finalAccountBTasks": 1,
+    "finalPendingCommands": 0,
+    "finalRecoveryItems": 0,
+    "evidence": {
+      "run": "2026-10-05T23-12-11-332Z-production-restored",
+      "exitCode": 0,
+      "completedAt": "2026-10-05T23:12:21.794Z"
+    },
+    "supportingReceipts": [
+      "ios-production-restored-be563a69.json",
+      "ios-local-final-production.json"
+    ],
+    "screenshot": "ios-local-first-verified.png"
+  },
+  "completedAt": "2026-10-05T23:12:21.794Z"
+}
