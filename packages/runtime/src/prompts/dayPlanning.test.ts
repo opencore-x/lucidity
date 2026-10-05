@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLucidHarness } from '../harness/index.js';
+import { ProviderRouter } from '../executor/providerRouter.js';
 import { buildDayPlanningPrompt, parseDayPlanningResult } from './dayPlanning.js';
 import type { AgentExecutor, ExecutorRunInput } from '../executor/types.js';
 import type { DayPlanningContext } from '@lucidity/shared';
@@ -38,6 +39,25 @@ test('extraction rejects invented evidence, unknown projects, filler titles and 
     assert.throws(() => parseDayPlanningResult(JSON.stringify({ ...extraction, actions: [{ ...extraction.actions[0], ...patch }, ...extraction.actions.slice(1)] }), transcript, context));
   }
   assert.throws(() => parseDayPlanningResult(JSON.stringify({ ...extraction, deadlines: [] }), transcript, context));
+});
+
+test('an explicit planning retry uses Codex even when Claude is the configured default', async () => {
+  const never: AgentExecutor = { name: 'signed-out-claude', async run() { throw new Error('Claude needs sign-in'); } };
+  const calls: ExecutorRunInput[] = [];
+  const codex: AgentExecutor = { name: 'codex', async run(input) {
+    calls.push(input);
+    return { text: JSON.stringify(extraction), sessionId: 'isolated' };
+  } };
+  const planning = new ProviderRouter({ claude: never, codex }, () => ({ provider: 'claude', model: 'opus' }));
+  const harness = createLucidHarness({ executor: never, planningExecutor: planning, persona: 'Planner' });
+  const result = await harness.ask({ user: { name: 'User' }, prompt: transcript, dayPlan: context, provider: 'codex' });
+  assert.deepEqual(JSON.parse(result.text), extraction);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.noTools, true);
+  assert.equal(calls[0]?.model, undefined);
+  assert.equal(calls[0]?.resume, undefined);
+  assert.equal(result.sessionId, undefined);
+  await assert.rejects(harness.ask({ user: { name: 'User' }, prompt: transcript, dayPlan: context }), /Claude needs sign-in/);
 });
 test('task matching requires complete per-action candidate references and project-scoped numbers', () => {
   const candidate = { id: '01900000-0000-7000-8000-000000000037', title: 'Test modules', projectId: project.id, projectName: project.name, taskNumber: 37 };
