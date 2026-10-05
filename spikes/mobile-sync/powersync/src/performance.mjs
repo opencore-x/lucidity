@@ -8,8 +8,7 @@ const owner = fixtureId(1),
 let a = await openClient(name, owner);
 const b = await openClient(`${name}-observer`, owner);
 const measures = {
-  platform:
-    'Node ' + process.version + ' on macOS arm64; not mobile performance',
+  platform: `Node ${process.version} on ${process.platform}-${process.arch}; not mobile performance`,
   fixtureSize: 10000,
 };
 const clientId = await a.db.getClientId();

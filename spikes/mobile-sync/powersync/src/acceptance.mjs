@@ -15,12 +15,13 @@ const owner = fixture.accounts.owner,
 const project = fixture.projects[0].id;
 const suffix = Date.now().toString(36);
 const clients = [];
+const platform = `Node ${process.version} / ${process.platform}-${process.arch} SQLite + real PowerSync service`;
 const results = Object.fromEntries(
   contract.cases.map((c) => [
     c.id,
     {
       status: 'untested',
-      platform: 'Node 24 / macOS SQLite',
+      platform,
       command: 'npm test',
       reason: 'Not run',
     },
@@ -100,7 +101,7 @@ async function check(id, fn) {
     await fn();
     results[id] = {
       status: 'passed',
-      platform: 'Node 24 / macOS SQLite + real PowerSync service',
+      platform,
       command: 'npm test',
       reason: evidence[id],
       artifact: 'results/headless.json',
@@ -109,7 +110,7 @@ async function check(id, fn) {
   } catch (error) {
     results[id] = {
       status: 'failed',
-      platform: 'Node 24 / macOS SQLite + real PowerSync service',
+      platform,
       command: 'npm test',
       reason: error.stack,
     };
