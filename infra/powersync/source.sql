@@ -3,6 +3,8 @@
 -- gate in README.md; do not run this unchanged or substitute an admin credential.
 -- Run as the database owner after normal Drizzle migrations, on the selected branch.
 -- Create the password out of band; this script deliberately contains no password.
+-- SELECT grants and this publication limit configured reads, not all WAL access.
+-- REPLICATION credentials remain trusted infrastructure; see README.md.
 CREATE ROLE lucidity_sync WITH REPLICATION LOGIN;
 GRANT USAGE ON SCHEMA public TO lucidity_sync;
 GRANT SELECT ON task_sync_projects, task_sync_project_access, task_sync_tasks,
