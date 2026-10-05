@@ -37,7 +37,7 @@ export async function startNativeFixture() {
       if (previous)
         assert.equal(previous, fingerprint, 'A retry changed its request');
       receipts.set(operationId, fingerprint);
-      if (mode === 'lost-response') {
+      if (mode === 'lost-response' || mode === 'upgrade-lost-response') {
         response.destroy();
         return;
       }
@@ -56,7 +56,7 @@ export async function startNativeFixture() {
         server.close((error) => (error ? reject(error) : resolve())),
       ),
     verify() {
-      for (const mode of ['lost-response', 'account-switch']) {
+      for (const mode of ['lost-response', 'account-switch', 'upgrade-lost-response']) {
         const original = events.find((event) => event.mode === mode);
         assert(original, `Missing ${mode} request`);
         assert(

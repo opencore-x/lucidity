@@ -174,13 +174,19 @@ try {
     // No server was listening during either offline launch.
     fixture = await startNativeFixture();
     reconnect();
-    for (const phase of ['reconnect', 'recovery-restart']) {
+    for (const phase of ['reconnect', 'recovery-restart', 'upgrade-prepare', 'upgrade-restart']) {
       stop();
       clearResult();
       configure(phase);
       launch();
       const result = await waitResult(read);
-      assert.equal(result.markerId, first.markerId);
+      if (!phase.startsWith('upgrade-')) assert.equal(result.markerId, first.markerId);
+      if (phase === 'upgrade-prepare') assert.equal(result.restored, false);
+      if (phase === 'upgrade-restart') {
+        assert.equal(result.restored, true);
+        assert.equal(result.markerId, phases.at(-1).markerId);
+        assert.equal(result.operationId, phases.at(-1).operationId);
+      }
       assert.equal(result.phase, phase);
       phases.push(result);
       writeFileSync(join(evidence, phase + '.json'), JSON.stringify(result, null, 2));
@@ -193,7 +199,7 @@ try {
       name, createHash('sha256').update(readFileSync(resolve(root, '../../../../apps/mobile/lib/local-sync', name))).digest('hex'),
     ]),
   ) : undefined;
-  const performance = candidate === 'powersync' ? phases.at(-1).performance : undefined;
+  const performance = candidate === 'powersync' ? phases.find(phase => phase.phase === 'recovery-restart')?.performance : undefined;
   if (candidate === 'powersync') {
     assert.equal(performance?.dataset.tasks, 1100, 'Missing native performance evidence');
     assert(performance.dataset.occurrences >= 11000);

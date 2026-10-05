@@ -4,14 +4,15 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { PowerSyncDatabase } from '@powersync/react-native';
 import { taskSyncSchema } from '../../../../apps/mobile/lib/local-sync/task-schema';
 import { runAcceptance } from './acceptance';
+import { originalTaskSchema, runUpgradeAcceptance } from './upgrade-acceptance';
 import {
   measurePerformanceDatabase,
   seedPerformanceDatabase,
 } from './performance';
 
-async function open(account) {
+async function open(account, schema = taskSyncSchema) {
   const database = new PowerSyncDatabase({
-    schema: taskSyncSchema,
+    schema,
     database: { dbFilename: `acceptance-${account}.sqlite` },
   });
   await database.init();
@@ -76,9 +77,17 @@ export default function App() {
           FileSystem.documentDirectory + 'sync-pilot-config.json',
         ),
       );
-      const db = await open('owner');
+      const upgrading = config.phase.startsWith('upgrade-');
+      const db = await open(
+        upgrading ? 'upgrade' : 'owner',
+        config.phase === 'upgrade-prepare'
+          ? originalTaskSchema
+          : taskSyncSchema,
+      );
       try {
-        const result = await runAcceptance(db, () => open('other'), config);
+        const result = upgrading
+          ? await runUpgradeAcceptance(db, config)
+          : await runAcceptance(db, () => open('other'), config);
         if (config.phase === 'recovery-restart')
           result.performance = await performanceProbe();
         await FileSystem.writeAsStringAsync(
