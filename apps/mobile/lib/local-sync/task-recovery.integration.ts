@@ -127,6 +127,61 @@ test('retry cannot reorder an older rejection ahead of newer edits or roll back 
   assert.deepEqual(current, { title: 'Newest edit', priority: 17 });
 });
 
+test('a rejected create and its later edits remain recoverable after restart and canonical removal', async (t) => {
+  const f = await fixture(t);
+  const saved = await create(f.database);
+  const edited = await saveTaskAction(f.database, userId, {
+    kind: 'update',
+    taskId: saved.task.id,
+    data: {
+      title: 'Edited before reconnecting',
+      description: 'Newest offline details',
+      priority: 23,
+    },
+  });
+  await sender(403).uploadData(f.database);
+  await assert.rejects(
+    retryRecovery(f.database, userId, saved.operationId),
+    /Newer edits/,
+  );
+  const pending = await f.database.getNextCrudTransaction();
+  assert.equal(
+    JSON.parse(pending!.crud[0].metadata!).operationId,
+    edited.operationId,
+  );
+  await sender(404).uploadData(f.database);
+  assert.equal(await f.database.getNextCrudTransaction(), null);
+  // A downloaded checkpoint has no server row for a permanently rejected create.
+  await f.database.execute('DELETE FROM ps_data__tasks WHERE id = ?', [
+    saved.task.id,
+  ]);
+  await f.reopen();
+  const recoveries = (
+    await f.database.getAll<Record<string, unknown>>(
+      'SELECT * FROM task_sync_recoveries ORDER BY created_at, id',
+    )
+  ).map(recoveryFromRow);
+  assert.equal(recoveries.length, 2);
+  for (const recovery of recoveries) {
+    assert.equal(recovery.snapshot?.title, 'Edited before reconnecting');
+    assert.match(exportRecovery(recovery), /Newest offline details/);
+  }
+  const copied = await copyRecoveryToInbox(
+    f.database,
+    userId,
+    saved.operationId,
+  );
+  assert.notEqual(copied.task.id, saved.task.id);
+  assert.equal(copied.task.title, 'Edited before reconnecting');
+  assert.equal(copied.task.description, 'Newest offline details');
+  assert.equal(copied.task.priority, 23);
+  assert.equal(copied.task.projectId, null);
+  assert.equal(
+    (await f.database.getAll('SELECT * FROM task_sync_recoveries')).length,
+    2,
+  );
+});
+
 test('retry uses a fresh operation ID, stays visible while pending and clears only after a matching acknowledgment', async (t) => {
   const f = await fixture(t);
   const saved = await create(f.database);
