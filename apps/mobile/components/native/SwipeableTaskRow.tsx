@@ -11,6 +11,7 @@ import type { Task } from '@lucidity/shared';
 const TODAY_AMBER = '#F59E0B';
 // Indigo "Remove from Today" — matches the old Today-screen leading-action color.
 const REMOVE_INDIGO = '#6366F1';
+const DELETE_RED = '#FF3B30';
 
 function isDueToday(dueDate: Task['dueDate']): boolean {
   if (!dueDate) return false;
@@ -91,10 +92,13 @@ export function SwipeableTaskRow({
         onOpen={() => openSheet(task)}
       />
       <SwipeActions.Actions edge="trailing" allowsFullSwipe={completed}>
+        {/* SwiftUI's destructive role hides the native row before the async delete
+            commits, and can keep that same row hidden after an immediate Undo.
+            Let the task query own removal/restoration; keep the red affordance. */}
         <Button
           label="Delete"
           systemImage="trash"
-          role="destructive"
+          modifiers={[tint(DELETE_RED)]}
           onPress={() => deleteTask(task.id)}
         />
         {!completed ? (
