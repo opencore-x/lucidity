@@ -2,6 +2,7 @@ import { refreshLocalRecurrenceClock } from './task-recurrence';
 import { pendingTaskCommandsQuery } from './task-queries';
 import * as React from 'react';
 import { ActivityIndicator, AppState, Button, Text, View } from 'react-native';
+import * as SplashScreen from 'expo-splash-screen';
 import type { AbstractPowerSyncDatabase, SyncStatus } from '@powersync/common';
 import { useQueryClient } from '@tanstack/react-query';
 import { getApiUrl } from '../../api/client';
@@ -63,6 +64,9 @@ function AccountTaskSync({
   const [failure, setFailure] = React.useState<Error | null>(null);
   const [attempt, setAttempt] = React.useState(0);
   React.useEffect(() => {
+    // Routes normally dismisses the splash, but it mounts after this storage gate.
+    // Reveal our progress and retry UI even when opening the database fails.
+    void SplashScreen.hideAsync().catch(() => {});
     let active = true;
     let session: ReturnType<typeof createTaskSyncSession> | undefined;
     const disposers: (() => void)[] = [];
