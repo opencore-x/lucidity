@@ -22,7 +22,7 @@ export default function App() {
       if (!row) await db.execute('INSERT INTO tasks(id,title,completed) VALUES(?,?,?)', ['native-smoke', 'Durable offline task', 0]);
       await refresh();
       const result = { restored: Boolean(row), markerId: 'native-smoke', rows: (await db.get('SELECT count(*) AS n FROM tasks')).n };
-      await FileSystem.writeAsStringAsync(FileSystem.documentDirectory + 'native-smoke.json', JSON.stringify(result));
+      await FileSystem.writeAsStringAsync(FileSystem.documentDirectory + 'sync-pilot-native.json', JSON.stringify(result));
       console.log('NATIVE_SQLITE_PASS ' + JSON.stringify(result));
     })().catch(error => { setState(`NATIVE_SQLITE_FAIL ${error.message}`); console.error('NATIVE_SQLITE_FAIL ' + error.message); });
   }, []);
