@@ -24,6 +24,7 @@ import { useComputerStore } from '../../stores/computerStore';
 import { useAttentionStore } from '../../stores/attentionStore';
 import { useOrgDiscoveryStore } from '../../stores/orgDiscoveryStore';
 import { usePendingInviteStore } from '../../stores/pendingInviteStore';
+import { clearTaskAccountData } from '../local-sync/task-files';
 
 const KEY = 'lucidity-account-deletion';
 export const useAccountDeletion = create<{ account: DeletionMarker | null }>(
@@ -59,6 +60,7 @@ export async function clearDeletedAccountData(account: DeletedAccount) {
   if (Platform.OS === 'ios' && !removed)
     throw new Error('Could not clear the saved API key');
   await Promise.all([flushSessionWrites(), flushContributionWrites()]);
+  await clearTaskAccountData(account.clerkId);
   const root = FileSystem.documentDirectory;
   if (!root) throw new Error('Local storage unavailable');
   for (const name of await FileSystem.readDirectoryAsync(root)) {

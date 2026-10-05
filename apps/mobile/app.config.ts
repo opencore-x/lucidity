@@ -254,6 +254,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   extra: {
     APP_ENV,
+    taskSyncEnabled: process.env.EXPO_PUBLIC_TASK_SYNC_ENABLED === '1',
     notesStorage: iCloudVaultEnabled ? 'icloud' : 'local',
     clerkPublishableKey,
     apiUrl: process.env.EXPO_PUBLIC_API_URL,

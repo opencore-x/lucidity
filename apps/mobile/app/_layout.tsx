@@ -4,6 +4,8 @@ import { ApiProvider } from '@/providers/ApiProvider';
 import { AccountDeletionBoundary } from '@/components/account-deletion-boundary';
 import { ClerkProvider, useAuth } from '@clerk/clerk-expo';
 import { tokenCache } from '@clerk/clerk-expo/token-cache';
+import { resourceCache } from '@clerk/clerk-expo/resource-cache';
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import Constants from 'expo-constants';
 import { ThemeProvider } from 'expo-router/react-navigation';
 import { PortalHost } from '@rn-primitives/portal';
@@ -80,7 +82,8 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
+      <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}
+        __experimental_resourceCache={taskSyncEnabled ? resourceCache : undefined}>
         <AccountDeletionBoundary>
           <ApiProvider>
             <ThemeProvider value={NAV_THEME[colorScheme === 'dark' ? 'dark' : 'light']}>
