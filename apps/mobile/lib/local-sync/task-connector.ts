@@ -34,17 +34,27 @@ export function taskConnector(options: Options): PowerSyncBackendConnector {
       if (!transaction) return;
       // A domain command can eventually project onto several rows. Repeated metadata
       // within that local transaction still represents one server operation.
-      const sent = new Set<string>();
+      const sent = new Map<string, string>();
       for (const change of transaction.crud) {
         options.assertActive();
-        if (change.table !== 'tasks' || !change.metadata)
+        if (
+          !['tasks', 'projects', 'milestones', 'task_occurrences'].includes(
+            change.table,
+          ) ||
+          !change.metadata
+        )
           throw new Error(
             'Unsupported pending task change. Update the app to synchronize.',
           );
         const command = TaskSyncCommandSchema.parse(
           JSON.parse(change.metadata),
         );
-        if (sent.has(command.operationId)) continue;
+        const previous = sent.get(command.operationId);
+        if (previous) {
+          if (previous !== change.metadata)
+            throw new Error('A pending operation has inconsistent metadata.');
+          continue;
+        }
         const { path, ...request } = taskSyncRequest(command);
         const response = await withRequestTimeout(
           options.signal,
@@ -85,7 +95,7 @@ export function taskConnector(options: Options): PowerSyncBackendConnector {
             throw new Error('The server acknowledged another task upload.');
         }
         options.assertActive();
-        sent.add(command.operationId);
+        sent.set(command.operationId, change.metadata);
       }
       options.assertActive();
       await transaction.complete();

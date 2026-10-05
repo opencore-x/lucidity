@@ -18,6 +18,15 @@ import {
 } from './task-persistence';
 
 export { taskFromRow } from './task-rows';
+export {
+  saveProjectAction,
+  saveMilestoneAction,
+  saveTaskReorder,
+} from './task-context-store';
+export type LocalTaskAction = Exclude<
+  TaskSyncAction,
+  { kind: 'create_project' | 'create_milestone' | 'reorder' }
+>;
 
 function createdTask(
   action: Extract<TaskSyncAction, { kind: 'create' }>,
@@ -104,9 +113,15 @@ async function restoreTree(
 export async function saveTaskAction(
   database: AbstractPowerSyncDatabase,
   userId: string,
-  requested: TaskSyncAction,
+  requested: LocalTaskAction,
 ): Promise<{ task: Task; operationId: string }> {
   const action = TaskSyncActionSchema.parse(requested);
+  if (
+    action.kind === 'create_project' ||
+    action.kind === 'create_milestone' ||
+    action.kind === 'reorder'
+  )
+    throw new Error('Expected a task command.');
   const operationId = uuidv7();
   const now = new Date();
   return database.writeTransaction(async (tx) => {
