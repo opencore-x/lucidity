@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PowerSyncDatabase } from '@powersync/node';
 import { uuidv7 } from 'uuidv7';
-import { taskSyncSchema } from './task-schema';
+import { taskColumns, taskSyncSchema } from './task-schema';
 import { saveTaskAction } from './task-store';
 import {
   milestoneFromRow,
@@ -169,4 +169,86 @@ test('downloaded timestamps preserve UTC while occurrence dates stay date-only',
     created_at: '2026-10-01T00:00:00+00:00',
   });
   assert.equal(occurrence.dueDate, '2026-10-07');
+});
+
+test('downloaded SQL nulls keep personal projects and root tasks visible without changing literal text', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'lucidity-download-nulls-'));
+  const database = new PowerSyncDatabase({
+    schema: taskSyncSchema,
+    database: { dbFilename: join(directory, 'tasks.sqlite') },
+  });
+  await database.init();
+  t.after(async () => {
+    await database.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const projectId = uuidv7();
+  const taskId = uuidv7();
+  const timestamp = '2026-10-06T12:30:00';
+  // Populate the synced backing rows as a download does, bypassing local CRUD.
+  // The service acceptance separately verifies JSON extraction produces these
+  // SQL nulls instead of the strings "null" or numeric zero.
+  await database.execute(
+    'INSERT INTO ps_data__projects(id, data) VALUES (?, ?)',
+    [
+      projectId,
+      JSON.stringify({
+        user_id: userId,
+        organization_id: null,
+        name: 'Personal',
+        key: null,
+        previous_keys: '[]',
+        color: null,
+        description: 'null',
+        is_archived: 0,
+        ai_review_depth: 'light',
+        visibility: 'private',
+        created_at: timestamp,
+        updated_at: timestamp,
+      }),
+    ],
+  );
+  await database.execute('INSERT INTO ps_data__tasks(id, data) VALUES (?, ?)', [
+    taskId,
+    JSON.stringify({
+      ...Object.fromEntries(Object.keys(taskColumns).map((key) => [key, null])),
+      user_id: userId,
+      project_id: projectId,
+      title: 'null',
+      description: 'null',
+      status: 'pending',
+      priority: 500,
+      previous_identifiers: '[]',
+      capture_revision: 0,
+      recurrence_version: 0,
+      recurrence_time_zone: 'UTC',
+      total_elapsed_seconds: 0,
+      created_at: timestamp,
+      updated_at: timestamp,
+    }),
+  ]);
+  const projectSql = projectQuery(projectId);
+  const project = projectFromRow(
+    await database.get(projectSql.sql, projectSql.parameters),
+  );
+  assert.equal(project.organizationId, null);
+  assert.equal(project.description, 'null');
+  const recent = taskListQuery({ recent: true, rootOnly: true });
+  const tasks = (
+    await database.getAll<Record<string, unknown>>(
+      recent.sql,
+      recent.parameters,
+    )
+  ).map(taskFromRow);
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].id, taskId);
+  assert.equal(tasks[0].title, 'null');
+  assert.equal(tasks[0].description, 'null');
+  assert.equal(tasks[0].parentTaskId, null);
+  assert.equal(tasks[0].deletedAt, null);
+  assert.equal(tasks[0].position, null);
+  assert.equal(tasks[0].taskNumber, null);
+  assert.equal(tasks[0].dueDate, null);
+  assert.equal(tasks[0].assignee, null);
+  assert.equal(await database.getNextCrudTransaction(), null);
 });
