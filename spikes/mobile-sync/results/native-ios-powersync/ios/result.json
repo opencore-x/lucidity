@@ -3,20 +3,156 @@
   "platform": "ios",
   "status": "passed",
   "appId": "my.lucidity.syncpilot.powersync",
-  "artifact": "/Users/runner/work/lucidity/lucidity/spikes/mobile-sync/powersync/native/.derived/Build/Products/Release-iphonesimulator/PowerSyncPilot.app",
+  "artifact": "/Users/runner/work/lucidity/lucidity/spikes/mobile-sync/powersync/native/.derived/Build/Products/Release-iphonesimulator/PowerSyncAcceptance.app",
   "first": {
+    "phase": "offline-create",
     "restored": false,
-    "markerId": "native-smoke",
-    "rows": 1
+    "markerId": "01a10da4-0721-72a4-b05d-a58d983d1aac",
+    "checks": [
+      "local project and milestone creation",
+      "reactive SQLite task observation",
+      "offline task and subtask creation",
+      "edit and descendant due date",
+      "completion and Undo",
+      "Trash tree and Undo",
+      "local search and reorder",
+      "offline recurring occurrence completion"
+    ]
   },
   "second": {
+    "phase": "offline-restart",
     "restored": true,
-    "markerId": "native-smoke",
-    "rows": 1
+    "markerId": "01a10da4-0721-72a4-b05d-a58d983d1aac",
+    "checks": [
+      "cold-start task/project/milestone reads",
+      "durable upload identities",
+      "captured recurring Undo after restart",
+      "account database isolation"
+    ]
   },
-  "nativeAppBytes": 58079953,
+  "phases": [
+    {
+      "phase": "offline-create",
+      "restored": false,
+      "markerId": "01a10da4-0721-72a4-b05d-a58d983d1aac",
+      "checks": [
+        "local project and milestone creation",
+        "reactive SQLite task observation",
+        "offline task and subtask creation",
+        "edit and descendant due date",
+        "completion and Undo",
+        "Trash tree and Undo",
+        "local search and reorder",
+        "offline recurring occurrence completion"
+      ]
+    },
+    {
+      "phase": "offline-restart",
+      "restored": true,
+      "markerId": "01a10da4-0721-72a4-b05d-a58d983d1aac",
+      "checks": [
+        "cold-start task/project/milestone reads",
+        "durable upload identities",
+        "captured recurring Undo after restart",
+        "account database isolation"
+      ]
+    },
+    {
+      "phase": "reconnect",
+      "restored": true,
+      "markerId": "01a10da4-0721-72a4-b05d-a58d983d1aac",
+      "checks": [
+        "HTTP reconnect and upload drain",
+        "expired authentication retains queue",
+        "lost response retries the same operation",
+        "newer local edit survives replay",
+        "permanent rejection keeps recoverable intent",
+        "independent upload continues after rejection",
+        "account switch prevents late acknowledgment"
+      ]
+    },
+    {
+      "phase": "recovery-restart",
+      "restored": true,
+      "markerId": "01a10da4-0721-72a4-b05d-a58d983d1aac",
+      "checks": [
+        "durable recovery export after process termination",
+        "acknowledged queue remains empty",
+        "recovery retry has a fresh operation ID",
+        "pending retry cannot be discarded",
+        "rejected retry remains recoverable",
+        "recovery copy to Inbox and discard",
+        "account isolation survives restart"
+      ],
+      "performance": {
+        "seedMs": 638.1047079999698,
+        "recurrenceToday": "2026-10-05",
+        "dataset": {
+          "tasks": 1100,
+          "occurrences": 11036,
+          "derivedOccurrences": 0
+        },
+        "first50RowsAfterReopenMs": 93.94745899992995,
+        "subsequent50RowQueryMs": [
+          85.42720800009556,
+          90.08091599994805
+        ],
+        "clockRefreshMs": 15.64783399994485,
+        "clockSqlStatements": 5,
+        "sqliteVersion": "3.53.4",
+        "scope": "Simulator/emulator observation; first query after reopening SQLite, with OS caches retained. Current-day recurrence refresh. Separate database never connected to a sync service.",
+        "databaseFileBytesAfterClose": {
+          "tasks-1791230224217.sqlite": 6479872,
+          "tasks-1791230224217.sqlite-wal": 6645592,
+          "tasks-1791230224217.sqlite-shm": 32768
+        },
+        "nativeRuntime": {
+          "os": "ios",
+          "version": "26.5",
+          "hermes": true
+        }
+      }
+    }
+  ],
+  "sourceRevision": "20e0d5154e2e651c0033c4e5a7d7242004def8fb",
+  "nativeAppBytes": 59120195,
+  "sourceHashes": {
+    "task-schema.ts": "ecc0a8e5449fe0d5cd5a5fa45cd172814514b75e582dbbec418a80f8dc519c26",
+    "task-queries.ts": "1c91358f0944c0d7e1d8ec409fb0a756160f94b5829cf8b9b8ea5e2ea2528100",
+    "task-recurrence.ts": "f25aa1cb9a047d0dd178976f9cfd7c7aa189d86f2f2265da4633526a7de7db3a",
+    "task-occurrence-source.ts": "4ba224bcba8778294597337b2cb66ea1c7821b042e7aa3acabd8316c71425384"
+  },
+  "performance": {
+    "seedMs": 638.1047079999698,
+    "recurrenceToday": "2026-10-05",
+    "dataset": {
+      "tasks": 1100,
+      "occurrences": 11036,
+      "derivedOccurrences": 0
+    },
+    "first50RowsAfterReopenMs": 93.94745899992995,
+    "subsequent50RowQueryMs": [
+      85.42720800009556,
+      90.08091599994805
+    ],
+    "clockRefreshMs": 15.64783399994485,
+    "clockSqlStatements": 5,
+    "sqliteVersion": "3.53.4",
+    "scope": "Simulator/emulator observation; first query after reopening SQLite, with OS caches retained. Current-day recurrence refresh. Separate database never connected to a sync service.",
+    "databaseFileBytesAfterClose": {
+      "tasks-1791230224217.sqlite": 6479872,
+      "tasks-1791230224217.sqlite-wal": 6645592,
+      "tasks-1791230224217.sqlite-shm": 32768
+    },
+    "nativeRuntime": {
+      "os": "ios",
+      "version": "26.5",
+      "hermes": true
+    }
+  },
   "sizeScope": "Unsigned simulator .app contents, not App Store download size",
-  "scope": "Native adapter local persistence only; network replication acceptance is separate",
+  "scope": "Production task schema, stores, SQL queries and connector on native SQLite/Hermes. HTTP receipt fixture, no real Clerk session, full application UI or PowerSync download stream.",
+  "offlineScope": "iOS Simulator with no sync endpoint listening; simulator has no physical airplane mode",
   "versions": {
     "expo": "57.0.21",
     "react": "19.2.3",
@@ -24,13 +160,17 @@
     "@powersync/react-native": "2.3.1",
     "@powersync/common": "2.3.1",
     "@op-engineering/op-sqlite": "18.2.5",
-    "expo-file-system": "57.0.6"
+    "expo-file-system": "57.0.6",
+    "uuidv7": "1.1.0",
+    "zod": "4.3.6",
+    "chrono-node": "2.10.1"
   },
   "evidenceSource": {
-    "workflowRun": "https://github.com/opencore-x/lucidity/actions/runs/37310073122",
-    "commit": "984dcdb2e818b5de2eadee9796d1ad730b166e95",
+    "workflowRun": "https://github.com/opencore-x/lucidity/actions/runs/37364785187",
+    "commit": "20e0d5154e2e651c0033c4e5a7d7242004def8fb",
+    "headCommit": "55867e26c55495da9374f83e5ef409030ff8c473",
     "runAttempt": 1,
     "recordedAt": "2026-10-05",
-    "artifactId": 11346570531
+    "artifactId": 11368895914
   }
 }
