@@ -5,7 +5,22 @@ export type LocalQuery = { sql: string; parameters: unknown[] };
 const taskSelect = `SELECT t.*,
   (SELECT COUNT(*) FROM tasks child WHERE child.parent_task_id = t.id AND child.deleted_at IS NULL) AS subtask_total,
   (SELECT COUNT(*) FROM tasks child WHERE child.parent_task_id = t.id AND child.deleted_at IS NULL AND child.status = 'completed') AS subtask_completed
-  FROM tasks t`;
+  FROM (
+    SELECT base.*, chosen.id AS local_occurrence_id,
+      chosen.due_date AS local_occurrence_due, chosen.one_time_reminder_at AS local_occurrence_reminder
+    FROM tasks base
+    LEFT JOIN task_recurrence_clock clock ON clock.id = base.recurrence_time_zone
+    LEFT JOIN task_occurrences chosen ON chosen.id = (
+      SELECT candidate.id FROM task_occurrences candidate
+      WHERE candidate.task_id = base.id AND candidate.version = base.recurrence_version
+        AND candidate.state = 'pending' AND candidate.due_date >= coalesce(clock.today, date('now'))
+        AND base.recurring_frequency IS NOT NULL AND base.deleted_at IS NULL
+      ORDER BY candidate.due_date, candidate.ordinal, candidate.id LIMIT 1
+    )
+  ) t`;
+const due = "coalesce(t.local_occurrence_due || 'T00:00:00Z', t.due_date)";
+const status =
+  "CASE WHEN t.local_occurrence_id IS NOT NULL AND t.local_occurrence_id IS NOT t.current_occurrence_id THEN 'pending' ELSE t.status END";
 const ordered = 't.position ASC NULLS FIRST, t.created_at DESC, t.id';
 const clamp = (value: number, maximum: number) =>
   Math.min(maximum, Math.max(0, Math.floor(value)));
@@ -28,13 +43,13 @@ export function taskListQuery(
     parameters.push(filter.parentTaskId);
   }
   if (filter.rootOnly) where.push('t.parent_task_id IS NULL');
-  if (filter.open) where.push("t.status <> 'completed'");
+  if (filter.open) where.push(`(${status}) <> 'completed'`);
   if (filter.dueBefore) {
-    where.push('julianday(t.due_date) <= julianday(?)');
+    where.push(`julianday(${due}) <= julianday(?)`);
     parameters.push(filter.dueBefore.toISOString());
   }
   if (filter.dueAfter) {
-    where.push('julianday(t.due_date) >= julianday(?)');
+    where.push(`julianday(${due}) >= julianday(?)`);
     parameters.push(filter.dueAfter.toISOString());
   }
   const limit = filter.limit === undefined ? '' : ' LIMIT ?';
@@ -74,8 +89,8 @@ export function taskOccurrencesQuery(taskId: string, offset = 0): LocalQuery {
 }
 export function taskOccurrenceQuery(taskId: string, id: string): LocalQuery {
   return {
-    sql: 'SELECT * FROM task_occurrences WHERE task_id = ? AND id = ?',
-    parameters: [taskId, id],
+    sql: `SELECT * FROM task_occurrences WHERE task_id = ? AND (id = ? OR (version, ordinal) IN (SELECT version, ordinal FROM task_occurrence_aliases WHERE id = ? AND task_id = ?)) ORDER BY id = ? DESC LIMIT 1`,
+    parameters: [taskId, id, id, taskId, id],
   };
 }
 export function projectsQuery(): LocalQuery {

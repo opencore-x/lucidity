@@ -8,6 +8,12 @@ import {
 import { uuidv7 } from 'uuidv7';
 import { taskFromRow } from './task-rows';
 import {
+  prepareLocalRecurrence,
+  captureLocalOccurrence,
+  updateLocalOccurrence,
+  maintainLocalOccurrences,
+} from './task-recurrence';
+import {
   assertParent,
   assertProjectWrite,
   assertTaskWrite,
@@ -136,19 +142,27 @@ export async function saveTaskAction(
         ).projectId;
         metadata = JSON.stringify({ version: 1, operationId, action });
       }
-      const task = createdTask(action, userId, now);
+      let task = createdTask(action, userId, now);
       await assertTaskWrite(tx, task, userId);
       await assertParent(tx, id, task.parentTaskId, task.projectId, userId);
       if (task.recurringFrequency && !task.dueDate)
         throw new Error('A repeating task needs a due date.');
+      task = await prepareLocalRecurrence(null, task, tx, metadata, now);
       await writeTask(tx, task, metadata, true);
     } else {
-      const current = await getLocalTask(tx, id);
+      let current = await getLocalTask(tx, id);
       await assertTaskWrite(tx, current, userId);
       if (current.deletedAt && action.kind !== 'restore')
         throw new Error('Restore this task before editing it.');
       switch (action.kind) {
         case 'update': {
+          if (current.recurringFrequency)
+            current = await maintainLocalOccurrences(
+              tx,
+              current,
+              metadata,
+              now,
+            );
           if (
             current.recurringFrequency &&
             action.data.status !== undefined &&
@@ -192,6 +206,7 @@ export async function saveTaskAction(
               await assertTaskWrite(tx, child, userId);
             next = await transferTask(tx, current, next);
           }
+          next = await prepareLocalRecurrence(current, next, tx, metadata, now);
           await writeTask(tx, next, metadata);
           const moved = new Set([id]);
           // Children are traversed repeatedly so parent links stay intact regardless of row order.
@@ -237,7 +252,13 @@ export async function saveTaskAction(
               const child = await getLocalTask(tx, original.id);
               await writeTask(
                 tx,
-                { ...child, dueDate: next.dueDate, updatedAt: now },
+                await prepareLocalRecurrence(
+                  child,
+                  { ...child, dueDate: next.dueDate, updatedAt: now },
+                  tx,
+                  metadata,
+                  now,
+                ),
                 metadata,
               );
             }
@@ -245,30 +266,47 @@ export async function saveTaskAction(
           break;
         }
         case 'complete':
-          if (current.recurringFrequency && !action.occurrenceId)
-            throw new Error(
-              'Choose the occurrence to complete this repeating task.',
+          if (current.recurringFrequency || action.occurrenceId) {
+            if (!action.occurrenceId)
+              action.occurrenceId = current.currentOccurrenceId ?? undefined;
+            const occurrence = await captureLocalOccurrence(tx, id, action);
+            metadata = JSON.stringify({ version: 1, operationId, action });
+            await updateLocalOccurrence(
+              tx,
+              current,
+              occurrence,
+              { state: action.state },
+              metadata,
+              now,
             );
-          await writeTask(
+          } else
+            await writeTask(
+              tx,
+              {
+                ...current,
+                status: action.state,
+                completedAt:
+                  action.state === 'completed'
+                    ? (current.completedAt ?? now)
+                    : null,
+                updatedAt: now,
+              },
+              metadata,
+            );
+          break;
+        case 'occurrence': {
+          const occurrence = await captureLocalOccurrence(tx, id, action);
+          metadata = JSON.stringify({ version: 1, operationId, action });
+          await updateLocalOccurrence(
             tx,
-            !action.occurrenceId ||
-              action.occurrenceId === current.currentOccurrenceId
-              ? {
-                  ...current,
-                  status: action.state,
-                  completedAt:
-                    action.state === 'completed'
-                      ? (current.completedAt ?? now)
-                      : null,
-                  updatedAt: now,
-                }
-              : current,
+            current,
+            occurrence,
+            action.data,
             metadata,
+            now,
           );
           break;
-        case 'occurrence':
-          await writeTask(tx, current, metadata);
-          break;
+        }
         case 'trash':
           for (const child of await liveSubtree(tx, id)) {
             await assertTaskWrite(tx, child, userId);
@@ -287,6 +325,14 @@ export async function saveTaskAction(
           break;
         case 'restore':
           await restoreTree(tx, current, action, metadata, userId, now);
+          for (const task of await liveSubtree(tx, id)) {
+            if (task.recurringFrequency)
+              await writeTask(
+                tx,
+                await maintainLocalOccurrences(tx, task, metadata, now),
+                metadata,
+              );
+          }
           break;
       }
     }

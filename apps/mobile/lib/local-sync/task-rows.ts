@@ -57,8 +57,22 @@ export function valuesFromRow(
   }
   return values;
 }
-export const taskFromRow = (row: Record<string, unknown>): Task =>
-  TaskSchema.parse(valuesFromRow(row));
+export const taskFromRow = (row: Record<string, unknown>): Task => {
+  const values = valuesFromRow(row);
+  if (row.local_occurrence_id && !row.deleted_at) {
+    values.currentOccurrenceId = row.local_occurrence_id;
+    values.dueDate = `${row.local_occurrence_due}T00:00:00Z`;
+    values.dueDatePrecision = 'date';
+    values.dueTimeZone = 'UTC';
+    values.reminderAt = valuesFromRow({
+      reminder_at: row.local_occurrence_reminder,
+    }).reminderAt;
+    values.completedAt = null;
+    if (row.current_occurrence_id !== row.local_occurrence_id)
+      values.status = 'pending';
+  }
+  return TaskSchema.parse(values);
+};
 export const projectFromRow = (row: Record<string, unknown>): Project =>
   ProjectSchema.parse(valuesFromRow(row));
 export const milestoneFromRow = (row: Record<string, unknown>): Milestone =>

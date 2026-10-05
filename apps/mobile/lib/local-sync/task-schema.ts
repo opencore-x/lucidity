@@ -6,6 +6,7 @@ export const taskColumns = {
   milestone_id: column.text,
   parent_task_id: column.text,
   assignee_id: column.text,
+  assignee: column.text,
   title: column.text,
   description: column.text,
   status: column.text,
@@ -94,6 +95,11 @@ export const taskSyncSchema = new Schema({
     indexes: { task: ['task_id', 'version', 'ordinal'] },
   }),
   project_access: new Table({ user_access: column.text }),
+  task_occurrence_aliases: new Table(
+    { task_id: column.text, version: column.integer, ordinal: column.integer },
+    { localOnly: true },
+  ),
+  task_recurrence_clock: new Table({ today: column.text }, { localOnly: true }),
   task_sync_profile: new Table({ data: column.text }, { localOnly: true }),
   task_sync_recoveries: new Table(
     {
