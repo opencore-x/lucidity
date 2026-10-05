@@ -123,7 +123,9 @@ retained; these are simulator observations, not full-app launch or phone battery
 measurements. Exact runtime/source hashes and receipts are in
 `spikes/mobile-sync/results/native-ios-powersync/ios/`.
 
-The full Android build on `55867e26` is still compiling. Several other jobs expired
+The full Android build on `55867e26` exceeded its 90-minute limit and produced no
+artifact. Its log reports Gradle metaspace exhaustion followed by lint-analysis
+failures; the log ends without a normal failure summary. Several other jobs expired
 without acquiring runners during GitHub's
 [Actions incident](https://stspg.io/c11dc9nb1zdq); those jobs executed no tests.
 The [full iOS build on an Intel host](https://github.com/opencore-x/lucidity/actions/runs/37367235649)
@@ -140,8 +142,20 @@ enabled; they did not establish exhausted included minutes or a failed payment.
 GitHub's 21:09 UTC incident update also reports licensing and billing-page issues,
 so the refusal may be affected by the outage. The user was asked to check billing
 or identify an existing build machine; a budget increase is not yet established
-as necessary. No budget or payment setting was changed. These temporary CI refs preserve the active Android
-build; the working/PR branch is unchanged. Inspect current conclusions before
+as necessary. No budget or payment setting was changed. The temporary CI refs
+preserved the then-active Android build; the working/PR branch is unchanged.
+An existing EAS account has verified free build allowance and no active build at
+submission. The guarded `local-sync-acceptance` profile in `54911e20` targets only
+the development app and isolated API, embeds a Release bundle, disables updates,
+retains local Notes storage, and does not submit or increment a release version.
+Its [iOS Simulator build](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/9b0e14b1-85f4-4a6b-90ad-e92a68559800)
+was accepted and is queued. The clean source archive was inspected: backend keys,
+local databases, account receipts and node_modules were excluded. The only
+checkout change beyond the recorded commit supplies the existing public Clerk
+key to that isolated profile; cloud development variables were empty.
+Configuration guards, EAS schema validation, mobile types and changed-file lint
+pass. Android needs the Gradle resource correction before its EAS submission.
+Inspect current conclusions before
 claiming full native acceptance. Local bundle replacement records native and
 JavaScript source revisions separately and keeps the app's account data.
 Default native fixture jobs now test PowerSync;
