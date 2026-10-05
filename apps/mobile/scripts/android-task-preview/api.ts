@@ -274,6 +274,10 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     result = detail;
   }
   else if (url.pathname === '/api/projects') result = projects;
+  else if (/^\/api\/projects\/[^/]+$/.test(url.pathname)) {
+    result = projects.find((project) => project.id === url.pathname.split('/')[3]);
+    if (!result) throw new Error('Project not found');
+  }
   else if (/^\/api\/projects\/[^/]+\/members$/.test(url.pathname))
     result = [
       {

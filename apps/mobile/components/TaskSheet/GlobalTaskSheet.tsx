@@ -17,7 +17,6 @@ import {
   List,
   Section,
   DatePicker,
-  useNativeState,
 } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -45,12 +44,10 @@ import {
   font,
   textFieldStyle,
   scrollDismissesKeyboard,
-  symbolEffect,
 } from '@/lib/ui/modifiers';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
-import { useQueryClient } from '@tanstack/react-query';
 import { useSheetStore } from '@/stores/sheetStore';
 import { useToastStore } from '@/stores/toastStore';
 import {
@@ -76,7 +73,6 @@ import { SmartCaptureSection } from './SmartCaptureSection';
 import { EditableField } from '@/components/native/EditableField';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { TaskComposer } from '@/components/native/TaskComposer';
-import { findTask, invalidateTasks } from '@/hooks/taskCache';
 import { canEditSheetTask, taskListConfirmsRemoval } from '@/lib/taskSheet';
 import {
   INBOX_PROJECT_ID,
@@ -103,7 +99,7 @@ const DESTRUCTIVE_RED = '#FF3B30';
 
 // Native Image needs a file URI. Associate cached state with the source asset so
 // changing provider/theme never flashes the previous logo while the new one loads.
-function useAgentLogoUri(module: number | null): string | null {
+function useBundledImageUri(module: number | null): string | null {
   const asset = React.useMemo(
     () => module === null ? null : Asset.fromModule(module),
     [module],
@@ -369,7 +365,7 @@ function CommentRow({
   // keeps the two in lockstep, but authorKind is the one that means what it says.
   const agent = commentAgent(comment);
   const { colorScheme } = useColorScheme();
-  const agentLogoUri = useAgentLogoUri(
+  const agentLogoUri = useBundledImageUri(
     agent ? commentAgentAsset(agent.provider, colorScheme === 'dark') : null,
   );
   const avatarLocalUri = useRemoteImageUri(agent ? null : avatarUrl);
@@ -588,6 +584,11 @@ const PARENT_NONE = '__noparent__';
  */
 function TaskSheetLevel({ depth }: { depth: number }) {
   const { colorScheme } = useColorScheme();
+  const lucidMarkUri = useBundledImageUri(
+    colorScheme === 'dark'
+      ? require('@/assets/images/lucidity-mark-chalk.png')
+      : require('@/assets/images/lucidity-mark-ink.png'),
+  );
 
   const isPresented = useSheetStore((s) => s.isPresented);
   const taskStack = useSheetStore((s) => s.taskStack);
@@ -610,7 +611,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     [depth, closeSheet, popToDepth]
   );
 
-  const queryClient = useQueryClient();
+  const router = useRouter();
 
   // Source data globally (replaces the per-screen props). Auto-close if the open
   // task disappears from the list (deleted elsewhere). Scoped to the open task's own
@@ -673,13 +674,6 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // The description is likewise tap-to-edit: rendered markdown when read-only, raw markdown
   // in the same body font while editing.
   const [editingDesc, setEditingDesc] = React.useState(false);
-  const [isRefreshing, setIsRefreshing] = React.useState(false);
-  // Native state mirror of isRefreshing so the refresh SF Symbol spins (symbolEffect
-  // rotate) while a refetch is in flight.
-  const refreshingState = useNativeState(false);
-  React.useEffect(() => {
-    refreshingState.value = isRefreshing;
-  }, [isRefreshing, refreshingState]);
   const blurFieldRef = React.useRef<(() => void) | null>(null);
   const handleFieldFocus = React.useCallback((blur: () => void) => {
     blurFieldRef.current = blur;
@@ -749,24 +743,14 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     if (task) deleteTask(task.id);
   }, [task, deleteTask]);
 
-  // Pull fresh data for the open task — its fields + comments — so changes made elsewhere
-  // (e.g. comments written by Lucid/MCP) appear without reopening the sheet. After the
-  // ['tasks'] list refetches, re-sync the authoritative task into the stack.
-  const handleRefresh = React.useCallback(async () => {
-    if (!task || isRefreshing) return;
-    const id = task.id;
-    setIsRefreshing(true);
-    try {
-      await Promise.all([
-        invalidateTasks(queryClient),
-        queryClient.invalidateQueries({ queryKey: ['comments', id] }),
-      ]);
-      const fresh = findTask(queryClient, id);
-      if (fresh) updateTaskAt(depth, fresh);
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, [task, depth, isRefreshing, queryClient, updateTaskAt]);
+  const handoff = () => {
+    if (!task || readOnly || isEditingText || updateTask.isPending) return;
+    closeSheet();
+    router.push({
+      pathname: '/(tabs)/(code)/task-handoff',
+      params: { taskId: task.id },
+    } as unknown as Href);
+  };
 
   // A circular Liquid Glass icon button (back / close).
   const circleGlass = [
@@ -812,35 +796,22 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // current task always sits on the topmost sheet (its top bar keeps the back/close).
   const fullContent = (
     <VStack spacing={12}>
-      {/* Top bar: [refresh] / status / [close|Done]. Refresh (left) balances close
-          (right) so the status pill stays centered. No back button — a stacked subtask
-          sheet is dismissed by swiping it down or its close button. Refresh hides while
-          editing text (avoid refetching mid-edit). */}
+      {/* Keep Lucid and close equally sized so the status stays centered. */}
       <HStack spacing={8} modifiers={[padding({ horizontal: 6 })]}>
-        {/* Refresh stays mounted at its 40×40 size even while editing (just hidden +
-            non-interactive then) so it remains the left counterweight to the right-side
-            close/tick button — the two flanking Spacers only center the status pill when
-            both flanks are equal width. */}
         {task ? (
           <Button
-            onPress={handleRefresh}
-            modifiers={
-              isEditingText
-                ? [...circleGlass, hidden(true)]
-                : isRefreshing
-                  ? [...circleGlass, disabled(true)]
-                  : circleGlass
-            }>
-            <Image
-              systemName="arrow.clockwise"
-              size={18}
-              modifiers={[
-                symbolEffect(
-                  { effect: 'rotate' },
-                  { isActive: refreshingState, options: { speed: 2.5, repeat: 'continuous' } }
-                ),
-              ]}
-            />
+            onPress={handoff}
+            modifiers={[
+              ...circleGlass,
+              accessibilityLabel('Work on task with Lucid'),
+              hidden(isEditingText),
+              disabled(readOnly || isEditingText || updateTask.isPending),
+            ]}>
+            {lucidMarkUri ? (
+              <Image uiImage={lucidMarkUri} modifiers={[resizable(), frame({ width: 24, height: 24 })]} />
+            ) : (
+              <Spacer modifiers={[frame({ width: 24, height: 24 })]} />
+            )}
           </Button>
         ) : null}
         <Spacer />
@@ -855,11 +826,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
         {isEditingText ? (
           // Blue interactive-glass tick (springs like the close button) — a clear "save"
           // affordance. See circleBlue above for why it's glass, not a flat fill.
-          <Button onPress={() => blurFieldRef.current?.()} modifiers={circleBlue}>
+          <Button onPress={() => blurFieldRef.current?.()} modifiers={[...circleBlue, accessibilityLabel('Save task text')]}>
             <Image systemName="checkmark" size={18} color="#FFFFFF" />
           </Button>
         ) : (
-          <Button onPress={handleClose} modifiers={circleGlass}>
+          <Button onPress={handleClose} modifiers={[...circleGlass, accessibilityLabel('Close task')]}>
             <Image systemName="xmark" size={18} />
           </Button>
         )}

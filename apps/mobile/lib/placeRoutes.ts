@@ -50,6 +50,7 @@ export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'proc
 
 /** Screens that are deliberately not places, each with why. Routes with a `[param]` never are. */
 export const NOT_PLACES: Record<string, string> = {
+  '/(tabs)/(code)/task-handoff': 'an explicit handoff for one task, opened from its sheet',
   '/goal': 'one goal and its creation flow, opened from a Deck card',
   '/account/delete': 'deliberate account deletion flow opened from Settings',
   '/(auth)/sign-in': 'signed out only',

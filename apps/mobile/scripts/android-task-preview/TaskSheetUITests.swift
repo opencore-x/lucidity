@@ -30,6 +30,82 @@ final class TaskSheetUITests: XCTestCase {
     XCTAssertTrue(goal.waitForExistence(timeout: 10))
   }
 
+  func testLucidHandoffAndDescription() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    app.launch()
+    let lucid = app.buttons["Work on task with Lucid"]
+    XCTAssertTrue(lucid.waitForExistence(timeout: 60))
+    XCTAssertLessThan(lucid.frame.midX, app.frame.midX)
+    capture(app, "task-lucid-header")
+    let description = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Bring the everyday details")).firstMatch
+    XCTAssertTrue(description.waitForExistence(timeout: 10))
+    description.tap()
+    XCTAssertTrue(app.buttons["Save task text"].waitForExistence(timeout: 10))
+    capture(app, "task-description-editor")
+    let field = app.textFields.firstMatch
+    if field.exists { field.typeText(" Updated.") }
+    else { app.textViews.firstMatch.typeText(" Updated.") }
+    app.buttons["Save task text"].tap()
+    XCTAssertTrue(lucid.waitForExistence(timeout: 10))
+    lucid.tap()
+    let start = app.buttons["Start with Lucid"]
+    XCTAssertTrue(start.waitForExistence(timeout: 10), app.debugDescription)
+    capture(app, "task-handoff")
+    start.tap()
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Started Lucid")).firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Updated.")).firstMatch.exists)
+  }
+
+  func testNewWorkerAndOffline() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    app.launch()
+    let lucid = app.buttons["Work on task with Lucid"]
+    XCTAssertTrue(lucid.waitForExistence(timeout: 60))
+    lucid.tap()
+    let repository = app.buttons["Repository: Choose…"]
+    if !repository.waitForExistence(timeout: 5) && lucid.exists { lucid.tap() }
+    for _ in 0..<3 { if repository.exists && repository.isHittable { break }; app.swipeUp() }
+    XCTAssertTrue(repository.waitForExistence(timeout: 10), app.debugDescription)
+    repository.tap()
+    app.buttons["lucidity"].tap()
+    let start = app.buttons["Start new worker"]
+    for _ in 0..<4 { if start.isHittable { break }; app.swipeUp() }
+    start.tap()
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Started preview-worker-1")).firstMatch.waitForExistence(timeout: 10))
+    app.buttons["Back to preview"].tap()
+    app.buttons["Disconnect computer"].tap()
+    app.buttons["Open task"].tap()
+    XCTAssertTrue(lucid.waitForExistence(timeout: 10))
+    lucid.tap()
+    XCTAssertTrue(app.buttons["Start with Lucid"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Start with Lucid"].isEnabled)
+    XCTAssertFalse(app.buttons["Start new worker"].isEnabled)
+    capture(app, "task-handoff-offline")
+  }
+
+  func testLightThemeAndReadOnly() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Close task"].waitForExistence(timeout: 60))
+    app.buttons["Close task"].tap()
+    if app.buttons["Use light theme"].exists { app.buttons["Use light theme"].tap() }
+    app.buttons["Open task"].tap()
+    XCTAssertTrue(app.buttons["Work on task with Lucid"].waitForExistence(timeout: 10))
+    capture(app, "task-light-header")
+    let goal = app.buttons["Goal: None"]
+    for _ in 0..<7 { if goal.exists && goal.isHittable { break }; app.swipeUp() }
+    capture(app, "task-light-goals")
+    app.buttons["Close task"].tap()
+    app.buttons["Read-only task"].tap()
+    XCTAssertTrue(app.buttons["Work on task with Lucid"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Work on task with Lucid"].isEnabled)
+    for _ in 0..<7 { if goal.exists && goal.isHittable { break }; app.swipeUp() }
+    XCTAssertFalse(goal.isEnabled)
+  }
+
   private func capture(_ app: XCUIApplication, _ name: String) {
     let attachment = XCTAttachment(screenshot: app.screenshot())
     attachment.name = name

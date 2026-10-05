@@ -162,11 +162,13 @@ function IconAction({
   label,
   onClick,
   enabled = true,
+  iconSize = 20,
 }: {
   icon: ImageSourcePropType;
   label: string;
   onClick: () => void;
   enabled?: boolean;
+  iconSize?: number;
 }) {
   const colors = useMaterialColors();
   return (
@@ -174,6 +176,7 @@ function IconAction({
       <TaskIcon
         icon={icon}
         label={label}
+        size={iconSize}
         color={enabled ? colors.onSurface : colors.onSurfaceVariant}
       />
     </IconButton>
@@ -252,7 +255,6 @@ export type TaskSheetContentProps = {
   assigneesLoading: boolean;
   milestonesLoading: boolean;
   busy: boolean;
-  refreshing: boolean;
   error: string | null;
   hasParent: boolean;
   undoMessage: string | null;
@@ -265,7 +267,7 @@ export type TaskSheetContentProps = {
   onOpenSubtask: (task: Task) => void;
   onOpenAuthor: (handle: string) => void;
   onDelete: () => void;
-  onRefresh: () => void;
+  onLucid: () => void;
   onBack: () => void;
   onClose: () => void;
   onUndo: () => void;
@@ -500,6 +502,7 @@ function ActionsMenu({
   actions: { label: string; enabled?: boolean; run: () => void }[];
 }) {
   const [expanded, setExpanded] = React.useState(false);
+  if (!actions.length) return null;
   return (
     <DropdownMenu expanded={expanded} onDismissRequest={() => setExpanded(false)}>
       <DropdownMenu.Trigger>
@@ -816,7 +819,14 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
       {editor ? null : (
         <Row
           verticalAlignment="center"
-          modifiers={[fillMaxWidth(), padding(props.hasParent ? 8 : 24, 0, 8, 0)]}>
+          modifiers={[fillMaxWidth(), padding(8, 0, 8, 0)]}>
+          <IconAction
+            icon={require('@/assets/images/lucidity-mark-chalk.png')}
+            iconSize={24}
+            label="Work on task with Lucid"
+            onClick={props.onLucid}
+            enabled={editable}
+          />
           {props.hasParent ? (
             <IconAction
               icon={ChevronLeft}
@@ -835,11 +845,6 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
             label="Task actions"
             enabled={!busy}
             actions={[
-              {
-                label: props.refreshing ? 'Refreshing…' : 'Refresh',
-                enabled: !busy && !props.refreshing,
-                run: props.onRefresh,
-              },
               ...(canEdit
                 ? [
                     {
@@ -917,9 +922,9 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 {props.checkingAccess ? 'Checking access…' : 'Read-only task'}
               </Text>
             ) : null}
-            {busy || props.refreshing ? (
+            {busy ? (
               <Text color={colors.onSurfaceVariant} style={{ fontSize: 12 }}>
-                {busy ? 'Saving…' : 'Refreshing…'}
+                Saving…
               </Text>
             ) : null}
           </Column>

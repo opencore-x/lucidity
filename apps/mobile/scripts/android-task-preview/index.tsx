@@ -11,6 +11,9 @@ import { useToastStore } from '../../stores/toastStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { projects, tasks, birthday, rejectNextSave } from './api';
 import TaskTrashScreen from '../../components/TaskTrashScreen';
+import { TaskHandoffScreen } from '../../components/TaskSheet/TaskHandoffScreen';
+import { useFixtureNavigation } from './router';
+import { useFixtureComputer } from './computer';
 
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -20,10 +23,25 @@ function Fixture() {
   const { colorScheme, setColorScheme } = useColorScheme();
   const toast = useToastStore();
   const [showTrash, setShowTrash] = React.useState(false);
+  const route = useFixtureNavigation((state) => state.route);
+  const computer = useFixtureComputer();
   const open = () => useSheetStore.getState().openSheet(tasks[0]);
   React.useEffect(() => {
     if (fontsLoaded) open();
   }, [fontsLoaded]);
+  if (route) return (
+    <View style={{ flex: 1, paddingTop: 60, backgroundColor: colorScheme === 'dark' ? '#121212' : '#fafafa' }}>
+      <Button title="Back to preview" onPress={() => useFixtureNavigation.setState({ route: null })} />
+      {typeof route !== 'string' && route.pathname.endsWith('/task-handoff') ? (
+        <TaskHandoffScreen taskId={route.params!.taskId} />
+      ) : (
+        <Text style={{ color: colorScheme === 'dark' ? 'white' : 'black', fontSize: 17, padding: 20 }}>
+          {computer.worker ? `Started ${computer.worker}` : 'Started Lucid'}
+          {'\n'}{computer.prompt}
+        </Text>
+      )}
+    </View>
+  );
   if (showTrash) return (
     <View style={{ flex: 1, paddingTop: 70 }}>
       <Button title="Back to preview" onPress={() => setShowTrash(false)} />
@@ -48,6 +66,7 @@ function Fixture() {
       </Text>
       <Text style={{ color: '#888' }}>Synthetic data · no account or network access</Text>
       <Button title="Open task" onPress={open} />
+      <Button title={computer.offline ? 'Reconnect computer' : 'Disconnect computer'} onPress={() => useFixtureComputer.setState({ offline: !computer.offline })} />
       <Button title="Annual birthday" onPress={() => useSheetStore.getState().openSheet(birthday)} />
       <Button title="Open Trash" onPress={() => setShowTrash(true)} />
       <Button
@@ -57,7 +76,7 @@ function Fixture() {
         }
       />
       <Button
-        title="Change theme"
+        title={colorScheme === 'dark' ? 'Use light theme' : 'Use dark theme'}
         onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')}
       />
       <Button

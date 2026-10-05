@@ -15,6 +15,8 @@ config.server.rewriteRequestUrl = (url) => {
 const resolve = config.resolver.resolveRequest;
 const apiClient = path.resolve(__dirname, '../../api/client.ts');
 config.resolver.resolveRequest = (context, name, platform) => {
+  if (['@/hooks/useLucidAsk', '@/hooks/useFleetContext', '@/stores/computerStore', '@/stores/computerDraftStore'].includes(name))
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'computer.ts') };
   if (name === '@react-native/assets-registry/registry')
     return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };
   if (name === '@clerk/clerk-expo')
