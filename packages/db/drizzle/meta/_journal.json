@@ -442,6 +442,13 @@
       "when": 1791227157788,
       "tag": "0062_task_sync_write_barrier",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1791227541367,
+      "tag": "0063_task_sync_support_barrier",
+      "breakpoints": true
     }
   ]
 }

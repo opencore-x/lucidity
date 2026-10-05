@@ -29,6 +29,13 @@ export const taskSyncUpload: MiddlewareHandler = async (c, next) => {
   const requestHash = createHash('sha256').update(JSON.stringify([version, c.req.method, c.req.path, rawBody])).digest('hex');
   try {
     await withDatabaseTransaction(async () => {
+      // Take the projection barrier before receipt/row locks. A graph mutation
+      // must not hold a task row while waiting for a concurrent content writer.
+      const graphChange = action.kind === 'trash' || action.kind === 'restore' ||
+        (action.kind === 'update' && ['projectId', 'parentTaskId', 'assigneeId'].some(key => key in action.data));
+      await db.execute(graphChange
+        ? sql`SELECT pg_advisory_xact_lock(721439811123)`
+        : sql`SELECT pg_advisory_xact_lock_shared(721439811123)`);
       // The unique insert waits for a concurrent delivery, then observes its receipt.
       // A failed handler rolls the receipt back along with every domain write.
       const inserted = await db.insert(taskSyncReceipts).values({

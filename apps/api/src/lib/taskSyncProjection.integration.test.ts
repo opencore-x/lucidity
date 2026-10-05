@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach, describe } from 'node:test';
 import { uuidv7 } from 'uuidv7';
+import { taskSyncRequest } from '@lucidity/shared';
 import {
   hasDb,
   setTestEnv,
@@ -220,6 +221,166 @@ describe(
         title: 'Latest committed',
         audience: [ALICE.id],
       });
+    });
+
+    test('support writes waiting behind revocation cannot restore the previous audience', async () => {
+      const { withDatabaseTransaction } = await import('./db.js');
+      const project = (
+        await alice('POST', '/api/projects', { name: 'Support race' })
+      ).body.id;
+      await alice('POST', `/api/projects/${project}/members`, {
+        identifier: '@bob',
+        access: 'edit',
+      });
+      const milestone = (
+        await alice('POST', '/api/milestones', {
+          name: 'Milestone',
+          projectId: project,
+        })
+      ).body.id;
+      const task = (
+        await alice('POST', '/api/tasks', {
+          title: 'Recurring',
+          projectId: project,
+          recurringFrequency: 'daily',
+          dueDate: '2026-10-06T00:00:00Z',
+          recurrenceAnchor: '2026-10-06',
+          recurrenceTimeZone: 'UTC',
+        })
+      ).body;
+      let enter!: () => void, release!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const revoke = withDatabaseTransaction(async () => {
+        await db.execute(
+          `DELETE FROM project_members WHERE project_id='${project}' AND user_id='${BOB.id}'`,
+        );
+        enter();
+        await gate;
+      });
+      await entered;
+      const pids: number[] = [];
+      const write = (query: string) =>
+        withDatabaseTransaction(async () => {
+          pids.push(
+            Number(
+              (await db.execute('SELECT pg_backend_pid() AS pid')).rows[0]?.pid,
+            ),
+          );
+          await db.execute(query);
+        });
+      const writers = [
+        write(`UPDATE milestones SET name='Updated' WHERE id='${milestone}'`),
+        write(
+          `UPDATE task_occurrences SET state='completed' WHERE id='${task.currentOccurrenceId}'`,
+        ),
+      ];
+      try {
+        const deadline = Date.now() + 5000;
+        let waiting = 0;
+        while (Date.now() < deadline) {
+          waiting =
+            pids.length === 2
+              ? (
+                  await db.execute(
+                    `SELECT DISTINCT pid FROM pg_locks WHERE pid IN (${pids.join(',')}) AND NOT granted`,
+                  )
+                ).rows.length
+              : 0;
+          if (waiting === 2) break;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.equal(waiting, 2, 'both support writers wait for revocation');
+      } finally {
+        release();
+      }
+      await revoke;
+      await Promise.all(writers);
+      for (const [table, id] of [
+        ['task_sync_milestones', milestone],
+        ['task_sync_occurrences', task.currentOccurrenceId],
+      ]) {
+        assert.deepEqual(
+          (await db.execute(`SELECT audience FROM ${table} WHERE id='${id}'`))
+            .rows[0]?.audience,
+          [ALICE.id],
+        );
+      }
+    });
+
+    test('uploads take the projection barrier before locking a task row', async () => {
+      const { withDatabaseTransaction } = await import('./db.js');
+      const task = (await alice('POST', '/api/tasks', { title: 'Lock order' }))
+        .body.id;
+      let enter!: () => void,
+        advance!: () => void,
+        finish!: () => void,
+        wrote!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      const advanceGate = new Promise<void>((resolve) => {
+        advance = resolve;
+      });
+      const finishGate = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const written = new Promise<void>((resolve) => {
+        wrote = resolve;
+      });
+      const writer = withDatabaseTransaction(async () => {
+        await db.execute('SELECT pg_advisory_xact_lock_shared(721439811123)');
+        enter();
+        await advanceGate;
+        await db.execute(
+          `UPDATE tasks SET title='Before trash' WHERE id='${task}'`,
+        );
+        wrote();
+        await finishGate;
+      });
+      await entered;
+      const { path, ...request } = taskSyncRequest({
+        version: 1,
+        operationId: uuidv7(),
+        action: { kind: 'trash', taskId: task },
+      });
+      const upload = app.request(path, {
+        ...request,
+        headers: { ...request.headers, Authorization: `Bearer ${ALICE.key}` },
+      });
+      try {
+        const deadline = Date.now() + 5000;
+        let waiting = false;
+        while (Date.now() < deadline) {
+          waiting =
+            (
+              await db.execute(
+                "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND mode='ExclusiveLock' AND NOT granted",
+              )
+            ).rows.length > 0;
+          if (waiting) break;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.equal(waiting, true);
+        advance();
+        assert.equal(
+          await Promise.race([
+            written.then(() => true),
+            new Promise((resolve) => setTimeout(() => resolve(false), 500)),
+          ]),
+          true,
+          'the waiting upload must not hold the task row',
+        );
+      } finally {
+        advance();
+        finish();
+      }
+      await writer;
+      assert.equal((await upload).status, 200);
     });
 
     test('recurrence trigger projections use the final stored task and updated assignee display', async () => {
