@@ -1084,11 +1084,11 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 displayValue={
                   !task.projectId
                     ? 'Choose a project'
-                    : props.assigneesLoading
+                    : task.assignee?.name ?? (props.assigneesLoading
                       ? 'Loading…'
                       : task.assigneeId === props.currentUserId
                         ? 'You'
-                        : undefined
+                        : undefined)
                 }
                 options={[
                   { value: NONE, label: 'Unassigned' },

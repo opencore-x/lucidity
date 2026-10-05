@@ -1032,7 +1032,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                   icon="person"
                   label="Assignee"
                   value={
-                    assignees.find((a) => a.id === task.assigneeId)?.name ?? 'Anyone'
+                    task.assignee?.name ?? assignees.find((a) => a.id === task.assigneeId)?.name ?? (task.assigneeId ? 'Assigned' : 'Anyone')
                   }
                   selection={task.assigneeId ?? UNASSIGNED}
                   options={[
