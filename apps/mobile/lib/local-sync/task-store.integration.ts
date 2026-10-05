@@ -437,3 +437,51 @@ test('known view-only access rejects writes without changing rows or the SDK que
     'Shared',
   );
 });
+
+test('changing an assignee or moving projects clears the old downloaded identity immediately', async (t) => {
+  const f = await fixture(t);
+  const source = await localProject(f.database, 'FROM'),
+    destination = await localProject(f.database, 'TO');
+  const created = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Assign',
+      projectId: source,
+      status: 'pending',
+      priority: 500,
+      assigneeId: userId,
+    },
+  });
+  await f.database.execute('UPDATE tasks SET assignee = ? WHERE id = ?', [
+    JSON.stringify({
+      id: userId,
+      name: 'Alice',
+      handle: 'alice',
+      avatarUrl: null,
+    }),
+    created.task.id,
+  ]);
+  const changed = await saveTaskAction(f.database, userId, {
+    kind: 'update',
+    taskId: created.task.id,
+    data: { assigneeId: uuidv7() },
+  });
+  assert.equal(changed.task.assignee, null);
+  await f.database.execute('UPDATE tasks SET assignee = ? WHERE id = ?', [
+    JSON.stringify({
+      id: changed.task.assigneeId,
+      name: 'Bob',
+      handle: 'bob',
+      avatarUrl: null,
+    }),
+    created.task.id,
+  ]);
+  const moved = await saveTaskAction(f.database, userId, {
+    kind: 'update',
+    taskId: created.task.id,
+    data: { projectId: destination },
+  });
+  assert.equal(moved.task.assigneeId, null);
+  assert.equal(moved.task.assignee, null);
+});

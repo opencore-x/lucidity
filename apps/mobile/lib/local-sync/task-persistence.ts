@@ -136,12 +136,16 @@ export async function transferTask(
     );
     if (parent && parent.project_id !== next.projectId) parentTaskId = null;
   }
+  const assigneeId =
+    old.assigneeId === next.assigneeId ? null : next.assigneeId;
   return {
     ...next,
     taskNumber: null,
     previousIdentifiers,
     milestoneId,
     parentTaskId,
-    assigneeId: old.assigneeId === next.assigneeId ? null : next.assigneeId,
+    assigneeId,
+    assignee:
+      assigneeId && next.assignee?.id === assigneeId ? next.assignee : null,
   };
 }

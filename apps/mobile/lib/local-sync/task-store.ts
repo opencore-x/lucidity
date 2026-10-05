@@ -179,6 +179,11 @@ export async function saveTaskAction(
             ...action.data,
             updatedAt: now,
           });
+          if (
+            action.data.assigneeId !== undefined &&
+            action.data.assigneeId !== current.assigneeId
+          )
+            next.assignee = null;
           if (action.data.dueDate !== undefined) {
             next.dueDatePrecision = null;
             next.dueTimeZone = null;
