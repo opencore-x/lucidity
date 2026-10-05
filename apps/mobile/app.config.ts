@@ -34,6 +34,15 @@ const iCloudVaultEnabled = process.env.LUCIDITY_ICLOUD_VAULT === '1';
 // container (so a dev build can't touch the real app's data). The project name stays Lucidity, so
 // both variants share one ios/ project and the release scripts' paths.
 const devVariant = APP_ENV !== 'production';
+const syncAcceptance = process.env.LUCIDITY_SYNC_ACCEPTANCE === '1';
+if (syncAcceptance && (
+  !devVariant ||
+  process.env.EXPO_PUBLIC_API_URL !== 'http://localhost:58081' ||
+  process.env.EXPO_PUBLIC_TASK_SYNC_ENABLED !== '1' ||
+  iCloudVaultEnabled
+)) {
+  throw new Error('Sync acceptance requires the development app, isolated API, enabled sync and local Notes.');
+}
 const bundleId = devVariant ? 'com.lucidity.app.dev' : 'com.lucidity.app';
 const scheme = devVariant ? 'lucidity-dev' : 'lucidity';
 const appGroup = `group.${bundleId}`;
@@ -88,6 +97,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // EAS Update. The URL is `eas update:configure`'s own output; it could not write it here
   // because a dynamic config is not machine-editable.
   updates: {
+    ...(syncAcceptance ? { enabled: false } : {}),
     url: 'https://u.expo.dev/cd406c63-77b9-4afb-ae66-866595e8482e',
     // EAS embeds the profile's channel. Local Xcode/Gradle builds need the same
     // header explicitly; both release scripts set LUCIDITY_UPDATE_CHANNEL.
@@ -179,6 +189,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       'expo-build-properties',
       {
+        ...(syncAcceptance ? { android: { usesCleartextTraffic: true } } : {}),
         ios: {
           usePrecompiledModules: false,
           // react-native-executorch (Kokoro on-device TTS, #293) requires iOS 17.0.

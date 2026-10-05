@@ -79,6 +79,30 @@
       "ios": {
         "simulator": true
       }
+    },
+    "local-sync-acceptance": {
+      "environment": "development",
+      "distribution": "internal",
+      "developmentClient": false,
+      "autoIncrement": false,
+      "env": {
+        "APP_ENV": "development",
+        "LUCIDITY_SYNC_ACCEPTANCE": "1",
+        "EXPO_PUBLIC_API_URL": "http://localhost:58081",
+        "EXPO_PUBLIC_TASK_SYNC_ENABLED": "1",
+        "LUCIDITY_ICLOUD_VAULT": "0",
+        "LUCIDITY_ANDROID_ABIS": "arm64-v8a"
+      },
+      "ios": {
+        "simulator": true,
+        "buildConfiguration": "Release",
+        "resourceClass": "m-medium"
+      },
+      "android": {
+        "buildType": "apk",
+        "withoutCredentials": true,
+        "resourceClass": "medium"
+      }
     }
   },
   "submit": {
