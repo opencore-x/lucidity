@@ -175,3 +175,82 @@ test('a failed retry updates the same recovery without duplicating or losing its
   assert.equal(rows[0].retryOperationId, null);
   assert.equal(rows[0].snapshot?.description, 'Saved on device');
 });
+
+test('retrying Trash gives Undo the fresh deletion batch while retaining earlier child deletions', async (t) => {
+  const f = await fixture(t);
+  const parent = await create(f.database);
+  const child = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Earlier deletion',
+      parentTaskId: parent.task.id,
+      status: 'pending',
+      priority: 500,
+    },
+  });
+  const sibling = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Same batch',
+      parentTaskId: parent.task.id,
+      status: 'pending',
+      priority: 500,
+    },
+  });
+  while (await f.database.getNextCrudTransaction())
+    await sender().uploadData(f.database);
+  const earlier = await saveTaskAction(f.database, userId, {
+    kind: 'trash',
+    taskId: child.task.id,
+  });
+  await sender().uploadData(f.database);
+  const rejected = await saveTaskAction(f.database, userId, {
+    kind: 'trash',
+    taskId: parent.task.id,
+  });
+  await sender(403).uploadData(f.database);
+  const retry = await retryRecovery(f.database, userId, rejected.operationId);
+  const batch = await f.database.get<{ deletion_batch_id: string }>(
+    'SELECT deletion_batch_id FROM tasks WHERE id = ?',
+    [parent.task.id],
+  );
+  assert.equal(batch.deletion_batch_id, retry.operationId);
+  assert.equal(
+    (
+      await f.database.get<{ deletion_batch_id: string }>(
+        'SELECT deletion_batch_id FROM tasks WHERE id = ?',
+        [sibling.task.id],
+      )
+    ).deletion_batch_id,
+    retry.operationId,
+  );
+  assert.equal(
+    (
+      await f.database.get<{ deletion_batch_id: string }>(
+        'SELECT deletion_batch_id FROM tasks WHERE id = ?',
+        [child.task.id],
+      )
+    ).deletion_batch_id,
+    earlier.operationId,
+  );
+  await f.reopen();
+  const undo = await saveTaskAction(f.database, userId, {
+    kind: 'restore',
+    taskId: parent.task.id,
+    deletionBatchId: retry.operationId,
+  });
+  assert.equal(undo.task.deletedAt, null);
+  const bodies: RequestInit[] = [];
+  while (await f.database.getNextCrudTransaction())
+    await sender(200, (request) => bodies.push(request)).uploadData(f.database);
+  assert.equal(
+    new Headers(bodies[0].headers).get('X-Lucidity-Operation-Id'),
+    retry.operationId,
+  );
+  assert.equal(
+    JSON.parse(bodies[1].body as string).deletionBatchId,
+    retry.operationId,
+  );
+});

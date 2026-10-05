@@ -106,7 +106,7 @@ async function requireRecovery(tx: Transaction, id: string) {
   return recoveryFromRow(row);
 }
 
-/** A retry appends only command metadata, so a current local projection is never rolled back. */
+/** Retrying retains current content; a retried deletion gets a new batch for its new operation ID. */
 export async function retryRecovery(
   database: AbstractPowerSyncDatabase,
   userId: string,
@@ -117,13 +117,36 @@ export async function retryRecovery(
     if (recovery.retryOperationId)
       throw new Error('This recovery is already waiting to retry.');
     const action = recovery.command.action;
-    const targets =
+    let targets =
       action.kind === 'reorder'
         ? action.taskIds.map((taskId) => ({
             table: 'tasks' as const,
             id: taskId,
           }))
         : [commandTarget(action)!];
+    if (action.kind === 'trash') {
+      const current = await getLocalTask(tx, action.taskId);
+      if (
+        current.deletedAt &&
+        current.deletionBatchId !== recovery.command.operationId
+      )
+        throw new Error(
+          'This task was deleted again. Review its current Trash entry before retrying.',
+        );
+      const subtree = await tx.getAll<{ id: string }>(
+        `WITH RECURSIVE subtree AS (
+        SELECT id FROM tasks WHERE id = ? UNION
+        SELECT t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id
+        WHERE t.deleted_at IS NULL OR t.deletion_batch_id = ?
+      ) SELECT id FROM subtree`,
+        [action.taskId, recovery.command.operationId],
+      );
+      targets = subtree.map(({ id: taskId }) => ({
+        table: 'tasks',
+        id: taskId,
+      }));
+    }
+
     // Read the SDK's queue under the same write lock. Never remove, rewrite, or reorder its entries.
     const pending = await tx.getAll<{ data: string }>(
       'SELECT data FROM ps_crud',
@@ -175,10 +198,22 @@ export async function retryRecovery(
           await assertTaskWrite(tx, await getLocalTask(tx, target.id), userId);
         if (target.table === 'milestones')
           await assertProjectWrite(tx, String(row.project_id));
-        await tx.execute(
-          `UPDATE ${target.table} SET _metadata = ? WHERE id = ?`,
-          [metadata, target.id],
-        );
+        if (action.kind === 'trash')
+          await tx.execute(
+            'UPDATE tasks SET deleted_at = ?, deleted_by = ?, deletion_batch_id = ?, active_timer_started_at = NULL, _metadata = ? WHERE id = ?',
+            [
+              new Date().toISOString(),
+              userId,
+              operationId,
+              metadata,
+              target.id,
+            ],
+          );
+        else
+          await tx.execute(
+            `UPDATE ${target.table} SET _metadata = ? WHERE id = ?`,
+            [metadata, target.id],
+          );
       }
     }
     await tx.execute(
