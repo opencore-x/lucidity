@@ -1,3 +1,6 @@
+-- Ordinary PostgreSQL reference setup, verified by the local acceptance suite.
+-- Neon role creation and effective permissions must first pass the deployment
+-- gate in README.md; do not run this unchanged or substitute an admin credential.
 -- Run as the database owner after normal Drizzle migrations, on the selected branch.
 -- Create the password out of band; this script deliberately contains no password.
 CREATE ROLE lucidity_sync WITH REPLICATION LOGIN;
