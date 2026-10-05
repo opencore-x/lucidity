@@ -64,6 +64,20 @@ export async function resolveSyncOccurrence(taskId: string, occurrenceId: string
     return byId;
   }
   if (!identity) return undefined;
+  await db.execute(sql`SELECT maintain_task_occurrences(${taskId}::uuid)`);
+  // An offline series may upload after the server's rolling window has passed
+  // a captured day. Derive that occurrence from the current rule, never from a
+  // client-supplied date. An obsolete rule version cannot create new history.
+  await db.execute(sql`
+    INSERT INTO task_occurrences(task_id, version, ordinal, scheduled_date, due_date, reminder_at)
+    SELECT id, recurrence_version, ${identity.ordinal}::integer,
+      recurrence_date(recurrence_anchor, recurring_frequency, ${identity.ordinal}::integer),
+      recurrence_date(recurrence_anchor, recurring_frequency, ${identity.ordinal}::integer),
+      occurrence_reminder(recurrence_date(recurrence_anchor, recurring_frequency, ${identity.ordinal}::integer), recurring_reminder, recurrence_time_zone)
+    FROM tasks WHERE id = ${taskId}::uuid AND recurrence_version = ${identity.version}::integer
+      AND recurring_frequency IS NOT NULL AND deleted_at IS NULL
+    ON CONFLICT(task_id, version, ordinal) DO NOTHING
+  `);
   const [byIdentity] = await db.select().from(taskOccurrences).where(and(eq(taskOccurrences.taskId, taskId), eq(taskOccurrences.version, identity.version), eq(taskOccurrences.ordinal, identity.ordinal)));
   return byIdentity;
 }

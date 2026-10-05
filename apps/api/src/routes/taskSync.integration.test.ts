@@ -164,6 +164,18 @@ describe('durable task uploads', { skip: !hasDb && 'set TEST_DATABASE_URL' }, ()
     assert.equal((await upload(unknown)).status, 404);
   });
 
+  test('late offline recurrence completion fills a missed historical identity from the server rule', async () => {
+    const task = (await alice('POST', '/api/tasks', {
+      title: 'Long offline', dueDate: '2020-01-01', recurringFrequency: 'daily', recurrenceAnchor: '2020-01-01', recurrenceTimeZone: 'UTC',
+    })).body;
+    const value = command({ kind: 'complete', taskId: task.id, occurrenceId: uuidv7(), occurrenceIdentity: { version: 1, ordinal: 1 }, state: 'completed' });
+    assert.equal((await upload(value)).status, 200);
+    assert.equal((await upload(value)).status, 200);
+    const { db } = await import('../lib/db.js');
+    const row = (await db.execute(`SELECT state, due_date::text AS due FROM task_occurrences WHERE task_id='${task.id}' AND version=1 AND ordinal=1`)).rows[0];
+    assert.deepEqual(row, { state: 'completed', due: '2020-01-02' });
+  });
+
   test('unsupported versions and implicit toggles are rejected before mutating', async () => {
     const task = (await alice('POST', '/api/tasks', { title: 'Unchanged' })).body;
     const value = command({ kind: 'complete', taskId: task.id, state: 'completed' });
