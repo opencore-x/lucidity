@@ -1,4 +1,4 @@
-import type { AbstractPowerSyncDatabase } from '@powersync/common';
+import type { AbstractPowerSyncDatabase, Transaction } from '@powersync/common';
 import {
   TaskSchema,
   TaskSyncActionSchema,
@@ -6,61 +6,98 @@ import {
   type TaskSyncAction,
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
-import { taskColumns } from './task-schema';
+import { taskFromRow } from './task-rows';
+import {
+  assertParent,
+  assertProjectWrite,
+  assertTaskWrite,
+  getLocalTask,
+  liveSubtree,
+  transferTask,
+  writeTask,
+} from './task-persistence';
 
-const jsonFields = new Set([
-  'previousIdentifiers',
-  'captureContext',
-  'recurringReminder',
-]);
-const dateFields = new Set([
-  'dueDate',
-  'reminderAt',
-  'completedAt',
-  'deletedAt',
-  'reviewedAt',
-  'activeTimerStartedAt',
-  'createdAt',
-  'updatedAt',
-]);
-const snake = (name: string) =>
-  name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-const camel = (name: string) =>
-  name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+export { taskFromRow } from './task-rows';
 
-export function taskFromRow(row: Record<string, unknown>): Task {
-  const values: Record<string, unknown> = {};
-  for (const [column, value] of Object.entries(row)) {
-    const field = camel(column);
-    if (jsonFields.has(field) && typeof value === 'string')
-      values[field] = JSON.parse(value);
-    else if (dateFields.has(field) && typeof value === 'string') {
-      // Postgres timestamp-without-time-zone is UTC in Lucidity, on every device.
-      values[field] = /(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(value)
-        ? value
-        : `${value.replace(' ', 'T')}Z`;
-    } else values[field] = value;
-  }
-  return TaskSchema.parse(values);
+function createdTask(
+  action: Extract<TaskSyncAction, { kind: 'create' }>,
+  userId: string,
+  now: Date,
+): Task {
+  return TaskSchema.parse({
+    ...action.data,
+    userId,
+    projectId: action.data.projectId ?? null,
+    milestoneId: action.data.milestoneId ?? null,
+    parentTaskId: action.data.parentTaskId ?? null,
+    assigneeId: action.data.assigneeId ?? null,
+    description: action.data.description ?? null,
+    position: action.data.position ?? null,
+    taskNumber: null,
+    previousIdentifiers: [],
+    captureRevision: 0,
+    dueDate: action.data.dueDate ?? null,
+    reminderAt: action.data.reminderAt ?? null,
+    completedAt:
+      action.data.status === 'completed'
+        ? (action.data.completedAt ?? now)
+        : null,
+    recurringFrequency: action.data.recurringFrequency ?? null,
+    recurrenceVersion: 0,
+    recurrenceTimeZone: action.data.recurrenceTimeZone ?? 'UTC',
+    currentOccurrenceId: null,
+    reviewedAt: null,
+    activeTimerStartedAt: null,
+    totalElapsedSeconds: 0,
+    createdAt: now,
+    updatedAt: now,
+  });
 }
 
-function columnsFor(values: Record<string, unknown>) {
-  return Object.entries(values)
-    .filter(
-      ([key, value]) =>
-        value !== undefined && (key === 'id' || snake(key) in taskColumns),
-    )
-    .map(
-      ([key, value]) =>
-        [
-          snake(key),
-          value instanceof Date
-            ? value.toISOString()
-            : jsonFields.has(key) && value !== null
-              ? JSON.stringify(value)
-              : value,
-        ] as const,
+async function restoreTree(
+  tx: Transaction,
+  current: Task,
+  action: Extract<TaskSyncAction, { kind: 'restore' }>,
+  metadata: string,
+  userId: string,
+  now: Date,
+) {
+  if (!current.deletedAt || current.deletionBatchId !== action.deletionBatchId)
+    throw new Error('This task’s deletion has changed.');
+  if (current.deletedAt.getTime() <= now.getTime() - 30 * 86_400_000)
+    throw new Error('The 30-day restore window has expired.');
+  if (current.parentTaskId) {
+    const parent = await getLocalTask(tx, current.parentTaskId);
+    if (parent.deletedAt) throw new Error('Restore the parent task first.');
+  }
+  const rows = await tx.getAll<Record<string, unknown>>(
+    `WITH RECURSIVE subtree AS (
+    SELECT id FROM tasks WHERE id = ? UNION
+    SELECT t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id WHERE t.deletion_batch_id = ?
+  ) SELECT tasks.* FROM tasks JOIN subtree ON tasks.id = subtree.id`,
+    [current.id, action.deletionBatchId],
+  );
+  for (const row of rows) {
+    const task = taskFromRow(row);
+    await assertTaskWrite(tx, task, userId);
+    let parentTaskId = task.parentTaskId;
+    if (parentTaskId) {
+      const parent = await getLocalTask(tx, parentTaskId);
+      if (parent.projectId !== task.projectId) parentTaskId = null;
+    }
+    await writeTask(
+      tx,
+      {
+        ...task,
+        parentTaskId,
+        deletedAt: null,
+        deletedBy: null,
+        deletionBatchId: null,
+        updatedAt: now,
+      },
+      metadata,
     );
+  }
 }
 
 /** Local commit is the save. PowerSync records the command metadata in the same transaction. */
@@ -71,111 +108,173 @@ export async function saveTaskAction(
 ): Promise<{ task: Task; operationId: string }> {
   const action = TaskSyncActionSchema.parse(requested);
   const operationId = uuidv7();
-  const metadata = JSON.stringify({ version: 1, operationId, action });
   const now = new Date();
   return database.writeTransaction(async (tx) => {
     const id = action.kind === 'create' ? action.data.id : action.taskId;
-    const row = await tx.getOptional<Record<string, unknown>>(
-      'SELECT * FROM tasks WHERE id = ?',
-      [id],
-    );
-    let values: Record<string, unknown>;
+    let metadata = JSON.stringify({ version: 1, operationId, action });
     if (action.kind === 'create') {
-      if (row) throw new Error('This task already exists on the device.');
-      values = {
-        ...action.data,
-        id,
-        userId,
-        projectId: action.data.projectId ?? null,
-        milestoneId: action.data.milestoneId ?? null,
-        parentTaskId: action.data.parentTaskId ?? null,
-        assigneeId: action.data.assigneeId ?? null,
-        description: action.data.description ?? null,
-        position: action.data.position ?? null,
-        taskNumber: null,
-        previousIdentifiers: [],
-        captureRevision: 0,
-        dueDate: action.data.dueDate ?? null,
-        reminderAt: action.data.reminderAt ?? null,
-        completedAt: action.data.status === 'completed' ? now : null,
-        recurringFrequency: action.data.recurringFrequency ?? null,
-        recurrenceVersion: 0,
-        recurrenceTimeZone: action.data.recurrenceTimeZone ?? 'UTC',
-        currentOccurrenceId: null,
-        reviewedAt: null,
-        activeTimerStartedAt: null,
-        totalElapsedSeconds: 0,
-        createdAt: now,
-        updatedAt: now,
-      };
+      if (await tx.getOptional('SELECT id FROM tasks WHERE id = ?', [id]))
+        throw new Error('This task already exists on the device.');
+      if (action.data.parentTaskId && action.data.projectId === undefined) {
+        action.data.projectId = (
+          await getLocalTask(tx, action.data.parentTaskId)
+        ).projectId;
+        metadata = JSON.stringify({ version: 1, operationId, action });
+      }
+      const task = createdTask(action, userId, now);
+      await assertTaskWrite(tx, task, userId);
+      await assertParent(tx, id, task.parentTaskId, task.projectId, userId);
+      if (task.recurringFrequency && !task.dueDate)
+        throw new Error('A repeating task needs a due date.');
+      await writeTask(tx, task, metadata, true);
     } else {
-      if (!row) throw new Error('This task is not saved on the device yet.');
-      const current = taskFromRow(row);
+      const current = await getLocalTask(tx, id);
+      await assertTaskWrite(tx, current, userId);
       if (current.deletedAt && action.kind !== 'restore')
         throw new Error('Restore this task before editing it.');
       switch (action.kind) {
-        case 'update':
+        case 'update': {
           if (
             current.recurringFrequency &&
             action.data.status !== undefined &&
             action.data.recurringFrequency !== null &&
             (action.data.status === 'completed' ||
               current.status === 'completed')
-          ) {
+          )
             throw new Error(
               'Choose the occurrence to complete this repeating task.',
             );
+          let next = TaskSchema.parse({
+            ...current,
+            ...action.data,
+            updatedAt: now,
+          });
+          if (action.data.dueDate !== undefined) {
+            next.dueDatePrecision = null;
+            next.dueTimeZone = null;
           }
-          values = { ...action.data };
+          if (action.data.dueDate === null) {
+            next.recurringFrequency = null;
+            next.recurringReminder = null;
+            next.currentOccurrenceId = null;
+          }
+          if (next.recurringFrequency && !next.dueDate)
+            throw new Error('A repeating task needs a due date.');
+          if (next.recurringReminder && !next.recurringFrequency)
+            throw new Error('A repeating reminder needs a repeating task.');
+          if (action.data.parentTaskId)
+            await assertParent(
+              tx,
+              id,
+              action.data.parentTaskId,
+              next.projectId,
+              userId,
+            );
+          const subtree = await liveSubtree(tx, id);
+          if (next.projectId !== current.projectId) {
+            await assertProjectWrite(tx, next.projectId);
+            for (const child of subtree)
+              await assertTaskWrite(tx, child, userId);
+            next = await transferTask(tx, current, next);
+          }
+          await writeTask(tx, next, metadata);
+          const moved = new Set([id]);
+          // Children are traversed repeatedly so parent links stay intact regardless of row order.
+          for (let pass = 0; pass < subtree.length; pass++) {
+            let changed = false;
+            for (const child of subtree) {
+              if (
+                moved.has(child.id) ||
+                !child.parentTaskId ||
+                !moved.has(child.parentTaskId) ||
+                child.projectId !== current.projectId
+              )
+                continue;
+              moved.add(child.id);
+              changed = true;
+              if (
+                next.projectId !== current.projectId &&
+                child.projectId === current.projectId
+              ) {
+                await writeTask(
+                  tx,
+                  await transferTask(tx, child, {
+                    ...child,
+                    projectId: next.projectId,
+                    milestoneId: null,
+                    assigneeId: null,
+                    updatedAt: now,
+                  }),
+                  metadata,
+                );
+              }
+            }
+            if (!changed) break;
+          }
+          if (
+            action.data.dueDate !== undefined &&
+            !current.recurringFrequency &&
+            !action.data.recurringFrequency
+          ) {
+            for (const original of subtree) {
+              if (original.id === id) continue;
+              await assertTaskWrite(tx, original, userId);
+              const child = await getLocalTask(tx, original.id);
+              await writeTask(
+                tx,
+                { ...child, dueDate: next.dueDate, updatedAt: now },
+                metadata,
+              );
+            }
+          }
           break;
+        }
         case 'complete':
           if (current.recurringFrequency && !action.occurrenceId)
             throw new Error(
-              'Sync this task before completing its first occurrence.',
+              'Choose the occurrence to complete this repeating task.',
             );
-          values =
+          await writeTask(
+            tx,
             !action.occurrenceId ||
-            action.occurrenceId === current.currentOccurrenceId
+              action.occurrenceId === current.currentOccurrenceId
               ? {
+                  ...current,
                   status: action.state,
-                  completedAt: action.state === 'completed' ? now : null,
+                  completedAt:
+                    action.state === 'completed'
+                      ? (current.completedAt ?? now)
+                      : null,
+                  updatedAt: now,
                 }
-              : {};
+              : current,
+            metadata,
+          );
           break;
         case 'occurrence':
-          values = {};
+          await writeTask(tx, current, metadata);
           break;
         case 'trash':
-          values = {
-            deletedAt: now,
-            deletedBy: userId,
-            deletionBatchId: operationId,
-          };
+          for (const child of await liveSubtree(tx, id)) {
+            await assertTaskWrite(tx, child, userId);
+            await writeTask(
+              tx,
+              {
+                ...child,
+                deletedAt: now,
+                deletedBy: userId,
+                deletionBatchId: operationId,
+                activeTimerStartedAt: null,
+              },
+              metadata,
+            );
+          }
           break;
         case 'restore':
-          if (current.deletionBatchId !== action.deletionBatchId)
-            throw new Error('This task’s deletion has changed.');
-          values = { deletedAt: null, deletedBy: null, deletionBatchId: null };
+          await restoreTree(tx, current, action, metadata, userId, now);
           break;
       }
     }
-    const columns = columnsFor(values);
-    if (action.kind === 'create') {
-      await tx.execute(
-        `INSERT INTO tasks (${columns.map(([name]) => name).join(',')}, _metadata)
-        VALUES (${columns.map(() => '?').join(',')}, ?)`,
-        [...columns.map(([, value]) => value), metadata],
-      );
-    } else {
-      await tx.execute(
-        `UPDATE tasks SET ${[...columns.map(([name]) => `${name} = ?`), '_metadata = ?'].join(',')} WHERE id = ?`,
-        [...columns.map(([, value]) => value), metadata, id],
-      );
-    }
-    const saved = await tx.get<Record<string, unknown>>(
-      'SELECT * FROM tasks WHERE id = ?',
-      [id],
-    );
-    return { task: taskFromRow(saved), operationId };
+    return { task: await getLocalTask(tx, id), operationId };
   });
 }

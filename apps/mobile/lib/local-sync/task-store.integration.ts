@@ -257,3 +257,183 @@ test('invalid local persistence rolls back the task together with its upload', a
   assert.equal((await f.database.getAll('SELECT * FROM tasks')).length, 0);
   assert.equal(await f.database.getNextCrudTransaction(), null);
 });
+
+async function localProject(database: PowerSyncDatabase, key: string) {
+  const id = uuidv7();
+  await database.execute(
+    `INSERT INTO projects(id, user_id, name, key, is_archived, ai_review_depth, visibility, previous_keys, user_access, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 0, 'light', 'private', '[]', 'owner', ?, ?)`,
+    [id, userId, key, key, new Date().toISOString(), new Date().toISOString()],
+  );
+  return id;
+}
+
+test('subtask creation, nested moves and due-date cascades commit one command per action', async (t) => {
+  const f = await fixture(t);
+  const source = await localProject(f.database, 'OLD'),
+    destination = await localProject(f.database, 'NEW');
+  const parent = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Parent',
+      projectId: source,
+      status: 'pending',
+      priority: 500,
+    },
+  });
+  const child = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Child',
+      parentTaskId: parent.task.id,
+      status: 'pending',
+      priority: 500,
+    },
+  });
+  const leaf = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Leaf',
+      parentTaskId: child.task.id,
+      status: 'pending',
+      priority: 500,
+    },
+  });
+  assert.equal(child.task.projectId, source);
+  assert.equal(leaf.task.projectId, source);
+  await f.database.execute('UPDATE tasks SET task_number = 9 WHERE id = ?', [
+    child.task.id,
+  ]);
+  const changed = await saveTaskAction(f.database, userId, {
+    kind: 'update',
+    taskId: parent.task.id,
+    data: { projectId: destination, dueDate: new Date('2026-11-01T00:00:00Z') },
+  });
+  const rows = (
+    await f.database.getAll<Record<string, unknown>>('SELECT * FROM tasks')
+  ).map(taskFromRow);
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.equal(row.projectId, destination);
+    assert.equal(row.dueDate?.toISOString(), '2026-11-01T00:00:00.000Z');
+    assert.equal(row.taskNumber, null);
+  }
+  assert.equal(
+    rows.find((row) => row.id === leaf.task.id)?.parentTaskId,
+    child.task.id,
+  );
+  assert.deepEqual(
+    rows.find((row) => row.id === child.task.id)?.previousIdentifiers,
+    ['OLD-9'],
+  );
+  await f.reopen();
+  const pending = await f.database.getAll<{ data: string }>(
+    'SELECT data FROM ps_crud',
+  );
+  const changes = pending
+    .map((row) => JSON.parse(row.data))
+    .filter(
+      (row) =>
+        row.metadata &&
+        JSON.parse(row.metadata).operationId === changed.operationId,
+    );
+  assert.ok(changes.length >= 3);
+  assert.equal(new Set(changes.map((row) => row.metadata)).size, 1);
+  await assert.rejects(
+    saveTaskAction(f.database, userId, {
+      kind: 'update',
+      taskId: parent.task.id,
+      data: { parentTaskId: leaf.task.id },
+    }),
+    /ancestor/,
+  );
+});
+
+test('Trash and Undo preserve earlier deletions and reject child restore beneath a deleted parent', async (t) => {
+  const f = await fixture(t);
+  const parent = await create(f.database, 'Parent');
+  const addChild = (title: string) =>
+    saveTaskAction(f.database, userId, {
+      kind: 'create',
+      data: {
+        id: uuidv7(),
+        title,
+        parentTaskId: parent.task.id,
+        status: 'pending',
+        priority: 500,
+      },
+    });
+  const earlier = await addChild('Deleted separately');
+  const later = await addChild('Deleted with parent');
+  const first = await saveTaskAction(f.database, userId, {
+    kind: 'trash',
+    taskId: earlier.task.id,
+  });
+  const batch = await saveTaskAction(f.database, userId, {
+    kind: 'trash',
+    taskId: parent.task.id,
+  });
+  await assert.rejects(
+    saveTaskAction(f.database, userId, {
+      kind: 'restore',
+      taskId: later.task.id,
+      deletionBatchId: batch.operationId,
+    }),
+    /parent/,
+  );
+  await f.reopen();
+  await saveTaskAction(f.database, userId, {
+    kind: 'restore',
+    taskId: parent.task.id,
+    deletionBatchId: batch.operationId,
+  });
+  const rows = (
+    await f.database.getAll<Record<string, unknown>>('SELECT * FROM tasks')
+  ).map(taskFromRow);
+  assert.equal(rows.find((row) => row.id === later.task.id)?.deletedAt, null);
+  assert.equal(
+    rows.find((row) => row.id === earlier.task.id)?.deletionBatchId,
+    first.operationId,
+  );
+});
+
+test('known view-only access rejects writes without changing rows or the SDK queue', async (t) => {
+  const f = await fixture(t);
+  const projectId = await localProject(f.database, 'VIEW');
+  const task = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Shared',
+      projectId,
+      status: 'pending',
+      priority: 500,
+    },
+  });
+  await f.database.execute(
+    'INSERT INTO project_access(id, user_access) VALUES (?, ?)',
+    [projectId, 'view'],
+  );
+  const before = await f.database.getAll('SELECT * FROM ps_crud');
+  await assert.rejects(
+    saveTaskAction(f.database, userId, {
+      kind: 'update',
+      taskId: task.task.id,
+      data: { title: 'Must not save' },
+    }),
+    /read-only/,
+  );
+  assert.deepEqual(await f.database.getAll('SELECT * FROM ps_crud'), before);
+  assert.equal(
+    (
+      await f.database.get<{ title: string }>(
+        'SELECT title FROM tasks WHERE id = ?',
+        [task.task.id],
+      )
+    ).title,
+    'Shared',
+  );
+});

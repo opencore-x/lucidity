@@ -48,7 +48,7 @@ test('local queries keep list scopes, literal search, Trash and progress indepen
   );
   await database.execute(
     'INSERT INTO project_access(id, user_access) VALUES (?, ?)',
-    [projectId, 'view'],
+    [projectId, 'edit'],
   );
   await database.execute(
     'INSERT INTO milestones(id, project_id, user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -120,9 +120,17 @@ test('local queries keep list scopes, literal search, Trash and progress indepen
     )?.total,
     1,
   );
+  await database.execute(
+    'UPDATE project_access SET user_access = ? WHERE id = ?',
+    ['view', projectId],
+  );
   assert.equal(
     projectFromRow((await read(projectQuery(projectId)))[0]).userAccess,
     'view',
+  );
+  await database.execute(
+    'UPDATE project_access SET user_access = ? WHERE id = ?',
+    ['edit', projectId],
   );
   await saveTaskAction(database, userId, {
     kind: 'trash',
