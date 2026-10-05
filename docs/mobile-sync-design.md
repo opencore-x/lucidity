@@ -4,6 +4,8 @@ Status: **first Card Studio slice implemented**, 17 September 2026. The broader
 application rollout remains under parent #25. See the implementation record below;
 subsequent sections retain the architecture and rollout direction.
 
+5 October 2026: the task rollout now has a proposed PowerSync/WatermelonDB comparison below. Neither candidate has been installed or validated in Lucidity. The Card Studio implementation remains the shipped baseline; its results are not evidence for either candidate.
+
 Lucidity tracking: **#25 — Local sync: instant interactions and durable offline
 changes** is the existing parent, expanded with this design. **#449 — Card
 Studio: instant interactions and durable preference sync** is its attached child.
@@ -11,6 +13,35 @@ After #449 finishes, return to #25 with validation and remaining cases. Keep the
 parent open for the feature audit and additional agent-created subtasks. The
 essential proposal is also stored in the tickets so agents can work without this
 local document.
+
+## Task sync pilots, 5 October 2026
+
+I want to compare PowerSync and WatermelonDB on the same small task workflow before choosing the app's sync engine. The existing parent #25 is still pending, verified through the task service on 5 October. This comparison evaluates the implementation of its durability contract; it does not replace the separate Notes/iCloud storage contract.
+
+Both pilots should use one task-list/editor interface, the same synthetic accounts and fixtures, and separate local databases. Keep them under `spikes/mobile-sync/`, outside the release app. Run them sequentially against isolated test databases. Reuse Lucidity's domain validation for task writes where possible and record every required API change. The engines can have different transport endpoints, but must obey the same permissions and task behavior.
+
+First prove that each candidate builds and runs with the app's Expo 57 / React Native 0.86.3 versions on iOS and Android. Pin the tested library versions and record any native patches or configuration plugins. Stop and report a compatibility failure before investing in a larger integration. Browser or Node tests cannot establish mobile durability or native compatibility.
+
+Then exercise task creation, editing, completion, deletion and Undo, including a newly created project's parent/subtask dependencies. Include one recurring task so an offline completion must target the captured occurrence rather than whichever occurrence is current when the request arrives. Use 1,000 tasks for functional acceptance and 10,000 for a separate performance pass.
+
+| Scenario | Required evidence from both pilots |
+| --- | --- |
+| Offline launch and restart | After initial sync, existing tasks and offline edits survive force quit/reopen. The saved account can reach its data without a fresh network request. A project need not have been opened before going offline. |
+| Reconnection and interrupted uploads | Create/edit/complete/delete synchronize; dropping a response after server commit does not duplicate a task, advance recurrence twice, or repeat a side effect. Newer local edits survive delayed responses. |
+| Concurrent devices | Independent-field edits survive. Same-field conflicts and delete-versus-edit have explicit, repeatable outcomes. Record what the library supplies and what we implement. |
+| Other writers | Changes through the existing API, including web/MCP writes and cascade effects, reach the phone. Test permissions changing while a device is offline. |
+| Accounts and failures | Expired authentication pauses sending and preserves work. Switching accounts never exposes or uploads another account's records. Permanent rejection preserves recoverable intent without blocking unrelated tasks. |
+| Storage and upgrades | Failed local persistence never reports a successful save. A schema upgrade preserves pending edits; an older client returning after an upgrade is handled explicitly. |
+
+For PowerSync, run its real service against the test Postgres database and exercise its native SQLite adapter and upload queue. A mocked stream is not a completed pilot. Keep writes behind our API and measure the work needed for validation, operation receipts, rejection recovery, and recurrence. Its [React Native SDK](https://docs.powersync.com/client-sdks/reference/react-native-and-expo) and [write integration](https://docs.powersync.com/handling-writes/writing-client-changes) describe these seams.
+
+For WatermelonDB, implement the actual [pull/push protocol](https://watermelondb.dev/docs/Sync/Backend), including a consistent change cursor, deletion records, permission changes, transaction boundaries, and writes from existing clients. Measure that backend work as part of the comparison. Its [default per-column client-wins conflict policy](https://watermelondb.dev/docs/Implementation/SyncImpl) must be assessed against task semantics rather than assumed to be our desired behavior.
+
+Correctness and native compatibility are pass/fail requirements. Among candidates that pass, compare implementation and maintenance burden, additional services, migration effort, local launch/query latency, reconnect time, bytes transferred, and app/storage size. Report timings on the same device and fixtures. Include estimated hosting cost and verified assumptions: [Postgres replication can prevent Neon scale-to-zero](https://neon.com/blog/building-patterns-unlocked-by-scale-to-zero), which matters for this app's low-idle-cost preference. Local testing alone cannot verify a Neon bill.
+
+Use installed local Postgres for lightweight checks and existing CI for service containers and heavyweight build checks. The Mac was down to about 2.9 GiB free at planning time. Do not rebuild local Docker images under the current hosting preference; use a temporary remote test service if the PowerSync service cannot run within the available setup. Keep production database settings and paid provisioning outside this pilot setup.
+
+The deliverable is reproducible pilot code, a results table separating passed, failed and untested cases, and one recommendation with remaining risks. PowerSync is the initial hypothesis because more replication machinery is provided; WatermelonDB can win if its additional backend code is manageable and its deployment/cost advantages matter more. No winner is selected yet. Migration of tasks/projects and their Today, Week and search views follows the selection, with one durable sender owning each migrated write.
 
 ## Implementation record — 17 September 2026
 
