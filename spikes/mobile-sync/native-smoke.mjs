@@ -1,5 +1,6 @@
 // Run only on disposable CI simulators/emulators. Never targets a physical device.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -187,10 +188,27 @@ try {
     fixture.verify();
     writeFileSync(join(evidence, 'http-receipts.json'), JSON.stringify({ receipts: [...fixture.receipts], events: fixture.events }, null, 2));
   }
+  const sourceHashes = candidate === 'powersync' ? Object.fromEntries(
+    ['task-schema.ts', 'task-queries.ts', 'task-recurrence.ts', 'task-occurrence-source.ts'].map(name => [
+      name, createHash('sha256').update(readFileSync(resolve(root, '../../../../apps/mobile/lib/local-sync', name))).digest('hex'),
+    ]),
+  ) : undefined;
+  const performance = candidate === 'powersync' ? phases.at(-1).performance : undefined;
+  if (candidate === 'powersync') {
+    assert.equal(performance?.dataset.tasks, 1100, 'Missing native performance evidence');
+    assert(performance.dataset.occurrences >= 11000);
+    assert(performance.nativeRuntime.hermes, 'Expected the embedded Hermes runtime');
+    writeFileSync(join(evidence, 'performance.json'), JSON.stringify({
+      ...performance, sourceHashes,
+      sourceRevision: process.env.GITHUB_SHA ?? command('git', ['rev-parse', 'HEAD'], { capture: true }),
+      versions: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies,
+    }, null, 2));
+  }
   writeFileSync(join(evidence, 'result.json'), JSON.stringify({
     candidate, platform, status: 'passed', appId, artifact, first, second, phases,
     sourceRevision: process.env.GITHUB_SHA ?? command('git', ['rev-parse', 'HEAD'], { capture: true }),
     nativeAppBytes: artifactBytes(artifact),
+    sourceHashes, performance,
     sizeScope: platform === 'ios' ? 'Unsigned simulator .app contents, not App Store download size' : 'x86_64 emulator release APK, not Play Store download size',
     scope: candidate === 'powersync'
       ? 'Production task schema, stores, SQL queries and connector on native SQLite/Hermes. HTTP receipt fixture, no real Clerk session, full application UI or PowerSync download stream.'
