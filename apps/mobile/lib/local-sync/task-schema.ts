@@ -104,6 +104,8 @@ export const taskSyncSchema = new Schema({
   task_sync_recoveries: new Table(
     {
       command: column.text,
+      snapshot: column.text,
+      retry_operation_id: column.text,
       reason: column.text,
       status: column.integer,
       created_at: column.text,

@@ -9,6 +9,7 @@ import {
   taskSyncRequest,
 } from '@lucidity/shared';
 import { withRequestTimeout } from '../request-timeout';
+import { archiveTaskRejection } from './task-recovery';
 
 type Options = {
   /** Both callbacks must be bound to the account session that opened this database. */
@@ -77,22 +78,20 @@ export function taskConnector(options: Options): PowerSyncBackendConnector {
             typeof body?.error === 'string'
               ? body.error
               : `Task upload rejected (${response.status}).`;
-          // Commit recovery before acknowledgment. Disk failure leaves the SDK queue intact.
-          await database.execute(
-            `INSERT OR REPLACE INTO task_sync_recoveries(id, command, reason, status, created_at)
-            VALUES (?, ?, ?, ?, ?)`,
-            [
-              command.operationId,
-              JSON.stringify(command),
-              reason,
-              response.status,
-              new Date().toISOString(),
-            ],
+          await archiveTaskRejection(
+            database,
+            command,
+            reason,
+            response.status,
           );
         } else {
           const ack = TaskSyncAckSchema.parse(response.body);
           if (ack.operationId !== command.operationId)
             throw new Error('The server acknowledged another task upload.');
+          await database.execute(
+            'DELETE FROM task_sync_recoveries WHERE retry_operation_id = ?',
+            [command.operationId],
+          );
         }
         options.assertActive();
         sent.set(command.operationId, change.metadata);
