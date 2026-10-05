@@ -9,6 +9,11 @@ on:
       - 'apps/mobile/lib/request-timeout.ts'
       - 'packages/shared/src/**'
   workflow_dispatch:
+    inputs:
+      include_watermelon:
+        description: Also rebuild the earlier Watermelon native comparison
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -85,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        candidate: [powersync, watermelondb]
+        candidate: ${{ fromJSON(inputs.include_watermelon && '["powersync", "watermelondb"]' || '["powersync"]') }}
     env:
       CI: 'true'
       EXPO_NO_TELEMETRY: '1'
@@ -117,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        candidate: [powersync, watermelondb]
+        candidate: ${{ fromJSON(inputs.include_watermelon && '["powersync", "watermelondb"]' || '["powersync"]') }}
     env:
       CI: 'true'
       EXPO_NO_TELEMETRY: '1'
