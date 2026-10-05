@@ -19,6 +19,11 @@ on:
         description: Optional public Clerk key, otherwise uses MOBILE_SYNC_CLERK_PUBLISHABLE_KEY
         type: string
         required: false
+      ios_runner:
+        description: Standard host used to compile the arm64 Simulator app
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
 
 permissions:
   contents: read
@@ -43,7 +48,8 @@ jobs:
   ios:
     name: Compile full Lucidity Dev / iOS simulator
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
-    runs-on: macos-26
+    # This job compiles arm64 but does not run the app; an Intel host is sufficient.
+    runs-on: ${{ inputs.ios_runner || 'macos-26-intel' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +61,8 @@ jobs:
       - name: Install mobile dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
       - run: pnpm --filter @lucidity/shared build
+      - name: Verify the iOS Simulator compiler target
+        run: node spikes/mobile-sync/full-app/ios-toolchain.mjs
       - name: Prepare pinned native binaries and development configuration
         run: node spikes/mobile-sync/full-app/prepare.mjs ios
       - name: Generate the full iOS project
