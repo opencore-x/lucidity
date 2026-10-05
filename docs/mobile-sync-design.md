@@ -18,7 +18,7 @@ before its signed-in native acceptance and staged service setup pass.
 | #478 Retry-safe uploads | Account-scoped receipts and existing authenticated domain handlers | Staged migration/deployment |
 | #479 Account replication | Authorized CDC projections, JWT/JWKS, account provider, cached profile and Clerk resource cache | Full native account/bootstrap acceptance |
 | #480 Device reads | SQLite facade for lists, details, search, counts, projects, milestones and occurrences; SQL changes refresh active queries | Native screen acceptance |
-| #481 Offline mutations | Atomic task/tree commands, project/milestone creation, order, completion, recurrence, Trash and captured-batch Undo | Native airplane-mode acceptance and final review fixes |
+| #481 Offline mutations | Atomic task/tree commands, project/milestone creation, order, completion, recurrence, Trash and captured-batch Undo | Native airplane-mode acceptance |
 | #482 Status/recovery | Native iOS/Android saved-tasks screens, pending count, retry/copy/export/discard | Native visual and interaction verification |
 | #483 Native acceptance | Production modules exercised by the expanded native fixture | CI runtime runs and the actual signed-in Lucidity UI flow |
 | #484 Hosted preparation | Pinned image, Compose, restricted replication role/publication, monitoring and staged runbook | CI image proof, host capacity/billing confirmation, explicit provisioning/release |
@@ -68,14 +68,20 @@ before its signed-in native acceptance and staged service setup pass.
 
 ### Validation and next steps
 
-The merged implementation passes 450 mobile unit tests, 34 real SQLite integration
+The merged implementation passes 451 mobile unit tests, 34 real SQLite integration
 tests, 388 API tests against disposable PostgreSQL, and a cross-package
 SQLite-to-real-API lost-acknowledgment test. A subsequent account-switch regression
 also passes: completion Undo captures its original runtime and account transitions
 clear old toasts. iOS task text now waits for persistence acknowledgment and keeps
 its draft after rejection. Changed-file lint and type checks pass; existing
 SwiftUI/Android twin audit debt remains outside the new twinned recovery screen.
-Both complete-app Hermes/Metro exports passed before these final JavaScript fixes.
+Both complete-app Hermes/Metro exports passed with the final account/editor fixes.
+A subsequent real SQLite regression verifies that replay after archiving a
+rejected retry, but before completing its queue transaction, reuses the existing
+recovery. All seven recovery cases pass with that fix (`a58433d2`), which adds one
+case to the previously run 34-case SQLite suite. The native acceptance bundles
+have been refreshed from this source. Storage bootstrap failures now reveal the
+retry screen instead of leaving it hidden behind the native splash.
 A 1,100-series / 11,036-occurrence desktop sample takes five SQL statements to
 refresh its clock. The native fixture now records query/clock timings, file size,
 runtime versions and production source hashes separately from desktop measurements.
@@ -92,8 +98,27 @@ The installed simulator binaries predate the new native runtime. Full-app CI
 builds unsigned arm64 iOS Simulator and arm64-v8a/x86_64 Android development
 artifacts with embedded bundles and local sync enabled. The first iOS preparation
 run exposed Skia's requirement for both iOS and macOS packages; this is fixed.
-Current build and acceptance runs are on `55867e26`; inspect their conclusions
-before claiming native acceptance. Default native fixture jobs now test PowerSync;
+The iOS production-module fixture passed all 26 checks in
+[run 37364785187](https://github.com/opencore-x/lucidity/actions/runs/37364785187),
+artifact `11368895914`, from merge checkout `20e0d515` associated with branch head
+`55867e26`. Its iOS 26.5/Hermes sample of 1,100 tasks and 11,036 occurrences took
+93.95 ms to query 50 rows after reopening SQLite, then 85.43/90.08 ms on the next
+two queries. The clock refresh took 15.65 ms and five statements. The database,
+WAL and shared-memory files totaled 13,158,232 bytes after close. OS caches were
+retained; these are simulator observations, not full-app launch or phone battery
+measurements. Exact runtime/source hashes and receipts are in
+`spikes/mobile-sync/results/native-ios-powersync/ios/`.
+
+The full Android build on `55867e26` is still compiling. Several other jobs expired
+without acquiring runners during GitHub's
+[Actions assignment incident](https://stspg.io/c11dc9nb1zdq); those jobs executed
+no tests. A separate
+[iOS build on an Intel host](https://github.com/opencore-x/lucidity/actions/runs/37367235649)
+uses snapshot `10bffa76` and still targets the arm64 Simulator. Its temporary CI
+ref preserves the active Android build; the working/PR branch is unchanged.
+Inspect current conclusions before claiming full native acceptance. Local bundle
+replacement records native and JavaScript source revisions separately and keeps
+the app's account data. Default native fixture jobs now test PowerSync;
 manual `include_watermelon` retains the completed comparison workflow.
 
 The public Clerk publishable key is configured as
@@ -112,6 +137,12 @@ recurrence and parent/subtask data. Normal Clerk auth is required. Only the test
 account's local database handle was set to skip unrelated onboarding; no
 production account data was changed. Preserve its development app's keychain
 when installing the new binary.
+
+The test API captures only its normal successful account-scoped sync-credential
+response into protected local files for an independent SDK observer. Clerk bearer
+credentials are not logged or extracted. A second real test-account email is
+pending user input for the full native account-switch flow; synthetic isolation
+and account-transition regressions already pass.
 
 Canonical commands use repository pnpm 10.28.1:
 
