@@ -1,69 +1,98 @@
 # Mobile interactions and synchronization
 
-Status, 5 October 2026: **PowerSync selected; task integration in progress**.
-The user authorized implementation after comparing both pilots. Track the work
-in Lucidity **M13: Local-first sync**, under existing parent **#25**. Card Studio
-child #449 is complete and retains its own sender. Notes/iCloud retains its separate
-storage contract. The live task service is authoritative for subsequent status.
+Status, 6 October 2026: **PowerSync task implementation integrated; native acceptance in progress**.
+Track Lucidity **M13: Local-first sync**, under existing parent **#25**. The task
+service is authoritative for current status. Notes/iCloud and Card Studio keep
+their own storage contracts.
 
-The first task implementation covers local command persistence, authenticated
-upload retries and replication credentials. **Task screens still use their existing
-API hooks.** Authorized downloads, the account provider, recovery UI and native
-airplane-mode acceptance are required before enabling or releasing the new path.
-Production Neon and the released app have not changed.
+Work is on `ankitsejwal/offline-first-mobile-app` in
+[draft PR #437](https://github.com/opencore-x/lucidity/pull/437). Production Neon,
+paid hosting and the released mobile app have not changed. The native path is
+opt-in with `EXPO_PUBLIC_TASK_SYNC_ENABLED=1`; do not enable a release cohort
+before its signed-in native acceptance and staged service setup pass.
 
 ## Current implementation checkpoint
 
-Work is on `ankitsejwal/offline-first-mobile-app` in
-[draft PR #437](https://github.com/opencore-x/lucidity/pull/437). Implementation
-commits through `a960e71e` are separate from the earlier synthetic pilots.
-
-| Task | Status at this checkpoint | Remaining boundary |
+| Task | Implementation | Remaining verification or rollout |
 | --- | --- | --- |
-| #478 Retry-safe task uploads | Implementation complete | Apply migration and deploy with the staged rollout |
-| #479 Account-scoped local replication | In progress | Download authorization, mounted provider, offline account bootstrap and retention |
-| #480 Task reads from the device | Pending | Lists, details, Today, Week, search and supporting project/milestone records |
-| #481 Offline edits, completion and Undo | Pending; command foundation added | Connect screens, local cascades, recurrence projection and project dependencies |
-| #482 Pending sync and recovery | Pending; durable rejection archive added | User-visible status and recover/retry/discard flows |
-| #483 Native offline acceptance | Pending | Complete Lucidity flow on iOS and Android, account changes, storage and performance |
-| #484 Hosted sync and staged release | Pending | Coordinate existing hosting #471; no new service provisioned |
+| #478 Retry-safe uploads | Account-scoped receipts and existing authenticated domain handlers | Staged migration/deployment |
+| #479 Account replication | Authorized CDC projections, JWT/JWKS, account provider, cached profile and Clerk resource cache | Full native account/bootstrap acceptance |
+| #480 Device reads | SQLite facade for lists, details, search, counts, projects, milestones and occurrences; SQL changes refresh active queries | Native screen acceptance |
+| #481 Offline mutations | Atomic task/tree commands, project/milestone creation, order, completion, recurrence, Trash and captured-batch Undo | Native airplane-mode acceptance and final review fixes |
+| #482 Status/recovery | Native iOS/Android saved-tasks screens, pending count, retry/copy/export/discard | Native visual and interaction verification |
+| #483 Native acceptance | Production modules exercised by the expanded native fixture | CI runtime runs and the actual signed-in Lucidity UI flow |
+| #484 Hosted preparation | Pinned image, Compose, restricted replication role/publication, monitoring and staged runbook | CI image proof, host capacity/billing confirmation, explicit provisioning/release |
 
-### Implemented and verified
+### Implemented behavior
 
-- `packages/shared/src/taskSync.ts` defines versioned task commands with stable
-  operation IDs. The opt-in protocol uses existing task, occurrence and Trash API
-  handlers. Ordinary REST clients keep their response shapes.
-- API transaction context covers existing domain helpers, activity and receipts.
-  `0060_task_sync_receipts.sql` records account-scoped operation IDs and request
-  hashes atomically with task effects. Lost acknowledgments cannot duplicate an
-  operation. A replay returns only its acknowledgment, never a stale or newly
-  unauthorized task snapshot. Trash and Undo capture the deletion batch.
-- `POST /api/sync/credentials` signs five-minute tokens for the authenticated
-  Lucidity user UUID. `/api/sync/keys` supplies public JWKS. Both require server
-  configuration; no private signing material goes to the mobile app. The service
-  audience is `lucidity-sync`.
-- `apps/mobile/lib/local-sync/task-*` adds the real PowerSync schema, database
-  factory, domain command writer, account session and upload connector. SQLite
-  commits task changes and command metadata together; PowerSync's CRUD queue is
-  the sole durable retry owner. Database filenames include API/account scope.
-- A sender captures its account's authentication once and aborts when closed.
-  Temporary/auth/version errors keep pending work. Permanent rejection is archived
-  locally before advancing the queue; failed recovery persistence retains the
-  original operation. Recovery presentation is not implemented yet.
-- Pinned RN SDK 2.3.1 / OP-SQLite 18.2.5 match the native pilot. Native runtime
-  boundaries are Android `6-android-powersync`, iOS `6-watch-powersync`, or
-  `8-icloud-journal-watch-powersync` with iCloud enabled. Full-app native builds
-  are still required; these changes cannot ship to older binaries by OTA.
+- `packages/shared/src/taskSync.ts` versions domain commands with stable IDs.
+  Tasks, project/milestone creation, order and captured occurrence identities use
+  existing authenticated handlers. An account-scoped receipt commits with each
+  operation. Replaying a lost acknowledgment does not duplicate activity or
+  overwrite the operation with another payload.
+- Migration 0061 creates transactional, field-limited download projections whose
+  audiences match actual API enumeration. One account bucket avoids per-task
+  bucket limits. Private request ancestors, organization suspension, explicit
+  memberships, Trash and public-link non-enumeration are verified through the
+  real PowerSync 1.27.0 service. Assignee display contains no roster or email.
+  Follow-up migrations guard permission refreshes against concurrent content and
+  support-record writes. Use the migration journal through the latest migration.
+- `TaskSyncProvider` owns one handle per API URL and Clerk account. It reads a
+  durable local profile before mounting task consumers, seeds the canonical user
+  query, and connects an account-bound, abortable sender. Clerk resource caching
+  enables its documented offline bootstrap path. Lease tests protect rapid
+  remounts, late opens and failed closes; runtime guards reject late old-account
+  results. Ordinary sign-out retains that account's pending data. Explicit account
+  deletion closes handles and removes only that account's database files.
+- Task APIs and hooks read SQLite when enabled. SQL change subscriptions refresh
+  scoped TanStack observers with `networkMode: always`; TanStack is not a second
+  outbox or an optimistic task writer. Other domains retain server queries.
+  Deep links and task sheets read their selected task locally, including project
+  moves and revocation. Local commits drive UI success, and composer drafts stay
+  open if persistence fails.
+- Task edits and command metadata commit atomically. Subtrees move and trash
+  together, independently deleted descendants retain their own batch, and Undo
+  captures the intended batch/occurrence. Recurrence handles calendar anchors,
+  timezones and long offline gaps with local-only derived occurrences promoted
+  into the upload queue by a user action. Provisional occurrence aliases preserve
+  Undo when the server assigns its canonical occurrence UUID.
+- Permanent rejection saves content and command before the SDK queue advances.
+  Retry uses a fresh operation ID, preserves newer queued intent and leaves the
+  recovery visible until acknowledgment. Copy saves a new Inbox task; export
+  shares the saved JSON; discard requires a deliberate user action. Temporary,
+  authentication, timeout and unsupported-version failures retain pending work.
+- Project/milestone reads and creation work locally. Updating or deleting those
+  containers remains an online operation with explicit failure feedback. Task
+  comments, collaboration, AI capture and other unmigrated domains still need
+  their services; airplane mode does not make those domains local-first.
 
-Validation: **375 API tests**, **427 mobile tests**, API/mobile type checks and
-changed-file mobile lint pass. One additional cross-package test drives the real
-PowerSync SQLite upload queue through the real task API and PostgreSQL, drops a
-response after commit, then retries, edits, trashes and restores without duplication.
-This test verifies uploads; it does not exercise the PowerSync download stream.
-CI runs it after the API suite to avoid concurrent fixture resets. Five CI scope
-tests and the runner dry-run also pass.
+### Validation and next steps
 
-Reproduce against a dedicated disposable PostgreSQL database, never production:
+Completed before the final review fixes: 422 mobile unit tests, 33 real SQLite
+integration tests, 382 API tests against disposable PostgreSQL, and a cross-package
+SQLite-to-real-API lost-acknowledgment test. Both complete-app Hermes/Metro exports
+pass with local sync enabled. Changed-file lint and type checks pass; existing
+SwiftUI/Android twin audit debt remains outside the new twinned recovery screen.
+The newest API concurrency regressions are being rerun before pushing.
+A 1,100-series / 11,036-occurrence desktop sample takes five SQL statements and
+8.7 ms to refresh its clock; its first 50 task rows take 75.6 ms. These are desktop
+measurements; native timings are still required.
+
+The real-service replication runner passes 12 scenarios including more than 1,100
+tasks, external writers, privacy/parent moves while disconnected, role changes,
+revocation across supporting tables and narrow assignee updates. The expanded
+native fixture imports production schema/store/queries/connector and runs 26
+checks through SQLite and an HTTP receipt fixture across process restarts. This
+is distinct from actual signed-in Lucidity screen acceptance and from the real
+PowerSync replication test. Do not substitute one proof for another.
+
+The installed simulator binaries predate the new native runtime and cannot load
+PowerSync. New unsigned full-app development build jobs are ready for CI;
+no store submission is involved. The public Clerk publishable key is configured
+as `MOBILE_SYNC_CLERK_PUBLISHABLE_KEY` for those builds. Backend credentials stay
+local. Use only a disposable local API database for acceptance, never production.
+
+Canonical commands use repository pnpm 10.28.1:
 
 ```sh
 TEST_DATABASE_URL=postgresql://sync_pilot@127.0.0.1:55085/lucidity_sync_test \
@@ -75,33 +104,17 @@ TEST_DATABASE_URL=postgresql://sync_pilot@127.0.0.1:55085/lucidity_sync_test \
 pnpm --filter @lucidity/api --filter @lucidity/mobile check-types
 ```
 
-Use repository pnpm 10.28.1. Local logs live under ignored
-`.context/sync-pilot/`. Migration 0060 was applied only to the isolated test
-database. The local PostgreSQL cluster uses port 55085 and logical WAL for the
-retained pilot slots; its data can be reused for further development.
+API tests and the cross-package upload test share a disposable database; run them
+sequentially. The local PG16 cluster is `.context/sync-pilot/postgres`, port 55085,
+with logical WAL. Old completed pilot replication slots were dropped to release
+retained WAL; active acceptance slots are managed by their dedicated test runner.
+Do not start this cluster without logical WAL while slots remain. Preserve mobile
+app data and pending queues when reclaiming build caches.
 
-### Next implementation gate
-
-Continue **#479** with download rules and one account provider before **#480**
-switches task reads. Match the API's `taskPrivacyCondition` and project/org access
-rules: private requests protect recursive descendants, suspended memberships
-lose access, public link visibility does not grant enumeration, and Trash has
-additional write/retention rules. Test sharing changes and revocation through
-the real replication service. Do not substitute a broad project-membership stream.
-
-The provider must own one database handle, connection and lifecycle per account,
-support launch using the previously authenticated account while offline, close
-before reopening that scope, and define sign-out/account-deletion retention.
-Then move task reads and mutations to SQLite together, preserving independent
-TanStack Query ownership for unmigrated domains. Local descendant cascades,
-occurrence projections and supporting project writes need explicit integration;
-the current command writer does not claim those flows are complete.
-
-Acceptance remains: after initial sign-in/download, airplane-mode task reads and
-edits survive force quit/reopen; reconnecting uploads saved edits without losing
-newer intent, and other-client changes arrive. Background delivery while a mobile
-OS has terminated the app is not guaranteed. Hosted provisioning and production
-deployment belong to #484 after native acceptance.
+See [infra/powersync/README.md](../infra/powersync/README.md) for local replication,
+service setup, capacity limits, Neon compute implications, monitoring and rollback.
+Background upload while the OS has terminated Lucidity is not guaranteed; saved
+work syncs when the app can run and its connection/authentication are available.
 
 ## Task sync pilots, 5 October 2026
 
