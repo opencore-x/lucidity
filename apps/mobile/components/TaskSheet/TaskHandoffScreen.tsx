@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '@clerk/clerk-expo';
 import { useQuery } from '@tanstack/react-query';
 import { tasksApi } from '@/api/tasks';
@@ -78,14 +78,11 @@ export function TaskHandoffScreen({ taskId }: { taskId: string }) {
         setError('Lucid could not start. Check the computer connection and try again.');
         return;
       }
-      router.replace(
-        result.kind === 'lucid'
-          ? '/ask-lucid'
-          : ({
-              pathname: '/worker/[id]',
-              params: { id: result.workerId },
-            } as Href),
-      );
+      if (result.kind === 'lucid') router.replace('/ask-lucid');
+      else router.dismissTo({
+        pathname: '/(tabs)/(code)',
+        params: { worker: result.workerId },
+      });
     } catch (failure) {
       if (focused.current)
         setError(failure instanceof Error ? failure.message : 'Could not start this task.');

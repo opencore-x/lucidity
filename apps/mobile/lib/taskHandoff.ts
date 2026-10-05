@@ -42,7 +42,7 @@ type HandoffDependencies = {
   load: (id: string) => Promise<TaskHandoffContext>;
   assertCurrent: () => void;
   ask: (prompt: string) => string | undefined;
-  createWorker: (repoId: string) => Promise<string | null>;
+  createWorker: (repoId: string) => string | null | Promise<string | null>;
   saveWorkerDraft: (workerId: string, prompt: string) => void;
   sendToWorker: (repoId: string, workerId: string, prompt: string) => string | undefined;
 };

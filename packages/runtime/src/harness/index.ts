@@ -111,6 +111,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         const result = await deps.planningExecutor.run({
           ...buildDayPlanningPrompt(input.prompt, input.dayPlan),
           requestId: input.requestId, noTools: true, effort: 'high',
+          provider: input.provider,
           timeoutMs: 120_000, signal: input.signal,
         });
         return { text: JSON.stringify(parseDayPlanningResult(result.text, input.prompt, input.dayPlan)), costUsd: result.costUsd };

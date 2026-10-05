@@ -12,7 +12,9 @@ import {
   type RoomDiagEvent,
   type TurnRecord,
   type DeviceYield,
+  setSharedRoomClient,
 } from './roomClient';
+import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
@@ -1088,6 +1090,60 @@ test('planning uses an isolated request and ignores late planning output after S
   assert.ok(stopped);
   socket().message({ type: 'done', requestId: id, text: '{}', purpose: 'day-plan' });
   assert.equal(done, false);
+});
+
+test('planning retries use the chosen provider for availability and both thinking phases without changing defaults', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => { setSharedRoomClient(null); client.close(); });
+  socket().open();
+  setSharedRoomClient(client);
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, runtime: { ...current.runtime, defaults: { chat: 'claude', code: 'claude' },
+    providers: { ...current.runtime!.providers, claude: { auth: 'login_required', allowance: 'unknown' } },
+  } });
+  const signal = new AbortController().signal;
+  assert.equal(client.availability('day-plan').canSend, false);
+  await preparePlanningComputer('codex', signal);
+  for (const context of [{ phase: 'extract' as const, projects: [] }, { phase: 'match' as const, actions: [], candidates: [] }]) {
+    const pending = thinkAboutDay('My saved words', context, signal, 'codex');
+    const payload = JSON.parse(socket().sent.at(-1)!);
+    assert.equal(payload.provider, 'codex');
+    assert.equal(payload.prompt, 'My saved words');
+    assert.equal(payload.dayPlan.phase, context.phase);
+    assert.equal(payload.resume, undefined);
+    assert.equal(payload.queue, undefined);
+    socket().message({ type: 'done', requestId: payload.id, text: '{"ok":true}', purpose: 'day-plan' });
+    assert.deepEqual(await pending, { ok: true });
+  }
+  assert.equal(client.getComputerPresence()?.runtime?.defaults.code, 'claude');
+  assert.equal(socket().sent.some((raw) => JSON.parse(raw).kind === 'setConfig'), false);
+});
+
+test('a manual planning retry refreshes expired sign-in and a stopped refresh never starts inference', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => { setSharedRoomClient(null); client.close(); });
+  socket().open();
+  setSharedRoomClient(client);
+  const ready = client.getComputerPresence()!;
+  for (const cancel of [false, true]) {
+    socket().message({ ...ready, runtime: { ...ready.runtime, providers: {
+      ...ready.runtime!.providers, claude: { auth: 'login_required', allowance: 'unknown' },
+    } } });
+    const controller = new AbortController();
+    const pending = preparePlanningComputer('claude', controller.signal);
+    const payload = JSON.parse(socket().sent.at(-1)!);
+    assert.equal(payload.kind, 'models');
+    assert.equal(payload.provider, 'claude');
+    if (cancel) {
+      controller.abort();
+      // Stop settles immediately, even if the provider check never replies.
+      await assert.rejects(pending, /Review stopped/);
+    }
+    socket().message(ready);
+    socket().message({ kind: 'models', requestId: payload.id, models: [] });
+    if (!cancel) await pending;
+  }
+  assert.equal(socket().sent.some((raw) => JSON.parse(raw).kind === 'ask'), false);
 });
 
 test('pull preserves a durable execution error instead of replacing it with a delivery failure', async (t) => {

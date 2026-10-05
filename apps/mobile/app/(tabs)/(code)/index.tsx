@@ -1,10 +1,11 @@
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
-import { Alert, Platform, View } from 'react-native';
-import type { WorkspaceMode } from '@lucidity/shared';
-import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
+import { Alert, View } from 'react-native';
+import { sessionProvider, type WorkspaceMode } from '@lucidity/shared';
+import { Stack, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Image, Menu, Section, Button } from '@expo/ui/swift-ui';
+import { WorkspaceMenu } from '@/components/native/WorkspaceMenu';
+import { pendingSwitch } from '@/lib/providerHandoff';
 import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
@@ -22,13 +23,9 @@ import {
   HeaderNewTabButton,
   HeaderTitle,
   shareConversation,
+  promptFor,
   shortRepo,
-  fabGlass,
-  FAB_DIAMETER,
   FAB_SCRIM,
-  ACCENT,
-  FAB_ICON_SIZE,
-  YELLOW,
   type Suggestion,
   type EmptyNote,
 } from '@/components/native/lucidChat';
@@ -60,101 +57,6 @@ const NEW_REPO = '__new__';
 // Stable empty roster so the board doesn't re-render on every fleet change when no repo is open.
 const EMPTY_WORKERS: Record<string, WorkerLane> = {};
 
-/** Leading dot for a session row — conveys state at a glance (native menus tint every item
- *  the same colour, so state is carried by the dot's shape): filled = the open session,
- *  filled-with-! = a background reply that finished and is ready for review, hollow = idle. */
-function sessionDot(id: string, active: string, attention: string[]) {
-  if (id === active) return 'circle.fill' as const; // you're here
-  if (attention.includes(id)) return 'exclamationmark.circle.fill' as const; // ready for review
-  return 'circle' as const; // open, nothing new
-}
-
-/**
- * The floating session control — a glass FAB that opens a native menu: the open sessions
- * (switch, each with a state dot) and New conversation. Everything you do *to* a session
- * lives one circle up, in <SessionActionsMenu>, so the common act of hopping between repos
- * isn't buried under the rare ones. The + is also mirrored in the header. Host-less on
- * purpose — it renders inside ChatSurface's Host so it rides the keyboard.
- */
-function SessionMenu({
-  repos,
-  active,
-  attention,
-  hasAttention,
-  scrim,
-  onSwitch,
-  onNew,
-  workers,
-  onWorker,
-  onNewWorker,
-  onRestore,
-}: {
-  repos: string[];
-  active: string;
-  attention: string[]; // sessions with an unseen finished reply (ready for review)
-  hasAttention: boolean; // any background reply is waiting → tint the FAB icon yellow
-  scrim: string; // faint disc behind the glass so text stops bleeding through (see FAB_SCRIM)
-  onSwitch: (id: string) => void;
-  onNew: () => void;
-  workers: WorkerLane[];
-  onWorker: (id: string) => void;
-  onNewWorker: () => void;
-  onRestore: (id: string) => void;
-}) {
-  return (
-    <Menu
-      label={
-        <Image
-          systemName="square.stack"
-          size={FAB_ICON_SIZE}
-          color={hasAttention ? YELLOW : ACCENT}
-          modifiers={fabGlass(FAB_DIAMETER, scrim)}
-        />
-      }
-    >
-      {/* Short names to fit the menu width; a dot marks state. */}
-      <Section title="Main checkouts">
-        {repos.map((r) => (
-          <Button
-            key={r}
-            label={shortRepo(r)}
-            systemImage={sessionDot(r, active, attention)}
-            onPress={() => onSwitch(r)}
-          />
-        ))}
-      </Section>
-      <Section title="Workers">
-        {workers
-          .filter((w) => !w.archived)
-          .map((w) => (
-            <Button
-              key={w.workerId}
-              label={w.title}
-              systemImage="arrow.triangle.branch"
-              onPress={() => onWorker(w.workerId)}
-            />
-          ))}
-        <Button label="New worker" systemImage="plus" onPress={onNewWorker} />
-      </Section>
-      {workers.some((w) => w.archived) ? (
-        <Section title="Archived">
-          {workers
-            .filter((w) => w.archived)
-            .map((w) => (
-              <Button
-                key={w.workerId}
-                label={`Restore ${w.title}`}
-                systemImage="arrow.uturn.backward"
-                onPress={() => onRestore(w.workerId)}
-              />
-            ))}
-        </Section>
-      ) : null}
-      <Button label="Choose repository" systemImage="folder" onPress={onNew} />
-    </Menu>
-  );
-}
-
 export default function CodeScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -166,6 +68,7 @@ export default function CodeScreen() {
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const computerId = useComputerStore((state) => state.presence?.computer?.id);
   const router = useRouter();
+  const params = useLocalSearchParams<{ worker?: string }>();
 
   const {
     sessions,
@@ -184,9 +87,7 @@ export default function CodeScreen() {
     modeFor,
     prepareMainCheckout,
     activeRepo,
-    setActiveRepo,
     focusNonce,
-    openRepos,
     openRepo,
     needsAttention,
     hydrated,
@@ -205,14 +106,23 @@ export default function CodeScreen() {
     getLedger,
     sendIncident,
   } = useLucid();
-  // Fleet state lifted here (from the ConductorPanel modal) so the worktree-mode composer can
-  // spawn workers and the sheet drills into the same lanes. #121: fleet is worktree-only.
   const fleet = useFleetState();
-  const messages =
+  const workerId = activeRepo ? fleet.selectedWorker(activeRepo) : null;
+  const worker = workerId ? fleet.state.workers[workerId] : undefined;
+  const draftKey = workerId ? `worker:${workerId}` : `code:${activeRepo ?? 'none'}`;
+  const messages = worker ? worker.messages :
     activeRepo != null && (!computerId || !checkoutContexts[activeRepo] || checkoutContexts[activeRepo].computerId === computerId)
-      ? (sessions[activeRepo] ?? EMPTY_MESSAGES)
-      : EMPTY_MESSAGES;
-  const sending = !!stoppableTurn(messages);
+      ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
+  const sending = !!stoppableTurn(messages) || !!worker?.sending;
+  React.useEffect(() => {
+    if (!params.worker || !fleet.hydrated) return;
+    const target = fleet.state.workers[params.worker];
+    if (target && !target.archived) {
+      openRepo(target.repoId);
+      fleet.selectWorktree(target.repoId, target.workerId);
+    }
+    router.setParams({ worker: undefined });
+  }, [params.worker, fleet.hydrated, fleet.state.workers, fleet.selectWorktree, openRepo, router]);
   const connState = useStableConnState(
     connStateOf(status, daemonConnected, closeCode, yielded),
   );
@@ -269,7 +179,7 @@ export default function CodeScreen() {
             {
               icon: 'arrow.triangle.branch',
               label: 'Review changes',
-              prompt: `Review the most recent changes in ${activeRepo} and flag anything risky.`,
+              prompt: `/review Review the changes in ${activeRepo} and flag anything risky.`,
             },
           ]
         : [],
@@ -291,7 +201,7 @@ export default function CodeScreen() {
     () => repos.find((r) => r.id === activeRepo),
     [repos, activeRepo],
   );
-  const activeMode: WorkspaceMode = 'in-place';
+  const activeMode: WorkspaceMode = workerId ? 'worktree' : 'in-place';
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
   const activePrs = activeRepo ? prs[activeRepo] : undefined;
   // GitHub's artwork for the actions menu's Repository and PR rows, resolved once per appearance.
@@ -301,17 +211,17 @@ export default function CodeScreen() {
   // actions fab goes yellow, the way the old branch-PR chip showed its #number in yellow.
   const activeBranchPr = React.useMemo(
     () =>
-      activePrs?.branch
-        ? activePrs.prs.find((p) => p.headRefName === activePrs.branch)
+      (worker?.branch ?? activePrs?.branch)
+        ? activePrs?.prs.find((p) => p.headRefName === (worker?.branch ?? activePrs.branch))
         : undefined,
-    [activePrs],
+    [activePrs, worker?.branch],
   );
 
   // Pull the repo's open PRs when the tab gains focus (or the active repo/mode changes while
   // focused), so the chip reflects the session you're looking at. Cheap and daemon-gated.
   useFocusEffect(
     React.useCallback(() => {
-      if (activeRepo) refreshPrs(activeRepo, activeMode);
+      if (activeRepo) refreshPrs(activeRepo, 'in-place');
     }, [activeRepo, activeMode, refreshPrs]),
   );
   // And once a turn finishes — Lucid may have just opened a PR — refresh so the chip appears
@@ -319,7 +229,7 @@ export default function CodeScreen() {
   const prevSending = React.useRef(sending);
   React.useEffect(() => {
     if (prevSending.current && !sending && activeRepo)
-      refreshPrs(activeRepo, activeMode);
+      refreshPrs(activeRepo, 'in-place');
     prevSending.current = sending;
   }, [sending, activeRepo, activeMode, refreshPrs]);
 
@@ -328,7 +238,7 @@ export default function CodeScreen() {
   const mainReady = !!activeRepo && modeFor(activeRepo) === 'in-place' &&
     preparedMain?.repoId === activeRepo && preparedMain.computerId === computerId;
   React.useEffect(() => {
-    if (!activeRepo || !hydrated || (sending && modeFor(activeRepo) !== 'in-place') || inPlace !== 'allowed') return;
+    if (workerId || !activeRepo || !hydrated || (sending && modeFor(activeRepo) !== 'in-place') || inPlace !== 'allowed') return;
     let alive = true;
     void prepareMainCheckout(activeRepo).then(
       () => {
@@ -345,55 +255,45 @@ export default function CodeScreen() {
     return () => {
       alive = false;
     };
-  }, [activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, fleet.refreshWorkers]);
-  const emptyNote: EmptyNote = {
-    title: 'Main checkout',
+  }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, fleet.refreshWorkers]);
+  const emptyNote: EmptyNote = worker ? {
+    title: worker.title,
+    body: worker.setupState === 'creating' ? 'Preparing your worktree. You can write your first message now.'
+      : worker.detail ?? 'Tell Lucid what you want to work on.',
+    ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => fleet.retrySetup(worker.workerId) } } : {}),
+  } : {
+    title: 'Main',
     body:
       mainError ??
       (inPlace === 'denied'
-        ? 'This computer allows work in isolated workers. Create one from the workspace menu.'
+        ? 'This computer allows work in isolated worktrees. Create one from the workspace menu.'
         : !mainReady && daemonConnected
           ? 'Loading your conversation from the computer…'
-          : 'Continue work in your existing checkout, or create an independent worker from the workspace menu.'),
+          : 'Continue work in your existing checkout, or create an independent worktree from the workspace menu.'),
   };
-  const openWorker = React.useCallback(
-    (id: string) => {
-      router.push({
-        pathname: '/worker/[id]',
-        params: { id },
-      } as unknown as Href);
-    },
-    [router],
-  );
-  const newWorker = React.useCallback(async () => {
-    if (!activeRepo) return;
-    const id = await fleet.createWorker(activeRepo);
-    if (id) openWorker(id);
-  }, [activeRepo, fleet.createWorker, openWorker]);
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[]) => {
       if (!activeRepo) return;
+      if (workerId) { fleet.sendToWorker(activeRepo, workerId, prompt, undefined, images); return; }
       if (!mainReady || inPlace === 'denied') {
         restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images });
         Alert.alert(
           'Main checkout',
           mainError ??
-            'The main checkout is not ready. Use New worker or reconnect and retry.',
+            'The main checkout is not ready. Use New worktree or reconnect and retry.',
         );
         return;
       }
       code(activeRepo, prompt, activeRow?.branch, images);
     },
-    [activeRepo, mainReady, inPlace, mainError, code, activeRow],
+    [activeRepo, workerId, fleet.sendToWorker, mainReady, inPlace, mainError, code, activeRow],
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
   // coding reply is spoken (code fences are stripped to "(code)", so it reads the prose, not the
   // diff); type → silent. Barge-in: starting to talk silences any reply mid-sentence. Dictation
   // routes through `submit`, same as a typed turn. Only live with a repo open.
-  // Only the focused screen owns the mic. When a worker screen is pushed on top, this board blurs
-  // but stays mounted, so gate voice on focus — otherwise two live capture sessions fight over the
-  // engine. (See the matching gate in worker/[id].)
+  // Only the selected, focused conversation owns the microphone.
   const [focused, setFocused] = React.useState(true);
   useFocusEffect(
     React.useCallback(() => {
@@ -418,6 +318,27 @@ export default function CodeScreen() {
     if (voiceInput.error) Alert.alert('Voice', voiceInput.error);
   }, [voiceInput.error]);
 
+  const leaveConversation = () => {
+    voiceInput.closeSession();
+    speak.stop();
+    speakNextRef.current = false;
+    composerRef.current?.dismissKeyboard();
+  };
+  const openWorker = (id: string | null) => {
+    if (!activeRepo) return;
+    leaveConversation();
+    fleet.selectWorktree(activeRepo, id);
+  };
+  const switchRepo = (repoId: string) => {
+    leaveConversation();
+    openRepo(repoId);
+  };
+  const newWorker = () => {
+    if (!activeRepo) return;
+    leaveConversation();
+    fleet.createWorker(activeRepo);
+  };
+
   // While focused with a repo open the user is viewing it — clears its attention dot;
   // re-runs when the open repo changes. null off-tab, and on the wheel only when it's the root
   // (no session behind it). Opened over a live session the wheel is just an overlay — one tap
@@ -426,16 +347,16 @@ export default function CodeScreen() {
   // attention dot for a screen they're still on.
   useFocusEffect(
     React.useCallback(() => {
-      setViewing(activeRepo);
-      return () => setViewing(null);
-    }, [setViewing, activeRepo]),
+      setViewing(workerId ? null : activeRepo);
+      fleet.setViewingWorker(workerId);
+      return () => { setViewing(null); fleet.setViewingWorker(null); };
+    }, [setViewing, activeRepo, workerId, fleet.setViewingWorker]),
   );
 
-  // Hand this turn's interrupt to the tab bar, which wears it in place of the Lucid mark for as
-  // long as the reply runs. Focus-gated: a worker screen pushed on top leaves this board mounted
-  // and possibly still streaming, and only one screen can own the capsule.
+  // The selected conversation owns the tab bar Stop action.
   useRegisterChatStop(sending && focused, () => {
-    if (activeRepo) stop(activeRepo);
+    if (workerId) fleet.stopWorker(workerId);
+    else if (activeRepo) stop(activeRepo);
   });
 
   return (
@@ -455,13 +376,14 @@ export default function CodeScreen() {
               title={activeRepo ? shortRepo(activeRepo) : 'Code'}
               subtitle={
                 activeRepo
-                  ? `Main checkout${activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
+                  ? `${worker?.title ?? 'Main'}${(worker?.branch ?? (!workerId ? activeRow?.branch : undefined)) ? ` · ${worker?.branch ?? activeRow?.branch}` : ''}`
                   : null
               }
               scheme={scheme}
             />
           ),
           headerShown: !wheelVisible,
+          headerBackVisible: false,
           // Transparent bar the transcript scrolls under. The fade over the content passing
           // beneath it is drawn by the SwiftUI scroll view itself (iOS 26's scroll-edge effect):
           // it needs nothing from us and is unaffected by this bar's appearance, which is why the
@@ -475,13 +397,11 @@ export default function CodeScreen() {
               getSnapshot={getSnapshot}
             />
           ),
-          // A simple + opens the repo picker (new session). Blur the SwiftUI composer first so
-          // the wheel opens in full, not squeezed above the keyboard.
+          // Create a sibling worktree without leaving this chat screen.
           headerRight: () => (
             <HeaderNewTabButton
               onPress={() => {
-                composerRef.current?.dismissKeyboard();
-                setShowWheel(true);
+                newWorker();
               }}
               scheme={scheme}
             />
@@ -499,16 +419,17 @@ export default function CodeScreen() {
         // fades its own content out as it passes beneath the bar.
         <View style={{ flex: 1 }}>
           <ChatSurface
-            commandSessionId={activeRepo ? sessionIds[activeRepo] : undefined}
+            key={draftKey}
+            commandSessionId={worker?.resume ?? (!workerId && activeRepo ? sessionIds[activeRepo] : undefined)}
             commandContext={
-              activeRepo ? { repoId: activeRepo, mode: activeMode } : undefined
+              activeRepo ? { repoId: activeRepo, mode: activeMode, ...(workerId ? { workerId } : {}) } : undefined
             }
-            draftKey={`code:${activeRepo ?? 'none'}`}
+            draftKey={draftKey}
             supportsImages
             feature="code"
-            provider={activeRepo ? providerOf(activeRepo) : undefined}
+            provider={worker ? sessionProvider(worker.resume) ?? pendingSwitch(messages)?.to : activeRepo ? providerOf(activeRepo) : undefined}
             onContinueWith={
-              activeRepo ? (to) => continueWith(activeRepo, to) : undefined
+              workerId ? (to) => fleet.continueWith(workerId, to) : activeRepo ? (to) => continueWith(activeRepo, to) : undefined
             }
             composerRole="code"
             messages={messages}
@@ -523,14 +444,17 @@ export default function CodeScreen() {
             }
             onSubmit={submit}
             onSteerQueued={
-              activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
+              workerId ? (id) => fleet.steerQueued(workerId, id) : activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
             }
             onStop={() => {
-              if (activeRepo) stop(activeRepo);
+              if (workerId) fleet.stopWorker(workerId);
+              else if (activeRepo) stop(activeRepo);
             }}
-            onResend={activeRepo ? (id) => resend(activeRepo, id) : undefined}
+            onResend={workerId && activeRepo ? (id) => {
+              fleet.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);
+            } : activeRepo ? (id) => resend(activeRepo, id) : undefined}
             onDropQueued={
-              activeRepo ? (id) => dropQueued(activeRepo, id) : undefined
+              workerId ? (id) => fleet.dropQueued(workerId, id) : activeRepo ? (id) => dropQueued(activeRepo, id) : undefined
             }
             sending={sending}
             composerRef={composerRef}
@@ -570,23 +494,26 @@ export default function CodeScreen() {
                 // rides the keyboard (and slides away on scroll), so nothing here fights the
                 // composer or transcript.
                 <>
-                  <SessionMenu
+                  <WorkspaceMenu
+                    repoId={activeRepo}
+                    repoLabel={shortRepo(activeRepo)}
+                    selectedWorker={workerId}
                     workers={Object.values(boardWorkers)}
+                    onMain={() => openWorker(null)}
                     onWorker={openWorker}
-                    onNewWorker={() => void newWorker()}
+                    onNewWorker={newWorker}
                     onRestore={(id) => void fleet.restoreWorker(id)}
-                    repos={openRepos}
-                    active={activeRepo}
+                    repos={repos.map((repo) => ({ id: repo.id, label: shortRepo(repo.id) }))}
                     attention={attentionList}
-                    hasAttention={attentionList.length > 0}
                     scrim={FAB_SCRIM[scheme]}
-                    onSwitch={setActiveRepo}
-                    onNew={() => {
-                      composerRef.current?.dismissKeyboard();
+                    onRepo={switchRepo}
+                    onChooseRepo={() => {
+                      leaveConversation();
                       setShowWheel(true);
                     }}
                   />
                   <SessionActionsMenu
+                    closeLabel={workerId ? 'Archive worktree' : 'Close'}
                     scrim={FAB_SCRIM[scheme]}
                     machine={machine}
                     githubBase={activeRow?.htmlUrl}
@@ -597,14 +524,16 @@ export default function CodeScreen() {
                       onPress: () => setPrSheetOpen(true),
                     }}
                     onShare={() =>
-                      void shareConversation(messages, shortRepo(activeRepo))
+                      void shareConversation(messages, `${shortRepo(activeRepo)} - ${worker?.title ?? 'Main'}`)
                     }
-                    onClear={() => {
+                    onClear={workerId ? undefined : () => {
                       clearSession(activeRepo);
                       composerRef.current?.setText('', { focus: false });
                     }}
                     onClose={() => {
-                      closeSession(activeRepo);
+                      leaveConversation();
+                      if (workerId) void fleet.removeWorker(workerId);
+                      else closeSession(activeRepo);
                     }}
                   />
                 </>
@@ -640,7 +569,7 @@ export default function CodeScreen() {
           onPick={(id) => {
             setShowWheel(false);
             if (id === NEW_REPO) setCloneOpen(true);
-            else openRepo(id); // stack a tab (don't replace) + focus it
+            else switchRepo(id);
           }}
           onClose={() => setShowWheel(false)}
         />
@@ -657,7 +586,7 @@ export default function CodeScreen() {
       <PrListSheet
         visible={prSheetOpen}
         onClose={() => setPrSheetOpen(false)}
-        result={activePrs}
+        result={activePrs ? { ...activePrs, branch: worker?.branch ?? activePrs.branch } : undefined}
         dark={dark}
       />
     </View>

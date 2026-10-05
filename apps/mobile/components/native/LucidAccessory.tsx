@@ -141,7 +141,7 @@ export function LucidAccessory() {
             <HStack spacing={9} alignment="center" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 14, vertical: 8 })]}>
               <Image systemName="arrow.triangle.branch" size={16} color={workerNews.some((lane) => lane.blocked) ? ATTENTION_RED : DONE_GREEN} />
               <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-                {`Workers · ${fleetNewsSummary(workerNews)}`}
+                {`Worktrees · ${fleetNewsSummary(workerNews)}`}
               </UIText>
               <Image systemName="chevron.up" size={12} color={MUTED} />
             </HStack>
@@ -149,7 +149,7 @@ export function LucidAccessory() {
             {workerNews.map((lane) => (
               <Button key={lane.workerId} label={`${lane.title} · ${shortRepo(lane.repoId)}`}
                 systemImage={lane.blocked ? 'exclamationmark.circle' : 'checkmark.circle'}
-                onPress={() => { openRepo(lane.repoId); router.navigate(`/(tabs)/(code)/worker/${lane.workerId}`); }} />
+                onPress={() => { openRepo(lane.repoId); router.navigate({ pathname: '/(tabs)/(code)', params: { worker: lane.workerId } }); }} />
             ))}
           </Menu>
         </Host>

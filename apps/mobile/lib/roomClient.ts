@@ -1053,8 +1053,8 @@ export class LucidRoomClient {
   }
 
   /** Independent planning turn, with no chat history or task-writing tools. */
-  planDay(id: string, prompt: string, dayPlan: import('@lucidity/shared').DayPlanningContext, cb: AskCallbacks): string {
-    return this.enqueue({ kind: 'ask', prompt, dayPlan }, cb, 125_000, id);
+  planDay(id: string, prompt: string, dayPlan: import('@lucidity/shared').DayPlanningContext, cb: AskCallbacks, provider?: ComputerProvider): string {
+    return this.enqueue({ kind: 'ask', prompt, dayPlan, provider }, cb, 125_000, id);
   }
 
   /** Request today's briefing (streamed). Returns the request id. */

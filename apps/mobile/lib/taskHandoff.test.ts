@@ -68,6 +68,17 @@ test('a refused send keeps its task context in the existing new worker', async (
   assert.match(drafts[0], /task-id/);
 });
 
+test('an immediately created worktree receives its task while setup continues in the background', async () => {
+  const { calls, drafts, deps } = fixture();
+  const result = await startTaskHandoff(task.id, { kind: 'worker', repoId: 'lucidity' }, {
+    ...deps,
+    createWorker: (repo) => { calls.push(`create:${repo}`); return 'new-worker'; },
+  });
+  assert.deepEqual(result, { kind: 'worker', workerId: 'new-worker' });
+  assert.deepEqual(calls, ['create:lucidity', 'draft:new-worker', 'send:lucidity:new-worker', 'draft:new-worker']);
+  assert.match(drafts[1], /APP-42/);
+});
+
 test('general work carries task context to Lucid without starting code', async () => {
   const { calls, drafts, deps } = fixture();
   assert.deepEqual(await startTaskHandoff(task.id, { kind: 'lucid' }, deps), { kind: 'lucid' });

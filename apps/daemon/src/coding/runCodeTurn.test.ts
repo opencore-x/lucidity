@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
-import { runCodeTurn, codeCommitMessage } from './runCodeTurn.js';
+import { runCodeTurn } from './runCodeTurn.js';
 import { claudeSessionExists } from './claudeSession.js';
 import {
   RESUME_FIRST_OUTPUT_MS,
@@ -291,46 +291,6 @@ test('an AbortError from the executor never reaches the phone as an error frame'
   }
 });
 
-/** Subject line of a commit message, as git would read it. */
-function subjectOf(message: string): string {
-  return message.split('\n')[0] ?? '';
-}
-
-test('codeCommitMessage: subject comes from the summary, body from the prompt', () => {
-  const m = codeCommitMessage('make the diag panel a native sheet', 'Replaced the RN Modal with a SwiftUI BottomSheet.');
-  const lines = m.split('\n');
-  assert.equal(lines[0], 'Lucid: Replaced the RN Modal with a SwiftUI BottomSheet');
-  assert.equal(lines[1], '', 'subject and body must be separated by a blank line');
-  assert.equal(lines.slice(2).join('\n').trim(), 'make the diag panel a native sheet');
-});
-
-test('codeCommitMessage: a prompt newline never leaks into the subject', () => {
-  // The dbd74ef shape: the old slice(0, 72) cut mid-word AND swallowed the prompt's own
-  // newline, so git read the tail as a body with no blank line before it.
-  const prompt = 'For diagnostic in chart make a native bottom sheet version\nRight now we use a Modal.';
-  const m = codeCommitMessage(prompt, '');
-  assert.equal(subjectOf(m), 'Lucid: For diagnostic in chart make a native bottom sheet version');
-  assert.equal(m.split('\n')[1], '');
-});
-
-test('codeCommitMessage: subject caps at 72 chars on a word boundary', () => {
-  const summary = 'Rewrote the entire room diagnostics panel using native SwiftUI components throughout';
-  const subject = subjectOf(codeCommitMessage('p', summary));
-  assert.ok(subject.length <= 72, `subject was ${subject.length} chars: ${subject}`);
-  assert.ok(subject.startsWith('Lucid: Rewrote the entire room diagnostics panel'));
-  assert.ok(!/\s$/.test(subject));
-  assert.ok(summary.startsWith(subject.slice('Lucid: '.length)), 'must cut on a word boundary');
-});
-
-test('codeCommitMessage: strips markdown and falls back when the summary is empty', () => {
-  assert.equal(subjectOf(codeCommitMessage('p', '## **Done!**\nDetails')), 'Lucid: Done!');
-  assert.equal(subjectOf(codeCommitMessage('p', '- `fixed` the thing')), 'Lucid: fixed the thing');
-  assert.equal(subjectOf(codeCommitMessage('', '')), 'Lucid: coding turn');
-  assert.equal(subjectOf(codeCommitMessage('fix it', '   \n\n  ')), 'Lucid: fix it');
-});
-
-// ---- workspace mode (#121) -------------------------------------------------
-
 test('in-place commit workflow reaches fresh chats, existing chats, and fresh retries', async () => {
   const repo = initRepo();
   const prompt = 'Rename the project.\nLeave this change uncommitted for review.';
@@ -406,7 +366,7 @@ function writingExecutor(file: string, body: string): AgentExecutor & { calls: {
   };
 }
 
-test('mode in-place: preserves deliberately uncommitted work in a recovery snapshot', async () => {
+test('mode in-place: preserves deliberately uncommitted work without creating snapshots', async () => {
   const repo = initRepo();
   try {
     const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
@@ -428,21 +388,17 @@ test('mode in-place: preserves deliberately uncommitted work in a recovery snaps
     assert.equal(git(['rev-parse', 'HEAD']).trim(), headBefore, 'no commit landed on feature/wip');
     assert.match(git(['status', '--porcelain']), /\?\? lucid\.txt/, 'turn left the checkout dirty');
 
-    // But the turn is recoverable: parked on a ref that is not a branch.
-    const snap = git(['rev-parse', 'refs/lucid/turns/osm']).trim();
-    assert.equal(git(['show', `${snap}:lucid.txt`]), 'what lucid wrote\n');
-    assert.equal(git(['show', '-s', '--format=%b', snap]).trim(), 'Add a module but do not commit it.');
-    assert.equal(git(['branch', '--contains', snap, '--format=%(refname)']).trim(), '', 'snapshot is on no branch');
+    assert.equal(git(['for-each-ref', 'refs/lucid/turns']).trim(), '');
 
     const result = sent.find((m) => m.type === 'code_result');
     assert.equal(result?.mode, 'in-place');
-    assert.match(result?.diff ?? '', /lucid\.txt/, 'the phone still gets the diff to review');
+    assert.equal(result?.diff, '');
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
 });
 
-test('mode in-place: agent commits stay focused, retain the full turn diff, and survive a resumed turn', async () => {
+test('mode in-place: agent commits stay focused and survive a resumed turn', async () => {
   const repo = initRepo();
   const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
   try {
@@ -485,16 +441,13 @@ test('mode in-place: agent commits stay focused, retain the full turn diff, and 
     };
     await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Add two modules.', mode: 'in-place' }, deps);
     const firstResult = sent.find((m) => m.type === 'code_result');
-    assert.match(firstResult.diff, /one\.txt/);
-    assert.match(firstResult.diff, /two\.txt/);
-    assert.doesNotMatch(firstResult.diff, /user\.txt|staged\.txt|notes\.txt/);
+    assert.equal(firstResult.diff, '');
     assert.equal(git(['rev-list', '--count', `${base}..HEAD`]).trim(), '2', 'no extra daemon commit');
-    assert.equal(git(['show', 'refs/lucid/turns/osm:two.txt']), 'completed two.txt\n');
+    assert.equal(git(['for-each-ref', 'refs/lucid/turns']).trim(), '');
 
     await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Add another.', mode: 'in-place', resume: 'sid' }, deps);
     const lastResult = sent.filter((m) => m.type === 'code_result').at(-1);
-    assert.match(lastResult.diff, /three\.txt/);
-    assert.doesNotMatch(lastResult.diff, /one\.txt|two\.txt|user\.txt|staged\.txt|notes\.txt/);
+    assert.equal(lastResult.diff, '');
     assert.equal(git(['rev-list', '--count', `${base}..HEAD`]).trim(), '3');
     assert.equal(git(['diff', '--cached']), stagedBefore, 'the user’s staging is unchanged');
     assert.equal(readFileSync(join(repo, 'user.txt'), 'utf8'), 'unfinished user edit\n');
@@ -505,7 +458,7 @@ test('mode in-place: agent commits stay focused, retain the full turn diff, and 
   }
 });
 
-test('persistent workers preserve deliberately uncommitted files and save a recovery snapshot', async () => {
+test('persistent workers preserve deliberately uncommitted files without automatic snapshots', async () => {
   const repo = initRepo();
   const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
   try {
@@ -524,7 +477,7 @@ test('persistent workers preserve deliberately uncommitted files and save a reco
     const git = (args: string[]) => execFileSync('git', args, { cwd: wt, encoding: 'utf8' });
     assert.match(git(['status', '--porcelain']), /lucid.txt/);
     assert.equal(git(['rev-list', '--count', 'HEAD']).trim(), '1', 'no automatic daemon commit');
-    assert.ok(git(['for-each-ref', '--format=%(refname)', 'refs/lucid']).trim());
+    assert.equal(git(['for-each-ref', '--format=%(refname)', 'refs/lucid']).trim(), '');
     assert.equal(sent.find((m) => m.type === 'code_result')?.mode, 'worktree');
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -763,7 +716,7 @@ test('slash commands bypass coding instructions and do not commit unrelated work
 });
 
 
-test('a slash skill keeps code results and recovery snapshots while preserving dispatch syntax', async () => {
+test('a slash skill keeps workspace results and preserves dispatch syntax', async () => {
   const repo = initRepo();
   try {
     const sent: any[] = [];
@@ -778,8 +731,8 @@ test('a slash skill keeps code results and recovery snapshots while preserving d
       repos: [{ id: 'osm', path: repo } as any], executor, allowInPlace: true,
       send: (o) => sent.push(o),
     });
-    assert.match(sent.find(m => m.type === 'code_result')?.diff, /skill.txt/);
-    assert.equal(execFileSync('git', ['show', 'refs/lucid/turns/osm:skill.txt'], { cwd: repo, encoding: 'utf8' }), 'from a skill\n');
+    assert.equal(sent.find(m => m.type === 'code_result')?.diff, '');
+    assert.equal(readFileSync(join(repo, 'skill.txt'), 'utf8'), 'from a skill\n');
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 
@@ -809,24 +762,46 @@ test('/review skips an unreadable baseline and restricts tools to read-only work
   } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
 });
 
-test('an unreadable writable baseline refuses inference, and a failed final snapshot preserves the answer', async () => {
+test('an unreadable unrelated file does not block coding or attribute pre-existing edits to the turn', async () => {
   const repo = initRepo();
   const file = join(repo, 'unrelated.bin');
   try {
+    writeFileSync(join(repo, 'user.txt'), 'staged user work\n');
+    execFileSync('git', ['add', 'user.txt'], { cwd: repo });
+    writeFileSync(join(repo, 'user.txt'), 'unstaged user work\n');
+    const index = execFileSync('git', ['diff', '--cached'], { cwd: repo, encoding: 'utf8' });
     writeFileSync(file, 'private'); chmodSync(file, 0);
+    const executor = writingExecutor('feature.txt', 'new feature\n');
+    const sent: any[] = [];
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'edit', mode: 'in-place' }, {
+      repos: [{ id: 'osm', path: repo }], executor, allowInPlace: true, send: (o) => sent.push(o),
+    });
+    assert.equal(readFileSync(join(repo, 'feature.txt'), 'utf8'), 'new feature\n');
+    assert.equal(readFileSync(join(repo, 'user.txt'), 'utf8'), 'unstaged user work\n');
+    assert.equal(execFileSync('git', ['diff', '--cached'], { cwd: repo, encoding: 'utf8' }), index);
+    assert.equal(sent.some((m) => m.type === 'error'), false);
+    assert.equal(sent.at(-1)?.type, 'done');
+    const result = sent.find((m) => m.type === 'code_result');
+    assert.equal(result?.diff, '');
+    assert.equal(result?.checkpointWarning, undefined);
+    assert.equal(execFileSync('git', ['for-each-ref', 'refs/lucid/turns'], { cwd: repo, encoding: 'utf8' }), '');
+  } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('a turn never indexes files or writes snapshot objects before or after inference', async () => {
+  const repo = initRepo();
+  const file = join(repo, 'unrelated.bin');
+  try {
+    writeFileSync(file, 'private');
     const executor = fakeExecutor([[{ type: 'done', text: 'Completed answer' }]]);
     const sent: any[] = [];
     const request = { id: UUID, repoId: 'osm', prompt: 'edit', mode: 'in-place' as const };
     const deps = { repos: [{ id: 'osm', path: repo }], executor, allowInPlace: true, send: (o: unknown) => sent.push(o) };
-    await runCodeTurn(request, deps);
-    assert.equal(executor.calls.length, 0);
-    assert.match(sent.at(-1)?.message, /safe baseline/);
-    chmodSync(file, 0o600);
-    const run = executor.runStream!.bind(executor);
-    executor.runStream = async function* (input) { chmodSync(file, 0); yield* run(input); };
+    const before = execFileSync('git', ['count-objects', '-v'], { cwd: repo, encoding: 'utf8' });
     await runCodeTurn(request, deps);
     assert.equal(sent.at(-1)?.text, 'Completed answer');
     assert.equal(sent.at(-1)?.type, 'done');
-    assert.match(sent.find((m) => m.type === 'code_result')?.checkpointWarning, /could not be saved/);
+    assert.equal(sent.find((m) => m.type === 'code_result')?.checkpointWarning, undefined);
+    assert.equal(execFileSync('git', ['count-objects', '-v'], { cwd: repo, encoding: 'utf8' }), before);
   } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
 });
