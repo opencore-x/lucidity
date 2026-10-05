@@ -2,12 +2,11 @@ import type { TaskFilter } from '../../api/tasks';
 
 export type LocalQuery = { sql: string; parameters: unknown[] };
 
-const taskSelect = `SELECT t.*,
-  (SELECT COUNT(*) FROM tasks child WHERE child.parent_task_id = t.id AND child.deleted_at IS NULL) AS subtask_total,
-  (SELECT COUNT(*) FROM tasks child WHERE child.parent_task_id = t.id AND child.deleted_at IS NULL AND child.status = 'completed') AS subtask_completed
-  FROM (
+const taskProjection = `WITH projected_tasks AS NOT MATERIALIZED (
     SELECT base.*, chosen.id AS local_occurrence_id,
-      chosen.due_date AS local_occurrence_due, chosen.one_time_reminder_at AS local_occurrence_reminder
+      chosen.due_date AS local_occurrence_due, chosen.one_time_reminder_at AS local_occurrence_reminder,
+      CASE WHEN chosen.id IS NOT NULL AND chosen.id IS NOT base.current_occurrence_id THEN 'pending' ELSE base.status END AS effective_status,
+      coalesce(chosen.due_date || 'T00:00:00Z', base.due_date) AS effective_due
     FROM tasks base
     LEFT JOIN task_recurrence_clock clock ON clock.id = base.recurrence_time_zone
     LEFT JOIN task_occurrences chosen ON chosen.id = (
@@ -17,10 +16,13 @@ const taskSelect = `SELECT t.*,
         AND base.recurring_frequency IS NOT NULL AND base.deleted_at IS NULL
       ORDER BY candidate.due_date, candidate.ordinal, candidate.id LIMIT 1
     )
-  ) t`;
-const due = "coalesce(t.local_occurrence_due || 'T00:00:00Z', t.due_date)";
-const status =
-  "CASE WHEN t.local_occurrence_id IS NOT NULL AND t.local_occurrence_id IS NOT t.current_occurrence_id THEN 'pending' ELSE t.status END";
+  )`;
+const taskSelect = `${taskProjection} SELECT t.*,
+  (SELECT COUNT(*) FROM tasks child WHERE child.parent_task_id = t.id AND child.deleted_at IS NULL) AS subtask_total,
+  (SELECT COUNT(*) FROM projected_tasks child WHERE child.parent_task_id = t.id AND child.deleted_at IS NULL AND child.effective_status = 'completed') AS subtask_completed
+  FROM projected_tasks t`;
+const due = 't.effective_due';
+const status = 't.effective_status';
 const ordered = 't.position ASC NULLS FIRST, t.created_at DESC, t.id';
 const clamp = (value: number, maximum: number) =>
   Math.min(maximum, Math.max(0, Math.floor(value)));
@@ -116,21 +118,21 @@ export function milestoneQuery(id: string): LocalQuery {
 }
 export function taskCountsByProjectQuery(): LocalQuery {
   return {
-    sql: `SELECT project_id AS projectId, COUNT(*) AS total, SUM(status = 'completed') AS completed
-    FROM tasks WHERE deleted_at IS NULL AND parent_task_id IS NULL GROUP BY project_id`,
+    sql: `${taskProjection} SELECT project_id AS projectId, COUNT(*) AS total, SUM(effective_status = 'completed') AS completed
+    FROM projected_tasks WHERE deleted_at IS NULL AND parent_task_id IS NULL GROUP BY project_id`,
     parameters: [],
   };
 }
 export function milestoneProgressQuery(id: string): LocalQuery {
   return {
-    sql: `SELECT ? AS milestoneId, COUNT(*) AS total,
-    coalesce(SUM(status = 'completed'), 0) AS completed,
-    coalesce(SUM(status = 'pending'), 0) AS pending,
-    coalesce(SUM(status = 'in_progress'), 0) AS inProgress,
-    coalesce(SUM(status = 'blocked'), 0) AS blocked,
-    coalesce(SUM(status = 'deferred'), 0) AS deferred,
-    CASE WHEN COUNT(*) = 0 THEN 0 ELSE ROUND(100.0 * SUM(status = 'completed') / COUNT(*)) END AS percent
-    FROM tasks WHERE deleted_at IS NULL AND milestone_id = ?`,
+    sql: `${taskProjection} SELECT ? AS milestoneId, COUNT(*) AS total,
+    coalesce(SUM(effective_status = 'completed'), 0) AS completed,
+    coalesce(SUM(effective_status = 'pending'), 0) AS pending,
+    coalesce(SUM(effective_status = 'in_progress'), 0) AS inProgress,
+    coalesce(SUM(effective_status = 'blocked'), 0) AS blocked,
+    coalesce(SUM(effective_status = 'deferred'), 0) AS deferred,
+    CASE WHEN COUNT(*) = 0 THEN 0 ELSE ROUND(100.0 * SUM(effective_status = 'completed') / COUNT(*)) END AS percent
+    FROM projected_tasks WHERE deleted_at IS NULL AND milestone_id = ?`,
     parameters: [id, id],
   };
 }

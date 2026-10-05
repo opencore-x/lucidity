@@ -6,9 +6,19 @@ import { tmpdir } from 'node:os';
 import { PowerSyncDatabase } from '@powersync/node';
 import { uuidv7 } from 'uuidv7';
 import { taskSyncSchema } from './task-schema';
-import { saveTaskAction } from './task-store';
+import {
+  saveTaskAction,
+  saveProjectAction,
+  saveMilestoneAction,
+} from './task-store';
 import { occurrenceFromRow, taskFromRow } from './task-rows';
-import { taskListQuery, taskOccurrenceQuery, taskQuery } from './task-queries';
+import {
+  milestoneProgressQuery,
+  taskCountsByProjectQuery,
+  taskListQuery,
+  taskOccurrenceQuery,
+  taskQuery,
+} from './task-queries';
 import {
   localOccurrenceReminder,
   recurrenceDate,
@@ -291,5 +301,83 @@ test('calendar projection clamps from the original anchor and matches timezone r
       'America/New_York',
     )?.toISOString(),
     '2026-03-08T07:30:00.000Z',
+  );
+});
+
+test('project, milestone and subtask progress use the same current occurrence as task rows', async (t) => {
+  const f = await fixture(t);
+  const today = recurrenceToday('UTC');
+  const project = await saveProjectAction(f.database, userId, {
+    kind: 'create_project',
+    data: {
+      id: uuidv7(),
+      name: 'Progress',
+      isArchived: false,
+      aiReviewDepth: 'none',
+    },
+  });
+  const milestone = await saveMilestoneAction(f.database, userId, {
+    kind: 'create_milestone',
+    data: { id: uuidv7(), name: 'Next', projectId: project.project.id },
+  });
+  const parent = await saveTaskAction(f.database, userId, {
+    kind: 'create',
+    data: {
+      id: uuidv7(),
+      title: 'Parent',
+      projectId: project.project.id,
+      milestoneId: milestone.milestone.id,
+      status: 'pending',
+      priority: 500,
+    },
+  });
+  const repeating = [];
+  for (const parentTaskId of [parent.task.id, undefined]) {
+    const created = await saveTaskAction(f.database, userId, {
+      kind: 'create',
+      data: {
+        id: uuidv7(),
+        title: 'Repeating',
+        projectId: project.project.id,
+        milestoneId: milestone.milestone.id,
+        parentTaskId,
+        status: 'pending',
+        priority: 500,
+        dueDate: new Date(`${today}T00:00:00Z`),
+        recurringFrequency: 'daily',
+      },
+    });
+    repeating.push(created.task.id);
+  }
+  for (const id of repeating)
+    await f.database.execute(
+      `UPDATE ps_data__tasks SET data = json_set(data, '$.status', 'completed') WHERE id = ?`,
+      [id],
+    );
+  await refreshLocalRecurrenceClock(
+    f.database,
+    new Date(`${recurrenceDate(today, 'daily', 1)}T12:00:00Z`),
+  );
+  const counts = taskCountsByProjectQuery(),
+    progress = milestoneProgressQuery(milestone.milestone.id),
+    parentQuery = taskQuery(parent.task.id);
+  assert.equal(
+    (await f.database.get<{ completed: number }>(counts.sql, counts.parameters))
+      .completed,
+    0,
+  );
+  assert.equal(
+    (
+      await f.database.get<{ percent: number }>(
+        progress.sql,
+        progress.parameters,
+      )
+    ).percent,
+    0,
+  );
+  assert.equal(
+    taskFromRow(await f.database.get(parentQuery.sql, parentQuery.parameters))
+      .subtaskCompleted,
+    0,
   );
 });
