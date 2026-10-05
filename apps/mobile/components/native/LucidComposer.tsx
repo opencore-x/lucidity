@@ -517,7 +517,7 @@ export const LucidComposer = React.forwardRef<
         return;
       }
       Alert.alert(current.title, current.detail, [
-        { text: 'Keep editing', style: 'cancel' },
+        { text: 'Close', style: 'cancel' },
         ...(current.state === 'offline' && computer
           ? [{ text: 'Queue for this computer', onPress: queueDraft }]
           : []),
