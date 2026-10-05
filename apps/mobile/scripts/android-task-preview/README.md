@@ -28,7 +28,7 @@ xcodebuild test \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-The four scenarios cover multiple goal links, unlinking, readable description editing and saving, the head mark's placement, both handoff paths, light/dark themes, read-only tasks and offline start controls. Screenshots are XCTest attachments. Use a new result path for each run.
+The five scenarios cover status changes and repeated menu opening, multiple goal links, unlinking, readable description editing and saving, the head mark's placement, both handoff paths, light/dark themes, read-only tasks and offline start controls. Screenshots are XCTest attachments. Use a new result path for each run.
 
 For Android, set the disposable emulator's `debug_http_host` to `10.0.2.2:8099` in the app's `shared_prefs/com.lucidity.app_preferences.xml`, then relaunch. This is a plain React Native debug client; an Expo development-client link does not configure its packager. The fixture buttons allow changing theme, opening a read-only task, failing the next save and disconnecting the synthetic computer. Check the Goal row, both Lucid destinations, description editor and offline buttons. Repeat at system font scale 1.4 and restore the setting afterward.
 
