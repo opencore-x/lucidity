@@ -103,6 +103,16 @@ try {
     assert(existsSync(artifact), 'Build the release APK first');
     adb(['root']);
     adb(['wait-for-device']);
+    // Restarting adbd as root can race Android's service registration after boot.
+    const readyDeadline = Date.now() + 120_000;
+    let ready = false;
+    while (Date.now() < readyDeadline) {
+      const services = command('adb', ['-s', serial, 'shell', 'service', 'list'], { capture: true, optional: true }) ?? '';
+      ready = ['activity:', 'package:', 'connectivity:', 'wifi:'].every(service => services.includes(service));
+      if (ready) break;
+      await delay(1000);
+    }
+    assert(ready, 'Android system services did not become ready after restarting adbd');
     assert.equal(adb(['shell', 'id', '-u']), '0', 'Use a rootable google_apis emulator image');
     command('adb', ['-s', serial, 'uninstall', appId], { optional: true });
     adb(['install', artifact]);
@@ -116,8 +126,10 @@ try {
       adb(['shell', 'screencap', '-p', '/data/local/tmp/sync-pilot.png']);
       adb(['pull', '/data/local/tmp/sync-pilot.png', join(evidence, 'screen.png')]);
     };
+    // Some emulator images have no phone service. Connectivity owns airplane mode.
+    adb(['shell', 'cmd', 'connectivity', 'airplane-mode', 'enable']);
     adb(['shell', 'svc', 'wifi', 'disable']);
-    adb(['shell', 'svc', 'data', 'disable']);
+    assert.equal(adb(['shell', 'settings', 'get', 'global', 'airplane_mode_on']), '1');
   }
 
   launch();
