@@ -68,7 +68,7 @@ before its signed-in native acceptance and staged service setup pass.
 
 ### Validation and next steps
 
-The merged implementation passes 451 mobile unit tests, 35 real SQLite integration
+The merged implementation passes 451 mobile unit tests, 37 real SQLite integration
 tests, 388 API tests against disposable PostgreSQL, and a cross-package
 SQLite-to-real-API lost-acknowledgment test. A subsequent account-switch regression
 also passes: completion Undo captures its original runtime and account transitions
@@ -180,7 +180,10 @@ to two and defaults native acceptance to ARM64. Lint remains enabled. Its
 started compiling at 22:18 UTC after validation of the actual merged EAS
 configuration and quoted JVM arguments. Both builds use the existing free allowance; no payment,
 cloud environment, store-submission or production setting was changed. Both workers ran concurrently; each free build has a 45-minute limit.
-Android artifact inspection remains pending.
+Android also finished successfully at 22:36 UTC. Its inspected APK is ARM64,
+contains the native PowerSync/OP-SQLite libraries, uses the isolated API and local
+Notes, and disables updates. Actual versionCode `2007` matches EAS metadata. Both
+platform artifacts are now available; subsequent JavaScript changes build locally.
 The push to `080b3494` triggered fresh repository and native-build CI, but GitHub
 again refused jobs before steps with the same billing/spending annotation. No
 tests executed in those runs. Preserve the earlier passing evidence and verify
@@ -233,11 +236,49 @@ were unchanged, and the gate remains disabled. It is test instrumentation, not
 production behavior or completed native proof.
 
 The signed-in full iOS app reached the real sync checkpoint, but screen acceptance
-caught a download-rule defect: nullable JSON fields arrive as the text `"null"`,
-causing project UUID parsing to fail and task filters to hide rows. The independent
-SDK observer confirms the same mismatch against source projections. Fixing and
-regressing the extraction rule is the current gate; native storage fixture success
-does not cover this integration failure.
+caught a download-rule defect: nullable JSON fields arrived as the text `"null"`,
+causing project UUID parsing to fail and task filters to hide rows. `bb7ee71f`
+enables the pinned service's `fixed_json_extract` flag and adds a real SQLite query
+regression. All 36 SQLite checks pass. `3eea44a8` strengthens the real-service suite
+to compare downloaded scalar values against source projections; all 14 assertion
+groups pass, and disabling the flag makes the regression fail. Reloading only the
+local service reprocessed the rules without changing domain data. Fresh observers
+for both normally authenticated accounts then passed exact authorized projection
+equality: A has 10 tasks/3 projects/46 occurrences; B has only its private task.
+
+The iOS UI now shows correct Recent and project lists. With both local task services
+stopped, it opened a previously unopened project, displayed its three tasks, and
+created, edited, completed and reopened a new task. Trash/Undo persisted the restore
+but exposed a native swipe presentation issue: the count returns to four while the
+restored row remains hidden. `bafa2a8b` removes SwiftUI's independent destructive-row
+hiding, retaining the red Delete action. The corrected local bundle passes immediate
+Undo for both active and completed rows. Account A then retained 14 queued changes
+through normal sign-out and sign-in to B in the same app process. B reconnected with
+only its private task; no A operation reached the server. Returning to A accepted
+13 operations and archived the revoked shared edit. The recovery screen passed
+explicit retry feedback, native JSON export, Inbox copy, cancel, and confirmed
+discard. A second switch held a real committed upload acknowledgment: B remained
+isolated, and A's return retried the same operation without a second server receipt.
+Independent SDK clients strictly matched authorized source projections throughout.
+The sanitized full UI receipt is
+`spikes/mobile-sync/results/native-ios-full-ui/result.json` (`571027dd`).
+Offline recurring completion and Undo also target the same captured occurrence;
+reconnect produced two receipts and restored that occurrence to pending. A final
+independent download matched all 12 tasks/3 projects/46 occurrences. The normal
+`be563a69` bundle then passed a clean launch with retained data and no queued work
+or recoveries. iOS task-service outage does not establish
+airplane mode or Clerk-offline startup. Android full UI acceptance is now running in its separate emulator window.
+
+The native executable remains `38f8054c`; the full UI bundle is `bafa2a8b`. A local
+export initially picked up this checkout's `mac-mini.local:3001` dotenv value despite
+its shell API setting. It was stopped before test writes; local pending work remained
+in its separate database. The corrected context exporter now verifies the actual
+emitted API function as well as the native config, enables the acceptance guard,
+and leaves user environment files untouched. Temporary sign-in helpers are removed
+in the final production bundle, whose source is `be563a69`. Commit `531e6cd5` also
+adds a real `SQLITE_FULL` regression using a capped disposable database: failed
+creation leaves no partial task or queue entry, and retry after capacity is restored
+persists exactly once across reopening. All 37 SQLite cases pass in 7.8 seconds.
 
 Canonical commands use repository pnpm 10.28.1:
 
