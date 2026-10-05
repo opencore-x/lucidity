@@ -55,6 +55,28 @@ describe('durable task uploads', { skip: !hasDb && 'set TEST_DATABASE_URL' }, ()
     assert.equal((await upload({ ...old, action: { ...old.action, kind: 'update', taskId: task.id, data: { title: 'ID reused' } } })).status, 409);
   });
 
+  test('descendant due dates retain UTC values on a non-UTC API host', async () => {
+    const previousTimeZone = process.env.TZ;
+    process.env.TZ = 'Asia/Kolkata';
+    try {
+      const parent = (await alice('POST', '/api/tasks', { title: 'Parent' })).body;
+      const child = (await alice('POST', '/api/tasks', { title: 'Child', parentTaskId: parent.id })).body;
+      const grandchild = (await alice('POST', '/api/tasks', { title: 'Grandchild', parentTaskId: child.id })).body;
+      const dueDate = new Date('2026-12-01T00:00:00.000Z');
+      assert.equal((await upload(command({ kind: 'update', taskId: parent.id, data: { dueDate } }))).status, 200);
+      for (const task of [parent, child, grandchild]) {
+        assert.equal((await alice('GET', `/api/tasks/${task.id}`)).body.dueDate, dueDate.toISOString());
+      }
+      assert.equal((await upload(command({ kind: 'update', taskId: parent.id, data: { dueDate: null } }))).status, 200);
+      for (const task of [parent, child, grandchild]) {
+        assert.equal((await alice('GET', `/api/tasks/${task.id}`)).body.dueDate, null);
+      }
+    } finally {
+      if (previousTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimeZone;
+    }
+  });
+
   test('replays acknowledge without disclosing content after sharing is revoked', async () => {
     const projectId = (await alice('POST', '/api/projects', { name: 'Shared', key: 'SHR' })).body.id;
     await alice('POST', `/api/projects/${projectId}/members`, { identifier: '@bob', access: 'edit' });

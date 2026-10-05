@@ -371,7 +371,8 @@ router.patch('/:id', async (c) => {
         JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
       )
       UPDATE tasks
-      SET due_date = ${updated.dueDate}
+      -- Raw Date parameters use the Node host timezone, unlike Drizzle's column mapper.
+      SET due_date = ${updated.dueDate?.toISOString() ?? null}::timestamp
       WHERE id IN (SELECT id FROM descendants)
     `));
   }
