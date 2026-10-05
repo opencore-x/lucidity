@@ -231,6 +231,44 @@ test('a failed retry updates the same recovery without duplicating or losing its
   assert.equal(rows[0].snapshot?.description, 'Saved on device');
 });
 
+test('replaying a rejected retry after stopping between archive and queue completion keeps one recovery', async (t) => {
+  const f = await fixture(t);
+  const saved = await create(f.database);
+  await sender(403).uploadData(f.database);
+  const retry = await retryRecovery(f.database, userId, saved.operationId);
+  const pending = await f.database.getNextCrudTransaction();
+  assert.ok(pending);
+  const stopped = t.mock.method(
+    f.database,
+    'getNextCrudTransaction',
+    async () => ({
+      ...pending,
+      complete: async () => {
+        throw new Error('Stopped after durable archive');
+      },
+    }),
+  );
+  await assert.rejects(
+    sender(409).uploadData(f.database),
+    /Stopped after durable archive/,
+  );
+  stopped.mock.restore();
+  await f.reopen();
+  assert.ok(await f.database.getNextCrudTransaction());
+  await sender(409).uploadData(f.database);
+  const recoveries = (
+    await f.database.getAll<Record<string, unknown>>(
+      'SELECT * FROM task_sync_recoveries',
+    )
+  ).map(recoveryFromRow);
+  assert.equal(recoveries.length, 1);
+  assert.equal(recoveries[0].id, saved.operationId);
+  assert.equal(recoveries[0].command.operationId, retry.operationId);
+  assert.equal(recoveries[0].retryOperationId, null);
+  assert.equal(recoveries[0].snapshot?.description, 'Saved on device');
+  assert.equal(await f.database.getNextCrudTransaction(), null);
+});
+
 test('retrying Trash gives Undo the fresh deletion batch while retaining earlier child deletions', async (t) => {
   const f = await fixture(t);
   const parent = await create(f.database);

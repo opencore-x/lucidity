@@ -79,10 +79,12 @@ export async function archiveTaskRejection(
     id: string;
     snapshot: string | null;
   }>(
-    'SELECT id, snapshot FROM task_sync_recoveries WHERE retry_operation_id = ?',
-    [command.operationId],
+    `SELECT id, snapshot FROM task_sync_recoveries
+      WHERE retry_operation_id = ? OR json_extract(command, '$.operationId') = ?`,
+    [command.operationId, command.operationId],
   );
   // One durable write precedes completion of the SDK transaction. A failed archive leaves its queue intact.
+  // A restart in between reuses this archive even after its retry marker was cleared.
   await database.execute(
     `INSERT OR REPLACE INTO task_sync_recoveries(id, command, snapshot, retry_operation_id, reason, status, created_at)
     VALUES (?, ?, ?, NULL, ?, ?, ?)`,
