@@ -5,7 +5,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { recoveryTitle, useTaskSyncReview } from '@/hooks/useTaskSyncReview';
 
 export default function TaskSyncScreen() {
-  const { sync, query, action, discard, retryConnection, label, needsSignIn, signInAgain } =
+  const { sync, query, action, discard, retryConnection, label, help, needsSignIn, signInAgain } =
     useTaskSyncReview();
   const { colorScheme } = useColorScheme();
   return (
@@ -21,6 +21,7 @@ export default function TaskSyncScreen() {
           }
         >
           <Text>{label}</Text>
+          {help ? <Text>{help}</Text> : null}
           {sync && !sync.status.hasSynced ? (
             <Text>
               The first download has not finished. Previously saved tasks will

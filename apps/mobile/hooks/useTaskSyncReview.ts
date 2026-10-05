@@ -3,7 +3,7 @@ import { useClerk } from '@clerk/clerk-expo';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
 import { withTaskRuntime } from '@/lib/local-sync/task-runtime';
-import { taskSyncLabel, taskSyncNeedsSignIn } from '@/lib/local-sync/task-status';
+import { taskSyncHelp, taskSyncLabel, taskSyncNeedsSignIn } from '@/lib/local-sync/task-status';
 import {
   copyRecoveryToInbox,
   discardRecovery,
@@ -95,6 +95,7 @@ export function useTaskSyncReview() {
       ],
     );
   return {
+    help: sync ? taskSyncHelp(sync) : null,
     needsSignIn: sync ? taskSyncNeedsSignIn(sync) : false,
     signInAgain,
     sync,

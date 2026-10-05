@@ -35,3 +35,15 @@ export function taskSyncNeedsSignIn(sync: Status) {
     (error) => error && /\b401\b|session.*expired|token.*expired/i.test(String(error)),
   );
 }
+
+export function taskSyncHelp(sync: Status) {
+  const errors = [sync.error, sync.status.uploadError, sync.status.downloadError]
+    .filter(Boolean).map(String).join(' ');
+  if (/unsupported pending task change|\b426\b/i.test(errors))
+    return 'Update Lucidity to sync these saved changes. They will stay on this device.';
+  if (/SQLITE_FULL|disk is full|database or disk is full|no space left/i.test(errors))
+    return 'Free some device storage, then try syncing again. Your existing saved changes will stay here.';
+  if (errors && !taskSyncNeedsSignIn(sync))
+    return 'Sync will retry when the connection and service are available. You can keep working with your saved tasks.';
+  return null;
+}

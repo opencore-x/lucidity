@@ -47,9 +47,14 @@ export function taskConnector(options: Options): PowerSyncBackendConnector {
           throw new Error(
             'Unsupported pending task change. Update the app to synchronize.',
           );
-        const command = TaskSyncCommandSchema.parse(
-          JSON.parse(change.metadata),
-        );
+        let command;
+        try {
+          command = TaskSyncCommandSchema.parse(JSON.parse(change.metadata));
+        } catch {
+          throw new Error(
+            'Unsupported pending task change. Update the app to synchronize.',
+          );
+        }
         const previous = sent.get(command.operationId);
         if (previous) {
           if (previous !== change.metadata)

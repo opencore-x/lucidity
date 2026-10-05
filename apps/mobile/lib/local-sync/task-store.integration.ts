@@ -217,6 +217,7 @@ test('an unknown queued protocol remains intact for a compatible app version', a
     connector(async () => {
       assert.fail('must not send unknown commands');
     }).uploadData(f.database),
+    /Update the app to synchronize/,
   );
   assert.ok(await f.database.getNextCrudTransaction());
 });

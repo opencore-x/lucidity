@@ -11,7 +11,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { recoveryTitle, useTaskSyncReview } from '@/hooks/useTaskSyncReview';
 
 export default function TaskSyncScreen() {
-  const { sync, query, action, discard, retryConnection, label, needsSignIn, signInAgain } =
+  const { sync, query, action, discard, retryConnection, label, help, needsSignIn, signInAgain } =
     useTaskSyncReview();
   const { colorScheme } = useColorScheme();
   return (
@@ -21,6 +21,7 @@ export default function TaskSyncScreen() {
         modifiers={[fillMaxWidth(), padding(20, 20, 20, 20)]}
       >
         <Text style={{ fontSize: 20, fontWeight: 'bold' }}>{label}</Text>
+        {help ? <Text>{help}</Text> : null}
         <Text>
           Tasks and edits are saved on this device. Keep Lucidity open when a
           connection returns to sync with your other devices.
