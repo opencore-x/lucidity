@@ -109,7 +109,7 @@ export class PilotBackend {
           if ((!creatingProject && !await this.accessible(db, account, project)) || (existing && existing.project_id !== project)) {
             rejected[table].push(raw.id); continue;
           }
-          if (table === 'tasks' && (!raw.title.trim() || raw.title.length > 200 || !['pending','in_progress','completed','blocked','deferred'].includes(raw.status))) {
+          if (table === 'tasks' && (!raw.title.trim() || raw.title.length > 500 || !['pending','in_progress','completed','blocked','deferred'].includes(raw.status))) {
             rejected[table].push(raw.id); continue;
           }
           if (existing && Number(existing.revision) > lastPulledAt) throw this.error(409, 'Record changed after pull; retry synchronization');
