@@ -25,6 +25,7 @@ const configuration = JSON.parse(
 let config;
 let artifact;
 let signing;
+let architectures;
 if (platform === 'ios') {
   const product = join(
     evidence,
@@ -42,6 +43,12 @@ if (platform === 'ios') {
     run('plutil', ['-convert', 'json', '-o', '-', join(product, 'Expo.plist')]),
   );
   assert.equal(info.CFBundleIdentifier, 'com.lucidity.app.dev');
+  architectures = run('lipo', [
+    '-archs',
+    join(product, info.CFBundleExecutable),
+  ])
+    .split(/\s+/)
+    .sort();
   assert.equal(expo.EXUpdatesRuntimeVersion, configuration.runtimeVersion);
   config = JSON.parse(
     readFileSync(join(product, 'EXConstants.bundle/app.config'), 'utf8'),
@@ -64,14 +71,27 @@ if (platform === 'ios') {
     entries.includes('assets/index.android.bundle'),
     'Missing embedded Hermes bundle',
   );
-  assert(
-    entries.includes('lib/x86_64/libop-sqlite.so'),
-    'Native OP-SQLite missing from the APK',
-  );
-  assert(
-    entries.some((entry) => /lib\/x86_64\/.*powersync.*\.so$/.test(entry)),
-    'Native PowerSync missing from the APK',
-  );
+  architectures = [
+    ...new Set(
+      entries.flatMap((entry) => {
+        const match = /^lib\/([^/]+)\/.*\.so$/.exec(entry);
+        return match ? [match[1]] : [];
+      }),
+    ),
+  ].sort();
+  for (const abi of configuration.requestedArchitectures) {
+    assert(
+      entries.includes(`lib/${abi}/libop-sqlite.so`),
+      `Native OP-SQLite missing for ${abi}`,
+    );
+    assert(
+      entries.some(
+        (entry) =>
+          entry.startsWith(`lib/${abi}/`) && /powersync.*\.so$/.test(entry),
+      ),
+      `Native PowerSync missing for ${abi}`,
+    );
+  }
   config = JSON.parse(run('unzip', ['-p', apk, 'assets/app.config']));
   const sdk = process.env.ANDROID_SDK_ROOT || process.env.ANDROID_HOME;
   assert(sdk, 'Android SDK path missing');
@@ -93,10 +113,15 @@ if (platform === 'ios') {
     certificate.includes('CN=Android Debug'),
     'This acceptance APK unexpectedly uses a release signing identity',
   );
-  artifact = join(evidence, 'LucidityDev-local-sync-x86_64.apk');
+  artifact = join(evidence, 'LucidityDev-local-sync-android.apk');
   copyFileSync(apk, artifact);
   signing = 'Disposable Android debug keystore, embedded release bundle';
 }
+assert.deepEqual(
+  architectures,
+  configuration.requestedArchitectures,
+  'Native artifact architectures differ from the requested build',
+);
 assert.equal(config.extra.taskSyncEnabled, true);
 assert.equal(config.extra.APP_ENV, 'development');
 assert.equal(config.extra.apiUrl, 'http://localhost:58081');
@@ -133,6 +158,7 @@ writeFileSync(
       artifact,
       bytes: statSync(artifact).size,
       signing,
+      architectures,
       packages,
     },
     null,

@@ -99,6 +99,12 @@ const receipt = {
   taskSyncEnabled: true,
   runtimeVersion:
     platform === 'ios' ? config.ios.runtimeVersion : config.runtimeVersion,
+  requestedArchitectures:
+    platform === 'ios'
+      ? ['arm64']
+      : (process.env.LUCIDITY_ANDROID_ABIS || 'arm64-v8a,x86_64')
+          .split(',')
+          .sort(),
   authConfiguration: clerkHost.includes('.invalid')
     ? 'compile-only placeholder'
     : 'configured public Clerk key; session acceptance still required',

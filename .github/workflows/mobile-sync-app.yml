@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      LUCIDITY_ANDROID_ABIS: x86_64
+      LUCIDITY_ANDROID_ABIS: arm64-v8a,x86_64
     steps:
       - uses: actions/checkout@v4
       - name: Reserve space for full native dependencies
@@ -126,7 +126,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p ../../../.context/full-sync/android
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 \
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures="$LUCIDITY_ANDROID_ABIS" \
             --no-daemon --max-workers=2 2>&1 | tee ../../../.context/full-sync/android/build.log
       - name: Verify the embedded sync configuration and package the app
         run: node spikes/mobile-sync/full-app/verify.mjs android
