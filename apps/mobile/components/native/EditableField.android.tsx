@@ -56,7 +56,7 @@ export function EditableField({
 
   /**
    * Callers style this field with real SwiftUI modifiers, and they carry meaning worth keeping:
-   * the sheet titles are 22 semibold, a task description is monospaced, the request quantity is
+   * the sheet titles are 22 semibold, descriptions use body text, the request quantity is
    * a 90pt box, a project key is right-aligned and muted. `interpret` is the shim's reading of
    * what a modifier means in React Native, borrowed rather than re-implemented so a modifier
    * cannot mean two things in one app.
