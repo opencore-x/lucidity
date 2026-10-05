@@ -42,21 +42,31 @@ if (platform === 'android-local-api') {
   process.exit(0);
 }
 
-// Install only the selected platform's Skia binaries. Its generic postinstall
-// also copies macOS/tvOS and unrelated Android ABIs into every native job.
+// Skia's podspec checks both Apple directories, even for an iOS-only target.
+// Its generic postinstall also copies tvOS and Android into every native job.
 if (!configOnly) {
   const skia = dirname(
     require.resolve('@shopify/react-native-skia/package.json'),
   );
   const fromSkia = createRequire(join(skia, 'package.json'));
-  const binaryPackage =
-    platform === 'ios'
-      ? 'react-native-skia-apple-ios'
-      : 'react-native-skia-android';
-  const binaries = dirname(fromSkia.resolve(binaryPackage + '/package.json'));
-  const destination = join(skia, 'libs', platform);
-  mkdirSync(destination, { recursive: true });
-  cpSync(join(binaries, 'libs'), destination, { recursive: true });
+  for (const target of platform === 'ios' ? ['ios', 'macos'] : ['android']) {
+    const binaryPackage =
+      target === 'android'
+        ? 'react-native-skia-android'
+        : `react-native-skia-apple-${target}`;
+    const binaries = dirname(fromSkia.resolve(binaryPackage + '/package.json'));
+    const destination = join(skia, 'libs', target);
+    mkdirSync(destination, { recursive: true });
+    cpSync(join(binaries, 'libs'), destination, { recursive: true });
+    assert(
+      existsSync(
+        join(
+          destination,
+          target === 'android' ? 'x86_64' : 'libskia.xcframework',
+        ),
+      ),
+    );
+  }
 
   if (platform === 'ios') {
     run(process.execPath, ['scripts/prepare-eas-ios-audio.mjs'], {
