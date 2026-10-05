@@ -1,0 +1,214 @@
+{
+  "scope": "Synthetic HTTP fixture receipts only. Operation IDs are consistently aliased; payload fingerprints and event order are unchanged.",
+  "receiptCount": 18,
+  "eventCount": 25,
+  "eventModes": {
+    "expired": 1,
+    "lost-response": 2,
+    "normal": 18,
+    "rejected": 2,
+    "account-switch": 1,
+    "upgrade-lost-response": 1
+  },
+  "receipts": [
+    [
+      "fixture-operation-01",
+      "c8689b024bbbe9d6038cb0b3a42de2cc39dd5d6cfc02d9c16da267d3d3775eef"
+    ],
+    [
+      "fixture-operation-02",
+      "085aff3ed5c759556b58e445fca408c27111a218f33fd9a71b25875bbbb65aad"
+    ],
+    [
+      "fixture-operation-03",
+      "4f79bd899b7a25157d0b5b592cdda82d32140c226674f89348094d8f342cdc26"
+    ],
+    [
+      "fixture-operation-04",
+      "c6ede94db660d5dd3cf1748a11778257c485cd99e34f6a4b617abf251745e4b6"
+    ],
+    [
+      "fixture-operation-05",
+      "41b4eebdf54c0fd02a69fe7fed4725236061e1def0557aff1e869792cac93aeb"
+    ],
+    [
+      "fixture-operation-06",
+      "8e3de3ba76e9dd24ca84f64a5d817ca019641e93d3c06ca71268416d91b99c6c"
+    ],
+    [
+      "fixture-operation-07",
+      "06f582cad718f3584aa7aeb3d0930c1f2b2b1ac08eac1234c0bf174835a34b59"
+    ],
+    [
+      "fixture-operation-08",
+      "9319c89c8df7b916a22af4e7078cfe3b51fa0fcf9540d379bd0aa53d652633ec"
+    ],
+    [
+      "fixture-operation-09",
+      "c4e12acf95193a5abdc8455d5455befd71d13c1aa43696f4b680b74784748515"
+    ],
+    [
+      "fixture-operation-10",
+      "805a58fa45b6d036e8461c18a1863a833568e1ad85f8e99f3a7c42fab67ce6ff"
+    ],
+    [
+      "fixture-operation-11",
+      "35bba047ad117233bd5fc345786c0755d196a7a150da04c17bb7204e88b958d3"
+    ],
+    [
+      "fixture-operation-12",
+      "9a3640a18e3733ee6beb7368a05f563d6dd32f48e26fd1f0ad71bd15225f2bee"
+    ],
+    [
+      "fixture-operation-13",
+      "da08affad528998fa533d56d6a5b31b2093679e2bdcb092bfda17024b5f53d9d"
+    ],
+    [
+      "fixture-operation-14",
+      "67e4bf86d18e302b26e8b9003f8db3dc13eafd6126ea6b6c61d3b5dcbfeeac07"
+    ],
+    [
+      "fixture-operation-16",
+      "b88f29ade7604304874684a4bcb9a551c7bcf78e2bc402c472187afb2d34643c"
+    ],
+    [
+      "fixture-operation-17",
+      "af95933c943236f16522c82caceab9726d466085c2725449f884d65f862c1311"
+    ],
+    [
+      "fixture-operation-19",
+      "9b043789150434f784a330e5b0515e2baaee0b2e64e876fe799bbd1ca40af0c4"
+    ],
+    [
+      "fixture-operation-20",
+      "d092fb8f3fa7e4db073cb12b7a3a4723ce55e3b04c4e58f5ae36ae939e513912"
+    ]
+  ],
+  "events": [
+    {
+      "operationId": "fixture-operation-01",
+      "mode": "expired",
+      "fingerprint": "c8689b024bbbe9d6038cb0b3a42de2cc39dd5d6cfc02d9c16da267d3d3775eef"
+    },
+    {
+      "operationId": "fixture-operation-01",
+      "mode": "lost-response",
+      "fingerprint": "c8689b024bbbe9d6038cb0b3a42de2cc39dd5d6cfc02d9c16da267d3d3775eef"
+    },
+    {
+      "operationId": "fixture-operation-01",
+      "mode": "lost-response",
+      "fingerprint": "c8689b024bbbe9d6038cb0b3a42de2cc39dd5d6cfc02d9c16da267d3d3775eef"
+    },
+    {
+      "operationId": "fixture-operation-01",
+      "mode": "normal",
+      "fingerprint": "c8689b024bbbe9d6038cb0b3a42de2cc39dd5d6cfc02d9c16da267d3d3775eef"
+    },
+    {
+      "operationId": "fixture-operation-02",
+      "mode": "normal",
+      "fingerprint": "085aff3ed5c759556b58e445fca408c27111a218f33fd9a71b25875bbbb65aad"
+    },
+    {
+      "operationId": "fixture-operation-03",
+      "mode": "normal",
+      "fingerprint": "4f79bd899b7a25157d0b5b592cdda82d32140c226674f89348094d8f342cdc26"
+    },
+    {
+      "operationId": "fixture-operation-04",
+      "mode": "normal",
+      "fingerprint": "c6ede94db660d5dd3cf1748a11778257c485cd99e34f6a4b617abf251745e4b6"
+    },
+    {
+      "operationId": "fixture-operation-05",
+      "mode": "normal",
+      "fingerprint": "41b4eebdf54c0fd02a69fe7fed4725236061e1def0557aff1e869792cac93aeb"
+    },
+    {
+      "operationId": "fixture-operation-06",
+      "mode": "normal",
+      "fingerprint": "8e3de3ba76e9dd24ca84f64a5d817ca019641e93d3c06ca71268416d91b99c6c"
+    },
+    {
+      "operationId": "fixture-operation-07",
+      "mode": "normal",
+      "fingerprint": "06f582cad718f3584aa7aeb3d0930c1f2b2b1ac08eac1234c0bf174835a34b59"
+    },
+    {
+      "operationId": "fixture-operation-08",
+      "mode": "normal",
+      "fingerprint": "9319c89c8df7b916a22af4e7078cfe3b51fa0fcf9540d379bd0aa53d652633ec"
+    },
+    {
+      "operationId": "fixture-operation-09",
+      "mode": "normal",
+      "fingerprint": "c4e12acf95193a5abdc8455d5455befd71d13c1aa43696f4b680b74784748515"
+    },
+    {
+      "operationId": "fixture-operation-10",
+      "mode": "normal",
+      "fingerprint": "805a58fa45b6d036e8461c18a1863a833568e1ad85f8e99f3a7c42fab67ce6ff"
+    },
+    {
+      "operationId": "fixture-operation-11",
+      "mode": "normal",
+      "fingerprint": "35bba047ad117233bd5fc345786c0755d196a7a150da04c17bb7204e88b958d3"
+    },
+    {
+      "operationId": "fixture-operation-12",
+      "mode": "normal",
+      "fingerprint": "9a3640a18e3733ee6beb7368a05f563d6dd32f48e26fd1f0ad71bd15225f2bee"
+    },
+    {
+      "operationId": "fixture-operation-13",
+      "mode": "normal",
+      "fingerprint": "da08affad528998fa533d56d6a5b31b2093679e2bdcb092bfda17024b5f53d9d"
+    },
+    {
+      "operationId": "fixture-operation-14",
+      "mode": "normal",
+      "fingerprint": "67e4bf86d18e302b26e8b9003f8db3dc13eafd6126ea6b6c61d3b5dcbfeeac07"
+    },
+    {
+      "operationId": "fixture-operation-15",
+      "mode": "rejected",
+      "fingerprint": "e317baab7f5809338e6e864065f9013dcfe42b0fd78ef0d442c43c1c25de9250"
+    },
+    {
+      "operationId": "fixture-operation-16",
+      "mode": "normal",
+      "fingerprint": "b88f29ade7604304874684a4bcb9a551c7bcf78e2bc402c472187afb2d34643c"
+    },
+    {
+      "operationId": "fixture-operation-17",
+      "mode": "account-switch",
+      "fingerprint": "af95933c943236f16522c82caceab9726d466085c2725449f884d65f862c1311"
+    },
+    {
+      "operationId": "fixture-operation-17",
+      "mode": "normal",
+      "fingerprint": "af95933c943236f16522c82caceab9726d466085c2725449f884d65f862c1311"
+    },
+    {
+      "operationId": "fixture-operation-18",
+      "mode": "rejected",
+      "fingerprint": "e317baab7f5809338e6e864065f9013dcfe42b0fd78ef0d442c43c1c25de9250"
+    },
+    {
+      "operationId": "fixture-operation-19",
+      "mode": "upgrade-lost-response",
+      "fingerprint": "9b043789150434f784a330e5b0515e2baaee0b2e64e876fe799bbd1ca40af0c4"
+    },
+    {
+      "operationId": "fixture-operation-19",
+      "mode": "normal",
+      "fingerprint": "9b043789150434f784a330e5b0515e2baaee0b2e64e876fe799bbd1ca40af0c4"
+    },
+    {
+      "operationId": "fixture-operation-20",
+      "mode": "normal",
+      "fingerprint": "d092fb8f3fa7e4db073cb12b7a3a4723ce55e3b04c4e58f5ae36ae939e513912"
+    }
+  ]
+}

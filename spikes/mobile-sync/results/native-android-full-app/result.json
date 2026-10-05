@@ -1,0 +1,222 @@
+{
+  "candidate": "powersync",
+  "platform": "android",
+  "status": "passed",
+  "checkCount": 32,
+  "launchCount": 6,
+  "sourceRevision": "2bd7aea4ce0276c6a71aa89b4c80e14fb699f440",
+  "nativeSourceRevision": "38f8054c9ed45a64962e4b37babd5fdbd9649072",
+  "nativePackages": {
+    "@powersync/react-native": "2.3.1",
+    "@op-engineering/op-sqlite": "18.2.5",
+    "react-native": "0.86.3"
+  },
+  "nativePackageEvidence": "Pinned dependency declarations from the EAS native source revision; native library presence independently verified in APK.",
+  "bundleSha256": "24df85cf37f8ee05db48ed454bf3c688cc387dc68af4fef446b553df80781fc1",
+  "bundleReceipt": {
+    "sourceRevision": "2bd7aea4ce0276c6a71aa89b4c80e14fb699f440",
+    "platform": "android",
+    "sha256": "24df85cf37f8ee05db48ed454bf3c688cc387dc68af4fef446b553df80781fc1",
+    "bytes": 3070213,
+    "entrySha256": "0fef2a4d72dfa702cfd41f16919cb395ebf40a78bbd7cb269e1b6e1f054072ad",
+    "scope": "Production task modules with 32 fixture checks across six launches, including interrupted HTTP acknowledgment and additive schema upgrade; context-only launch/accessibility wrapper, no Clerk or full app UI."
+  },
+  "nativeReceipt": {
+    "platform": "android",
+    "status": "compiled-and-inspected",
+    "sourceRevision": "38f8054c9ed45a64962e4b37babd5fdbd9649072",
+    "actualVersionCode": "2007",
+    "actualVersionName": "0.7.2",
+    "easReportedBuildVersion": "2007",
+    "buildVersionMatchesEas": true,
+    "bytes": 156011350,
+    "artifactSha256": "5b42552516b9336bb6fed684cd1c35db4b8de0f7ce35436c4370019a85fce111",
+    "embeddedBundleSha256": "5b183006868c6e03a5376217497b913bfe243a50a2669658cc8584708faa55ed",
+    "checkedAt": "2026-10-05T22:38:20.492243+00:00",
+    "provider": "EAS",
+    "profile": "local-sync-acceptance"
+  },
+  "repack": {
+    "originalApkSha256": "5b42552516b9336bb6fed684cd1c35db4b8de0f7ce35436c4370019a85fce111",
+    "acceptanceApkSha256": "ed4f36b72579d6e31db5e4aff6db22e4c57b11c7f56a0e8e583f29d9766655c2",
+    "bundleSha256": "24df85cf37f8ee05db48ed454bf3c688cc387dc68af4fef446b553df80781fc1",
+    "mode": "production-module-fixture",
+    "nativeSourceRevision": "38f8054c9ed45a64962e4b37babd5fdbd9649072",
+    "bundleSourceRevision": "2bd7aea4ce0276c6a71aa89b4c80e14fb699f440",
+    "architectures": ["arm64-v8a"],
+    "nativeLibrariesUnchanged": 42,
+    "configurationUnchanged": true,
+    "createdAt": "2026-10-05T23:17:21.264090+00:00"
+  },
+  "configuration": {
+    "apiUrl": "http://localhost:58081",
+    "taskSyncEnabled": true,
+    "updatesEnabled": false,
+    "notesStorage": "local",
+    "runtimeVersion": "6-android-powersync",
+    "wrongEnvironmentBundleRejected": true
+  },
+  "device": {
+    "kind": "Disposable ARM64 Android emulator",
+    "abi": "arm64-v8a",
+    "apiLevel": 36,
+    "release": "16"
+  },
+  "scope": "Production task modules executed in the full EAS ARM64 application native binary with a fixture JavaScript entry. Fixture authentication and synthetic upload HTTP; no real Clerk session, full task UI, or PowerSync download stream in these checks.",
+  "offlineScope": "Fixture HTTP endpoint absent during the first two launches; the runner asserted airplane_mode_on=1 and disabled Wi-Fi. This is an emulator fixture check, not proof of physical-device transport isolation.",
+  "observerResume": {
+    "firstPhaseChecks": 8,
+    "firstPhaseExecutedOnce": true,
+    "resumedExistingResult": true,
+    "reason": "The host XML observer initially missed API 36.1 single-quoted content-desc attributes. After correcting the observer, it read the already successful first phase without repeating writes or resetting application data.",
+    "subsequentColdLaunches": 5,
+    "timingScope": "The first phase timestamps record resumed observation, not a repeated execution."
+  },
+  "phases": [
+    {
+      "phase": "offline-create",
+      "restored": false,
+      "checks": [
+        "local project and milestone creation",
+        "reactive SQLite task observation",
+        "offline task and subtask creation",
+        "edit and descendant due date",
+        "completion and Undo",
+        "Trash tree and Undo",
+        "local search and reorder",
+        "offline recurring occurrence completion"
+      ],
+      "fixtureTask": "primary-task"
+    },
+    {
+      "phase": "offline-restart",
+      "restored": true,
+      "checks": [
+        "cold-start task/project/milestone reads",
+        "durable upload identities",
+        "captured recurring Undo after restart",
+        "account database isolation"
+      ],
+      "fixtureTask": "primary-task"
+    },
+    {
+      "phase": "reconnect",
+      "restored": true,
+      "checks": [
+        "HTTP reconnect and upload drain",
+        "expired authentication retains queue",
+        "lost response retries the same operation",
+        "newer local edit survives replay",
+        "permanent rejection keeps recoverable intent",
+        "independent upload continues after rejection",
+        "account switch prevents late acknowledgment"
+      ],
+      "fixtureTask": "primary-task"
+    },
+    {
+      "phase": "recovery-restart",
+      "restored": true,
+      "checks": [
+        "durable recovery export after process termination",
+        "acknowledged queue remains empty",
+        "recovery retry has a fresh operation ID",
+        "pending retry cannot be discarded",
+        "rejected retry remains recoverable",
+        "recovery copy to Inbox and discard",
+        "account isolation survives restart"
+      ],
+      "fixtureTask": "primary-task"
+    },
+    {
+      "phase": "upgrade-prepare",
+      "restored": false,
+      "checks": [
+        "legacy native schema with queued command and recovery",
+        "dropped acknowledgment remains queued before process termination"
+      ],
+      "fixtureTask": "upgrade-task",
+      "operationId": "fixture-operation-19"
+    },
+    {
+      "phase": "upgrade-restart",
+      "restored": true,
+      "checks": [
+        "schema upgrade preserves exact upload identity after lost acknowledgment and restart",
+        "legacy recovery defaults and added local tables survive upgrade",
+        "old receipt replay preserves newer task edit and fractional position",
+        "upgraded queue drains without deleting legacy recovery"
+      ],
+      "fixtureTask": "upgrade-task",
+      "operationId": "fixture-operation-19"
+    }
+  ],
+  "times": [
+    {
+      "phase": "offline-create",
+      "observedAt": "2026-10-05T23:19:56.483Z",
+      "resumedExistingResult": true,
+      "completedAt": "2026-10-05T23:19:59.464Z"
+    },
+    {
+      "phase": "offline-restart",
+      "observedAt": "2026-10-05T23:20:00.467Z",
+      "resumedExistingResult": false,
+      "completedAt": "2026-10-05T23:20:04.741Z"
+    },
+    {
+      "phase": "reconnect",
+      "observedAt": "2026-10-05T23:20:10.831Z",
+      "resumedExistingResult": false,
+      "completedAt": "2026-10-05T23:20:15.485Z"
+    },
+    {
+      "phase": "recovery-restart",
+      "observedAt": "2026-10-05T23:20:16.487Z",
+      "resumedExistingResult": false,
+      "completedAt": "2026-10-05T23:20:25.259Z"
+    },
+    {
+      "phase": "upgrade-prepare",
+      "observedAt": "2026-10-05T23:20:26.259Z",
+      "resumedExistingResult": false,
+      "completedAt": "2026-10-05T23:20:30.210Z"
+    },
+    {
+      "phase": "upgrade-restart",
+      "observedAt": "2026-10-05T23:20:31.212Z",
+      "resumedExistingResult": false,
+      "completedAt": "2026-10-05T23:20:35.411Z"
+    }
+  ],
+  "performanceArtifact": "performance.json",
+  "httpArtifact": "http-receipts.json",
+  "sourceHashes": {
+    "task-schema.ts": "ecc0a8e5449fe0d5cd5a5fa45cd172814514b75e582dbbec418a80f8dc519c26",
+    "task-queries.ts": "1c91358f0944c0d7e1d8ec409fb0a756160f94b5829cf8b9b8ea5e2ea2528100",
+    "task-recurrence.ts": "f25aa1cb9a047d0dd178976f9cfd7c7aa189d86f2f2265da4633526a7de7db3a",
+    "task-occurrence-source.ts": "4ba224bcba8778294597337b2cb66ea1c7821b042e7aa3acabd8316c71425384"
+  },
+  "versions": {
+    "expo": "57.0.21",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "@powersync/react-native": "2.3.1",
+    "@powersync/common": "2.3.1",
+    "@op-engineering/op-sqlite": "18.2.5",
+    "expo-file-system": "57.0.6",
+    "uuidv7": "1.1.0",
+    "zod": "4.3.6",
+    "chrono-node": "2.10.1"
+  },
+  "evidenceLocation": ".context/native-acceptance/android/production-fixture/; raw receipts, XML and screenshots remain gitignored.",
+  "limitations": [
+    "Emulator observations only; no physical-device battery or native dependency upgrade measurement.",
+    "Schema upgrade exercises an additive local schema change with the same native binary and pinned SDK versions.",
+    "Query timings retain operating-system caches and use a separate database never connected to a sync service.",
+    "Full application UI and real-service acceptance are separate from this fixture result."
+  ],
+  "offlineEvidence": {
+    "source": "Guarded successful runner execution and empty offline-routes.txt; no separate radio-state receipt was recorded.",
+    "fixtureServerStartsAtPhase": "reconnect"
+  }
+}
