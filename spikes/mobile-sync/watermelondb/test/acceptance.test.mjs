@@ -113,6 +113,16 @@ test('WatermelonDB SDK observations (includes documented acceptance gaps)', asyn
       assert.equal((await recoveries(reopened)).find(row => row.id === taskId(0)).intent.title, 'Newest edit raced with delete pull');
       return 'Remote deletion won. Custom local-only archive committed atomically with the edit retained even an edit racing after pull and before remote apply, including after database reopen. It is available for copy/export; does not automatically recreate deleted tasks.';
     });
+    await scenario('delete-after-pull-race', async ({ open }) => {
+      const a = open(); await sync(a); await edit(a, 'tasks', taskId(0), { title: 'Pending when server deletes after pull' });
+      await assert.rejects(sync(a, { afterPull: () => backend.transaction(db => backend.destroy(db, 'tasks', taskId(0))) }), error => error.status === 409);
+      assert.equal((await backend.pool.query('SELECT count(*)::int AS n FROM records WHERE id=$1', [taskId(0)])).rows[0].n, 0);
+      assert.equal((await raw(a, 'tasks', taskId(0)))._status, 'updated');
+      await sync(a); await assert.rejects(raw(a, 'tasks', taskId(0)));
+      assert.equal((await backend.pool.query('SELECT count(*)::int AS n FROM records WHERE id=$1', [taskId(0)])).rows[0].n, 0);
+      close(a); const reopened = open();
+      assert.equal((await recoveries(reopened)).find(row => row.id === taskId(0)).intent.title, 'Pending when server deletes after pull');
+    });
     await scenario('external-writer', async ({ open }) => {
       const a = open(), b = open('owner', 'b'); await sync(a); await sync(b);
       const server = (await backend.pool.query('SELECT raw FROM records WHERE id=$1', [taskId(4)])).rows[0].raw;

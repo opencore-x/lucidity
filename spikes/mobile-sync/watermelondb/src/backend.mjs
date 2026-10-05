@@ -104,6 +104,10 @@ export class PilotBackend {
         for (const value of [...delta.created, ...delta.updated]) {
           const raw = this.clean(table, value, schemaVersion);
           const existing = await this.get(db, table, raw.id);
+          if (!existing) {
+            const deletedAfterPull = await db.query('SELECT 1 FROM changes WHERE collection=$1 AND id=$2 AND deleted AND revision>$3 LIMIT 1', [table, raw.id, lastPulledAt]);
+            if (deletedAfterPull.rowCount) throw this.error(409, 'Record deleted after pull; retry synchronization');
+          }
           const project = table === 'projects' ? raw.id : table === 'tasks' ? raw.project_id : (await this.get(db, 'tasks', raw.task_id))?.project_id;
           if (table === 'projects' && existing && raw.owner !== existing.raw.owner) { rejected[table].push(raw.id); continue; }
           const creatingProject = table === 'projects' && !existing && raw.owner === account;

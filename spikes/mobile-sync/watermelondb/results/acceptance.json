@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-10-05T12:06:13.390Z",
+  "measuredAt": "2026-10-05T12:09:24.660Z",
   "command": "npm test",
   "sdk": "@nozbe/watermelondb@0.28.0",
   "storage": "better-sqlite3@13.0.3; PostgreSQL16 localhost",
@@ -123,10 +123,10 @@
   "measurements": [
     {
       "fixtureSize": 1000,
-      "initialSyncMs": 15.429291999999805,
-      "coldLocalReadMs": 1.230957999999191,
-      "localWriteMs": 0.49341699999968114,
-      "reconnectMs": 2.8531659999998737,
+      "initialSyncMs": 16.442332999999962,
+      "coldLocalReadMs": 1.1688749999993888,
+      "localWriteMs": 0.5767500000001746,
+      "reconnectMs": 2.828207999999904,
       "bytesTransferred": 787,
       "initialSyncBytes": 280467,
       "localDatabaseBytes": 274432,
@@ -136,10 +136,10 @@
     },
     {
       "fixtureSize": 10000,
-      "initialSyncMs": 146.8057090000002,
-      "coldLocalReadMs": 10.515875000000051,
-      "localWriteMs": 0.9629170000007434,
-      "reconnectMs": 4.415957999999591,
+      "initialSyncMs": 141.9549160000006,
+      "coldLocalReadMs": 9.602791999999681,
+      "localWriteMs": 0.7327910000003612,
+      "reconnectMs": 12.12604199999987,
       "bytesTransferred": 791,
       "initialSyncBytes": 2800468,
       "localDatabaseBytes": 2134016,
