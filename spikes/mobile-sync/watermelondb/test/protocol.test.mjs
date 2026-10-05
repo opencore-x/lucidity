@@ -27,6 +27,9 @@ test('custom cursor is ordered by commit and conflict failures roll back the bat
     const other = (await backend.pool.query('SELECT raw FROM records WHERE id=$1', [taskId(4)])).rows[0].raw;
     await assert.rejects(backend.push('owner', { changes: changes([{ ...other, title: 'Must roll back' }, { ...original, title: 'Stale write' }]), lastPulledAt: before.timestamp }), error => error.status === 409);
     assert.equal((await backend.pool.query('SELECT raw FROM records WHERE id=$1', [other.id])).rows[0].raw.title, other.title);
+    const invalidOccurrence = await backend.push('owner', { changes: { completions: { created: [{ id: 'future-occurrence', task_id: taskId(2), occurrence: 2 }], updated: [], deleted: [] } }, lastPulledAt: after.timestamp });
+    assert.deepEqual(invalidOccurrence.experimentalRejectedIds.completions, ['future-occurrence']);
+    assert.equal((await backend.pool.query('SELECT count(*)::int AS n FROM occurrence_receipts')).rows[0].n, 0);
     const outsider = await backend.push('outsider', { changes: changes([{ ...original, title: 'Cross-account write' }]), lastPulledAt: after.timestamp });
     assert.deepEqual(outsider.experimentalRejectedIds.tasks, [original.id]);
     assert.equal((await backend.pull('outsider', { schemaVersion: 1 })).changes.tasks.updated.length, 0);

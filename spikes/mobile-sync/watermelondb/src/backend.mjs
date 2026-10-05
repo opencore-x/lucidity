@@ -123,7 +123,7 @@ export class PilotBackend {
           if (creatingProject) await db.query('INSERT INTO members VALUES($1,$2) ON CONFLICT DO NOTHING', [project, account]);
           if (table === 'completions') {
             const task = await this.get(db, 'tasks', raw.task_id);
-            if (!task?.raw.recurring) { rejected[table].push(raw.id); continue; }
+            if (!task?.raw.recurring || !Number.isInteger(raw.occurrence) || raw.occurrence < 1 || raw.occurrence > task.raw.occurrence) { rejected[table].push(raw.id); continue; }
             const receipt = await db.query('INSERT INTO occurrence_receipts VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING task_id', [raw.task_id, raw.occurrence, raw.id]);
             if (receipt.rowCount && task.raw.occurrence === raw.occurrence) {
               await this.put(db, 'tasks', { ...task.raw, occurrence: raw.occurrence + 1, due_at: task.raw.due_at + 86400000, status: 'pending' }, project);
