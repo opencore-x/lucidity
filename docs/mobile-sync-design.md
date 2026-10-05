@@ -96,8 +96,13 @@ PowerSync replication test. Do not substitute one proof for another.
 A subsequent fixture extension (`32d5f4fe`) adds six checks that combine a dropped
 HTTP acknowledgment, process restart and an additive task-schema upgrade. Its
 desktop SQLite close/reopen run passes all 32 checks, and both Hermes exports pass.
-The expanded native execution remains pending; the recorded iOS native evidence
-below still proves the earlier 26 checks. This tests schema evolution with the
+All 32 checks now pass inside the full iOS Simulator app, using the unchanged
+ARM64 native binary from `38f8054c` and a locally built fixture bundle. The source,
+bundle and executable hashes plus six process-launch receipts are recorded in
+`spikes/mobile-sync/results/native-ios-full-app/`. The 1,100-task sample queries
+50 rows in 50.96 ms after reopening SQLite and refreshes the recurrence clock in
+7.22 ms with five statements; OS caches are retained. This fixture remains
+separate from signed-in screen acceptance and download-stream verification. This tests schema evolution with the
 same SDK, not an SDK binary upgrade.
 
 [Repository CI](https://github.com/opencore-x/lucidity/actions/runs/37364785120)
@@ -114,7 +119,7 @@ remain trusted infrastructure and are not a hard boundary on WAL access. The
 runbook now distinguishes generic PostgreSQL proof from Neon's role provisioning,
 project-wide replication setting, and remaining billing/capacity review.
 
-The installed simulator binaries predate the new native runtime. Full-app CI
+The previously installed simulator binaries predated the new native runtime. Full-app CI
 builds unsigned arm64 iOS Simulator and ARM64 Android development artifacts with
 embedded bundles and local sync enabled; manual Android builds can also include
 x86_64. The first iOS preparation
@@ -160,7 +165,11 @@ was accepted, then canceled before provisioning to prioritize Android amid a lon
 displayed free iOS queue. Android had already entered its queue before that
 cancellation, so no scheduling improvement was established. The public figures
 are not per-build ETAs. A [replacement iOS submission on `38f8054c`](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/dbc71eea-ea7a-411f-8a7c-36df2442903c)
-is accepted; retain both queues without further rescheduling. The clean source archive was inspected: backend keys,
+finished successfully at 22:23 UTC and its artifact was downloaded and installed.
+Package inspection confirms ARM64, the development app ID, local API, enabled
+sync, local Notes and disabled updates. The actual binary build number is `1`;
+EAS metadata reports `2005`, so receipts retain both instead of treating dashboard
+metadata as binary evidence. The clean source archive was inspected: backend keys,
 local databases, account receipts and node_modules were excluded. The only
 checkout change beyond the recorded commit supplies the existing public Clerk
 key to that isolated profile; cloud development variables were empty.
@@ -168,11 +177,10 @@ Configuration guards, EAS schema validation, mobile types and changed-file lint
 pass. Commit `38f8054c` raises Android's Gradle heap/metaspace limits, bounds workers
 to two and defaults native acceptance to ARM64. Lint remains enabled. Its
 [Android APK build](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/3f740564-a14c-44a2-b2bf-b1883ecd5a60)
-was accepted and is queued after validation of the actual merged EAS configuration
-and quoted JVM arguments. Both builds use the existing free allowance; no payment,
-cloud environment, store-submission or production setting was changed. The free
-account serializes builds and limits each to 45 minutes, so build completion and
-artifact inspection remain gates.
+started compiling at 22:18 UTC after validation of the actual merged EAS
+configuration and quoted JVM arguments. Both builds use the existing free allowance; no payment,
+cloud environment, store-submission or production setting was changed. Both workers ran concurrently; each free build has a 45-minute limit.
+Android artifact inspection remains pending.
 The push to `080b3494` triggered fresh repository and native-build CI, but GitHub
 again refused jobs before steps with the same billing/spending annotation. No
 tests executed in those runs. Preserve the earlier passing evidence and verify
@@ -220,8 +228,16 @@ the normal authenticated route and committed account-scoped receipt before
 holding its response, then records same-operation retries after release. Four
 control checks and a real Node HTTP abort/release check pass. The latter verifies
 the same server serves a subsequent request without an unhandled stream error.
-The gate remains disabled and needs a coordinated local API restart before use;
-it is test instrumentation, not production behavior or completed native proof.
+The API-only restart loaded the gate at 22:16 UTC; health checks and fixture counts
+were unchanged, and the gate remains disabled. It is test instrumentation, not
+production behavior or completed native proof.
+
+The signed-in full iOS app reached the real sync checkpoint, but screen acceptance
+caught a download-rule defect: nullable JSON fields arrive as the text `"null"`,
+causing project UUID parsing to fail and task filters to hide rows. The independent
+SDK observer confirms the same mismatch against source projections. Fixing and
+regressing the extraction rule is the current gate; native storage fixture success
+does not cover this integration failure.
 
 Canonical commands use repository pnpm 10.28.1:
 

@@ -1,0 +1,340 @@
+{
+  "candidate": "powersync",
+  "platform": "ios",
+  "appId": "com.lucidity.app.dev",
+  "sourceRevision": "2bd7aea4ce0276c6a71aa89b4c80e14fb699f440",
+  "nativeSourceRevision": "38f8054c9ed45a64962e4b37babd5fdbd9649072",
+  "nativePackages": {
+    "@powersync/react-native": "2.3.1",
+    "@op-engineering/op-sqlite": "18.2.5",
+    "react-native": "0.86.3"
+  },
+  "nativePackageEvidence": "Pinned dependency declarations at native source revision; native binary identity verified against the prepared artifact.",
+  "bundleSha256": "5f0ce2aa254764e7b95a4408c451d6f0a3d23c2e58a0516e1c68373790d666f1",
+  "bundleReceipt": {
+    "sourceRevision": "2bd7aea4ce0276c6a71aa89b4c80e14fb699f440",
+    "platform": "ios",
+    "sha256": "5f0ce2aa254764e7b95a4408c451d6f0a3d23c2e58a0516e1c68373790d666f1",
+    "bytes": 3064113,
+    "entrySha256": "0fef2a4d72dfa702cfd41f16919cb395ebf40a78bbd7cb269e1b6e1f054072ad",
+    "scope": "Production task modules with 32 fixture checks across six launches, including interrupted HTTP acknowledgment and additive schema upgrade; context-only launch/accessibility wrapper, no Clerk or full app UI."
+  },
+  "nativeReceipt": {
+    "buildId": "dbc71eea-ea7a-411f-8a7c-36df2442903c",
+    "platform": "ios",
+    "status": "FINISHED",
+    "nativeRevision": "38f8054c9ed45a64962e4b37babd5fdbd9649072",
+    "profile": "local-sync-acceptance",
+    "appIdentifier": "com.lucidity.app.dev",
+    "version": "0.7.2",
+    "buildVersion": "2005",
+    "downloadedAt": "2026-10-05T22:23:49.593Z",
+    "bytes": 50898949,
+    "scope": "Full native build only; signed-in UI acceptance is separate."
+  },
+  "prepared": {
+    "preparedAt": "2026-10-05T22:28:26.197Z",
+    "appId": "com.lucidity.app.dev",
+    "apiUrl": "http://localhost:58081",
+    "runtimeVersion": "6-watch-powersync",
+    "originalBundleSHA256": "f4114cbd100d4d831d3f10fdd2feb233e9e4b11e06a1e309393a47510b0cef07",
+    "installedBundleSHA256": "5f0ce2aa254764e7b95a4408c451d6f0a3d23c2e58a0516e1c68373790d666f1",
+    "bytes": 3064113,
+    "updatesDisabledForAcceptance": true,
+    "nativeExecutableUnchanged": true,
+    "nativeArchitectures": [
+      "arm64"
+    ],
+    "nativeExecutableSHA256": "5bd80e51ed265df86b1c76afcdfa5b58a7bf6a12ab9c4a2420ed4d690b46bbae",
+    "embeddedReceipt": {
+      "platform": "ios",
+      "javascriptSourceCommit": "2bd7aea4ce0276c6a71aa89b4c80e14fb699f440",
+      "bundleSHA256": "5f0ce2aa254764e7b95a4408c451d6f0a3d23c2e58a0516e1c68373790d666f1",
+      "bytes": 3064113,
+      "fixture": true,
+      "scope": "Production task modules with 32 fixture checks across six launches, including interrupted HTTP acknowledgment and additive schema upgrade; context-only launch/accessibility wrapper, no Clerk or full app UI.",
+      "nativeSourceCommit": "Recorded separately by the EAS download receipt; no native rebuild"
+    }
+  },
+  "versions": {
+    "expo": "57.0.21",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "@powersync/react-native": "2.3.1",
+    "@powersync/common": "2.3.1",
+    "@op-engineering/op-sqlite": "18.2.5",
+    "expo-file-system": "57.0.6",
+    "uuidv7": "1.1.0",
+    "zod": "4.3.6",
+    "chrono-node": "2.10.1"
+  },
+  "device": {
+    "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+    "architectures": [
+      "arm64"
+    ]
+  },
+  "installedConfiguration": {
+    "apiUrl": "http://localhost:58081",
+    "taskSyncEnabled": true,
+    "updatesEnabled": false,
+    "runtimeVersion": "6-watch-powersync"
+  },
+  "scope": "Production task module fixture inside the full iOS Simulator native binary. Fixture authentication and HTTP receipts only; no real Clerk session, full task UI, or PowerSync download stream in these checks.",
+  "offlineScope": "The fixture HTTP endpoint 127.0.0.1:55387 is absent during the first two launches. Simulator network access remains available; this is not iOS airplane mode or a Clerk offline-session check.",
+  "status": "passed",
+  "phases": [
+    {
+      "phase": "offline-create",
+      "restored": false,
+      "markerId": "01a10e2f-0376-75eb-881f-df3048da19bf",
+      "checks": [
+        "local project and milestone creation",
+        "reactive SQLite task observation",
+        "offline task and subtask creation",
+        "edit and descendant due date",
+        "completion and Undo",
+        "Trash tree and Undo",
+        "local search and reorder",
+        "offline recurring occurrence completion"
+      ]
+    },
+    {
+      "phase": "offline-restart",
+      "restored": true,
+      "markerId": "01a10e2f-0376-75eb-881f-df3048da19bf",
+      "checks": [
+        "cold-start task/project/milestone reads",
+        "durable upload identities",
+        "captured recurring Undo after restart",
+        "account database isolation"
+      ]
+    },
+    {
+      "phase": "reconnect",
+      "restored": true,
+      "markerId": "01a10e2f-0376-75eb-881f-df3048da19bf",
+      "checks": [
+        "HTTP reconnect and upload drain",
+        "expired authentication retains queue",
+        "lost response retries the same operation",
+        "newer local edit survives replay",
+        "permanent rejection keeps recoverable intent",
+        "independent upload continues after rejection",
+        "account switch prevents late acknowledgment"
+      ]
+    },
+    {
+      "phase": "recovery-restart",
+      "restored": true,
+      "markerId": "01a10e2f-0376-75eb-881f-df3048da19bf",
+      "checks": [
+        "durable recovery export after process termination",
+        "acknowledged queue remains empty",
+        "recovery retry has a fresh operation ID",
+        "pending retry cannot be discarded",
+        "rejected retry remains recoverable",
+        "recovery copy to Inbox and discard",
+        "account isolation survives restart"
+      ],
+      "performance": {
+        "seedMs": 404.904541015625,
+        "recurrenceToday": "2026-10-05",
+        "dataset": {
+          "tasks": 1100,
+          "occurrences": 11036,
+          "derivedOccurrences": 0
+        },
+        "first50RowsAfterReopenMs": 50.95700001716614,
+        "subsequent50RowQueryMs": [
+          50.31462502479553,
+          49.8926659822464
+        ],
+        "clockRefreshMs": 7.22475004196167,
+        "clockSqlStatements": 5,
+        "sqliteVersion": "3.50.3",
+        "scope": "Simulator/emulator observation; first query after reopening SQLite, with OS caches retained. Current-day recurrence refresh. Separate database never connected to a sync service.",
+        "databaseFileBytesAfterClose": {
+          "tasks-1791239332390.sqlite": 6479872,
+          "tasks-1791239332390.sqlite-wal": 6645592,
+          "tasks-1791239332390.sqlite-shm": 32768
+        },
+        "nativeRuntime": {
+          "os": "ios",
+          "version": "26.5",
+          "hermes": true
+        }
+      }
+    },
+    {
+      "phase": "upgrade-prepare",
+      "restored": false,
+      "markerId": "01a10e2f-2d30-743b-bb85-dd91b14e50ec",
+      "operationId": "01a10e2f-2d30-743b-bb85-dd921de56abc",
+      "checks": [
+        "legacy native schema with queued command and recovery",
+        "dropped acknowledgment remains queued before process termination"
+      ]
+    },
+    {
+      "phase": "upgrade-restart",
+      "restored": true,
+      "markerId": "01a10e2f-2d30-743b-bb85-dd91b14e50ec",
+      "operationId": "01a10e2f-2d30-743b-bb85-dd921de56abc",
+      "checks": [
+        "schema upgrade preserves exact upload identity after lost acknowledgment and restart",
+        "legacy recovery defaults and added local tables survive upgrade",
+        "old receipt replay preserves newer task edit and fractional position",
+        "upgraded queue drains without deleting legacy recovery"
+      ]
+    }
+  ],
+  "first": {
+    "phase": "offline-create",
+    "restored": false,
+    "markerId": "01a10e2f-0376-75eb-881f-df3048da19bf",
+    "checks": [
+      "local project and milestone creation",
+      "reactive SQLite task observation",
+      "offline task and subtask creation",
+      "edit and descendant due date",
+      "completion and Undo",
+      "Trash tree and Undo",
+      "local search and reorder",
+      "offline recurring occurrence completion"
+    ]
+  },
+  "second": {
+    "phase": "offline-restart",
+    "restored": true,
+    "markerId": "01a10e2f-0376-75eb-881f-df3048da19bf",
+    "checks": [
+      "cold-start task/project/milestone reads",
+      "durable upload identities",
+      "captured recurring Undo after restart",
+      "account database isolation"
+    ]
+  },
+  "performance": {
+    "seedMs": 404.904541015625,
+    "recurrenceToday": "2026-10-05",
+    "dataset": {
+      "tasks": 1100,
+      "occurrences": 11036,
+      "derivedOccurrences": 0
+    },
+    "first50RowsAfterReopenMs": 50.95700001716614,
+    "subsequent50RowQueryMs": [
+      50.31462502479553,
+      49.8926659822464
+    ],
+    "clockRefreshMs": 7.22475004196167,
+    "clockSqlStatements": 5,
+    "sqliteVersion": "3.50.3",
+    "scope": "Simulator/emulator observation; first query after reopening SQLite, with OS caches retained. Current-day recurrence refresh. Separate database never connected to a sync service.",
+    "databaseFileBytesAfterClose": {
+      "tasks-1791239332390.sqlite": 6479872,
+      "tasks-1791239332390.sqlite-wal": 6645592,
+      "tasks-1791239332390.sqlite-shm": 32768
+    },
+    "nativeRuntime": {
+      "os": "ios",
+      "version": "26.5",
+      "hermes": true
+    }
+  },
+  "sourceHashes": {
+    "task-schema.ts": "ecc0a8e5449fe0d5cd5a5fa45cd172814514b75e582dbbec418a80f8dc519c26",
+    "task-queries.ts": "1c91358f0944c0d7e1d8ec409fb0a756160f94b5829cf8b9b8ea5e2ea2528100",
+    "task-recurrence.ts": "f25aa1cb9a047d0dd178976f9cfd7c7aa189d86f2f2265da4633526a7de7db3a",
+    "task-occurrence-source.ts": "4ba224bcba8778294597337b2cb66ea1c7821b042e7aa3acabd8316c71425384",
+    "task-connector.ts": "1f508de52e08b3e45c4de004a0e3cab551bcdad5e87ecb3c4e78990b9bd8d1d8",
+    "task-recovery.ts": "beafd1da87fd5a8f5b15bc86487552ff668144d41ded07789abad2ce37d3c9a0"
+  },
+  "times": [
+    {
+      "phase": "offline-create",
+      "startedAt": "2026-10-05T22:28:42.881Z",
+      "termination": {
+        "exitCode": 3,
+        "stderr": "An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=3):\nSimulator device failed to terminate com.lucidity.app.dev.\nfound nothing to terminate\nUnderlying error (domain=NSPOSIXErrorDomain, code=3):\n\tThe request to terminate \"com.lucidity.app.dev\" failed. found nothing to terminate\n\tfound nothing to terminate"
+      },
+      "completedAt": "2026-10-05T22:28:45.069Z"
+    },
+    {
+      "phase": "offline-restart",
+      "startedAt": "2026-10-05T22:28:45.676Z",
+      "termination": {
+        "exitCode": 0,
+        "stderr": ""
+      },
+      "completedAt": "2026-10-05T22:28:47.364Z"
+    },
+    {
+      "phase": "reconnect",
+      "startedAt": "2026-10-05T22:28:47.975Z",
+      "termination": {
+        "exitCode": 0,
+        "stderr": ""
+      },
+      "completedAt": "2026-10-05T22:28:50.172Z"
+    },
+    {
+      "phase": "recovery-restart",
+      "startedAt": "2026-10-05T22:28:50.801Z",
+      "termination": {
+        "exitCode": 0,
+        "stderr": ""
+      },
+      "completedAt": "2026-10-05T22:28:52.990Z"
+    },
+    {
+      "phase": "upgrade-prepare",
+      "startedAt": "2026-10-05T22:28:53.615Z",
+      "termination": {
+        "exitCode": 0,
+        "stderr": ""
+      },
+      "completedAt": "2026-10-05T22:28:55.318Z"
+    },
+    {
+      "phase": "upgrade-restart",
+      "startedAt": "2026-10-05T22:28:55.937Z",
+      "termination": {
+        "exitCode": 0,
+        "stderr": ""
+      },
+      "completedAt": "2026-10-05T22:28:57.641Z"
+    }
+  ],
+  "offlineProbes": [
+    {
+      "phase": "offline-create",
+      "at": "2026-10-05T22:28:42.789Z",
+      "host": "127.0.0.1",
+      "port": 55387,
+      "result": "ECONNREFUSED"
+    },
+    {
+      "phase": "offline-restart",
+      "at": "2026-10-05T22:28:45.571Z",
+      "host": "127.0.0.1",
+      "port": 55387,
+      "result": "ECONNREFUSED"
+    }
+  ],
+  "artifactInspection": {
+    "appId": "com.lucidity.app.dev",
+    "version": "0.7.2",
+    "build": "1",
+    "runtime": "6-watch-powersync",
+    "api": "http://localhost:58081",
+    "sync": true,
+    "notes": "local",
+    "updatesEnabled": false,
+    "architectures": "arm64",
+    "executableSHA256": "5bd80e51ed265df86b1c76afcdfa5b58a7bf6a12ab9c4a2420ed4d690b46bbae",
+    "embeddedBundleSHA256": "5da8945af843e2434d875ed850029027fcd3f8fe4dfcc04092b9638208e1b6fd"
+  },
+  "fixtureSourceEquivalence": "Fixture commit 2bd7aea4 was cherry-picked unchanged as 32d5f4fe. Production task module files match native source 38f8054c."
+}
