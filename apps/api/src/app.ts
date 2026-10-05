@@ -6,6 +6,7 @@ import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { clerkMigrationMiddleware } from './lib/clerkMigration.js';
 import { wakeTaskWorkersAfterWrite } from './lib/taskWorkers.js';
+import { taskSyncUpload } from './lib/taskSync.js';
 import { isAppError } from './lib/errors.js';
 import { createRoomHandler } from './room/index.js';
 
@@ -76,6 +77,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   // the sign-in UI has a chance to recover during the production cutover.
   app.use('/api/*', clerkMigrationMiddleware());
   app.use('/api/*', wakeTaskWorkersAfterWrite);
+  app.use('/api/*', taskSyncUpload);
 
   app.onError((err, c) => {
   if (isAppError(err)) {

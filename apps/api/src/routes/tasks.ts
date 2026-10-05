@@ -3,7 +3,7 @@ import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { db } from '../lib/db.js';
 import { tasks, projects, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
-import { CreateTaskSchema, UpdateTaskSchema, taskIdentifier } from '@lucidity/shared';
+import { CreateTaskSchema, UpdateTaskSchema, taskIdentifier, TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { notify } from '../lib/notify.js';
@@ -385,7 +385,7 @@ router.delete('/:id', async (c) => {
   if (!task) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, task, 'write');
 
-  await trashTask(id, taskActor(c, user.id));
+  await trashTask(id, taskActor(c, user.id), c.req.header(TASK_SYNC_OPERATION_HEADER));
 
   return c.body(null, 204);
 });

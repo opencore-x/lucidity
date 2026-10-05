@@ -6,6 +6,7 @@ import { getCurrentUser } from '../lib/auth.js';
 import { accessibleProjectIds, assertTaskAccess, taskAccessCondition } from '../lib/authz.js';
 import { taskActor } from '../lib/taskActivity.js';
 import { restoreTask } from '../lib/taskTrash.js';
+import { TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 
 const router = new Hono();
 router.get('/trash', async (c) => {
@@ -29,6 +30,12 @@ router.post('/:id/restore', async (c) => {
   const [task] = await db.select().from(tasks).where(eq(tasks.id, c.req.param('id')));
   if (!task) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, task, 'write', { includeDeleted: true });
+  if (c.req.header(TASK_SYNC_OPERATION_HEADER)) {
+    const { deletionBatchId } = await c.req.json();
+    if (task.deletionBatchId !== deletionBatchId) {
+      return c.json({ error: 'This task was restored or deleted again on another device.', code: 'SYNC_TRASH_CHANGED' }, 409);
+    }
+  }
   if (task.deletedAt && task.deletedAt.getTime() <= Date.now() - 30 * 86400000) {
     return c.json({ error: 'The 30-day restore window has expired' }, 410);
   }
