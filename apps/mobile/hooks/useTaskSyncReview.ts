@@ -1,8 +1,9 @@
 import { Alert, Share } from 'react-native';
+import { useClerk } from '@clerk/clerk-expo';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
 import { withTaskRuntime } from '@/lib/local-sync/task-runtime';
-import { taskSyncLabel } from '@/lib/local-sync/task-status';
+import { taskSyncLabel, taskSyncNeedsSignIn } from '@/lib/local-sync/task-status';
 import {
   copyRecoveryToInbox,
   discardRecovery,
@@ -27,6 +28,8 @@ export function recoveryTitle(recovery: TaskRecovery) {
 }
 export function useTaskSyncReview() {
   const sync = useTaskSync();
+  const { signOut } = useClerk();
+  const signInAgain = useMutation({mutationFn: () => signOut(), networkMode: 'always', retry: false});
   const query = useQuery({
     queryKey: ['task-sync-recoveries'],
     networkMode: 'always',
@@ -92,6 +95,8 @@ export function useTaskSyncReview() {
       ],
     );
   return {
+    needsSignIn: sync ? taskSyncNeedsSignIn(sync) : false,
+    signInAgain,
     sync,
     query,
     action,

@@ -29,3 +29,9 @@ export function taskSyncLabel(sync: Status) {
   if (sync.status.downloading || sync.status.uploading) return 'Syncing tasks…';
   return 'Up to date';
 }
+
+export function taskSyncNeedsSignIn(sync: Status) {
+  return [sync.error, sync.status.uploadError, sync.status.downloadError].some(
+    (error) => error && /\b401\b|session.*expired|token.*expired/i.test(String(error)),
+  );
+}

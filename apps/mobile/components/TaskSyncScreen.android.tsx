@@ -11,7 +11,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { recoveryTitle, useTaskSyncReview } from '@/hooks/useTaskSyncReview';
 
 export default function TaskSyncScreen() {
-  const { sync, query, action, discard, retryConnection, label } =
+  const { sync, query, action, discard, retryConnection, label, needsSignIn, signInAgain } =
     useTaskSyncReview();
   const { colorScheme } = useColorScheme();
   return (
@@ -47,6 +47,11 @@ export default function TaskSyncScreen() {
             </Text>
           </TextButton>
         ) : null}
+        {needsSignIn ? <>
+          <Text>Sign in again to resume sync. Your saved changes will stay on this device for this account.</Text>
+          <TextButton enabled={!signInAgain.isPending} onClick={() => signInAgain.mutate()}><Text>Sign in again</Text></TextButton>
+        </> : null}
+        {signInAgain.isError ? <Text>{signInAgain.error.message}</Text> : null}
         {retryConnection.isError ? (
           <Text>{retryConnection.error.message}</Text>
         ) : null}
