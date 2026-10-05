@@ -83,8 +83,18 @@ jobs:
             build 2>&1 | tee ../../.context/full-sync/ios/build.log
       - name: Verify the embedded sync configuration and package the app
         run: node spikes/mobile-sync/full-app/verify.mjs ios
+      - name: Keep a recovery copy of the packaged iOS build
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            .context/full-sync/ios/*.json
+            .context/full-sync/ios/*.tar.gz
+          key: local-sync-ios-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
+        id: upload
         if: always()
+        continue-on-error: true
         with:
           name: lucidity-dev-local-sync-ios
           path: |
@@ -94,6 +104,20 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
+      # Preserve the compiled app when the artifact service has a brief outage.
+      - name: Retry iOS artifact upload
+        uses: actions/upload-artifact@v4
+        if: always() && steps.upload.outcome == 'failure'
+        with:
+          name: lucidity-dev-local-sync-ios
+          path: |
+            .context/full-sync/ios/*.json
+            .context/full-sync/ios/*.log
+            .context/full-sync/ios/*.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   android:
     name: Compile full Lucidity Dev / Android emulator
@@ -138,8 +162,18 @@ jobs:
             --no-daemon --max-workers=2 2>&1 | tee ../../../.context/full-sync/android/build.log
       - name: Verify the embedded sync configuration and package the app
         run: node spikes/mobile-sync/full-app/verify.mjs android
+      - name: Keep a recovery copy of the packaged Android build
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            .context/full-sync/android/*.json
+            .context/full-sync/android/*.apk
+          key: local-sync-android-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
+        id: upload
         if: always()
+        continue-on-error: true
         with:
           name: lucidity-dev-local-sync-android
           path: |
@@ -149,3 +183,16 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
+      - name: Retry Android artifact upload
+        uses: actions/upload-artifact@v4
+        if: always() && steps.upload.outcome == 'failure'
+        with:
+          name: lucidity-dev-local-sync-android
+          path: |
+            .context/full-sync/android/*.json
+            .context/full-sync/android/*.log
+            .context/full-sync/android/*.apk
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
