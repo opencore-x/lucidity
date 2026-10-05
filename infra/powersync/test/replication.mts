@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -80,25 +81,108 @@ async function until(check: () => Promise<boolean>, message: string) {
   }
   throw new Error(`Timed out: ${message}`);
 }
+// These columns deliberately include nullable UUIDs, dates, JSON, numbers and
+// booleans. Row counts alone cannot detect JSON null becoming the text "null"
+// (or 0 in a numeric SQLite view), which hides Inbox/tasks and breaks UUID parsing.
+const downloadColumns = {
+  tasks: {
+    title: column.text,
+    description: column.text,
+    project_id: column.text,
+    milestone_id: column.text,
+    parent_task_id: column.text,
+    assignee_id: column.text,
+    assignee: column.text,
+    previous_identifiers: column.text,
+    position: column.real,
+    due_date: column.text,
+    completed_at: column.text,
+    deleted_at: column.text,
+    reminder_at: column.text,
+    current_occurrence_id: column.text,
+    recurrence_version: column.integer,
+  },
+  projects: {
+    name: column.text,
+    description: column.text,
+    organization_id: column.text,
+    previous_keys: column.text,
+    is_archived: column.integer,
+  },
+  milestones: {
+    name: column.text,
+    project_id: column.text,
+    description: column.text,
+    due_date: column.text,
+  },
+  task_occurrences: {
+    task_id: column.text,
+    state: column.text,
+    version: column.integer,
+    ordinal: column.integer,
+    due_date: column.text,
+    completed_at: column.text,
+    reminder_at: column.text,
+    one_time_reminder_at: column.text,
+  },
+};
+async function assertProjectedRows(client: any, userId: string) {
+  for (const [table, columns] of Object.entries(downloadColumns)) {
+    const sourceTable =
+      table === 'task_occurrences'
+        ? 'task_sync_occurrences'
+        : `task_sync_${table}`;
+    const sourceRows = (
+      await pg.query(
+        `SELECT id,payload FROM ${sourceTable} WHERE audience ? $1 ORDER BY id`,
+        [userId],
+      )
+    ).rows;
+    const expected = sourceRows.map((row: any) =>
+      Object.fromEntries([
+        ['id', row.id],
+        ...Object.entries(columns).map(([name, type]) => {
+          const value = row.payload[name];
+          // Match the declared SQLite column affinity, preserving SQL NULL and
+          // distinguishing a real free-text "null" from JSON null.
+          return [
+            name,
+            value == null
+              ? null
+              : type === column.integer || type === column.real
+                ? Number(value)
+                : typeof value === 'object'
+                  ? JSON.stringify(value)
+                  : String(value),
+          ];
+        }),
+      ]),
+    );
+    let downloaded;
+    try {
+      await until(async () => {
+        downloaded = await client.getAll(
+          `SELECT id,${Object.keys(columns).join(',')} FROM ${table} ORDER BY id`,
+        );
+        return isDeepStrictEqual(downloaded, expected);
+      }, `strict ${table} projection equality`);
+    } catch {
+      assert.deepEqual(
+        downloaded,
+        expected,
+        `${table}: downloaded scalar types and values`,
+      );
+    }
+  }
+}
 async function open(user: typeof ALICE) {
   const schema = new Schema({
-    tasks: new Table({
-      title: column.text,
-      project_id: column.text,
-      parent_task_id: column.text,
-      current_occurrence_id: column.text,
-      deleted_at: column.text,
-      recurrence_version: column.integer,
-      assignee: column.text,
-    }),
-    projects: new Table({ name: column.text, is_archived: column.integer }),
-    milestones: new Table({ name: column.text, project_id: column.text }),
-    task_occurrences: new Table({
-      task_id: column.text,
-      state: column.text,
-      version: column.integer,
-      ordinal: column.integer,
-    }),
+    ...Object.fromEntries(
+      Object.entries(downloadColumns).map(([name, columns]) => [
+        name,
+        new Table(columns),
+      ]),
+    ),
     project_access: new Table({ user_access: column.text }),
   });
   const client = new PowerSyncDatabase({
@@ -180,14 +264,21 @@ try {
   );
   await restricted.end();
   const project = (
-    await alice('POST', '/api/projects', { name: 'Download acceptance' })
+    await alice('POST', '/api/projects', {
+      name: 'Download acceptance',
+      description: 'null',
+    })
   ).body.id;
   await alice('POST', `/api/projects/${project}/members`, {
     identifier: '@bob',
     access: 'edit',
   });
   const parent = (
-    await alice('POST', '/api/tasks', { title: 'Parent', projectId: project })
+    await alice('POST', '/api/tasks', {
+      title: 'null',
+      description: 'null',
+      projectId: project,
+    })
   ).body.id;
   const child = (
     await alice('POST', '/api/tasks', {
@@ -287,6 +378,20 @@ try {
       .is_archived,
     0,
   );
+  await assertProjectedRows(member, BOB.id);
+  assert.deepEqual(
+    await member.get(
+      'SELECT title,description,parent_task_id,position,deleted_at FROM tasks WHERE id=?',
+      [parent],
+    ),
+    {
+      title: 'null',
+      description: 'null',
+      parent_task_id: null,
+      position: null,
+      deleted_at: null,
+    },
+  );
   const bulk = await pg.query(
     `INSERT INTO tasks(id,user_id,project_id,title) SELECT gen_random_uuid(),$1,$2,'Bulk ' || n FROM generate_series(1,1100) n RETURNING id`,
     [ALICE.id, project],
@@ -334,6 +439,25 @@ try {
         .title === 'Written outside the API',
     'other writer CDC',
   );
+  // Check the live CDC path in both directions as well as the initial snapshot:
+  // literal text stays text, zero stays zero, and a cleared value becomes NULL.
+  await pg.query(
+    "UPDATE tasks SET description='null',position=0,assignee_id=NULL WHERE id=$1",
+    [child],
+  );
+  await assertProjectedRows(member, BOB.id);
+  assert.deepEqual(
+    await member.get(
+      'SELECT description,position,assignee FROM tasks WHERE id=?',
+      [child],
+    ),
+    { description: 'null', position: 0, assignee: null },
+  );
+  await pg.query(
+    'UPDATE tasks SET description=NULL,position=NULL WHERE id=$1',
+    [child],
+  );
+  await assertProjectedRows(member, BOB.id);
   const org = '01900000-0000-7000-8000-0000000000ff';
   await pg.query(
     "INSERT INTO organizations(id,name,handle,created_by,invite_token) VALUES($1,'Privacy','replicationorg',$2,'replicationorg')",
@@ -429,7 +553,9 @@ try {
     checkedAt: new Date().toISOString(),
     assertions: [
       'real API JWT/JWKS authentication',
-      'read-only source role limited to published projections',
+      'source role direct SQL grants deny users SELECT and projection DELETE',
+      'strict downloaded nullable UUID/date/number/JSON equality with source projections',
+      'literal null text, numeric zero and boolean false survive snapshot and CDC',
       '1100+ tasks without per-task bucket explosion',
       'initial tasks/projects/milestones/occurrences',
       'public-link non-enumeration',
