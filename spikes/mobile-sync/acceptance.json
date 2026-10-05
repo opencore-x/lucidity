@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "scope": "Synthetic task/project data only; independent candidate databases and app IDs",
+  "runtime": { "expo": "57.0.21", "reactNative": "0.86.3", "react": "19.2.3" },
+  "fixtureSizes": { "acceptance": 1000, "performance": 10000 },
+  "accounts": ["owner", "collaborator", "outsider"],
+  "resultStates": ["passed", "failed", "untested", "blocked"],
+  "cases": [
+    { "id": "native-ios", "required": true, "expect": "Native SQLite adapter builds and runs on iOS with the pinned app runtime" },
+    { "id": "native-android", "required": true, "expect": "Native SQLite adapter builds and runs on Android with the pinned app runtime" },
+    { "id": "offline-restart", "required": true, "expect": "After initial sync, existing records and new offline writes survive process termination and reopen" },
+    { "id": "offline-unvisited-project", "required": true, "expect": "A synchronized project remains readable offline even if its screen was never opened" },
+    { "id": "reconnect-crud", "required": true, "expect": "Offline create, edit, complete, delete and Undo reach the server and another client" },
+    { "id": "lost-acknowledgment", "required": true, "expect": "Dropping a successful server response and retrying creates no duplicate row or side effect" },
+    { "id": "dependent-creation", "required": true, "expect": "A new project, parent task and subtask synchronize in dependency order" },
+    { "id": "newer-local-edit", "required": true, "expect": "A delayed response does not overwrite a newer unsent local edit" },
+    { "id": "concurrent-fields", "required": true, "expect": "Independent fields edited on two devices survive reconciliation" },
+    { "id": "same-field-conflict", "required": true, "expect": "The tested same-field conflict outcome is explicit and repeatable; any custom resolver is identified" },
+    { "id": "delete-edit-conflict", "required": true, "expect": "The tested deletion versus edit outcome is explicit, with recoverable rejected intent" },
+    { "id": "external-writer", "required": true, "expect": "An existing API-style server write, including cascade changes, reaches both clients" },
+    { "id": "recurring-occurrence", "required": true, "expect": "Offline completion addresses the captured occurrence; retries never complete the next occurrence" },
+    { "id": "expired-auth", "required": true, "expect": "Expired authentication pauses uploads, preserving readable local data and pending edits" },
+    { "id": "account-isolation", "required": true, "expect": "Switching accounts never exposes or uploads the previous account's records" },
+    { "id": "permission-revoked", "required": true, "expect": "Revoked access is enforced on reconnect; pending rejected edits have an explicit recovery path" },
+    { "id": "permanent-rejection", "required": true, "expect": "A permanently rejected edit stays recoverable without blocking unrelated tasks" },
+    { "id": "disk-failure", "required": true, "expect": "A failed local write never reports success or discards previously saved pending work" },
+    { "id": "schema-upgrade", "required": true, "expect": "An upgrade retains pending edits and handles an older returning client explicitly" }
+  ],
+  "measurements": ["coldLocalReadMs", "localWriteMs", "reconnectMs", "bytesTransferred", "localDatabaseBytes", "nativeAppBytes"],
+  "evidence": "Each result names its command, tested version, platform, artifact and actual outcome. Headless SDK results do not pass native cases. No mocked PowerSync service counts as replication evidence."
+}

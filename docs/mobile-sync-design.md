@@ -4,7 +4,7 @@ Status: **first Card Studio slice implemented**, 17 September 2026. The broader
 application rollout remains under parent #25. See the implementation record below;
 subsequent sections retain the architecture and rollout direction.
 
-5 October 2026: the task rollout now has a proposed PowerSync/WatermelonDB comparison below. Neither candidate has been installed or validated in Lucidity. The Card Studio implementation remains the shipped baseline; its results are not evidence for either candidate.
+5 October 2026: the task pilot is authorized with two agents working in isolated Git worktrees. Both start from the shared acceptance contract in `spikes/mobile-sync/acceptance.json`; native builds are coordinated to avoid competing for disk. Neither candidate has passed acceptance yet. The Card Studio implementation remains the shipped baseline; its results are not evidence for either candidate.
 
 Lucidity tracking: **#25 — Local sync: instant interactions and durable offline
 changes** is the existing parent, expanded with this design. **#449 — Card
@@ -18,7 +18,7 @@ local document.
 
 I want to compare PowerSync and WatermelonDB on the same small task workflow before choosing the app's sync engine. The existing parent #25 is still pending, verified through the task service on 5 October. This comparison evaluates the implementation of its durability contract; it does not replace the separate Notes/iCloud storage contract.
 
-Both pilots should use one task-list/editor interface, the same synthetic accounts and fixtures, and separate local databases. Keep them under `spikes/mobile-sync/`, outside the release app. Run them sequentially against isolated test databases. Reuse Lucidity's domain validation for task writes where possible and record every required API change. The engines can have different transport endpoints, but must obey the same permissions and task behavior.
+Both pilots should use one task-list/editor workflow, the same synthetic accounts and fixture sizes, and separate local databases. Keep them under `spikes/mobile-sync/`, outside the release app. Run candidate development in parallel in isolated Git worktrees, with one agent per engine and a coordinator reviewing the same acceptance cases. Coordinate native builds and simulator use separately. Reuse Lucidity's domain validation for task writes where possible and record every required API change. The engines can have different transport endpoints, but must obey the same permissions and task behavior.
 
 First prove that each candidate builds and runs with the app's Expo 57 / React Native 0.86.3 versions on iOS and Android. Pin the tested library versions and record any native patches or configuration plugins. Stop and report a compatibility failure before investing in a larger integration. Browser or Node tests cannot establish mobile durability or native compatibility.
 
