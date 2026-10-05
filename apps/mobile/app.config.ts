@@ -118,12 +118,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // Android includes device speech and Firebase push registration; iOS keeps its boundary below.
-  runtimeVersion: '5-android-push-speech',
+  // PowerSync/OP-SQLite adds native code on both platforms; existing binaries cannot load it.
+  runtimeVersion: '6-android-powersync',
   ios: {
-    // Watch pairing requires the native WatchCapture module. Keep OTA bundles
-    // separate from older App Intent and iCloud/Journal binaries.
-    runtimeVersion: iCloudVaultEnabled ? '7-icloud-journal-watch-capture' : '5-watch-capture',
+    // Preserve the iCloud variant while moving both builds to the PowerSync runtime.
+    runtimeVersion: iCloudVaultEnabled ? '8-icloud-journal-watch-powersync' : '6-watch-powersync',
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,
