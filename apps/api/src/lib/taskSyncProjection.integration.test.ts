@@ -143,6 +143,85 @@ describe(
         'External writer',
       );
     });
+    test('a waiting permission refresh cannot overwrite a concurrently committed task payload', async () => {
+      const { withDatabaseTransaction } = await import('./db.js');
+      const project = (await alice('POST', '/api/projects', { name: 'Race' }))
+        .body.id;
+      await alice('POST', `/api/projects/${project}/members`, {
+        identifier: '@bob',
+        access: 'edit',
+      });
+      const task = (
+        await alice('POST', '/api/tasks', {
+          title: 'Before',
+          projectId: project,
+        })
+      ).body.id;
+      let enter!: () => void, release!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const writer = withDatabaseTransaction(async () => {
+        await db.execute(
+          `UPDATE tasks SET title='In flight' WHERE id='${task}'`,
+        );
+        enter();
+        await gate;
+        await db.execute(
+          `UPDATE tasks SET title='Latest committed' WHERE id='${task}'`,
+        );
+      });
+      await entered;
+      let revokePid = 0;
+      const revoke = withDatabaseTransaction(async () => {
+        revokePid = Number(
+          (await db.execute('SELECT pg_backend_pid() AS pid')).rows[0]?.pid,
+        );
+        await db.execute(
+          `DELETE FROM project_members WHERE project_id='${project}' AND user_id='${BOB.id}'`,
+        );
+      });
+      try {
+        const deadline = Date.now() + 5000;
+        let waiting = false;
+        while (Date.now() < deadline) {
+          const rows = revokePid
+            ? (
+                await db.execute(
+                  `SELECT 1 FROM pg_locks WHERE pid=${revokePid} AND NOT granted`,
+                )
+              ).rows
+            : [];
+          if (rows.length) {
+            waiting = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.equal(
+          waiting,
+          true,
+          'revocation waits for the in-flight writer',
+        );
+      } finally {
+        release();
+      }
+      await writer;
+      await revoke;
+      const row = (
+        await db.execute(
+          `SELECT payload->>'title' AS title, audience FROM task_sync_tasks WHERE id='${task}'`,
+        )
+      ).rows[0];
+      assert.deepEqual(row, {
+        title: 'Latest committed',
+        audience: [ALICE.id],
+      });
+    });
+
     test('recurrence trigger projections use the final stored task and updated assignee display', async () => {
       const task = (
         await alice('POST', '/api/tasks', {
