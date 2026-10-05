@@ -1,0 +1,32 @@
+{
+  "candidate": "watermelondb",
+  "platform": "ios",
+  "status": "passed",
+  "appId": "my.lucidity.syncpilot.watermelon",
+  "artifact": "/Users/runner/work/lucidity/lucidity/spikes/mobile-sync/watermelondb/native/.derived/Build/Products/Release-iphonesimulator/WatermelonPilot.app",
+  "first": {
+    "restored": false,
+    "markerId": "YdlJNkKjW0QCEO8B"
+  },
+  "second": {
+    "restored": true,
+    "markerId": "YdlJNkKjW0QCEO8B"
+  },
+  "nativeAppBytes": 53918183,
+  "sizeScope": "Unsigned simulator .app contents, not App Store download size",
+  "scope": "Native adapter local persistence only; network replication acceptance is separate",
+  "versions": {
+    "expo": "57.0.21",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "@nozbe/watermelondb": "0.28.0",
+    "expo-file-system": "57.0.6"
+  },
+  "evidenceSource": {
+    "workflowRun": "https://github.com/opencore-x/lucidity/actions/runs/37310073122",
+    "commit": "984dcdb2e818b5de2eadee9796d1ad730b166e95",
+    "runAttempt": 1,
+    "recordedAt": "2026-10-05",
+    "artifactId": 11345557739
+  }
+}

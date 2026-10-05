@@ -1,6 +1,6 @@
 # PowerSync pilot
 
-I ran the actual PowerSync service against isolated PostgreSQL 16, with two Node SDK clients backed by persistent SQLite. All 17 headless cases passed, including SIGKILL/reopen, a lost server response, SQLITE_FULL, and retained edits from an outdated client. Native compatibility and mobile sync acceptance are still pending. The separate Expo app only tests the native adapter and its durable write queue.
+I ran the actual PowerSync service against isolated PostgreSQL 16, with two Node SDK clients backed by persistent SQLite. All 17 headless cases passed, including SIGKILL/reopen, a lost server response, SQLITE_FULL, and retained edits from an outdated client. The separate Expo app also compiled, launched, committed a record and restored it after termination on iOS and Android in CI. These native adapter checks do not exercise mobile network synchronization or Lucidity's task workflow.
 
 This is synthetic task/project code outside Lucidity's release app. It does not use production credentials, provision hosting, or change the app's database.
 
@@ -43,7 +43,7 @@ The pilot API is deliberately narrow. It covers daily recurrence, three fixture 
 
 ## Results and limits
 
-`results/headless.json` records all 19 shared acceptance IDs, tested versions, commands and specific outcomes. Seventeen passed in Node with the real service; iOS/Android are blocked pending native CI. `results/performance-10000.json` is a separate 10,000-task run. None of these timings are phone measurements.
+`results/headless.json` records all 19 shared acceptance IDs, tested versions, commands and specific outcomes. Seventeen passed in Node with the real service. The headless JSON retains blocked native rows because that harness cannot establish native compatibility; separate CI evidence now passes both native rows. `results/performance-10000.json` is a separate 10,000-task run. None of these timings are phone measurements.
 
 | Measurement | Mac Node SDK, 10,000 tasks |
 | --- | ---: |
@@ -54,8 +54,10 @@ The pilot API is deliberately narrow. It covers daily recurrence, three fixture 
 | SQLite after closing/checkpointing | 12,189,696 bytes |
 | Compressed service response bytes, tested client streams | 499,308 bytes |
 
-The 10,000-task performance run used a fresh client and waited for the service’s source snapshot to be ready before timing the client; the byte total includes that client's initial and reconnect streams, excluding transport headers. The upload body was 353 bytes. The 1,000-task suite measured an 84 ms reopen, 0.4 ms local insert and 58 ms reconnect; use the checked-in JSON for the exact latest values. File size is measured after close so it includes checkpointed WAL contents. Native app size and mobile battery/background behavior remain unmeasured. Results are single-machine samples without statistical or cross-candidate performance conclusions.
+The 10,000-task performance run used a fresh client and waited for the service’s source snapshot to be ready before timing the client; the byte total includes that client's initial and reconnect streams, excluding transport headers. The upload body was 353 bytes. The 1,000-task suite measured an 84 ms reopen, 0.4 ms local insert and 58 ms reconnect; use the checked-in JSON for the exact latest values. File size is measured after close so it includes checkpointed WAL contents. The native probes measured 58,079,953 bytes for the unsigned iOS simulator app and 28,825,842 bytes for the x86_64 Android release APK. These are different packaging formats, not store download sizes. Mobile battery/background behavior remains unmeasured. Results are single-machine samples without statistical or cross-candidate performance conclusions.
 
-The SDK RN package's peer range accepts OP-SQLite>=17.1.0 and<19.0.0. The official example currently uses Expo 57 and RN 0.86.0, which is encouraging source evidence, not proof for our exact build. No dependency patches were made. One installation initially hit ENOSPC; after removing only the incomplete install and regenerable caches, installation and the real service succeeded. Installed headless dependencies occupy about 447 MB. A full mobile runtime, complete production authorization model and recovery UI remain selection gates.
+The SDK RN package's peer range accepts OP-SQLite>=17.1.0 and<19.0.0. The official example currently uses Expo 57 and RN 0.86.0, which is encouraging source evidence, not proof for our exact build. No dependency patches were made. One installation initially hit ENOSPC; after removing only the incomplete install and regenerable caches, installation and the real service succeeded. Installed headless dependencies occupy about 447 MB. A full mobile task flow, complete production authorization model and recovery UI remain selection gates.
 
 Sources checked 5 October 2026: [RN setup](https://docs.powersync.com/client-sdks/reference/react-native-and-expo), [upload integration](https://docs.powersync.com/handling-writes/writing-client-changes), [published PostgreSQL storage module](https://www.npmjs.com/package/@powersync/service-module-postgres-storage), and [official Expo example](https://github.com/powersync-ja/powersync-js/blob/main/demos/react-native-supabase-todolist/package.json).
+
+Native evidence is saved under `../results/native-{ios,android}-powersync/`, with source commit, CI run, attempt and artifact IDs. From the repository root, run `node spikes/mobile-sync/report.mjs spikes/mobile-sync/results` to combine the headless and native evidence. Android passed on attempt 2 of [CI run 37310073122](https://github.com/opencore-x/lucidity/actions/runs/37310073122); attempt 1 stopped at an emulator ADB connection failure before app launch. Use the recorded artifact ID to retrieve the successful result, since the run retains two artifacts with the same name.
