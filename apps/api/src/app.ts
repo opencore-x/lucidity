@@ -12,6 +12,7 @@ import { createRoomHandler } from './room/index.js';
 
 // Router
 import taskRouter from './routes/tasks.js';
+import syncRouter from './routes/sync.js';
 import taskActivityRouter from './routes/taskActivity.js';
 import taskTrashRouter from './routes/taskTrash.js';
 import taskOccurrenceRouter from './routes/taskOccurrences.js';
@@ -106,6 +107,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/invite', inviteLandingRouter);
 
   app.route('/api/auth/api-key', apiKeyRouter);
+  app.route('/api/sync', syncRouter);
   app.route('/api/auth/computers', createComputerPairingRouter());
   app.route('/connect-computer', computerApprovalRouter);
   app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id
