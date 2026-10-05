@@ -383,6 +383,161 @@ describe(
       assert.equal((await upload).status, 200);
     });
 
+    test('domain SQL writers enter the barrier before taking task row locks', async () => {
+      const { withDatabaseTransaction } = await import('./db.js');
+      for (const operation of ['maintain', 'occurrence', 'trash']) {
+        const task = (
+          await alice('POST', '/api/tasks', {
+            title: operation,
+            recurringFrequency: 'daily',
+            dueDate: '2026-10-06T00:00:00Z',
+            recurrenceAnchor: '2026-10-06',
+            recurrenceTimeZone: 'UTC',
+          })
+        ).body;
+        let enter!: () => void, advance!: () => void;
+        const entered = new Promise<void>((resolve) => {
+          enter = resolve;
+        });
+        const gate = new Promise<void>((resolve) => {
+          advance = resolve;
+        });
+        const blocker = withDatabaseTransaction(async () => {
+          await db.execute('SELECT pg_advisory_xact_lock(721439811123)');
+          enter();
+          await gate;
+          await db.execute("SET LOCAL lock_timeout='500ms'");
+          // The domain call must still be outside this row, waiting on our barrier.
+          await db.execute(
+            `UPDATE tasks SET title='Lock order verified' WHERE id='${task.id}'`,
+          );
+        });
+        // Observe rejections immediately, even if the wait-loop assertion fails.
+        const blockerResult = blocker.then(
+          () => null,
+          (error) => error as Error,
+        );
+        await entered;
+        let pid = 0;
+        const query =
+          operation === 'maintain'
+            ? `SELECT maintain_task_occurrences('${task.id}')`
+            : operation === 'occurrence'
+              ? `SELECT update_task_occurrence('${task.id}', '${task.currentOccurrenceId}', 'completed', NULL)`
+              : `SELECT trash_task('${task.id}', '${ALICE.id}', '${uuidv7()}')`;
+        const writer = withDatabaseTransaction(async () => {
+          pid = Number(
+            (await db.execute('SELECT pg_backend_pid() AS pid')).rows[0]?.pid,
+          );
+          await db.execute(query);
+        });
+        const writerResult = writer.then(
+          () => null,
+          (error) => error as Error,
+        );
+        try {
+          const deadline = Date.now() + 5000;
+          let waiting = false;
+          while (Date.now() < deadline) {
+            waiting =
+              !!pid &&
+              (
+                await db.execute(
+                  `SELECT 1 FROM pg_locks WHERE pid=${pid} AND locktype='advisory' AND NOT granted`,
+                )
+              ).rows.length > 0;
+            if (waiting) break;
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+          assert.equal(waiting, true, `${operation} must wait for the barrier`);
+        } finally {
+          advance();
+        }
+        assert.equal(
+          await blockerResult,
+          null,
+          `${operation} took a task lock before the barrier`,
+        );
+        assert.equal(await writerResult, null);
+      }
+    });
+
+    test('account deletion waits for collaborator content before its ownership check', async () => {
+      const { withDatabaseTransaction } = await import('./db.js');
+      await db.execute(
+        `UPDATE users SET clerk_id='clerk_alice' WHERE id='${ALICE.id}'`,
+      );
+      const project = (
+        await alice('POST', '/api/projects', { name: 'Shared content' })
+      ).body.id;
+      const task = (
+        await alice('POST', '/api/tasks', {
+          title: 'Preserved',
+          projectId: project,
+        })
+      ).body.id;
+      let enter!: () => void, release!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const writer = withDatabaseTransaction(async () => {
+        await db.execute(
+          `INSERT INTO comments(id, task_id, user_id, content) VALUES ('${uuidv7()}', '${task}', '${BOB.id}', 'Keep my work')`,
+        );
+        enter();
+        await gate;
+      });
+      await entered;
+      let pid = 0;
+      const deletion = withDatabaseTransaction(async () => {
+        pid = Number(
+          (await db.execute('SELECT pg_backend_pid() AS pid')).rows[0]?.pid,
+        );
+        await db.execute(
+          `SELECT delete_lucidity_account('${ALICE.id}', '${ALICE.email}')`,
+        );
+      }).then(
+        () => null,
+        (error) => error as { cause?: { code?: string } },
+      );
+      try {
+        const deadline = Date.now() + 5000;
+        let waiting = false;
+        while (Date.now() < deadline) {
+          waiting =
+            !!pid &&
+            (
+              await db.execute(
+                `SELECT 1 FROM pg_locks WHERE pid=${pid} AND locktype='advisory' AND NOT granted`,
+              )
+            ).rows.length > 0;
+          if (waiting) break;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.equal(waiting, true);
+      } finally {
+        release();
+      }
+      await writer;
+      assert.equal((await deletion)?.cause?.code, 'P0442');
+      assert.equal(
+        (await db.execute(`SELECT id FROM tasks WHERE id='${task}'`)).rows
+          .length,
+        1,
+      );
+      assert.equal(
+        (
+          await db.execute(
+            `SELECT content FROM comments WHERE task_id='${task}'`,
+          )
+        ).rows[0]?.content,
+        'Keep my work',
+      );
+    });
+
     test('recurrence trigger projections use the final stored task and updated assignee display', async () => {
       const task = (
         await alice('POST', '/api/tasks', {
