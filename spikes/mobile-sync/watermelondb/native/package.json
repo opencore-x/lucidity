@@ -3,6 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "main": "index.js",
-  "scripts": { "prebuild": "expo prebuild --no-install", "ios": "expo run:ios", "android": "expo run:android" },
-  "dependencies": { "expo": "57.0.21", "react": "19.2.3", "react-native": "0.86.3", "@nozbe/watermelondb": "0.28.0" }
+  "scripts": {
+    "prebuild": "expo prebuild --no-install",
+    "ios": "expo run:ios",
+    "android": "expo run:android"
+  },
+  "dependencies": {
+    "expo": "57.0.21",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "@nozbe/watermelondb": "0.28.0",
+    "expo-file-system": "57.0.6"
+  }
 }
