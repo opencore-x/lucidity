@@ -2,7 +2,7 @@ import { createFixtures } from '../../fixtures.mjs';
 export const projectId = '019c0000-0000-7000-8000-000000000064';
 export const taskId = index => `019c0000-0000-7000-8000-${(1000 + index).toString(16).padStart(12, '0')}`;
 export function task(id, project_id = projectId, values = {}) {
-  return { id, title: 'Offline task', description: '', project_id, parent_id: null, status: 'pending', due_at: null, occurrence: 0, recurring: false, ...values };
+  return { id, title: 'Offline task', description: '', project_id, parent_id: null, status: 'pending', due_at: null, deleted_at: null, deletion_batch: null, occurrence: 0, recurring: false, ...values };
 }
 export async function seed(backend, size = 1000) {
   const fixture = createFixtures(size);

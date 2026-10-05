@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 const require = createRequire(import.meta.url);
@@ -54,6 +55,30 @@ export async function remove(client, table, id) {
     await client.database.batch(record.prepareMarkAsDeleted(), await archive(client, table, id, { deleted: true }, true));
   });
 }
+export async function trash(client, id, deleting) {
+  return client.database.write(async () => {
+    const records = await client.database.get('tasks').query().fetch();
+    const root = records.find(row => row.id === id);
+    if (!root) throw new Error('Task not found');
+    if (deleting === (root.deleted_at !== null)) return;
+    if (!deleting && Date.now() - root.deleted_at > 30 * 86400000) throw new Error('Restore window expired');
+    if (!deleting && root.parent_id && records.find(row => row.id === root.parent_id)?.deleted_at !== null) throw new Error('Restore the parent first');
+    const descendants = new Set([id]);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const row of records) if (descendants.has(row.parent_id) && !descendants.has(row.id)) { descendants.add(row.id); changed = true; }
+    }
+    const batch = deleting ? randomUUID() : root.deletion_batch;
+    const targets = records.filter(row => deleting ? descendants.has(row.id) && row.deleted_at === null : row.deletion_batch === batch);
+    const values = { deleted_at: deleting ? Date.now() : null, deletion_batch: deleting ? batch : null };
+    const prepared = [];
+    for (const row of targets) {
+      const pending = row._raw._status !== 'synced';
+      prepared.push(row.prepareUpdate(record => { record.deleted_at = values.deleted_at; record.deletion_batch = values.deletion_batch; }), await archive(client, 'tasks', row.id, values, pending));
+    }
+    await client.database.batch(prepared);
+  });
+}
 async function tagDeletedIntents(client, changes) {
   await client.database.write(async () => {
     const updates = [];
@@ -67,7 +92,7 @@ async function tagDeletedIntents(client, changes) {
   });
 }
 export async function rows(client, table = 'tasks') {
-  return (await client.database.get(table).query().fetch()).map(record => ({ ...record._raw }));
+  return (await client.database.get(table).query().fetch()).filter(record => table !== 'tasks' || record.deleted_at === null).map(record => ({ ...record._raw }));
 }
 export async function raw(client, table, id) {
   return { ...(await client.database.get(table).find(id))._raw };

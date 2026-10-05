@@ -6,6 +6,7 @@ const columns = {
     { name: 'title', type: 'string' }, { name: 'description', type: 'string' },
     { name: 'project_id', type: 'string' }, { name: 'parent_id', type: 'string', isOptional: true },
     { name: 'status', type: 'string' }, { name: 'due_at', type: 'number', isOptional: true },
+    { name: 'deleted_at', type: 'number', isOptional: true }, { name: 'deletion_batch', type: 'string', isOptional: true },
     { name: 'occurrence', type: 'number' }, { name: 'recurring', type: 'boolean' },
   ],
   recoveries: [{ name: 'entity_id', type: 'string' }, { name: 'table_name', type: 'string' }, { name: 'intent', type: 'string' }, { name: 'reason', type: 'string' }],

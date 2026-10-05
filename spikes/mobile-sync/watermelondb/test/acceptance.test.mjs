@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { performance } from 'node:perf_hooks';
 import { PilotBackend } from '../src/backend.mjs';
-import { openClient, create, edit, remove, rows, raw, sync, close, recoveries } from '../src/client.mjs';
+import { openClient, create, edit, remove, rows, raw, sync, close, recoveries, trash } from '../src/client.mjs';
 import { seed, task, taskId, projectId } from '../src/fixtures.mjs';
 const require = createRequire(import.meta.url);
 const contract = JSON.parse(readFileSync(new URL('../../acceptance.json', import.meta.url)));
-const results = contract.cases.map(row => ({ id: row.id, state: row.id.startsWith('native-') ? 'blocked' : 'untested', platform: 'Node 24.9.0 on macOS arm64; SQLite via official Node adapter', detail: row.id.startsWith('native-') ? 'Standalone native app prepared; coordinator owns native build and launch evidence.' : '' }));
+const results = contract.cases.map(row => ({ id: row.id, state: row.id.startsWith('native-') ? 'blocked' : 'untested', platform: row.id.startsWith('native-') ? row.id.slice(7) : `Node ${process.version} ${process.platform}-${process.arch}; SQLite via official Node adapter`, detail: row.id.startsWith('native-') ? 'Standalone native app prepared; coordinator owns native build and launch evidence.' : '' }));
 const measurements = [];
 const result = (id, state, detail) => Object.assign(results.find(row => row.id === id), { state, detail });
 async function child(root, endpoint, mode) {
@@ -53,15 +53,17 @@ test('WatermelonDB SDK observations (includes documented acceptance gaps)', asyn
       const a = open(), b = open('owner', 'b'); await sync(a); await sync(b);
       await create(a, 'tasks', task('offline-create')); await edit(a, 'tasks', taskId(4), { title: 'Offline edit' });
       await edit(a, 'tasks', taskId(5), { status: 'completed' }); await remove(a, 'tasks', taskId(6));
-      const saved = await raw(a, 'tasks', taskId(7)); await remove(a, 'tasks', taskId(7));
-      // Undo is a new stable row because markAsDeleted has no public undelete operation.
-      const { _status, _changed, ...restore } = saved; await create(a, 'tasks', { ...restore, id: 'undo-restored' });
-      await sync(a); await sync(b);
+      const saved = await raw(a, 'tasks', taskId(7)); await trash(a, taskId(7), true); await trash(a, taskId(7), false);
+      await trash(a, taskId(0), true); await sync(a); await sync(b);
+      assert.equal((await rows(b)).some(row => row.id === taskId(0) || row.id === taskId(1)), false);
+      close(a); const reopened = open(); await trash(reopened, taskId(0), false); await sync(reopened); await sync(b);
       assert.equal((await raw(b, 'tasks', taskId(4))).title, 'Offline edit');
       assert.equal((await raw(b, 'tasks', taskId(5))).status, 'completed');
-      assert.equal((await raw(b, 'tasks', 'undo-restored')).title, saved.title);
+      assert.equal((await raw(b, 'tasks', taskId(7))).title, saved.title);
+      assert.equal((await raw(b, 'tasks', taskId(1))).parent_id, taskId(0));
+      assert.equal((await raw(b, 'tasks', taskId(0))).deleted_at, null); assert.equal((await raw(b, 'tasks', taskId(1))).deleted_at, null);
       await assert.rejects(raw(b, 'tasks', taskId(6))); assert.equal((await raw(b, 'tasks', 'offline-create')).title, 'Offline task');
-      result('reconnect-crud', 'failed', 'Create/edit/complete/delete synchronized. Undo implemented as a new row preserved content but changed identity; identity-preserving Undo and descendant references are not solved.');
+      return 'Create/edit/complete/delete synchronized. Custom deleted_at/deletion_batch fields and atomic descendant writes preserve identity for Undo before sync and after server sync plus SQLite reopen. Parent/subtask IDs remained stable. App-level trash modeling is extra code; SDK hard deletion is reserved for final server tombstones.';
     });
     await scenario('lost-acknowledgment', async ({ open }) => {
       const a = open(); await sync(a); await create(a, 'tasks', task('lost-ack'));
