@@ -181,8 +181,8 @@ export function NoteDocument(props: NoteDocumentProps) {
         style={{
           flex: 1,
           color: colors.foreground,
-          fontFamily: mono,
-          fontSize: 15,
+          fontFamily: FONTS.regular,
+          fontSize: 17,
           lineHeight: 25,
           padding: 22,
           paddingTop: 16,

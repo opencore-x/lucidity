@@ -1,6 +1,7 @@
 import { useTaskDetail } from '@/hooks/useLocalTasks';
 import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import * as React from 'react';
+import { splitTaskInput } from '@/lib/taskInput';
 import {
   Column,
   Row,
@@ -18,7 +19,7 @@ import {
   Shapes,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import type { Task, UpdateTask } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useSheetStore } from '@/stores/sheetStore';
@@ -152,7 +153,6 @@ function TaskDetails({
   const { deleteTask } = useUndoableDeleteTask();
   const { deleteComment } = useUndoableDeleteComment();
   const [error, setError] = React.useState<string | null>(null);
-  const [refreshing, setRefreshing] = React.useState(false);
   const inFlight = React.useRef(false);
   const [busy, setBusy] = React.useState(false);
   const canEdit = canEditSheetTask(task, project);
@@ -196,24 +196,6 @@ function TaskDetails({
       const updated = await update.mutateAsync({ id: task.id, data });
       syncTask(updated);
     });
-  const refresh = async () => {
-    if (refreshing || busy) return;
-    setRefreshing(true);
-    setError(null);
-    try {
-      const results = await Promise.all([
-        list.refetch(),
-        projects.refetch(),
-        comments.refetch(),
-        activity.refetch(),
-        ...(task.projectId ? [milestones.refetch(), assignees.refetch()] : []),
-      ]);
-      if (results.flat().some((result) => result.isError))
-        setError('Some task details could not be refreshed. Please try again.');
-    } finally {
-      setRefreshing(false);
-    }
-  };
   const moveSubtask = (id: string, direction: -1 | 1) => {
     const children = allTasks.filter((row) => row.parentTaskId === task.id);
     const index = children.findIndex((row) => row.id === id);
@@ -278,7 +260,6 @@ function TaskDetails({
         assigneesLoading={assignees.isLoading || assignees.isError}
         milestonesLoading={milestones.isPending || milestones.isError}
         busy={busy}
-        refreshing={refreshing}
         error={
           error ??
           (list.isError ||
@@ -286,7 +267,7 @@ function TaskDetails({
           comments.isError ||
           activity.isError ||
           (task.projectId && (milestones.isError || assignees.isError))
-            ? 'Some task details could not be loaded. Use Refresh in the task menu to retry.'
+            ? 'Some task details could not be loaded. Reopen the task to try again.'
             : null)
         }
         hasParent={depth > 0}
@@ -297,7 +278,7 @@ function TaskDetails({
             if (!text.trim()) throw new Error('Enter some text first.');
             if (mode === 'subtask')
               await createTask.mutateAsync({
-                title: text.trim(),
+                ...splitTaskInput(text),
                 parentTaskId: task.id,
                 projectId: task.projectId,
                 status: 'pending',
@@ -329,7 +310,14 @@ function TaskDetails({
           router.push(`/profile/${handle}`);
         }}
         onDelete={() => removeTask(task.id)}
-        onRefresh={() => void refresh()}
+        onLucid={() => {
+          if (!canEdit || busy) return;
+          onClose();
+          router.push({
+            pathname: '/(tabs)/(code)/task-handoff',
+            params: { taskId: task.id },
+          } as unknown as Href);
+        }}
         onBack={goBack}
         onClose={onClose}
         onUndo={undo}

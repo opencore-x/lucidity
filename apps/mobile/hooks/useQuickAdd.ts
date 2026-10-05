@@ -15,6 +15,7 @@ import {
   type QuickAddDraft,
 } from '@/lib/quickAdd';
 import { useProjects } from './useProjects';
+import { taskTitleInput } from '@/lib/taskInput';
 
 export type QuickAddConfig = {
   /** Where `#` may file the task. Omit (or pass none) to leave `#` as plain text. */
@@ -59,12 +60,13 @@ export function useQuickAdd(
   const { tokens, now } = React.useMemo(() => {
     const now = new Date();
     if (!enabled || !text.trim()) return { tokens: [], now };
-    const found = parseQuickAdd(text, { now, projects, dates, ignore });
+    const found = parseQuickAdd(taskTitleInput(text), { now, projects, dates, ignore });
     return { tokens: applyChoices(found, choices), now };
   }, [enabled, text, projects, dates, ignore, choices]);
 
   const suggestions = React.useMemo(
-    () => (enabled && projects?.length ? projectSuggestions(text, projects, 4) : null),
+    () => (enabled && projects?.length && taskTitleInput(text).length === text.length
+      ? projectSuggestions(text, projects, 4) : null),
     [enabled, text, projects]
   );
 
@@ -81,6 +83,7 @@ export function useQuickAdd(
   );
   const complete = React.useCallback(
     (current: string, project: QuickAddProject) => {
+      if (taskTitleInput(current).length !== current.length) return current;
       const s = projectSuggestions(current, projects ?? [], 50);
       return s ? completeProject(current, s.start, project) : current;
     },
@@ -93,7 +96,7 @@ export function useQuickAdd(
     (current: string) =>
       quickAddDraft(
         current,
-        applyChoices(parseQuickAdd(current, { now, projects, dates, ignore }), choices),
+        applyChoices(parseQuickAdd(taskTitleInput(current), { now, projects, dates, ignore }), choices),
         ignore
       ),
     [now, projects, dates, ignore, choices]

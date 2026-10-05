@@ -91,8 +91,8 @@ export function TaskComposer({
 }: {
   placeholder: string;
   initialText?: string;
-  /** With `quickAdd`, `text` is the title with recognised words removed and `draft` carries the
-   *  due date and project they set. */
+  /** With `quickAdd`, `text` is the first paragraph's title. `draft` carries the description
+   *  and recognised due date and project. */
   onSubmit: (text: string, draft?: QuickAddDraft) => void | Promise<void>;
   /** Dismiss the bar. Never called when `persistent` — there's nothing to dismiss. */
   onClose?: () => void;

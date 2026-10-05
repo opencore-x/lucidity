@@ -9,7 +9,7 @@ import { useIsFocused, useHeaderHeight } from 'expo-router/react-navigation';
 import { useAuth } from '@clerk/clerk-expo';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
-import { PlanDateSchema, type DayPlanItem, type PlanTask } from '@lucidity/shared';
+import { PlanDateSchema, type ComputerProvider, type DayPlanItem, type PlanTask } from '@lucidity/shared';
 import { dayPlansApi, PlanningUnavailableError } from '@/api/day-plans';
 import { getApiUrl } from '@/api/client';
 import { tasksApi } from '@/api/tasks';
@@ -19,8 +19,10 @@ import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useRNBarReserve } from '@/components/tabbar/chrome';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useSheetStore } from '@/stores/sheetStore';
+import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { beginPlanDraft, addDraftTask, draftItemKey, preparePlanSave, reviewPlanDraft, type PlanDraft } from '@/lib/day-plan-draft';
 import type { PlanningProgress } from '@/lib/day-plan-interpretation';
+import { friendlyPlanningError } from '@/lib/day-plan-errors';
 import { COLORS } from '@/lib/theme';
 import { PlanningButton, PlanningIconButton, PlanningMenu, PlanningText } from './controls';
 import { PlanningWelcome } from './welcome';
@@ -63,6 +65,11 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
   const pickerField = React.useRef<PlanningFieldHandle>(null);
   const reviewFields = React.useRef<PlanningReviewHandle>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const defaultProvider = useComputerStore((state) => state.presence?.runtime?.defaults.code ?? 'claude');
+  const [chosenProvider, setChosenProvider] = React.useState<ComputerProvider>();
+  const provider = chosenProvider ?? defaultProvider;
+  const alternative = provider === 'claude' ? 'codex' : 'claude';
+  const alternativeAvailability = useComputerAvailability('day-plan', alternative);
   const [search, setSearch] = React.useState('');
   const [searchTerm, setSearchTerm] = React.useState('');
   const [resolving, setResolving] = React.useState<string | null>(null);
@@ -101,8 +108,8 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
     queryFn: ({ signal }) => dayPlansApi.search(searchTerm, signal), enabled: editing && picker === 'tasks', staleTime: 15_000, retry: false });
   const reviewing = React.useRef<AbortController | null>(null);
   const [reviewProgress, setReviewProgress] = React.useState<PlanningProgress>('thinking');
-  const interpretation = useMutation({ mutationFn: ({ text, signal }: { text: string; signal: AbortSignal }) =>
-    dayPlansApi.interpret(text, signal, setReviewProgress) });
+  const interpretation = useMutation({ mutationFn: ({ text, signal, provider }: { text: string; signal: AbortSignal; provider: ComputerProvider }) =>
+    dayPlansApi.interpret(text, signal, provider, setReviewProgress) });
   React.useEffect(() => () => { reviewing.current?.abort(); }, []);
   const stopReview = () => { reviewing.current?.abort(); setError('Review stopped. Your words are saved.'); };
 
@@ -133,7 +140,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
       items: [...old.items, { input: { kind: 'new', taskId: uuidv7(), title, focus: false }, task: null }] } : old);
     setResolving(null); setSearch(''); setPicker(null); Keyboard.dismiss(); scroller.current?.scrollTo({ y: 0, animated: false });
   };
-  const review = async () => {
+  const review = async (reviewProvider = provider) => {
     if (reviewing.current || interpretation.isPending) return;
     const old = local.current.current;
     if (!old) return;
@@ -143,7 +150,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
     local.update(next); field.current?.blur(); Keyboard.dismiss(); setError(null);
     try {
       await local.flush(next);
-      const result = await interpretation.mutateAsync({ text: next.text, signal: controller.signal });
+      const result = await interpretation.mutateAsync({ text: next.text, signal: controller.signal, provider: reviewProvider });
       if (controller.signal.aborted) return;
       local.update(reviewPlanDraft(next, result, uuidv7));
       scroller.current?.scrollTo({ y: 0, animated: true });
@@ -253,8 +260,15 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
   const captureVisible = editing && draft?.stage === 'capture' && !picker;
   const footerVisible = saveVisible || captureVisible;
   const message = local.error ?? error ?? query.error?.message;
-  const errorNotice = message ? <View accessibilityRole="alert" accessibilityLiveRegion="polite">
-    <PlanningText size={14}>{friendlyPlanningError(message, !!draft)}</PlanningText>
+  const reviewFailed = captureVisible && interpretation.isError && message === interpretation.error.message;
+  const errorNotice = message ? <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ gap: 8 }}>
+    <PlanningText size={14}>{friendlyPlanningError(message, !!draft, reviewFailed ? interpretation.variables?.provider : undefined)}</PlanningText>
+    {reviewFailed && <>
+      {alternativeAvailability.canSend && <PlanningButton secondary label={`Retry with ${alternative === 'claude' ? 'Claude' : 'Codex'}`}
+        disabled={locked || interpretation.isPending || voice.recording || voice.opening || voice.stopping}
+        onPress={() => { setChosenProvider(alternative); void review(alternative); }} />}
+      <PlanningButton secondary label="Connection details" onPress={() => router.push('/connect-computer')} />
+    </>}
   </View> : null;
   const displayDate = new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (query.error instanceof PlanningUnavailableError && legacyFallback) return legacyFallback;
@@ -359,12 +373,4 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
           onManual={() => { keepCurrentWords(); local.update((old) => old ? { ...old, stage: 'review' } : old); setPicker('tasks'); }} />}
     </Animated.View>}
   </KeyboardAvoidingView>;
-}
-
-function friendlyPlanningError(message: string, hasDraft: boolean): string {
-  if (/fetch|network|connection|load your plan/i.test(message)) return hasDraft
-    ? 'Couldn’t reach your plan. Your draft is kept on this phone. Try again when you’re connected.'
-    : 'Couldn’t refresh your plan. Showing your last saved version.';
-  if (/403|authentication|credential|provider|gateway/i.test(message)) return 'Couldn’t organise your words right now. Your words are saved. You can choose tasks yourself below.';
-  return message;
 }

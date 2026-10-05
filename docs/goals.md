@@ -4,6 +4,8 @@ The approved October launch card is implemented in the existing Dashboard Deck. 
 
 Progress opens dated observations and their sources. Context supports tasks, projects, habits and private notes. Links show their origin and reason. Removing a link persists a rejection; automatic discovery cannot restore it. Goals are personal even when their sources belong to shared projects. Source access is rechecked when returning old reviews or approving/executing work.
 
+The task sheet also has a Goal row alongside Project and Milestone. Its menu can link a task to several goals; selecting a checked goal removes the link and remembers the correction. Linked archived goals remain visible for removal. Read-only tasks disable linking, and a failed save retains the previous links.
+
 ## Quiet tracking and reviews
 
 The daemon registers `builtin:goals` in the existing automation service. It polls hourly while scheduled work is enabled, records at most one daily observation per goal-local date, and prepares enabled weekly/monthly/yearly reviews of completed calendar periods. Selecting a yearly timeframe enables yearly reviews. A late run catches the most recent due period rather than flooding the user with missed reviews. Each review retains its original period and goal timeframe.

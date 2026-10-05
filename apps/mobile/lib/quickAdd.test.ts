@@ -2,11 +2,65 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Project } from '@lucidity/shared';
 import { parseQuickAdd } from '@lucidity/shared/quick-add';
-import { applyChoices, dateChipLabel, placeOnScreen, quickAddDraft, quickAddProjects, readSpokenDue, readSpokenTask } from './quickAdd';
+import { applyChoices, dateChipLabel, draftFields, placeOnScreen, quickAddDraft, quickAddProjects, readSpokenDue, readSpokenTask, rewriteForChoice } from './quickAdd';
+import { splitTaskInput, taskTitleInput } from './taskInput';
 
 // Wednesday 23 September 2026, 17:30 local.
 const now = new Date(2026, 8, 23, 17, 30);
 const projects = [{ id: 'p-health', name: 'Health', key: 'HLTH' }];
+
+test('the first paragraph becomes the title and the rest becomes the description', () => {
+  const title = 'The task page should also have goal button';
+  const description = 'A small button like the way we have for projects and milestones';
+  const draft = quickAddDraft(`${title}\n\n${description}`, []);
+  assert.deepEqual(draft, { title, description });
+  assert.deepEqual(draftFields(draft), { description });
+  assert.deepEqual(splitTaskInput(`${title}\n${description}`), draft);
+});
+
+test('pasted paragraphs keep their line breaks and Markdown indentation', () => {
+  const input = '\r\n  Plan launch  \r\n \r\n    Keep this indented\r\n\r\n- iPhone\r\n- Android\r\n';
+  assert.deepEqual(splitTaskInput(input), {
+    title: 'Plan launch',
+    description: '    Keep this indented\n\n- iPhone\n- Android',
+  });
+  assert.deepEqual(splitTaskInput('Task\u2028Details\u2029More'), {
+    title: 'Task', description: 'Details\nMore',
+  });
+});
+
+test('long single-line titles stay whole and blank paragraphs do not add a description', () => {
+  const title = 'A title long enough to wrap across several visual lines in the task composer';
+  assert.deepEqual(splitTaskInput(`  ${title}\n\n \t`), { title });
+  assert.deepEqual(splitTaskInput('\n\t '), { title: '' });
+});
+
+test('description dates and hashtags stay text instead of setting task fields', () => {
+  const text = 'Plan the launch\n\nCompare tomorrow with Sunday in #health';
+  assert.deepEqual(parseQuickAdd(taskTitleInput(text), { now, projects }), []);
+  const draft = quickAddDraft(text, parseQuickAdd(text, { now, projects }), ['date:tomorrow']);
+  assert.deepEqual(draft, {
+    title: 'Plan the launch', description: 'Compare tomorrow with Sunday in #health',
+  });
+  assert.deepEqual(draftFields(draft), { description: draft.description });
+});
+
+test('title chips still set fields while description words and paragraph breaks survive', () => {
+  const description = 'Discuss Sunday in #health\n\nKeep every detail.';
+  const text = `\nWalk tomorrow #health\n\n${description}`;
+  const tokens = parseQuickAdd(taskTitleInput(text), { now, projects });
+  const draft = quickAddDraft(text, tokens);
+  assert.deepEqual(draft, {
+    title: 'Walk', description, projectId: 'p-health', dueDate: new Date(2026, 8, 24),
+  });
+  assert.deepEqual(draftFields(draft), {
+    description, projectId: 'p-health', dueDate: new Date(2026, 8, 24),
+  });
+  const date = tokens.find((token) => token.kind === 'date')!;
+  assert.equal(rewriteForChoice(text, date, {
+    kind: 'date', date: { year: 2026, month: 9, day: 28 }, time: null,
+  }, projects, now), `\nWalk Monday #health\n\n${description}`);
+});
 
 test('only projects a task can be filed into are offered', () => {
   const rows = [

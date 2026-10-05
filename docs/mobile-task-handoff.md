@@ -1,5 +1,11 @@
 # Mobile tasks: session handoff
 
+## Task sheet updates, 5 October 2026
+
+Tasks #474–476 are implemented through `a8c0e0d6`: Lucidity's head mark replaces the task sheet's top-left reload button, a Goal row supports multiple links, and task-description and note editing use readable body type. Lucid opens an explicit handoff: everyday work goes to chat, while coding requires selecting a repository and creates a new persistent worker. The handoff refreshes task access before starting and retains a draft if the worker cannot send.
+
+Local verification passed 423 mobile tests, type checking, brand checks, lint with existing warnings, four iOS fixture scenarios, and Android interaction checks including failed goal saves, offline controls and 1.4 font scale. The fixtures use real mobile components with synthetic data and mocked computer dispatch; live model execution and full-app navigation remain integration checks. The Android audit still reports its existing missing icon mappings, recurrence export and untwinned screens. See the [native screenshots](design-references/lucidity-ui.md) and [fixture instructions](../apps/mobile/scripts/android-task-preview/README.md). These changes await a mobile release; no new EAS build was started.
+
 ## Current release, 4 October 2026
 
 Mobile 0.7.2 is available through TestFlight as build 1204 and Google Play internal testing as build 1203. Both were built on EAS from clean main `4ff4c462`; App Store Connect confirms `VALID` / `IN_BETA_TESTING`, and Google Play confirms the internal release is `completed`. Both signed artifacts and production configurations were verified. Daemon 0.8.0 and the Goals API were already published. See the [4 October release receipt](mobile-release-2026-10-04.md) and [Goals release](goals-release-2026-10-03.md) before starting another build. Physical store updates remain unverified.

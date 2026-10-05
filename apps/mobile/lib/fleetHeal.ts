@@ -70,6 +70,7 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
       // finished diff the phone never received. Only the user can find out where it actually got to.
       ...(wasRunning ? { status: 'blocked' as const, detail: LOST_DETAIL } : {}),
       // Every in-flight flag refers to a turn that died with the process.
+      ...(lane.setupState === 'creating' ? { setupState: 'setup_failed' as const, detail: 'Worktree setup was interrupted. Reconnect to check its status, or retry setup.' } : {}),
       sending: false,
       turnId: undefined,
     };

@@ -84,8 +84,8 @@ async function splashBackground(width, height) {
     .toBuffer();
 }
 
-async function artwork(name, width, height) {
-  const svg = await readFile(new URL(`lucidity-${name}-chalk.svg`, source));
+async function artwork(name, width, height, variant = 'chalk') {
+  const svg = await readFile(new URL(`lucidity-${name}-${variant}.svg`, source));
   const original = await sharp(svg).metadata();
   // Render vectors at the target resolution instead of enlarging a small raster.
   const density = Math.ceil(72 * Math.max(width / original.width, height / original.height));
@@ -126,6 +126,8 @@ const assets = {
   'splash-android.png': () => square(1024, 464),
   'favicon.png': () => square(64, 44, { gradient: true, opticalOffset: true }),
   'lucidity-wordmark.png': () => artwork('wordmark', 609, 246),
+  'lucidity-mark-chalk.png': () => artwork('mark', 96, 96),
+  'lucidity-mark-ink.png': () => artwork('mark', 96, 96, 'ink'),
 };
 
 for (const [name, render] of Object.entries(assets)) {

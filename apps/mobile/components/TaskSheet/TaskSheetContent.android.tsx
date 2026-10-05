@@ -27,6 +27,7 @@ import {
   Plus,
   Repeat2,
   Sparkles,
+  Target,
   UserRound,
   X,
 } from './taskSheetIcons.android';
@@ -77,6 +78,7 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { SURFACES } from '@/lib/androidTheme';
 import { FONTS } from '@/lib/fonts';
+import { useTaskGoals } from '@/hooks/useTaskGoals';
 import { TASK_SHEET_COLORS } from './taskSheetTheme.android';
 import { commentAgentAsset } from './commentAgentAssets';
 import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
@@ -160,11 +162,13 @@ function IconAction({
   label,
   onClick,
   enabled = true,
+  iconSize = 20,
 }: {
   icon: ImageSourcePropType;
   label: string;
   onClick: () => void;
   enabled?: boolean;
+  iconSize?: number;
 }) {
   const colors = useMaterialColors();
   return (
@@ -172,6 +176,7 @@ function IconAction({
       <TaskIcon
         icon={icon}
         label={label}
+        size={iconSize}
         color={enabled ? colors.onSurface : colors.onSurfaceVariant}
       />
     </IconButton>
@@ -250,7 +255,6 @@ export type TaskSheetContentProps = {
   assigneesLoading: boolean;
   milestonesLoading: boolean;
   busy: boolean;
-  refreshing: boolean;
   error: string | null;
   hasParent: boolean;
   undoMessage: string | null;
@@ -263,7 +267,7 @@ export type TaskSheetContentProps = {
   onOpenSubtask: (task: Task) => void;
   onOpenAuthor: (handle: string) => void;
   onDelete: () => void;
-  onRefresh: () => void;
+  onLucid: () => void;
   onBack: () => void;
   onClose: () => void;
   onUndo: () => void;
@@ -411,6 +415,7 @@ function ChoiceRow({
   icon = Circle,
   compact = false,
   displayValue,
+  selections,
 }: {
   label: string;
   value: string;
@@ -420,6 +425,7 @@ function ChoiceRow({
   icon?: ImageSourcePropType;
   compact?: boolean;
   displayValue?: string;
+  selections?: readonly string[];
 }) {
   const [expanded, setExpanded] = React.useState(false);
   const colors = useMaterialColors();
@@ -469,12 +475,12 @@ function ChoiceRow({
             key={option.value}
             onClick={() => {
               setExpanded(false);
-              if (option.value !== value) onSelect(option.value);
+              if (selections || option.value !== value) onSelect(option.value);
             }}>
             <DropdownMenuItem.Text>
               <Text>{option.label}</Text>
             </DropdownMenuItem.Text>
-            {option.value === value ? (
+            {(selections ? selections.includes(option.value) : option.value === value) ? (
               <DropdownMenuItem.TrailingIcon>
                 <TaskIcon icon={Check} />
               </DropdownMenuItem.TrailingIcon>
@@ -496,6 +502,7 @@ function ActionsMenu({
   actions: { label: string; enabled?: boolean; run: () => void }[];
 }) {
   const [expanded, setExpanded] = React.useState(false);
+  if (!actions.length) return null;
   return (
     <DropdownMenu expanded={expanded} onDismissRequest={() => setExpanded(false)}>
       <DropdownMenu.Trigger>
@@ -687,9 +694,9 @@ function TextEditor({
         }}
         minLines={mode === 'title' || mode === 'subtask' ? 2 : 4}
         maxLines={8}
-        maxLength={mode === 'title' || mode === 'subtask' ? 500 : undefined}
+        maxLength={mode === 'title' ? 500 : undefined}
         keyboardOptions={{ capitalization: 'sentences', imeAction: 'default' }}
-        textStyle={mode === 'description' ? { fontFamily: 'monospace' } : undefined}
+        textStyle={{ fontFamily: FONTS.regular, fontSize: 17, lineHeight: 25 }}
         modifiers={[fillMaxWidth(), testID('task-text-editor')]}>
         <OutlinedTextField.Label>
           <Text>
@@ -787,6 +794,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
     null
   );
   const editable = canEdit && !busy;
+  const goals = useTaskGoals(task.id, !editable);
   const project = props.projects.find((row) => row.id === task.projectId);
   const subtasks = allTasks.filter((row) => row.parentTaskId === task.id);
   const parents = taskParentCandidates(allTasks, task);
@@ -811,7 +819,14 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
       {editor ? null : (
         <Row
           verticalAlignment="center"
-          modifiers={[fillMaxWidth(), padding(props.hasParent ? 8 : 24, 0, 8, 0)]}>
+          modifiers={[fillMaxWidth(), padding(8, 0, 8, 0)]}>
+          <IconAction
+            icon={require('@/assets/images/lucidity-mark-chalk.png')}
+            iconSize={24}
+            label="Work on task with Lucid"
+            onClick={props.onLucid}
+            enabled={editable}
+          />
           {props.hasParent ? (
             <IconAction
               icon={ChevronLeft}
@@ -830,11 +845,6 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
             label="Task actions"
             enabled={!busy}
             actions={[
-              {
-                label: props.refreshing ? 'Refreshing…' : 'Refresh',
-                enabled: !busy && !props.refreshing,
-                run: props.onRefresh,
-              },
               ...(canEdit
                 ? [
                     {
@@ -912,9 +922,9 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 {props.checkingAccess ? 'Checking access…' : 'Read-only task'}
               </Text>
             ) : null}
-            {busy || props.refreshing ? (
+            {busy ? (
               <Text color={colors.onSurfaceVariant} style={{ fontSize: 12 }}>
-                {busy ? 'Saving…' : 'Refreshing…'}
+                Saving…
               </Text>
             ) : null}
           </Column>
@@ -1075,6 +1085,17 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 ]}
                 enabled={editable}
                 onSelect={(value) => void onUpdate(taskProjectMove(value || null))}
+              />
+              <Divider />
+              <ChoiceRow
+                label="Goal"
+                icon={Target}
+                value=""
+                displayValue={goals.value}
+                selections={goals.selection}
+                options={goals.options}
+                enabled={!goals.disabled}
+                onSelect={goals.toggle}
               />
               <Divider />
               <ChoiceRow

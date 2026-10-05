@@ -181,29 +181,13 @@ interrupted by a restart is not automatically repeated, and dependent messages s
 Reopening the phone pulls saved status and results. An older computer without `turn-queue` support
 requires an update before accepting these messages; there is no phone-only queue fallback.
 
-By default a repo's session lives in a persistent **`git worktree`** at `~/.lucidity/worktrees/<id>`, on a
-`lucid/<id>` branch cut from HEAD. Your real checkout, working changes, and `main` are never touched. The
-worktree is kept between turns — it's the session's home, and Claude Code's `--resume` only finds the prior
-turn when every turn runs in the same directory. Starting a **new conversation** resets that branch to HEAD,
-discarding what earlier sessions committed there.
+The Code tab keeps **Main** alongside persistent worktrees. Main uses the repository's existing checkout; each additional worktree starts from the fetched remote/default branch and has its own conversation. Worktrees remain until archived. Creating one or finishing a turn does not push, open a PR, merge, or discard files.
 
-Pick **in place** from the Code tab's session menu instead (the glass button, under _Workspace_), and the turn
-runs in the repo's own checkout, on whatever branch you have live — so Lucid continues from the work you left
-uncommitted. Each turn instructs the agent to make focused local commits as coherent changes are completed
-and relevant checks pass, including in existing conversations. It reviews the starting changes and stages
-only its own paths or hunks, preserving your existing work. Requests to skip or delay commits take precedence;
-unfinished changes or edits it cannot safely separate stay uncommitted with an explanation. Nothing is pushed
-unless you request it. The daemon also saves a recovery snapshot under `refs/lucid/turns/<id>`; this is separate
-from the agent's commits. Worktree turns retain the daemon's automatic commit on completion.
-The subtitle under the repo name always names the workspace in play.
+Coding turns instruct the agent to make focused local commits as coherent changes are completed and relevant checks pass. It reviews the starting changes and stages only its own paths or hunks, preserving existing work. Requests to skip or delay commits take precedence; unfinished changes or edits it cannot safely separate stay uncommitted with an explanation.
 
-The mode is per repo, sticky, and remembered on the phone. A repo you've never chosen for follows the phone's
-**Settings → Lucid Coding** default, which ships as `worktree`. Changing that default never moves a session
-that's already open — those keep the workspace they started in.
+Ordinary messages do not scan or snapshot the repository. `/review` gathers the tracked uncommitted diff on request, labels it as workspace changes, and permits read-only inspection. This diff includes existing edits and does not claim they all came from the agent. Older recovery refs under `refs/lucid/turns/` remain available for manual recovery; new turns do not create them.
 
-Switching modes always starts a new conversation (the two workspaces are different directories, and the
-Claude Code session id doesn't survive the move). Set `"allowInPlace": false` in `config.json` to remove the
-option entirely on a machine where Lucid must never touch a working checkout.
+Set `"allowInPlace": false` in `config.json` to restrict coding to isolated worktrees.
 
 An in-place turn carries the branch the phone last showed you. If you've since `git checkout`-ed something
 else on the Mac, the turn runs on the live branch and the result flags the change for the phone. The agent

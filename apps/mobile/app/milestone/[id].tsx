@@ -179,12 +179,13 @@ export default function MilestoneScreen() {
     async (title: string, draft?: QuickAddDraft) => {
       if (!milestone) throw new Error('This milestone is still opening. Please try again.');
       if (milestone) {
-        // The milestone fixes the project, so only the date from quick add applies.
-        const { dueDate } = draftFields(draft);
+        // The milestone fixes the project; keep the description and recognised date.
+        const { dueDate, description } = draftFields(draft);
         await createTask.mutateAsync({
           title,
           projectId: milestone.projectId,
           milestoneId: milestone.id,
+          ...(description ? { description } : {}),
           ...(dueDate !== undefined ? { dueDate } : {}),
         });
       }
