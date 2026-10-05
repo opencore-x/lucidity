@@ -8,6 +8,7 @@ import {
   reconcileSavedTaskReminder,
 } from '@/lib/notifications';
 import { useToastStore } from '@/stores/toastStore';
+import { trashLocalTask } from '@/lib/local-sync/task-client';
 import { findTask, invalidateTasks, taskKey, taskListKey } from './taskCache';
 
 const localOptions = { networkMode: 'always' as const, retry: false as const };
@@ -104,11 +105,13 @@ export function useLocalDeleteTask() {
   const refresh = useRefreshLocalTasks();
   return useMutation({
     ...localOptions,
-    mutationFn: tasksApi.delete,
-    onError: (error) => Alert.alert('Couldn’t delete task', error.message),
-    onSuccess: (_data, id) => {
-      void cancelTaskReminder(id).catch(() => {});
+    mutationFn: async (id: string) => {
+      const {deletedIds} = await trashLocalTask(id);
+      void Promise.all(deletedIds.map(cancelTaskReminder)).catch(() =>
+        Alert.alert('Task moved to Trash', 'A reminder could not be cancelled on this device.'),
+      );
     },
+    onError: (error) => Alert.alert('Couldn’t delete task', error.message),
     onSettled: refresh,
   });
 }

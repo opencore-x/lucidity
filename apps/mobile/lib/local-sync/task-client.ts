@@ -250,12 +250,16 @@ async function restore(
   return { task: saved, tasks, restoredIds: tasks.map((value) => value.id) };
 }
 export const trashLocalTask = (id: string) =>
-  withTaskRuntime((runtime) =>
-    saveTaskAction(runtime.database, runtime.userId, {
+  withTaskRuntime(async (runtime) => {
+    const result = await saveTaskAction(runtime.database, runtime.userId, {
       kind: 'trash',
       taskId: id,
-    }),
-  );
+    });
+    const deleted = await runtime.database.getAll<{id: string}>(
+      'SELECT id FROM tasks WHERE deletion_batch_id = ?', [result.operationId],
+    );
+    return {...result, deletedIds: deleted.map((row) => row.id)};
+  });
 export const restoreLocalDeletion = (id: string, deletionBatchId: string) =>
   withTaskRuntime((runtime) => restore(runtime, id, deletionBatchId));
 

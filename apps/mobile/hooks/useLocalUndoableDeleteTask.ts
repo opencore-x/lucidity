@@ -26,9 +26,11 @@ export function useLocalUndoableDeleteTask() {
           );
       };
       void removed
-        .then(() => {
+        .then(({deletedIds}) => {
           runtime.assertActive();
-          void cancelTaskReminder(id).catch(() => {});
+          void Promise.all(deletedIds.map(cancelTaskReminder)).catch(() =>
+            Alert.alert('Task moved to Trash', 'A reminder could not be cancelled on this device.'),
+          );
           if (options.toast !== false)
             useToastStore.getState().showToast('Task moved to Trash', undo);
         })

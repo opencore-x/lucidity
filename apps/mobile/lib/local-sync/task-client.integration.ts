@@ -32,6 +32,7 @@ test('app task facade reads and saves offline context across an account database
   await localTasksApi.update(parent.id, {title: 'Saved edit'});
   await localTasksApi.complete(parent.id, 'completed');
   const deleted = await trashLocalTask(parent.id);
+  assert.deepEqual(new Set(deleted.deletedIds), new Set([parent.id, child.id]));
   assert.equal(await localTasksApi.find(child.id), null);
   release(); await database.close(); database = await open('alice.sqlite');
   release = registerTaskRuntime({ database, userId: profile.id, assertActive() {} });
