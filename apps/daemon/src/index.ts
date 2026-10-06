@@ -54,6 +54,7 @@ import { FluidAudioEngine } from './speech/fluidAudio.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { TurnLogStore } from './turnLog.js';
 import { DaemonLease } from './daemonLease.js';
+import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { runConductTurn } from './coding/conduct.js';
@@ -163,11 +164,12 @@ async function main(): Promise<void> {
   const lease = args.runNow === undefined ? new DaemonLease(CONFIG_DIR) : undefined;
   process.once('exit', () => lease?.close());
   const ownership = new ExecutionOwnership();
+  const turnLogs = args.runNow === undefined ? new TurnLogStore() : undefined;
   const providers = {
     claude: new HealthAwareExecutor(
-      new OwnedExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken }), 'claude', ownership),
+      new OwnedExecutor(new RecoveryExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken }), 'claude', turnLogs?.runtime), 'claude', ownership),
     ),
-    codex: new HealthAwareExecutor(new OwnedExecutor(new CodexExecutor(), 'codex', ownership)),
+    codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(), 'codex', turnLogs?.runtime), 'codex', ownership)),
   };
   const controls = new AgentControls(Object.values(providers));
   const executor = new ProviderRouter(providers, () => ({
@@ -244,7 +246,8 @@ async function main(): Promise<void> {
     );
   }
 
-  const turnLogs = new TurnLogStore();
+  if (!turnLogs) throw new Error('Daemon storage is unavailable.');
+  await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config));
   turnLogs.prune();

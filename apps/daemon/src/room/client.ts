@@ -226,7 +226,7 @@ function sendStreamEvent(
   else if (ev.type === 'delta')
     send({ type: 'delta', requestId, text: ev.text });
   else if (ev.type === 'tool_call')
-    send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
+    send({ ...ev, requestId });
   else
     send({
       type: 'done',
