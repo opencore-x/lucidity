@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import type { AutomationJob, AutomationRun } from '@lucidity/shared';
 import { AutomationStore } from './store.js';
 const at = '2026-10-06T10:00:00.000Z';
@@ -41,4 +42,30 @@ test('occurrence admission rolls back either write and rejects duplicate concurr
   assert.equal(other.admit({ ...run, id: 'duplicate' }, claim), false);
   assert.equal(other.runs().length, 1);
   assert.equal(other.jobs()[0]?.nextRunAt, claim.job.nextRunAt);
+});
+
+for (const boundary of ['schedule-written', 'committed']) test(`SIGKILL at ${boundary} cannot split schedule admission from its run`, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'automation-admit-crash-'));
+  let store = new AutomationStore(dir);
+  const claim = { occurrence: at, job: { ...job, nextRunAt: '2026-10-07T10:00:00.000Z' } };
+  try {
+    store.saveJob(job);
+    const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+      import { AutomationStore } from ${JSON.stringify(new URL('./store.ts', import.meta.url).href)};
+      const store = new AutomationStore(${JSON.stringify(dir)});
+      if (${JSON.stringify(boundary)} === 'schedule-written') {
+        const saveJob = store.saveJob.bind(store);
+        store.saveJob = (job) => { saveJob(job); process.kill(process.pid, 'SIGKILL'); };
+      }
+      store.admit(${JSON.stringify(run)}, ${JSON.stringify(claim)});
+      process.kill(process.pid, 'SIGKILL');
+    `], { timeout: 10_000, encoding: 'utf8' });
+    assert.equal(child.signal, 'SIGKILL', child.stderr);
+    store.runtime.close(); store = new AutomationStore(dir);
+    assert.equal(store.runs().length, boundary === 'committed' ? 1 : 0);
+    assert.equal(store.jobs()[0]?.nextRunAt, boundary === 'committed' ? claim.job.nextRunAt : at);
+    assert.equal(store.admit(run, claim), boundary !== 'committed');
+    assert.equal(store.admit({ ...run, id: 'duplicate' }, claim), false);
+    assert.equal(store.runs().length, 1);
+  } finally { store.runtime.close(); rmSync(dir, { recursive: true, force: true }); }
 });
