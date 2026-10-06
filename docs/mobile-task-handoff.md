@@ -1,5 +1,11 @@
 # Mobile tasks: session handoff
 
+## Built but not submitted, 6 October 2026
+
+Mobile 0.8.0 finished on EAS as iOS build 1205 and Android build 1204 from clean merged source `e75b1251`. Both original signed artifacts passed version, source, configuration and native dependency verification. PR #437 preserved all 127 commits, and the version-only PR #440 is merged. The existing Render API deployment and database migrations succeeded. See the [build receipt](mobile-builds-2026-10-06.md) before creating another build.
+
+Tasks #478–486 are complete for implementation, local acceptance, hosted preparation, offline project numbering and builds. Project task UUIDs stay stable while their numbers are assigned after sync. The new binaries have not been installed or submitted; published beta stores remain on 0.7.2. PowerSync hosting and logical replication remain for #471, and task sync is explicitly disabled in both production builds until staged activation. Parent #25 remains open for the wider feature audit.
+
 ## Task sheet updates, 5 October 2026
 
 Tasks #474–476 are implemented through `a8c0e0d6`: Lucidity's head mark replaces the task sheet's top-left reload button, a Goal row supports multiple links, and task-description and note editing use readable body type. Lucid opens an explicit handoff: everyday work goes to chat, while coding requires selecting a repository and creates a new persistent worker. The handoff refreshes task access before starting and retains a draft if the worker cannot send.
