@@ -19,28 +19,38 @@ before its signed-in native acceptance and staged service setup pass.
 | #479 Account replication | Authorized CDC projections, JWT/JWKS, cached account bootstrap; iOS pending/in-flight switches pass | Android account switches on the final bundle |
 | #480 Device reads | SQLite lists, details, search, counts, projects, milestones and occurrences; both native task UIs read saved data | Finish final native acceptance record |
 | #481 Offline mutations | Atomic task/tree commands, creation, order, completion, recurrence, Trash and Undo; Android airplane-mode edits survive restart | Final bundle reconnect repeat and account checks |
-| #482 Status/recovery | Native saved-tasks screens; iOS retry/copy/export/discard passes; real SQLITE_FULL rollback passes | Fix live recovery-list refresh found by Android UI acceptance |
+| #482 Status/recovery | Native saved-tasks screens; iOS retry/copy/export/discard passes; real SQLITE_FULL rollback passes | Finish final native recovery/account checks |
 | #483 Native acceptance | Both full native fixtures pass 32 checks; six iOS full-UI scenarios pass | Android final bundle/account/recovery; iOS Clerk-unavailable full-app bootstrap and launch timing |
 | #484 Hosted preparation | Pinned service, Compose, JWT/rules, monitoring/runbook; Neon Launch and compute assumptions verified | Complete local acceptance; actual host capacity, effective grants, reviewed image and deployment remain staged rollout gates under #471 |
 
 ### Current evidence and next action
 
-The latest product change is `fb0eb9b6`: cancelled token acquisition now rejects
+`fb0eb9b6` hardens authentication: cancelled token acquisition now rejects
 promptly, and the next attempt bypasses an abandoned SDK token lookup. Concurrent
 retry callers share that lookup; late completion cannot replace its successor or
 cross an account boundary. Healthy requests retain Clerk Expo's zero-argument
 session-JWT-cache behavior. This is independently tested cancellation hardening,
 not a proven explanation for the intermittent Android stall described below.
 
-Normal installed bundles currently use `be563a69`; native executables use
-`38f8054c`. Both EAS artifacts are downloaded; later application bundles compile
-locally. No further cloud build or GitHub billing change is needed for acceptance.
+The latest product change, `7070e760`, fixes live query invalidation. The pinned
+SDK watches no tables when its `onChange` table list is omitted; the provider now
+subscribes to all task schema tables and the pending-command table. A real SQLite
+and mounted QueryObserver regression failed before the fix, then passed external
+updates, local Trash/restore, recovery insertion/retry/acknowledgment and disposal.
+An open Android project list also reflected a server-side fixture edit without
+navigation or another app action on the fixed production bundle.
+
+All four final local bundles (pristine/auth-helper Android and pristine/transport-
+fault iOS) are source-verified against `7070e760`. Android is testing that source;
+iOS still has its earlier pristine `be563a69` bundle installed until its next
+window. Native executables remain `38f8054c`. Both EAS artifacts are downloaded;
+later application bundles compile locally. No further cloud build or GitHub billing change is needed for acceptance.
 Cleanup removed 5.6 GiB of rebuildable simulator shared caches, retaining installed
 runtimes and app data. Run one device window at a time.
 
-- Current automated checks: 456 mobile unit, 37 real SQLite, 388 API, and two
-  SQLite-to-real-API upload cases. Mobile types and changed-file lint pass, with
-  the existing account-provider effect warning. `7c5ee719` covers remote Trash
+- Current automated checks: 456 mobile unit, 38 real SQLite, 388 API, and two
+  SQLite-to-real-API upload cases. Mobile types and changed-file lint pass. The authentication change retains an
+  existing account-provider effect warning; the query-watch fix has none. `7c5ee719` covers remote Trash
   racing queued edits: source deletion wins, latest content survives reopening,
   and copying to Inbox creates one new task. The actual PowerSync service passes
   14 strict source-projection assertion groups.
@@ -71,11 +81,11 @@ runtimes and app data. Run one device window at a time.
   automatic recovery but does not establish the original transient's root cause.
 - Android recovery acceptance found a separate live UI refresh failure: while
   Saved tasks remains open, its header shows a newly rejected edit but the list
-  remains empty until reopening. The saved content is intact. This is under fix;
-  the final bundle and native account checks are not yet complete.
+  remains empty until reopening. The saved content is intact. `7070e760` fixes
+  its database notification cause; native verification stays on that screen while
+  a rejection arrives. The final account checks are not yet complete.
 
-Next: fix and regression-test the recovery-list refresh, export the final local
-bundles, and finish Android recovery/account/reconnect checks. Then use the separate
+Next: finish Android recovery/account/reconnect checks on the final local bundles. Then use the separate
 iOS device window for full-app transport-fault bootstrap and launch timing, restore
 pristine bundles, and update task status from the resulting evidence. Preserve both
 accounts' queued data. Protected scripts, logs and screenshots are under
