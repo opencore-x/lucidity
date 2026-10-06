@@ -41,6 +41,128 @@ describe('durable task uploads', { skip: !hasDb && 'set TEST_DATABASE_URL' }, ()
     assert.equal((await alice('POST', '/api/tasks', { title: 'Next', projectId })).body.taskNumber, 2);
   });
 
+  test('offline move chains keep UUIDs and old links while delayed acknowledgments cannot reallocate numbers', async () => {
+    const { db } = await import('../lib/db.js');
+    const projects = [];
+    for (const key of ['AAA', 'BBB', 'CCC']) {
+      projects.push((await alice('POST', '/api/projects', { name: key, key })).body);
+    }
+    const ids = [uuidv7(), uuidv7()];
+    const accepted: TaskSyncCommand[] = [];
+    const aliases: string[][] = [[], []];
+    const oldLinks: { projectId: string; identifier: string; taskId: string }[] = [];
+    const send = async (value: TaskSyncCommand) => {
+      assert.equal((await upload(value)).status, 200);
+      accepted.push(value);
+    };
+    const check = async (project: any | null, firstNumber: number | null) => {
+      for (const [index, id] of ids.entries()) {
+        const current = (await alice('GET', `/api/tasks/${id}`)).body;
+        const number = firstNumber === null ? null : firstNumber + index;
+        assert.equal(current.id, id);
+        assert.equal(current.projectId, project?.id ?? null);
+        assert.equal(current.taskNumber, number);
+        assert.equal(current.parentTaskId, index === 0 ? null : ids[0]);
+        assert.deepEqual(current.previousIdentifiers, aliases[index]);
+        // The exact fields published to PowerSync must commit with the domain row.
+        const projected = (await db.execute(`SELECT payload, audience FROM task_sync_tasks WHERE id = '${id}'`)).rows[0] as any;
+        assert.equal(projected.payload.id, id);
+        assert.equal(projected.payload.project_id, current.projectId);
+        assert.equal(projected.payload.task_number, number);
+        assert.deepEqual(projected.payload.previous_identifiers, aliases[index]);
+        assert.deepEqual(projected.audience, [ALICE.id]);
+        for (const link of oldLinks.filter((value) => value.taskId === id)) {
+          const resolved = await alice('GET', `/api/tasks/by-identifier/${link.identifier}?project_id=${link.projectId}`);
+          assert.equal(resolved.status, 200);
+          assert.equal(resolved.body.task.id, id);
+          assert.equal(resolved.body.identifier, project ? `${project.key}-${number}` : null);
+        }
+      }
+    };
+    const leave = (project: any, firstNumber: number) => {
+      for (const [index, taskId] of ids.entries()) {
+        const identifier = `${project.key}-${firstNumber + index}`;
+        aliases[index]!.push(identifier);
+        oldLinks.push({ projectId: project.id, identifier, taskId });
+      }
+    };
+    for (const [index, id] of ids.entries()) {
+      await send(command({ kind: 'create', data: {
+        id, title: index === 0 ? 'Offline parent' : 'Offline child', projectId: projects[0].id,
+        ...(index === 1 ? { parentTaskId: ids[0] } : {}), status: 'pending', priority: 500,
+      } }));
+    }
+    await check(projects[0], 1);
+    for (const index of [1, 2]) {
+      leave(projects[index - 1], 1);
+      await send(command({ kind: 'update', taskId: ids[0]!, data: { projectId: projects[index].id } }));
+      await check(projects[index], 1);
+    }
+    leave(projects[2], 1);
+    await send(command({ kind: 'update', taskId: ids[0]!, data: { projectId: null } }));
+    await check(null, null);
+    await send(command({ kind: 'update', taskId: ids[0]!, data: { projectId: projects[2].id } }));
+    await check(projects[2], 3);
+
+    // An earlier upload may have committed even though its response was lost.
+    // Replaying every old command after later moves must not rewind the tree.
+    const replays = await Promise.all([...accepted].reverse().map((value) => upload(value)));
+    assert.ok(replays.every((response) => response.status === 200));
+    await check(projects[2], 3);
+    assert.equal(Number((await db.execute('SELECT count(*) FROM task_sync_receipts')).rows[0]?.count), accepted.length);
+    for (const [index, project] of projects.entries()) {
+      assert.equal((await alice('POST', '/api/tasks', { title: 'Next', projectId: project.id })).body.taskNumber, index === 2 ? 5 : 3);
+    }
+  });
+
+  test('concurrent device uploads, REST creates and subtree moves share one destination number allocator', async () => {
+    const { db } = await import('../lib/db.js');
+    const destination = (await alice('POST', '/api/projects', { name: 'Shared destination', key: 'DST' })).body;
+    assert.equal((await alice('POST', `/api/projects/${destination.id}/members`, { identifier: '@bob', access: 'edit' })).status, 201);
+    const uploads: { value: TaskSyncCommand; user: TestUser }[] = [];
+    const expectedIds: string[] = [];
+    const oldLinks: { projectId: string; identifier: string; taskId: string; user: TestUser }[] = [];
+    for (const [index, user] of [ALICE, BOB].entries()) {
+      const client = as(app, user);
+      const source = (await client('POST', '/api/projects', { name: `Source ${index}`, key: `SRC${index}` })).body;
+      const root = (await client('POST', '/api/tasks', { title: 'Move parent', projectId: source.id })).body;
+      const child = (await client('POST', '/api/tasks', { title: 'Move child', projectId: source.id, parentTaskId: root.id })).body;
+      expectedIds.push(root.id, child.id);
+      for (const task of [root, child]) oldLinks.push({ projectId: source.id, identifier: `${source.key}-${task.taskNumber}`, taskId: task.id, user });
+      uploads.push({ value: command({ kind: 'update', taskId: root.id, data: { projectId: destination.id } }), user });
+      for (let device = 0; device < 3; device++) {
+        const id = uuidv7();
+        expectedIds.push(id);
+        uploads.push({ value: command({ kind: 'create', data: {
+          id, title: `Device ${index}/${device}`, projectId: destination.id, status: 'pending', priority: 500,
+        } }), user });
+      }
+    }
+    const [responses, rest] = await Promise.all([
+      Promise.all(uploads.flatMap(({ value, user }) => [upload(value, user), upload(value, user)])),
+      Promise.all([alice, bob].map((client) => client('POST', '/api/tasks', { title: 'REST writer', projectId: destination.id }))),
+    ]);
+    assert.ok(responses.every((response) => response.status === 200), JSON.stringify(responses));
+    assert.ok(rest.every((response) => response.status === 201), JSON.stringify(rest));
+    expectedIds.push(...rest.map((response) => response.body.id));
+    const rows = (await db.execute(`SELECT id, task_number FROM tasks WHERE project_id = '${destination.id}' ORDER BY task_number`)).rows;
+    assert.deepEqual(rows.map((row) => row.task_number), Array.from({ length: 12 }, (_, index) => index + 1));
+    assert.deepEqual(rows.map((row) => row.id).sort(), expectedIds.sort());
+    for (const link of oldLinks) {
+      const response = await as(app, link.user)('GET', `/api/tasks/by-identifier/${link.identifier}?project_id=${link.projectId}`);
+      assert.equal(response.status, 200);
+      assert.equal(response.body.task.id, link.taskId);
+      assert.equal(response.body.identifier, `${destination.key}-${rows.find((row) => row.id === link.taskId)!.task_number}`);
+    }
+    assert.equal(Number((await db.execute(`SELECT count(*) FROM tasks t JOIN task_sync_tasks s ON s.id = t.id
+      WHERE t.project_id = '${destination.id}' AND s.payload = task_sync_payload(t)
+        AND s.audience = task_sync_audience(t)`)).rows[0]?.count), 12);
+    assert.ok((await Promise.all(uploads.map(({ value, user }) => upload(value, user)))).every((response) => response.status === 200));
+    assert.deepEqual((await db.execute(`SELECT id, task_number FROM tasks WHERE project_id = '${destination.id}' ORDER BY task_number`)).rows, rows);
+    assert.equal(Number((await db.execute('SELECT count(*) FROM task_sync_receipts')).rows[0]?.count), uploads.length);
+    assert.equal((await alice('POST', '/api/tasks', { title: 'After replays', projectId: destination.id })).body.taskNumber, 13);
+  });
+
   test('a delayed replay cannot overwrite a newer edit and independent fields survive', async () => {
     const task = (await alice('POST', '/api/tasks', { title: 'Initial' })).body;
     const old = command({ kind: 'update', taskId: task.id, data: { title: 'Offline' } });
