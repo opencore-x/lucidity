@@ -10,15 +10,48 @@ their own storage contracts.
 is also merged; EAS 0.8.0 builds use source `e75b1251`. The existing Render pipeline
 successfully deployed API source `7c18fbe7` and ran its database migrations.
 TestFlight now has iOS 0.8.0 (1205); Android remains built but unsubmitted.
-PowerSync hosting is unchanged. Store build profiles explicitly disable task
-sync; logical replication remains disabled.
+The DigitalOcean host is provisioned and its bootstrap is verified. Hosted
+staging is in progress under #491; source replication has not been enabled.
+Store build profiles still explicitly disable task sync.
 
 ## Current implementation checkpoint
 
 Lucidity tasks #478-#486 are complete for implementation, local acceptance,
 hosted preparation, offline numbering, merges and verified EAS builds.
 Parent #25 remains open for the wider feature audit; actual
-hosting and release remain under #471. The task service is authoritative.
+hosting and release remain under #471 and its sync-service child #491. The task
+service is authoritative.
+
+### Hosted staging checkpoint, 6 October
+
+- Branch `infra/digitalocean-sync` starts from main `43fbef7f`. Host bootstrap is
+  committed in `55ddda69`, isolated Compose/HTTPS configuration in `e6565e6e`.
+  The approved Singapore $12/month host is `opencore-apps-sgp1`,
+  `68.183.179.14`; see [the deployment runbook](../infra/powersync/README.md).
+  Key-only SSH, firewall, Docker/Compose/Caddy, swap and monitoring are verified.
+  The idle memory measurement is not a service-capacity result.
+- A fresh PowerSync 1.27.0 image from reviewed main `43fbef7f` passes all 14
+  real replication assertion groups, including JSON-null equality. The image's
+  embedded rules/config hashes match that source. The run used disposable local
+  PostgreSQL on a temporary DigitalOcean builder, not Neon or GitHub Actions.
+  The [build receipt](../infra/powersync/test/results/digitalocean-2026-10-06.json)
+  records the verified image loaded on the host and retained archives. The
+  builder/firewall/tag are deleted; only the $12/month host remains. No staged
+  API or sync process is running yet.
+- The owner declined GitHub payment; the existing Mac mini runner task remains
+  separate. No GitHub billing changes or local Docker builds are authorized by
+  this deployment. Use the tested remote artifact and retain its receipt.
+- Next: receive the scoped Cloudflare DNS token and complete Neon management
+  authentication, configure the three hostnames and HTTPS, then create a
+  **separate Neon project** for role/replication verification. The earlier Neon
+  browser authorization expired after 60 seconds. Do not change production's
+  project-wide replication setting before staging passes.
+- Staging uses its own Compose project/storage, loopback sync port 8081 and API
+  port 3002; the production sync hostname remains disabled. Effective Neon
+  grants, migration/snapshot load, host capacity and native staged acceptance
+  remain required. Protected working evidence is in
+  `.context/digitalocean-sync/`; account credentials stay in Keychain/protected
+  provider configuration, never this document.
 
 | Task | Completed evidence | Staged rollout remaining |
 | --- | --- | --- |
@@ -59,8 +92,8 @@ after it; already-open native task and recovery screens now reflect changes.
   changed-file lint has no errors and four existing task-sheet warnings; the
   earlier account-provider check retains one existing effect warning. The actual
   PowerSync 1.27 service passes 14 strict source-projection assertion groups, including the
-  corrected JSON-null rule. The older container CI artifact predates that rule
-  correction and must be rebuilt and tested before deployment.
+  corrected JSON-null rule. The fresh container acceptance recorded above now
+  covers that correction; the older GitHub container artifact is superseded.
 - Both full native fixtures pass 32 checks, including lost acknowledgment,
   process restart and additive schema evolution with the same SDK. Receipts:
   `spikes/mobile-sync/results/native-{ios,android}-full-app/`. Reopening a
