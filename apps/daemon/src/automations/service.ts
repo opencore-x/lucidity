@@ -395,15 +395,15 @@ export class AutomationService {
       }
       if (new Date(job.nextRunAt) > now) continue;
       const late = now.getTime() - Date.parse(job.nextRunAt) > 90_000;
-      // Claim the scheduled occurrence before inference. A crash never replays it.
-      this.saveJob({
+      // The occurrence and its run are admitted in the same transaction.
+      const claim = { occurrence: job.nextRunAt, job: {
         ...job,
         pausedUntil: undefined,
         nextRunAt: nextOccurrence(job.schedule, now),
-      });
+      } };
       if (this.active.has(job.id) || (late && job.catchUp === 'skip')) {
         const at = now.toISOString();
-        this.deps.store.saveRun({
+        this.deps.store.admit({
           id: uuidv7(),
           jobId: job.id,
           jobName: job.name,
@@ -422,7 +422,7 @@ export class AutomationService {
             : 'Scheduled time was missed while the computer was unavailable. Catch-up is disabled.',
           directions: [],
           feedback: [],
-        });
+        }, claim);
       } else
         this.launch(
           job,
@@ -432,6 +432,7 @@ export class AutomationService {
               ? 'agent'
               : 'design',
           late ? 'catch-up' : 'scheduled',
+          undefined, claim,
         );
     }
   }
@@ -440,6 +441,7 @@ export class AutomationService {
     stage: AutomationRun['stage'],
     trigger: AutomationRun['trigger'],
     parent?: AutomationRun,
+    claim?: { job: AutomationJob; occurrence: string },
   ): string {
     this.assertIdle(job.id);
     const run: AutomationRun = {
@@ -458,7 +460,7 @@ export class AutomationService {
       selectedDirectionId:
         stage === 'implementation' ? parent?.selectedDirectionId : undefined,
     };
-    this.deps.store.saveRun(run);
+    if (!this.deps.store.admit(run, claim)) return run.id;
     const controller = new AbortController();
     // Microtask admission makes the active marker visible before any executor can finish.
     const done = Promise.resolve()

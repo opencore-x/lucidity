@@ -251,7 +251,7 @@ async function main(): Promise<void> {
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config));
   turnLogs.prune();
-  const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'));
+  const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
     config,
     directory: CONFIG_DIR,

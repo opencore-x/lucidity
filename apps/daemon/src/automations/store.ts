@@ -1,63 +1,54 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AutomationJobSchema,
-  AutomationRunSchema,
-  type AutomationJob,
-  type AutomationRun,
+  AutomationJobSchema, AutomationRunSchema,
+  type AutomationJob, type AutomationRun,
 } from '@lucidity/shared';
+import { RuntimeStore } from '../runtimeStore.js';
 
-/** Only the daemon writes this store; CLI and phone go through its authenticated gateway. */
+/** The daemon owns admission and execution. Legacy JSON remains untouched after import. */
 export class AutomationStore {
-  constructor(readonly directory: string) {
+  readonly runtime: RuntimeStore;
+  constructor(readonly directory: string, runtime?: RuntimeStore) {
     mkdirSync(join(directory, 'runs'), { recursive: true, mode: 0o700 });
+    this.runtime = runtime ?? new RuntimeStore(join(directory, 'automations.sqlite'));
+    if (!this.runtime.get('automation-migrations', directory)) {
+      const path = join(directory, 'jobs.json');
+      const jobs = existsSync(path) ? AutomationJobSchema.array().parse(JSON.parse(readFileSync(path, 'utf8'))) : [];
+      const runs = readdirSync(join(directory, 'runs')).filter((name) => name.endsWith('.json')).map((name) =>
+        AutomationRunSchema.parse(JSON.parse(readFileSync(join(directory, 'runs', name), 'utf8'))));
+      this.runtime.transaction(() => {
+        for (const job of jobs) if (!this.runtime.get('automation-jobs', job.id)) this.saveJob(job);
+        for (const run of runs) if (!this.runtime.get('automation-runs', run.id)) this.saveRun(run);
+        this.runtime.set('automation-migrations', directory, true);
+      });
+    }
   }
-  private write(path: string, value: unknown) {
-    const temporary = `${path}.tmp`;
-    writeFileSync(temporary, JSON.stringify(value, null, 2), { mode: 0o600 });
-    renameSync(temporary, path);
-  }
-  jobs(): AutomationJob[] {
-    const path = join(this.directory, 'jobs.json');
-    if (!existsSync(path)) return [];
-    // Corruption must be surfaced, never mistaken for an empty store and overwritten.
-    return AutomationJobSchema.array().parse(
-      JSON.parse(readFileSync(path, 'utf8')),
-    );
-  }
-  saveJob(job: AutomationJob) {
-    const jobs = this.jobs();
-    this.write(join(this.directory, 'jobs.json'), [
-      ...jobs.filter((row) => row.id !== job.id),
-      AutomationJobSchema.parse(job),
-    ]);
-  }
+  jobs(): AutomationJob[] { return this.runtime.list<AutomationJob>('automation-jobs').map((job) => AutomationJobSchema.parse(job)); }
+  saveJob(job: AutomationJob) { this.runtime.set('automation-jobs', job.id, AutomationJobSchema.parse(job)); }
   run(id: string): AutomationRun {
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error('Invalid run ID');
-    return AutomationRunSchema.parse(
-      JSON.parse(
-        readFileSync(join(this.directory, 'runs', `${id}.json`), 'utf8'),
-      ),
-    );
+    const run = this.runtime.get('automation-runs', id);
+    if (!run) throw new Error('Automation run not found');
+    return AutomationRunSchema.parse(run);
   }
-  saveRun(run: AutomationRun) {
-    if (!/^[a-zA-Z0-9-]+$/.test(run.id)) throw new Error('Invalid run ID');
-    this.write(
-      join(this.directory, 'runs', `${run.id}.json`),
-      AutomationRunSchema.parse(run),
-    );
-  }
+  saveRun(run: AutomationRun) { this.runtime.set('automation-runs', run.id, AutomationRunSchema.parse(run)); }
   runs(): AutomationRun[] {
-    return readdirSync(join(this.directory, 'runs'))
-      .filter((name) => name.endsWith('.json'))
-      .map((name) => this.run(name.slice(0, -5)))
-      .sort((a, b) => b.id.localeCompare(a.id));
+    return this.runtime.list<AutomationRun>('automation-runs').map((run) => AutomationRunSchema.parse(run)).sort((a, b) => b.id.localeCompare(a.id));
+  }
+  /** Advancing a schedule and accepting its one run commit together, including skipped occurrences. */
+  admit(run: AutomationRun, claim?: { job: AutomationJob; occurrence: string }): boolean {
+    return this.runtime.transaction(() => {
+      if (this.runtime.get('automation-runs', run.id)) return false;
+      if (claim) {
+        const current = this.runtime.get<AutomationJob>('automation-jobs', claim.job.id);
+        const key = JSON.stringify([claim.job.id, claim.occurrence]);
+        if (current?.nextRunAt !== claim.occurrence || this.runtime.get('automation-occurrences', key)) return false;
+        this.runtime.set('automation-occurrences', key, run.id);
+        this.saveJob(claim.job);
+      }
+      this.saveRun(run);
+      return true;
+    });
   }
 }
