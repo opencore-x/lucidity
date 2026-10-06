@@ -6,6 +6,8 @@ and Card Studio are already implemented.
 
 Before extending the app's visual design, inspect the [native UI reference](design-references/lucidity-ui.md) and relevant source components. Preserve useful native screenshots with their date, source and capture context using that guide. HTML studies are retained as concepts; the daily planning screen should adapt the selected structure to Expo UI and Lucidity's existing typography, adaptive surfaces and native Liquid Glass controls on iOS.
 
+For native implementation and review, read [UI review lessons](ui-review-lessons.md). It records mistakes caught in real reviews, the existing components to reuse, and how to verify interactions and capture reliable evidence. Add new lessons there with their source; keep confirmed visual preferences in `taste.md`.
+
 ## Dashboard Deck
 
 - Lucidity is a LifeOS: new concepts may cover hobbies, relationships, learning,
