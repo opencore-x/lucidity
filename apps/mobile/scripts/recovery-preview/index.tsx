@@ -2,7 +2,7 @@ import * as React from 'react';
 import { registerRootComponent } from 'expo';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
-import { Button, LogBox, View } from 'react-native';
+import { Button, LogBox, Text, View, Platform, StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
@@ -109,31 +109,52 @@ function Menu() {
   );
 }
 function Preview() {
-  const [loaded] = useFonts(FONT_ASSETS);
+  const [loaded, fontError] = useFonts(
+    Platform.OS === 'android'
+      ? Object.fromEntries(
+          [
+            '400Regular',
+            '500Medium',
+            '600SemiBold',
+            '700Bold',
+            '800ExtraBold',
+          ].map((weight) => [
+            `DMSans_${weight}`,
+            `http://localhost:8116/__preview/font/${weight}`,
+          ]),
+        )
+      : FONT_ASSETS,
+  );
   const { colorScheme } = useColorScheme();
   React.useEffect(() => {
     if (loaded) void SplashScreen.hideAsync();
   }, [loaded]);
-  if (!loaded) return null;
+  if (fontError) return <Text>{fontError.message}</Text>;
+  if (!loaded) return <Text>Loading preview fonts…</Text>;
   return (
-    <NavigationContainer ref={navigationRef} theme={NAV_THEME[colorScheme]}>
-      <Stack.Navigator screenOptions={LARGE_TITLE_SCREEN_OPTIONS}>
-        <Stack.Screen
-          name="preview"
-          component={Menu}
-          options={{ title: 'Preview' }}
-        />
-        <Stack.Screen
-          name="review"
-          component={RunReview}
-          initialParams={{
-            id: '019c3705-bee7-7d39-aed8-18bfd0344870',
-            repoId: 'fixture',
-          }}
-        />
-        <Stack.Screen name="workflow" component={AutomationRun} />
-      </Stack.Navigator>
-    </NavigationContainer>
+    <>
+      <StatusBar
+        barStyle={colorScheme === 'dark' ? 'light-content' : 'dark-content'}
+      />
+      <NavigationContainer ref={navigationRef} theme={NAV_THEME[colorScheme]}>
+        <Stack.Navigator screenOptions={LARGE_TITLE_SCREEN_OPTIONS}>
+          <Stack.Screen
+            name="preview"
+            component={Menu}
+            options={{ title: 'Preview' }}
+          />
+          <Stack.Screen
+            name="review"
+            component={RunReview}
+            initialParams={{
+              id: '019c3705-bee7-7d39-aed8-18bfd0344870',
+              repoId: 'fixture',
+            }}
+          />
+          <Stack.Screen name="workflow" component={AutomationRun} />
+        </Stack.Navigator>
+      </NavigationContainer>
+    </>
   );
 }
 registerRootComponent(() => (
