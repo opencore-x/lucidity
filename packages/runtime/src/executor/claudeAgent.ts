@@ -4,6 +4,7 @@ import {
   type AgentCommandOption,
 } from '@lucidity/shared';
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import {
   query,
@@ -198,6 +199,10 @@ function chatCommands(
 export class ClaudeAgentExecutor implements AgentExecutor {
   readonly name = 'claude-agent-sdk';
   readonly strictResume = true;
+  readonly recoveryCapability = 'completion-receipt';
+  async inspect(): Promise<import('./types.js').ProviderInspection> {
+    return { status: 'unsupported', reason: 'Claude SDK 0.3.287 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
+  }
   private readonly turns = new LiveTurns();
   constructor(
     private readonly options: {
@@ -336,6 +341,13 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         options: {
           ...claudeAgentOptions(input, this.options.oauthToken),
           abortController: owner.controller,
+          ...(input.onRecovery ? { spawnClaudeCodeProcess: (options: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => {
+            const child = spawn(options.command, options.args, { cwd: options.cwd, env: options.env, signal: options.signal, stdio: ['pipe', 'pipe', 'pipe'] });
+            child.stderr.on('data', () => {});
+            try { input.onRecovery!({ pid: child.pid }); }
+            catch (error) { child.kill('SIGKILL'); throw error; }
+            return child;
+          } } : {}),
         },
       });
       requireClaudeSubscription(await active.accountInfo());
@@ -356,12 +368,15 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         });
         yield { type: 'tool_call', name: `/${commandName}`, phase: 'start' };
       }
+      input.onRecovery?.({ turnId: initial.uuid, inspectionDisabled: !!command });
       incoming.push(initial);
       ready = true;
       for await (const event of active) {
         owner.check();
-        if (event.type === 'system' && event.subtype === 'init')
+        if (event.type === 'system' && event.subtype === 'init') {
+          input.onRecovery?.({ sessionId: event.session_id });
           yield { type: 'session', sessionId: event.session_id };
+        }
         if (
           event.type === 'system' &&
           event.subtype === 'local_command_output' &&
@@ -387,6 +402,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
               type: 'tool_call',
               name: e.content_block.name,
               phase: 'start',
+              itemId: e.content_block.id,
             };
           }
         } else if (
@@ -397,7 +413,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             if (block.type === 'tool_result') {
               const name = toolNames.get(block.tool_use_id);
               if (name) {
-                yield { type: 'tool_call', name, phase: 'end' };
+                yield { type: 'tool_call', name, phase: 'end', itemId: block.tool_use_id, outcome: block.is_error ? 'failed' : 'completed' };
                 toolNames.delete(block.tool_use_id);
               }
             }

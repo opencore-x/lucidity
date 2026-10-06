@@ -450,6 +450,7 @@ export default function CodeScreen() {
               if (workerId) fleet.stopWorker(workerId);
               else if (activeRepo) stop(activeRepo);
             }}
+            onReview={(id) => { if (activeRepo) router.push({ pathname: '/code-recovery/[id]', params: { id, repoId: activeRepo, ...(workerId ? { workerId } : {}) } }); }}
             onResend={workerId && activeRepo ? (id) => {
               fleet.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);
             } : activeRepo ? (id) => resend(activeRepo, id) : undefined}

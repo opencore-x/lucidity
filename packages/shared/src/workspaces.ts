@@ -16,7 +16,9 @@ export const WorkerWorkspaceSchema = z.object({
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
-  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history']),
+  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run']),
+  requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
+  instruction: z.string().trim().min(1).max(8000).optional(),
   repoId: z.string().min(1).optional(), workerId: z.uuidv7().optional(),
   checkout: z.boolean().optional(), revision: z.string().optional(),
   title: z.string().trim().min(1).max(200).optional(),
@@ -35,8 +37,19 @@ export const WorkspaceRunSchema = z.object({
   terminated: z.boolean(),
 });
 export type WorkspaceRun = z.infer<typeof WorkspaceRunSchema>;
+export const RunReviewSchema = z.object({
+  requestId: z.uuidv7(), reviewId: z.uuidv7(), inspectedAt: z.string(),
+  prompt: z.string(), workspace: z.string().optional(), branch: z.string().optional(),
+  changes: z.string(), diff: z.string(), inspectionError: z.string().optional(),
+  progress: z.string(), answer: z.string().optional(), evidence: z.string(),
+  tools: z.array(z.object({ name: z.string(), phase: z.string(), itemId: z.string().optional(), outcome: z.string().optional() })),
+  unresolved: z.array(z.string()),
+  continuationId: z.uuidv7(), continuedAt: z.string().optional(), instruction: z.string().optional(),
+});
+export type RunReview = z.infer<typeof RunReviewSchema>;
 export const WorkspaceSnapshotSchema = z.object({
   workers: z.array(WorkerWorkspaceSchema),
+  review: RunReviewSchema.optional(),
   checkout: z.object({
     repoId: z.string(), conversationId: z.string(), revision: z.string(),
     resume: z.string().optional(),

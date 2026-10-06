@@ -42,6 +42,7 @@ import {
   whenPast,
 } from './automationShared';
 import { ActionRow, FormField, ListRow, MUTED, useNativePalette } from './nativeRows';
+import { WorkflowProgress } from './WorkflowProgress';
 
 type Direction = AutomationRun['directions'][number];
 
@@ -266,6 +267,8 @@ export default function AutomationRunScreen() {
               <MarkdownView content={run.summary} dark={palette.scheme === 'dark'} />
             </Section>
           ) : null}
+
+          {run.workflow ? <WorkflowProgress workflow={run.workflow} /> : null}
 
           {run.directions.map(direction)}
 

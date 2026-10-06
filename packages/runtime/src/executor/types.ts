@@ -15,9 +15,22 @@ export interface ExecutorApproval {
 }
 export type ExecutorModel = import('@lucidity/shared').AgentModelOption;
 
+export interface ProviderRunRef {
+  sessionId?: string;
+  turnId?: string;
+  pid?: number;
+  /** Commands do not necessarily have a native inference turn. */
+  inspectionDisabled?: boolean;
+}
+export type ProviderInspection =
+  | { status: 'completed'; result: ExecutorResult }
+  | { status: 'unknown' | 'unsupported'; reason: string };
+
 export interface ExecutorRunInput {
   /** Lucidity request identity, used for live controls; unrelated to provider session IDs. */
   requestId?: string;
+  /** Synchronous durable write. A failure must prevent further provider work. */
+  onRecovery?: (ref: ProviderRunRef) => void;
   /** Interactive callers can provide a permission surface. Absent means deny. */
   onApproval?: (approval: ExecutorApproval) => Promise<boolean>;
 
@@ -77,7 +90,7 @@ export interface ExecutorRunInput {
 export type ExecutorStreamEvent =
   | { type: 'session'; sessionId: string }
   | { type: 'delta'; text: string }
-  | { type: 'tool_call'; name: string; phase: 'start' | 'end' }
+  | { type: 'tool_call'; name: string; phase: 'start' | 'end'; itemId?: string; outcome?: string }
   | { type: 'done'; text: string; sessionId?: string; costUsd?: number };
 
 export interface ExecutorResult {
@@ -95,6 +108,8 @@ export interface AgentExecutor {
   readonly name: string;
   /** Strict providers report resume failures instead of silently starting memoryless. */
   readonly strictResume?: boolean;
+  readonly recoveryCapability?: 'native-turn' | 'completion-receipt';
+  inspect?(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection>;
   /** Resolves once input is accepted by the provider transport. */
   steer?(requestId: string, text: string): Promise<void>;
   /** Interrupt a turn owned by this adapter, including conductor workers. */

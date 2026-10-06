@@ -1,16 +1,12 @@
 import {
-  buildBriefingPrompt,
-  splitBriefingOutput,
-  buildMemoryReflectionPrompt,
-  createApiClient,
-  mergeFacts,
-  parseFacts,
-  type AgentExecutor,
+  buildBriefingPrompt, splitBriefingOutput, buildMemoryReflectionPrompt,
+  createApiClient, mergeFacts, parseFacts, type AgentExecutor,
 } from '@lucidity/runtime';
 import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig } from '../config.js';
 import type { Deliverer } from '../delivery/index.js';
 import type { AttentionPublisher } from '../attention.js';
+import type { SavedWorkflow } from '../automations/workflow.js';
 import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
 import { loadFlaggedTasks } from '../importantTasks.js';
@@ -19,135 +15,92 @@ export interface BriefingResult {
   text: string;
   costUsd?: number;
   sessionId?: string;
-  /** Delivery channel used. */
   delivered: string;
-  /** Present if the briefing succeeded but delivery failed. */
   deliveryError?: string;
-  /** Number of new durable facts learned this run. */
   factsLearned: number;
-  /** How many attention boards this run produced for the phone (#320). */
   boardsPublished: number;
 }
 
-/**
- * The daily briefing pipeline:
- *   1. fetch today's tasks + profile
- *   2. read persona (SOUL.md) + durable facts (MEMORY.md) from the vault
- *   3. assemble + run the briefing
- *   4. deliver (notification) — failure is a warning, not a run failure
- *   5. reflect → merge new facts into MEMORY.md (if config.reflect)
- *   6. write a session log
- * Returns metadata for the run log. stdout transcript + run-record timing are
- * handled by the caller.
- */
 export async function runBriefing(
   config: DaemonConfig,
   executor: AgentExecutor,
   deliverer: Deliverer,
   attention?: AttentionPublisher,
+  workflow?: SavedWorkflow,
 ): Promise<BriefingResult> {
-  // Stamped once, up front: the board's age should read from when this run started reading the
-  // day, not from whenever the model happened to finish writing about it.
-  const startedAt = new Date();
-  const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
-  const [tasks, user, flagged] = await Promise.all([
-    api.request<Task[]>('/api/tasks/today'),
-    api.request<User>('/api/users/me'),
-    loadFlaggedTasks(api),
-  ]);
-
-  const vault = createVault(config.vaultPath);
-  const persona = vault.readPersona();
-  const facts = vault.readMemoryFacts();
-  const memory = facts.length
-    ? facts.map((f) => `- ${f}`).join('\n')
-    : undefined;
-  const notes = loadNotesContext(config);
-
-  // 1. Briefing — and, in the same turn, the phone's attention board (#320). One model call
-  //    producing both, so the two framings come from one reading of the day and can't disagree.
-  const prompt = buildBriefingPrompt({
-    user,
-    tasks,
-    persona,
-    memory,
-    notes,
-    flagged,
-    withBoard: attention != null,
+  const step = <T>(key: string, policy: 'retry' | 'effect', action: () => Promise<T> | T): Promise<T> =>
+    workflow ? workflow.step(key, policy, action) : Promise.resolve().then(action);
+  const context = await step('Collect context', 'retry', async () => {
+    const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
+    const [tasks, user, flagged] = await Promise.all([
+      api.request<Task[]>('/api/tasks/today'), api.request<User>('/api/users/me'), loadFlaggedTasks(api),
+    ]);
+    const vault = createVault(config.vaultPath);
+    const facts = vault.readMemoryFacts();
+    return {
+      tasks, user, flagged, persona: vault.readPersona(),
+      memory: facts.length ? facts.map((f) => `- ${f}`).join('\n') : undefined,
+      notes: loadNotesContext(config), startedAt: new Date().toISOString(),
+      model: config.codeModel, effort: config.codeEffort, provider: config.codeProvider,
+      reflect: config.reflect, vaultPath: config.vaultPath, delivery: deliverer.name,
+      withBoard: attention != null,
+    };
   });
-  const briefing = await executor.run({
-    systemPrompt: prompt.systemPrompt,
-    userPrompt: prompt.userPrompt,
-    model: config.codeModel,
-    effort: config.codeEffort,
-  });
-  // Everything downstream — delivery, reflection, the session log — uses the briefing half only.
-  // A board that failed to parse costs us the board, never the briefing.
-  const split = attention
-    ? splitBriefingOutput(briefing.text, [...tasks, ...flagged])
-    : { briefing: briefing.text, boards: [] };
+  const { tasks, user, persona, memory, flagged } = context;
+  const vault = createVault(context.vaultPath);
+  const briefing = await step('Generate briefing', 'retry', () => executor.run({
+    ...buildBriefingPrompt({ user, tasks, persona, memory, notes: context.notes, flagged, withBoard: context.withBoard }),
+    model: context.model, effort: context.effort, provider: context.provider, noTools: true,
+  }));
+  const split = context.withBoard ? splitBriefingOutput(briefing.text, [...tasks, ...flagged]) : { briefing: briefing.text, boards: [] };
   const text = split.briefing;
   let costUsd = briefing.costUsd;
 
-  if (attention && split.boards.length)
-    attention.publish(split.boards, startedAt);
-  else if (attention)
-    console.error('[briefing] no attention boards in the model output');
+  // The local artifact has a stable identity and an exact-content receipt. Save before delivery.
+  if (workflow) await step('Save briefing', 'retry', () => vault.writeSessionLog({
+    startedAt: context.startedAt, body: text, deliveredVia: 'See automation run for delivery outcome', factsLearned: [],
+  }, { id: workflow.runId, strict: true }));
 
-  // 2. Deliver
+  // Board publication replaces one dated value. Rehydrate it on resume without regressing a newer board.
+  if (attention && split.boards.length && (!attention.latest() || attention.latest()!.writtenAt <= context.startedAt))
+    attention.publish(split.boards, new Date(context.startedAt));
+  await step('Publish board', 'retry', () => ({ writtenAt: context.startedAt, boards: split.boards }));
+
   let deliveryError: string | undefined;
   try {
-    await deliverer.deliver({ title: 'Lucidity', body: text });
-  } catch (err) {
-    deliveryError = err instanceof Error ? err.message : String(err);
-    console.error(
-      `[briefing] delivery via ${deliverer.name} failed: ${deliveryError}`,
-    );
+    await step('Deliver notification', 'effect', async () => {
+      if (deliverer.name !== context.delivery) throw new Error('The delivery channel changed since this run started.');
+      await deliverer.deliver({ title: 'Lucidity', body: text });
+      return { delivered: deliverer.name };
+    });
+  } catch (error) {
+    if (workflow) throw error;
+    deliveryError = error instanceof Error ? error.message : String(error);
   }
 
-  // 3. Reflect → update MEMORY.md (best-effort; never fails the run)
   let learned: string[] = [];
-  if (config.reflect) {
+  if (context.reflect) {
     try {
-      const rp = buildMemoryReflectionPrompt({
-        persona,
-        user,
-        tasks,
-        briefing: text,
-        memory,
-      });
-      const reflection = await executor.run({
-        systemPrompt: rp.systemPrompt,
-        userPrompt: rp.userPrompt,
-        model: config.codeModel,
-        effort: config.codeEffort,
-      });
-      if (reflection.costUsd != null)
-        costUsd = (costUsd ?? 0) + reflection.costUsd;
+      const reflection = await step('Reflect', 'retry', () => executor.run({
+        ...buildMemoryReflectionPrompt({ persona, user, tasks, briefing: text, memory }),
+        model: context.model, effort: context.effort, provider: context.provider, noTools: true,
+      }));
+      if (reflection.costUsd != null) costUsd = (costUsd ?? 0) + reflection.costUsd;
       learned = parseFacts(reflection.text);
-      if (learned.length) vault.writeMemoryFacts(mergeFacts(facts, learned));
-    } catch (err) {
-      console.error(
-        `[briefing] reflection failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      await step('Update memory', 'effect', () => {
+        // Read and merge synchronously at commit time, never reuse the initial facts snapshot.
+        if (learned.length) vault.writeMemoryFacts(mergeFacts(vault.readMemoryFacts(!!workflow), learned), !!workflow);
+        return { factsLearned: learned.length };
+      });
+    } catch (error) {
+      if (workflow) throw error;
+      console.error(`[briefing] reflection failed: ${String(error)}`);
     }
   }
-
-  // 4. Session log
-  vault.writeSessionLog({
-    startedAt: new Date().toISOString(),
-    body: text,
+  if (!workflow) vault.writeSessionLog({
+    startedAt: context.startedAt, body: text,
     deliveredVia: deliveryError ? `${deliverer.name} (failed)` : deliverer.name,
     factsLearned: learned,
   });
-
-  return {
-    text,
-    costUsd,
-    sessionId: briefing.sessionId,
-    delivered: deliverer.name,
-    deliveryError,
-    factsLearned: learned.length,
-    boardsPublished: attention ? split.boards.length : 0,
-  };
+  return { text, costUsd, sessionId: briefing.sessionId, delivered: context.delivery, deliveryError, factsLearned: learned.length, boardsPublished: split.boards.length };
 }

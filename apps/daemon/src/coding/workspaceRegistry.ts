@@ -1,13 +1,14 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { sessionProvider, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { sessionProvider, type RunReview, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import { resolveRepo } from './repos.js';
 import { ensureWorkspace, sessionWorktreePath, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
 import type { CodeTurnRequest } from './runCodeTurn.js';
+import { inspectRun, continuationRequest } from './runReview.js';
 
 const cities = ['Delhi', 'Chicago', 'San Diego', 'Lisbon', 'Kyoto', 'Oslo', 'Lima', 'Perth'];
 type SavedWorker = WorkerWorkspace & { path?: string; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
@@ -90,6 +91,7 @@ export class WorkspaceRegistry {
   }
 
   async prepare(request: CodeTurnRequest): Promise<Workspace> {
+    this.checkRecoveryWorkspace(request);
     const repo = this.repo(request.repoId);
     let gitWorkerId = request.workerId;
     if (request.workerId) {
@@ -159,6 +161,13 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'inspect-run' || command.action === 'continue-run') {
+      if (!command.repoId) throw new Error('Select a repository.');
+      const repo = this.repo(command.repoId);
+      const path = command.checkout ? repo.root : command.workerId ? this.store.get<SavedWorker>('workers', command.workerId)?.path : undefined;
+      if (command.action === 'continue-run') return { workers: this.list(command.repoId), review: this.store.get('run-reviews', command.requestId!) };
+      return { workers: this.list(command.repoId), review: await inspectRun(this.store, command, path) };
+    }
     if (command.checkout) return this.checkout(command, commandId);
     if (command.action === 'clear-history') throw new Error('Select Main checkout to clear its history.');
     const { action, repoId } = command;
@@ -206,5 +215,23 @@ export class WorkspaceRegistry {
       }
     }
     return { workers: this.list(repoId) };
+  }
+  continuation(command: WorkspaceCommand) {
+    if (!command.repoId) throw new Error('Select a repository.');
+    this.repo(command.repoId);
+    if (command.workerId && this.store.get<SavedWorker>('workers', command.workerId)?.state !== 'ready')
+      throw new Error('Restore this worker before continuing.');
+    const request = continuationRequest(this.store, command);
+    this.checkRecoveryWorkspace(request);
+    return request;
+  }
+  private checkRecoveryWorkspace(request: CodeTurnRequest) {
+    if (!request.recoveryOf) return;
+    const review = this.store.get<RunReview>('run-reviews', request.recoveryOf);
+    const worker = request.workerId ? this.store.get<SavedWorker>('workers', request.workerId) : undefined;
+    const path = !request.workerId && request.mode === 'in-place' ? this.repo(request.repoId).root :
+      sessionWorktreePath(request.repoId, this.baseDir, worker?.sessionCheckout ? undefined : request.workerId);
+    if (!review?.workspace || !existsSync(review.workspace) || !existsSync(path) || realpathSync(path) !== realpathSync(review.workspace))
+      throw new Error('The configured workspace changed since this turn. Restore the reviewed workspace before continuing.');
   }
 }

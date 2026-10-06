@@ -99,6 +99,7 @@ export function QueueStrip({
                   <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
                     {promptFor(messages, message.id)}
                   </Text>
+                  {message.blockedBy ? <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Held for review of the interrupted turn</Text> : null}
                   {message.state === 'sending' ? (
                     <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Sending…</Text>
                   ) : null}
@@ -156,7 +157,7 @@ export function QueueStrip({
                       accessibilityIdentifier(`queue-send-${message.id}`),
                       accessibilityLabel('Send to current turn'),
                       accessibilityHint(
-                        message.state === 'sending'
+                        message.blockedBy ? 'Review the interrupted turn before continuing' : message.state === 'sending'
                           ? 'Waiting for the computer to receive this message'
                           : textOnly
                             ? 'Send this message into the current response now'

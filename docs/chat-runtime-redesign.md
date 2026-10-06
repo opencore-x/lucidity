@@ -1,5 +1,55 @@
 # Code chat runtime redesign
 
+## Restart recovery and review (October 6)
+
+Ordinary Ask and Code turns now save native provider identifiers and successful result
+receipts before publishing their answers. Startup performs read-only reconciliation
+before queues start. Codex can inspect an exact completed native turn; Claude can
+recover Lucidity's saved native result but its pinned SDK cannot prove completion
+from session messages alone. Unproven outcomes remain `interrupted_unknown`.
+Already-terminal runs retain their original terminal and expose later evidence through
+a linked reconciliation record. See [the adapter contract](../packages/runtime/README.md#restart-inspection).
+
+Code turns with uncertain outcomes offer **Review interrupted work**. The review
+shows the original request, retained progress or recovered answer, native tool evidence,
+expired approvals and current read-only Git status/diff. It includes dirty and untracked
+paths without resetting files, branches or worktrees. Current changes can include prior
+work and later manual edits; neither a diff nor a clean tree establishes whether an
+external action happened.
+
+A continuation requires a new instruction and creates a correlated turn in the same
+workspace. The review decision and admission commit atomically; repeated submissions
+reuse the same continuation ID. The original prompt and expired approvals are not
+replayed. Dependent follow-ups stay visible and held, including through another restart;
+they can be removed or rewritten. They do not block independent workers or a deliberate
+new continuation. The phone keeps the continuation draft by account and computer.
+
+Validation used real SQLite/Git fixtures and SIGKILL around provider results, file and
+synthetic external effects, workflow checkpoints and occurrence admission. The iOS
+review screen and production hook/room client passed draft persistence, reconnect,
+cold launch, duplicate taps and a backend process kill/restart. The isolated fixture
+replaced inference and conversation navigation only; it did not call an external
+publication service. Reproduce it with
+[the recovery preview](../apps/mobile/scripts/recovery-preview/README.md).
+
+The UI review uses Lucidity's native grouped sections, DM Sans and existing Android
+automation controls. Saved evidence expands on demand; the new instruction stays easy
+to reach. Workflow progress follows the overall outcome and summary, with readable
+status labels and wrapping rows. Both platforms passed light/dark and larger-text
+checks. Android additionally passed native keyboard entry, draft retention through
+navigation and activity recreation, and exact instruction submission. Dated captures
+and device/source details are in [the native design reference](design-references/lucidity-ui.md).
+
+Local validation passed 387 daemon, 226 runtime, 149 shared and 498 mobile unit/SQLite
+integration tests, the daemon build, mobile TypeScript/lint and pinned provider/protocol
+verification. The repository-wide Android audit retains its pre-existing findings.
+GitHub CI jobs could not start because the account's billing or spending limit blocked
+them; this is not a hosted CI pass.
+
+Live Codex history inspection passed without another inference. Claude's authenticated
+smoke check remains unavailable until subscription sign-in is restored. No deployment
+or global daemon replacement was performed.
+
 ## Current behavior (October 5)
 
 Main and persistent worktrees now share one Code chat screen, header, composer and both FABs. Switching changes the selected conversation without pushing a route or adding a back button. The workspace menu has New, Worktrees - <repo>, and Repositories sections. Main is first in Worktrees; Choose repo opens the existing repository picker. Each repository remembers its selection on this computer, with Main as the fallback for missing or archived worktrees. Drafts remain with their conversation.

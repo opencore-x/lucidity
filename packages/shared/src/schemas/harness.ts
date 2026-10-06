@@ -113,6 +113,8 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // server-side through the daemon's allowlist to an absolute path — the phone
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
+  recoveryOf: z.uuidv7().optional(),
+  recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
@@ -843,6 +845,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),
     state: z.enum(['queued', 'running']),
+    blockedBy: z.uuidv7().optional(),
+    message: z.string().optional(),
   }),
   z.object({
     // Durable receipt written before execution; recovery only pulls saved output.
@@ -870,6 +874,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     name: z.string(),
     phase: z.enum(['start', 'end']),
+    itemId: z.string().optional(),
+    outcome: z.string().optional(),
   }),
   z.object({
     type: z.literal('done'),
@@ -882,6 +888,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     // has no memory of earlier turns — the phone surfaces/counts this so a silent
     // conversation reset is never invisible again (the root cause behind the #107 wipe).
     freshStart: z.boolean().optional(),
+    recovered: z.boolean().optional(),
   }),
   z.object({
     // The result of a `code` turn (M7): the diff the turn produced, ready for the

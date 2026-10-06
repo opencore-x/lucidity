@@ -7,6 +7,8 @@ unconfirmed taste hypotheses as hypotheses. Use Lucidity's automation tools to
 read saved runs and feedback before continuing a design from another client.
 See `docs/deck-designer.md` for setup and the review workflow.
 
+For native implementation or review, also read `docs/ui-review-lessons.md` and update it when a review reveals a repeatable mistake.
+
 For Fast mode (the Lucid button's quick actions), read `docs/fast-mode.md` before adding
 or changing a phrase: it lists what is understood today, where each is read, and the traps.
 

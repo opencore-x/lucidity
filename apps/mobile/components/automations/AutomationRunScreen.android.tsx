@@ -5,6 +5,7 @@ import { type AutomationCommand, AUTOMATION_SOURCE_LABELS } from '@lucidity/shar
 import { useAutomationStore } from '@/stores/automationStore';
 import { useComputerAvailability } from '@/stores/computerStore';
 import { Action, Copy, Field, Page, Panel, row, runRoute } from './controls';
+import { WorkflowProgress } from './WorkflowProgress';
 
 export default function AutomationRunScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -74,6 +75,7 @@ export default function AutomationRunScreen() {
               />
             )}
           </Panel>
+          {run.workflow ? <WorkflowProgress workflow={run.workflow} /> : null}
           {run.input && (
             <Panel>
               <Copy title>Sources and brief</Copy>

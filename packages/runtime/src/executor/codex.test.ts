@@ -952,3 +952,36 @@ test('cancelling a retained Codex conversation closes it before the next resume'
     await executor.dispose();
   }
 });
+
+test('history inspection matches the exact completed turn without resuming or running inference', async () => {
+  for (const variant of ['complete', 'wrong-turn', 'partial', 'active', 'corrupt', 'unavailable']) {
+    const rpc = new FakeCodex();
+    const original = rpc.request.bind(rpc);
+    rpc.request = async <T>(method: string, params: unknown): Promise<T> => {
+      if (method !== 'thread/read') return original(method, params);
+      rpc.calls.push({ method, params });
+      if (variant === 'unavailable') throw new Error('missing');
+      if (variant === 'corrupt') return {} as T;
+      return { thread: { id: 'thread', status: { type: variant === 'active' ? 'active' : 'notLoaded' }, turns: [{
+        id: variant === 'wrong-turn' ? 'different' : 'turn', status: variant === 'partial' ? 'inProgress' : 'completed', itemsView: 'full',
+        items: [{ type: 'agentMessage', id: 'answer', text: 'Recovered answer', phase: 'final_answer' }],
+      }] } } as T;
+    };
+    const executor = new CodexExecutor({ connect: () => rpc });
+    const result = await executor.inspect({ sessionId: 'thread', turnId: 'turn' });
+    assert.equal(result.status, variant === 'complete' ? 'completed' : 'unknown', variant);
+    assert.deepEqual(rpc.calls.map((call) => call.method), ['initialize', 'account/read', 'thread/read']);
+    assert.equal(rpc.closed, true);
+  }
+});
+
+test('history inspection is bounded and unsupported identities never start a transport', async () => {
+  const rpc = new FakeCodex();
+  let connects = 0;
+  rpc.request = () => new Promise(() => {});
+  const executor = new CodexExecutor({ connect: () => { connects++; return rpc; } });
+  assert.equal((await executor.inspect({ sessionId: 'thread' })).status, 'unsupported');
+  assert.equal(connects, 0);
+  assert.equal((await executor.inspect({ sessionId: 'thread', turnId: 'turn' }, { timeoutMs: 5 })).status, 'unknown');
+  assert.equal(rpc.closed, true);
+});

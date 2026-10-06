@@ -132,6 +132,10 @@ test('resending an accepted request replays its receipt without executing twice'
     await until(() => f.logs.read(a.id).terminated);
     q.enqueue(a);
     assert.equal(f.calls.length, 1);
+    q.stop();
+    // Server-created continuations and parsed phone requests need not have the same key order.
+    f.create().enqueue(Object.fromEntries(Object.entries(a).reverse()) as CodeRequest);
+    assert.equal(f.calls.length, 1);
     assert.throws(
       () => q.enqueue({ ...a, prompt: 'different request' }),
       /already belongs/,
@@ -168,7 +172,7 @@ test('queued work survives a daemon restart without replaying the completed pred
   }
 });
 
-test('an interrupted execution is never restarted and its follow-ups fail visibly', async () => {
+test('an interrupted execution holds dependent messages while a new instruction can run', async () => {
   const f = fixture();
   const gate = deferred();
   try {
@@ -182,7 +186,8 @@ test('an interrupted execution is never restarted and its follow-ups fail visibl
     q.stop();
     const restarted = f.create();
     restarted.wake();
-    await until(() => f.logs.read(b.id).terminated);
+    await until(() => !!f.logs.read(b.id).frames.at(-1)?.blockedBy);
+    assert.equal(f.logs.read(b.id).terminated, false);
     assert.equal(f.calls.length, 1);
     assert.equal(f.logs.read(a.id).frames.at(-1)?.code, 'interrupted_unknown');
     assert.match(
@@ -191,8 +196,21 @@ test('an interrupted execution is never restarted and its follow-ups fail visibl
     );
     assert.match(
       String(f.logs.read(b.id).frames.at(-1)?.message),
-      /previous turn/,
+      /Held for review/,
     );
+    const independent = { ...request(), workerId: uuidv7() };
+    const deliberate = request();
+    restarted.enqueue(independent);
+    restarted.enqueue(deliberate);
+    await until(() => f.logs.read(deliberate.id).terminated && f.logs.read(independent.id).terminated);
+    assert.equal(f.calls.some((call) => call.id === b.id), false);
+    await assert.rejects(restarted.control(b.id, 'steer'), /Review/);
+    restarted.stop();
+    const twiceRestarted = f.create();
+    twiceRestarted.confirm(b.id);
+    assert.equal(f.logs.read(b.id).frames.at(-1)?.blockedBy, a.id);
+    await twiceRestarted.control(b.id, 'cancel');
+    assert.equal(f.logs.read(b.id).frames.at(-1)?.type, 'cancelled');
     // Let the simulated old process exit before deleting the fixture directory.
     gate.resolve();
     await new Promise((r) => setTimeout(r, 10));

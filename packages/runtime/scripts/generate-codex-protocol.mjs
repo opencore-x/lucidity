@@ -19,6 +19,8 @@ const target = join(root, 'src/executor/codexProtocol');
 const roots = [
   'ThreadStartParams',
   'ThreadResumeParams',
+  'ThreadReadParams',
+  'ThreadReadResponse',
   'TurnStartParams',
   'TurnSteerParams',
   'TurnInterruptParams',

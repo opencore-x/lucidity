@@ -627,3 +627,9 @@ test('Claude awaits the query cleanup, not just the message iterator ending', as
   assert.equal(finished, true);
   assert.equal(disposed, true);
 });
+
+test('Claude declares the absence of native terminal history without opening a query', async () => {
+  const executor = new ClaudeAgentExecutor({ query: (() => { throw new Error('must not execute'); }) as typeof query });
+  assert.equal(executor.recoveryCapability, 'completion-receipt');
+  assert.equal((await executor.inspect()).status, 'unsupported');
+});

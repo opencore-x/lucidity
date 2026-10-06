@@ -1,5 +1,5 @@
 import type { ProviderHealth } from '@lucidity/shared';
-import type { AgentExecutor, ExecutorRunInput } from './types.js';
+import type { AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspection } from './types.js';
 
 export function providerFailure(
   error: unknown,
@@ -34,6 +34,10 @@ export class HealthAwareExecutor implements AgentExecutor {
   constructor(private readonly executor: AgentExecutor) {}
   get name() {
     return this.executor.name;
+  }
+  get recoveryCapability() { return this.executor.recoveryCapability; }
+  inspect(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection> {
+    return this.executor.inspect?.(ref, options) ?? Promise.resolve({ status: 'unsupported', reason: 'Provider history inspection is unavailable.' });
   }
   health(): ProviderHealth {
     return { ...this.state };

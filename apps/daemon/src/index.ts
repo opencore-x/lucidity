@@ -27,6 +27,7 @@ import {
 import { LaneQueue } from './queue.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
+import { SavedWorkflow } from './automations/workflow.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
 import { runAutomationsCli } from './automations/cli.js';
@@ -54,6 +55,7 @@ import { FluidAudioEngine } from './speech/fluidAudio.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { TurnLogStore } from './turnLog.js';
 import { DaemonLease } from './daemonLease.js';
+import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { runConductTurn } from './coding/conduct.js';
@@ -163,11 +165,12 @@ async function main(): Promise<void> {
   const lease = args.runNow === undefined ? new DaemonLease(CONFIG_DIR) : undefined;
   process.once('exit', () => lease?.close());
   const ownership = new ExecutionOwnership();
+  const turnLogs = args.runNow === undefined ? new TurnLogStore() : undefined;
   const providers = {
     claude: new HealthAwareExecutor(
-      new OwnedExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken }), 'claude', ownership),
+      new OwnedExecutor(new RecoveryExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken }), 'claude', turnLogs?.runtime), 'claude', ownership),
     ),
-    codex: new HealthAwareExecutor(new OwnedExecutor(new CodexExecutor(), 'codex', ownership)),
+    codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(), 'codex', turnLogs?.runtime), 'codex', ownership)),
   };
   const controls = new AgentControls(Object.values(providers));
   const executor = new ProviderRouter(providers, () => ({
@@ -244,11 +247,12 @@ async function main(): Promise<void> {
     );
   }
 
-  const turnLogs = new TurnLogStore();
+  if (!turnLogs) throw new Error('Daemon storage is unavailable.');
+  await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config));
   turnLogs.prune();
-  const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'));
+  const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
     config,
     directory: CONFIG_DIR,
@@ -275,6 +279,7 @@ async function main(): Promise<void> {
       }
     },
     store: automationStore,
+    resumable: (job) => job.id === 'builtin:briefing',
     validateRepo: designer.validateRepo,
     saveGuidance: designer.saveGuidance,
     connections: designer.connections,
@@ -290,7 +295,7 @@ async function main(): Promise<void> {
       let result: import('./jobs/runner.js').JobResult | undefined;
       await runJob(job.id.replace('builtin:', ''), queue, async () => {
         if (job.id === 'builtin:briefing')
-          result = await runBriefing(config, bounded, deliverer, attention);
+          result = await runBriefing(config, bounded, deliverer, attention, new SavedWorkflow(automationStore, run.id, signal));
         else if (job.id === 'builtin:weekly-review')
           result = await runWeeklyReview(config, bounded, deliverer);
         else if (job.id === 'builtin:goals')

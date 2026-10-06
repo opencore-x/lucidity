@@ -13,7 +13,8 @@ import { LaneQueue } from '../queue.js';
 type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
 type Entry = {
   request: Request;
-  state: 'queued' | 'running' | 'steering' | 'done' | 'failed' | 'skipped';
+  state: 'queued' | 'held' | 'running' | 'steering' | 'done' | 'failed' | 'skipped';
+  blockedBy?: string;
   action?: 'cancel' | 'steer';
   resume?: string;
   failure?: { message: string; code?: string };
@@ -148,7 +149,7 @@ export class DurableTurnQueue {
   }
   owns(id: string): boolean {
     const state = this.entries.get(id)?.state;
-    return state === 'queued' || state === 'running' || state === 'steering';
+    return state === 'queued' || state === 'held' || state === 'running' || state === 'steering';
   }
   confirm(id: string): void {
     const entry = this.entries.get(id);
@@ -156,6 +157,7 @@ export class DurableTurnQueue {
       this.publish(id, {
         type: 'queue_state',
         state: entry.state === 'running' ? 'running' : 'queued',
+        ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
       });
   }
   enqueue(request: Request): void {
@@ -163,7 +165,7 @@ export class DurableTurnQueue {
       throw new Error('Queued turns require streaming replies.');
     const existing = this.entries.get(request.id);
     if (existing) {
-      if (JSON.stringify(existing.request) !== JSON.stringify(request))
+      if (JSON.stringify(HarnessRequestSchema.parse(existing.request)) !== JSON.stringify(HarnessRequestSchema.parse(request)))
         throw new Error('Request ID already belongs to another message.');
       for (const frame of this.deps.logs.read(request.id).frames)
         this.deps.sendRaw(frame);
@@ -210,12 +212,14 @@ export class DurableTurnQueue {
 
   /** Skipped queue entries inherit their predecessor, so removing B from A→B→C
    * never starts a new conversation or strands C. Failed executions stop dependants. */
-  private predecessor(entry: Entry): { ready: boolean; resume?: string } {
+  private predecessor(entry: Entry): { ready: boolean; resume?: string; blockedBy?: string } {
     const id = entry.request.afterRequestId;
     if (!id) return { ready: true, resume: entry.request.resume };
     const previous = this.entries.get(id);
     if (previous) {
       if (previous.state === 'skipped') return this.predecessor(previous);
+      if (previous.state === 'held') return { ready: false, blockedBy: previous.blockedBy ?? id };
+      if (previous.state === 'failed' && this.terminal(id)?.code === 'interrupted_unknown') return { ready: false, blockedBy: id };
       if (previous.state === 'failed')
         throw new Error(
           'The previous turn did not finish. Review it before resending this message.',
@@ -229,6 +233,7 @@ export class DurableTurnQueue {
     }
     const terminal = this.terminal(id);
     if (!terminal) return { ready: false };
+    if (terminal.code === 'interrupted_unknown') return { ready: false, blockedBy: id };
     if (terminal.type !== 'done')
       throw new Error(
         'The previous turn did not finish. Review it before resending this message.',
@@ -262,15 +267,23 @@ export class DurableTurnQueue {
       for (const [id, entry] of this.entries) {
         const lane = turnLane(entry.request);
         if (!this.owns(id)) continue;
+        if (entry.state === 'held') continue;
         if (occupied.has(lane)) continue;
-        occupied.add(lane);
-        if (entry.state !== 'queued' || this.scheduled.has(id)) continue;
+        if (entry.state !== 'queued' || this.scheduled.has(id)) { occupied.add(lane); continue; }
         try {
-          if (!this.predecessor(entry).ready) continue;
+          const previous = this.predecessor(entry);
+          if (!previous.ready) {
+            if (previous.blockedBy) {
+              this.save({ ...entry, state: 'held', blockedBy: previous.blockedBy });
+              this.confirm(id);
+            }
+            continue;
+          }
         } catch (error) {
           this.fail(entry, String((error as Error).message));
           continue;
         }
+        occupied.add(lane);
         this.scheduled.add(id);
         void this.deps.lanes
           .run(turnLane(entry.request), async () => {
@@ -320,9 +333,10 @@ export class DurableTurnQueue {
       if (frame) this.deps.sendRaw(frame);
       return;
     }
-    if (entry.state !== 'queued')
+    if (entry.state !== 'queued' && entry.state !== 'held')
       throw new Error('This message has already started or left the queue.');
     if (action === 'steer') {
+      if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');
       if (entry.request.images?.length)
         throw new Error('Attachments must run as a separate turn.');
       if (!activeId || !this.deps.steer)

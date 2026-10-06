@@ -11,6 +11,7 @@ import {
   isDesignerInput,
 } from '@lucidity/shared';
 import { AutomationStore } from './store.js';
+import { WorkflowInterrupted } from './workflow.js';
 
 export function nextOccurrence(
   schedule: AutomationSchedule,
@@ -37,6 +38,7 @@ export function nextOccurrence(
 
 export interface AutomationServiceDeps {
   store: AutomationStore;
+  resumable?: (job: AutomationJob) => boolean;
   execute: (
     job: AutomationJob,
     run: AutomationRun,
@@ -65,6 +67,7 @@ export class AutomationService {
   constructor(private readonly deps: AutomationServiceDeps) {
     this.now = deps.now ?? (() => new Date());
     for (const run of deps.store.runs()) {
+      if (run.status === 'running' && run.workflow) continue;
       if (run.status === 'running')
         this.finish(run, {
           status: 'interrupted',
@@ -180,7 +183,7 @@ export class AutomationService {
     this.deps.changed?.();
   }
   private assertIdle(jobId: string) {
-    if (this.active.has(jobId))
+    if (this.active.has(jobId) || this.deps.store.runs().some((run) => run.jobId === jobId && run.status === 'running'))
       throw new Error(
         'This automation already has a running job. Open it or cancel it before starting another.',
       );
@@ -276,9 +279,10 @@ export class AutomationService {
     } else if (command.action === 'cancel') {
       const run = this.deps.store.run(command.runId);
       const active = this.active.get(run.jobId);
-      if (!active || active.runId !== run.id)
-        throw new Error('This run has already ended');
-      active.controller.abort();
+      if (run.status !== 'running') throw new Error('This run has already ended');
+      this.deps.store.saveRun({ ...run, cancelRequested: true });
+      if (active?.runId === run.id) active.controller.abort();
+      else this.finish(run, { status: 'cancelled', cancelRequested: true });
       message =
         'Cancellation requested. Completed external edits remain available for review.';
     } else {
@@ -384,6 +388,7 @@ export class AutomationService {
   }
   tick() {
     const now = this.now();
+    this.resumeAccepted(now);
     for (const job of this.deps.store.jobs()) {
       if (!this.deps.scheduledWork() && job.id !== 'builtin:prune') continue;
       if (!job.enabled || (job.pausedUntil && new Date(job.pausedUntil) > now))
@@ -395,15 +400,15 @@ export class AutomationService {
       }
       if (new Date(job.nextRunAt) > now) continue;
       const late = now.getTime() - Date.parse(job.nextRunAt) > 90_000;
-      // Claim the scheduled occurrence before inference. A crash never replays it.
-      this.saveJob({
+      // The occurrence and its run are admitted in the same transaction.
+      const claim = { occurrence: job.nextRunAt, job: {
         ...job,
         pausedUntil: undefined,
         nextRunAt: nextOccurrence(job.schedule, now),
-      });
-      if (this.active.has(job.id) || (late && job.catchUp === 'skip')) {
+      } };
+      if (this.hasAccepted(job.id) || (late && job.catchUp === 'skip')) {
         const at = now.toISOString();
-        this.deps.store.saveRun({
+        this.deps.store.admit({
           id: uuidv7(),
           jobId: job.id,
           jobName: job.name,
@@ -417,12 +422,12 @@ export class AutomationService {
           status: 'skipped',
           startedAt: at,
           finishedAt: at,
-          summary: this.active.has(job.id)
+          summary: this.hasAccepted(job.id)
             ? 'Previous run is still active.'
             : 'Scheduled time was missed while the computer was unavailable. Catch-up is disabled.',
           directions: [],
           feedback: [],
-        });
+        }, claim);
       } else
         this.launch(
           job,
@@ -432,6 +437,7 @@ export class AutomationService {
               ? 'agent'
               : 'design',
           late ? 'catch-up' : 'scheduled',
+          undefined, claim,
         );
     }
   }
@@ -440,6 +446,7 @@ export class AutomationService {
     stage: AutomationRun['stage'],
     trigger: AutomationRun['trigger'],
     parent?: AutomationRun,
+    claim?: { job: AutomationJob; occurrence: string },
   ): string {
     this.assertIdle(job.id);
     const run: AutomationRun = {
@@ -451,6 +458,7 @@ export class AutomationService {
       status: 'running',
       startedAt: this.now().toISOString(),
       summary: 'Starting…',
+      ...(this.deps.resumable?.(job) ? { workflow: { version: 1, attempts: 1, possibleAdditionalCost: false, steps: [] } } : {}),
       input: job.input,
       parentRunId: parent?.id,
       feedback: parent?.feedback ?? [],
@@ -458,22 +466,41 @@ export class AutomationService {
       selectedDirectionId:
         stage === 'implementation' ? parent?.selectedDirectionId : undefined,
     };
-    this.deps.store.saveRun(run);
+    if (!this.deps.store.admit(run, claim)) return run.id;
+    this.executeAccepted(job, run);
+    return run.id;
+  }
+  private hasAccepted(jobId: string) {
+    return this.active.has(jobId) || this.deps.store.runs().some((run) => run.jobId === jobId && run.status === 'running');
+  }
+  private resumeAccepted(now: Date) {
+    for (const run of this.deps.store.runs()) {
+      if (run.status !== 'running' || this.active.has(run.jobId)) continue;
+      const job = this.deps.store.jobs().find((job) => job.id === run.jobId);
+      if (run.cancelRequested) { this.finish(run, { status: 'cancelled' }); continue; }
+      if (!job || !this.deps.resumable?.(job) || run.workflow?.version !== 1) {
+        this.finish(run, { status: 'interrupted', error: 'This saved workflow cannot resume with the installed version.' });
+        continue;
+      }
+      if (!this.deps.scheduledWork() || !job.enabled || (job.pausedUntil && new Date(job.pausedUntil) > now)) continue;
+      const resumed = { ...run, workflow: { ...run.workflow, attempts: run.workflow.attempts + 1 } };
+      this.deps.store.saveRun(resumed);
+      this.executeAccepted(job, resumed);
+    }
+  }
+  private executeAccepted(job: AutomationJob, run: AutomationRun) {
     const controller = new AbortController();
     // Microtask admission makes the active marker visible before any executor can finish.
     const done = Promise.resolve()
       .then(async () => {
         try {
           const result = await this.deps.execute(job, run, controller.signal);
-          this.finish(
-            run,
-            controller.signal.aborted
-              ? { ...result, status: 'cancelled' }
-              : result,
-          );
+          if (controller.signal.aborted && run.workflow && !this.deps.store.run(run.id).cancelRequested) return;
+          this.finish(run, controller.signal.aborted ? { ...result, status: 'cancelled' } : result);
         } catch (error) {
+          if (controller.signal.aborted && run.workflow && !this.deps.store.run(run.id).cancelRequested) return;
           this.finish(run, {
-            status: controller.signal.aborted ? 'cancelled' : 'failed',
+            status: controller.signal.aborted ? 'cancelled' : error instanceof WorkflowInterrupted ? 'interrupted' : 'failed',
             error: error instanceof Error ? error.message : String(error),
           });
         } finally {
@@ -488,12 +515,11 @@ export class AutomationService {
       });
     this.active.set(job.id, { runId: run.id, controller, done });
     this.deps.changed?.();
-    return run.id;
   }
   private finish(run: AutomationRun, patch: Partial<AutomationRun>) {
     const finishedAt = this.now().toISOString();
     this.deps.store.saveRun({
-      ...run,
+      ...this.deps.store.run(run.id),
       status: 'completed',
       ...patch,
       id: run.id,

@@ -24,9 +24,9 @@ export interface Vault {
   /** SOUL.md if present (and non-empty), else the packaged default — seeding SOUL.md so it's editable. */
   readPersona(): string;
   /** Durable facts from MEMORY.md (empty if absent/malformed). */
-  readMemoryFacts(): string[];
-  writeMemoryFacts(facts: string[]): void;
-  writeSessionLog(entry: SessionEntry): void;
+  readMemoryFacts(strict?: boolean): string[];
+  writeMemoryFacts(facts: string[], strict?: boolean): void;
+  writeSessionLog(entry: SessionEntry, receipt?: { id: string; strict: boolean }): void;
 }
 
 function msg(err: unknown): string {
@@ -56,26 +56,28 @@ export function createVault(vaultPath: string): Vault {
       return def;
     },
 
-    readMemoryFacts(): string[] {
+    readMemoryFacts(strict = false): string[] {
       if (!existsSync(memoryPath)) return [];
       try {
         return parseFacts(readFileSync(memoryPath, 'utf8'));
       } catch (err) {
+        if (strict) throw err;
         console.error(`[vault] could not read MEMORY.md: ${msg(err)}`);
         return [];
       }
     },
 
-    writeMemoryFacts(facts: string[]): void {
+    writeMemoryFacts(facts: string[], strict = false): void {
       try {
         mkdirSync(vaultPath, { recursive: true });
         writeFileSync(memoryPath, renderMemoryFile(facts), 'utf8');
       } catch (err) {
+        if (strict) throw err;
         console.error(`[vault] could not write MEMORY.md: ${msg(err)}`);
       }
     },
 
-    writeSessionLog(entry: SessionEntry): void {
+    writeSessionLog(entry: SessionEntry, receipt?: { id: string; strict: boolean }): void {
       try {
         mkdirSync(sessionsDir, { recursive: true });
         const kind = entry.kind ?? 'briefing';
@@ -88,8 +90,15 @@ export function createVault(vaultPath: string): Vault {
           `Delivered via: ${entry.deliveredVia}\n\n` +
           `## Message\n\n${entry.body.trim()}\n\n` +
           `## Facts learned\n\n${facts}\n`;
-        writeFileSync(join(sessionsDir, `${stamp}-${kind}.md`), content, 'utf8');
+        if (receipt && !/^[a-zA-Z0-9-]+$/.test(receipt.id)) throw new Error('Invalid session receipt ID');
+        const path = join(sessionsDir, `${receipt?.id ?? stamp}-${kind}.md`);
+        if (receipt && existsSync(path)) {
+          if (readFileSync(path, 'utf8') !== content) throw new Error('The saved briefing was changed outside this run.');
+          return;
+        }
+        writeFileSync(path, content, { encoding: 'utf8', flag: receipt ? 'wx' : 'w' });
       } catch (err) {
+        if (receipt?.strict) throw err;
         console.error(`[vault] could not write session log: ${msg(err)}`);
       }
     },

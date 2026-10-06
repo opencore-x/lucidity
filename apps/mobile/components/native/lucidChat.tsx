@@ -774,10 +774,12 @@ const LucidBubble = React.memo(function LucidBubble({
   msg,
   dark,
   onResend,
+  onReview,
 }: {
   msg: AskMessage;
   dark: boolean;
   onResend?: (lucidId: string) => void;
+  onReview?: (requestId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools || !!msg.approvals?.length;
@@ -790,7 +792,9 @@ const LucidBubble = React.memo(function LucidBubble({
   // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
   // reconnect/recover on its own, so a manual resend would race it.
   const resendButton =
-    canResendTurn(msg) && onResend ? (
+    msg.errorCode === 'interrupted_unknown' && msg.requestId && onReview ? (
+      <Button label="Review interrupted work" onPress={() => onReview(msg.requestId!)} modifiers={[buttonStyle('borderless'), controlSize('small')]} />
+    ) : canResendTurn(msg) && onResend ? (
       <Button
         systemImage="arrow.clockwise"
         label="Resend"
@@ -1021,6 +1025,7 @@ export function ChatSurface({
   sending,
   onDropQueued,
   onResend,
+  onReview,
   composerRef: externalComposerRef,
   scheme,
   dark,
@@ -1069,6 +1074,7 @@ export function ChatSurface({
   /** Re-send the prompt behind a settled cut-off/errored reply. Wired per-surface (the screen
    *  knows its session); absent → no Resend affordance. */
   onResend?: (lucidId: string) => void;
+  onReview?: (requestId: string) => void;
   composerRef?: React.RefObject<LucidComposerHandle | null>;
   /** Which model/effort pair the composer's pill edits — `code` on the Code tab, `chat`
    *  (default) for Ask Lucid. */
@@ -1454,7 +1460,7 @@ export function ChatSurface({
                 ) : m.role === 'user' ? (
                   <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} />
                 ) : (
-                  <LucidBubble key={m.id} msg={m} dark={dark} onResend={onResend} />
+                  <LucidBubble key={m.id} msg={m} dark={dark} onResend={onResend} onReview={onReview} />
                 )
               )
             )}
