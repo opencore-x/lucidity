@@ -32,11 +32,23 @@ replaced inference and conversation navigation only; it did not call an external
 publication service. Reproduce it with
 [the recovery preview](../apps/mobile/scripts/recovery-preview/README.md).
 
+The UI review uses Lucidity's native grouped sections, DM Sans and existing Android
+automation controls. Saved evidence expands on demand; the new instruction stays easy
+to reach. Workflow progress follows the overall outcome and summary, with readable
+status labels and wrapping rows. Both platforms passed light/dark and larger-text
+checks. Android additionally passed native keyboard entry, draft retention through
+navigation and activity recreation, and exact instruction submission. Dated captures
+and device/source details are in [the native design reference](design-references/lucidity-ui.md).
+
+Local validation passed 387 daemon, 226 runtime, 149 shared and 498 mobile unit/SQLite
+integration tests, the daemon build, mobile TypeScript/lint and pinned provider/protocol
+verification. The repository-wide Android audit retains its pre-existing findings.
+GitHub CI jobs could not start because the account's billing or spending limit blocked
+them; this is not a hosted CI pass.
+
 Live Codex history inspection passed without another inference. Claude's authenticated
-smoke check remains unavailable until subscription sign-in is restored. Native Android
-acceptance remains outstanding; its review screen, held-message rendering and shared
-transport passed TypeScript, lint and shared mobile regressions. These changes are local
-implementation work, with no deployment or global daemon replacement performed.
+smoke check remains unavailable until subscription sign-in is restored. No deployment
+or global daemon replacement was performed.
 
 ## Current behavior (October 5)
 
