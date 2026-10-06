@@ -42,3 +42,7 @@ and simulator when finished. Android uses the same backend: reverse ports 8116
 and 8117 on a disposable emulator, set `debug_http_host` to `localhost:8116` in
 `com.lucidity.app_preferences.xml`, then relaunch its compatible debug client.
 `ReactNativeDevPrefs.xml` does not store the host preference.
+
+The fixture serves its DM Sans assets at `/__preview/font/WEIGHT`, because Android
+normalizes the parent segments in Metro’s pnpm asset URLs. Font loading failures
+are shown in the preview instead of leaving a blank screen.
