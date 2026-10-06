@@ -18,7 +18,8 @@
       "environment": "production",
       "env": {
         "APP_ENV": "production",
-        "LUCIDITY_UPDATE_CHANNEL": "production"
+        "LUCIDITY_UPDATE_CHANNEL": "production",
+        "EXPO_PUBLIC_TASK_SYNC_ENABLED": "0"
       },
       "ios": {
         "env": {
