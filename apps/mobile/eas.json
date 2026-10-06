@@ -39,14 +39,16 @@
       "distribution": "store",
       "channel": "beta",
       "env": {
-        "LUCIDITY_UPDATE_CHANNEL": "beta"
+        "LUCIDITY_UPDATE_CHANNEL": "beta",
+        "EXPO_PUBLIC_TASK_SYNC_ENABLED": "1"
       }
     },
     "play-internal": {
       "extends": "production",
       "channel": "beta",
       "env": {
-        "LUCIDITY_UPDATE_CHANNEL": "beta"
+        "LUCIDITY_UPDATE_CHANNEL": "beta",
+        "EXPO_PUBLIC_TASK_SYNC_ENABLED": "1"
       },
       "distribution": "store",
       "android": {
