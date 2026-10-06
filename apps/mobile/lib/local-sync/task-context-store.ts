@@ -21,12 +21,37 @@ export async function saveProjectAction(
   userId: string,
   requested: Extract<TaskSyncAction, { kind: 'create_project' }>,
 ): Promise<{ project: Project; operationId: string }> {
+  return storeProjectAction(database, userId, requested, uuidv7());
+}
+
+/** A durable, idempotent handoff; only the task-sync outbox sends this mutation. */
+export async function saveCapturedProjectAction(
+  database: AbstractPowerSyncDatabase,
+  userId: string,
+  requested: Extract<TaskSyncAction, { kind: 'create_project' }>,
+  assertActive: () => void,
+): Promise<{ project: Project; operationId: string }> {
+  return storeProjectAction(
+    database,
+    userId,
+    requested,
+    requested.data.id,
+    assertActive,
+  );
+}
+
+async function storeProjectAction(
+  database: AbstractPowerSyncDatabase,
+  userId: string,
+  requested: Extract<TaskSyncAction, { kind: 'create_project' }>,
+  operationId: string,
+  captureGuard?: () => void,
+): Promise<{ project: Project; operationId: string }> {
   const action = TaskSyncActionSchema.parse(requested);
   if (action.kind !== 'create_project')
     throw new Error('Expected a project create command.');
-  const operationId = uuidv7(),
-    now = new Date();
-  const project = ProjectSchema.parse({
+  const now = new Date();
+  let project = ProjectSchema.parse({
     ...action.data,
     userId,
     organizationId: action.data.organizationId ?? null,
@@ -40,6 +65,29 @@ export async function saveProjectAction(
     updatedAt: now,
   });
   await database.writeTransaction(async (tx) => {
+    captureGuard?.();
+    if (captureGuard) {
+      const receipt = await tx.getOptional<{
+        command: string;
+        project: string;
+      }>(
+        'SELECT command, project FROM task_sync_project_captures WHERE id = ?',
+        [project.id],
+      );
+      if (receipt) {
+        const saved = ProjectSchema.parse(JSON.parse(receipt.project));
+        if (
+          saved.userId !== userId ||
+          receipt.command !== JSON.stringify(action)
+        )
+          throw new Error(
+            'This project was already saved. Open it to make changes.',
+          );
+        project = saved;
+        captureGuard();
+        return;
+      }
+    }
     if (
       await tx.getOptional('SELECT id FROM projects WHERE id = ?', [project.id])
     )
@@ -52,6 +100,13 @@ export async function saveProjectAction(
       JSON.stringify({ version: 1, operationId, action }),
       true,
     );
+    if (captureGuard) {
+      await tx.execute(
+        'INSERT INTO task_sync_project_captures(id, command, project) VALUES (?, ?, ?)',
+        [project.id, JSON.stringify(action), JSON.stringify(project)],
+      );
+      captureGuard();
+    }
   });
   return { project, operationId };
 }

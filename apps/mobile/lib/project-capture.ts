@@ -21,6 +21,8 @@ export type ProjectCapture = {
   plan?: ProjectCreationPlan;
   note?: string;
   projectName?: string;
+  /** Persisted before any attempt; absent on older HTTP captures. */
+  saveMode?: 'local';
 };
 export type ProjectCaptureSnapshot = {
   requests: readonly ProjectCapture[];
@@ -52,6 +54,7 @@ export class ProjectCaptureQueue {
       context: (request: ProjectCapture, signal: AbortSignal) => Promise<ProjectPlanningContext>;
       plan: (request: ProjectCapture, signal: AbortSignal) => Promise<ProjectPlanningResult>;
       create: (request: ProjectCapture, signal: AbortSignal) => Promise<{ name: string }>;
+      createLocal?: (request: ProjectCapture, signal: AbortSignal) => Promise<{ name: string }>;
       onCreated: () => void;
     }
   ) {}
@@ -83,6 +86,8 @@ export class ProjectCaptureQueue {
             throw new Error('Unreadable project request.');
           if (request.plan) ProjectCreationPlanSchema.parse(request.plan);
           if (request.context) ProjectPlanningContextSchema.parse(request.context);
+          if (request.saveMode !== undefined && request.saveMode !== 'local')
+            throw new Error('Unreadable project save route.');
         }
         this.publish({
           hydrated: true,
@@ -156,7 +161,10 @@ export class ProjectCaptureQueue {
           state: 'queued',
           ...(projectInputNeedsPlanning(trimmed)
             ? {}
-            : { plan: literalProjectPlan(trimmed, organizationId) }),
+            : {
+                plan: literalProjectPlan(trimmed, organizationId),
+                ...(this.deps.createLocal ? { saveMode: 'local' as const } : {}),
+              }),
         },
       ];
     });
@@ -170,6 +178,10 @@ export class ProjectCaptureQueue {
         const next = text?.trim() ?? request.text;
         if (!next || next.length > 8000)
           throw new Error('Enter a request of up to 8,000 characters.');
+        if (request.saveMode === 'local' && projectInputNeedsPlanning(next))
+          throw new Error(
+            'Use a plain project name here. Start a new request for project planning.'
+          );
         return {
           ...request,
           text: next,
@@ -272,7 +284,10 @@ export class ProjectCaptureQueue {
         await this.patch(request.id, { state: 'saving' });
         if (this.stopped || !this.snapshot.requests.some((entry) => entry.id === request.id))
           continue;
-        const project = await this.deps.create(request, this.controller.signal);
+        // Never reroute an older capture: its HTTP commit may already have happened.
+        const create = request.saveMode === 'local' ? this.deps.createLocal : this.deps.create;
+        if (!create) throw new RetryProjectCapture();
+        const project = await create(request, this.controller.signal);
         if (this.stopped) return;
         await this.patch(request.id, {
           state: 'done',

@@ -1,0 +1,69 @@
+{
+  "startedAt": "2026-10-06T17:14:21.398399+00:00",
+  "scope": "Reconnect held-open native apps after offline creation and cold restart; no Sync now or refresh.",
+  "finishedAt": "2026-10-06T17:14:27.510349+00:00",
+  "observationWindowMs": 6112,
+  "sourceRows": [
+    {
+      "id": "01a11234-3650-72e3-808f-566a0571e38c",
+      "title": "iOS task in instant project",
+      "project_id": "01a11234-182e-7160-b85c-e8b86a86dddb",
+      "task_number": 1,
+      "name": "iOS instant project",
+      "key": "IIP"
+    },
+    {
+      "id": "01a11234-75e4-711b-8198-c839858f0295",
+      "title": "Android task in instant project",
+      "project_id": "01a11233-da4c-7e31-938e-29b8756106b1",
+      "task_number": 1,
+      "name": "Android instant project",
+      "key": "AIP"
+    }
+  ],
+  "iosPendingBefore": 2,
+  "iosPendingAfter": 0,
+  "iosLocalRows": [
+    [
+      "01a11234-3650-72e3-808f-566a0571e38c",
+      "iOS task in instant project",
+      "01a11234-182e-7160-b85c-e8b86a86dddb",
+      1,
+      "IIP"
+    ],
+    [
+      "01a11234-75e4-711b-8198-c839858f0295",
+      "Android task in instant project",
+      "01a11233-da4c-7e31-938e-29b8756106b1",
+      1,
+      "AIP"
+    ]
+  ],
+  "sameIosProjectAndTaskIds": true,
+  "status": "passed",
+  "appSource": "72d5c5a0ce2a646f6140cbd267f0494f9bcadf5c",
+  "checks": [
+    "Plain project appears and is selectable offline from normal native composer on iOS and Android",
+    "Task can be created inside that new project while still offline",
+    "Both survive native cold restart; task displays Number after sync",
+    "Automatic reconnect assigns IIP-1 and AIP-1 with one project/task each; iOS stable UUIDs and queue drain verified",
+    "Already-open iOS and Android lists receive both synchronized tasks"
+  ],
+  "limits": [
+    "iOS Simulator with task endpoints stopped; Android Emulator with actual airplane mode and empty route table",
+    "Fresh verified JS/Hermes on retained native executables; not a new native or store build",
+    "Account B normal cached Clerk session; no sign-in helper in these bundles"
+  ],
+  "bundles": {
+    "ios": {
+      "sha256": "73e945639a44be87e0f1925f8f013313b2f17f09af0737e3e54ba059e6ebda7e",
+      "sourceMapProductModulesMatchGit": true,
+      "verifiedProductModuleCount": 587
+    },
+    "android": {
+      "sha256": "5acb998d93f7ee941201b43a03827e590dbaeb0ba930253b881974aeb1d42f08",
+      "sourceMapProductModulesMatchGit": true,
+      "verifiedProductModuleCount": 584
+    }
+  }
+}

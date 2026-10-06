@@ -1,0 +1,74 @@
+{
+  "startedAt": "2026-10-06T16:23:59.428Z",
+  "api": "https://api-sync-staging.lucidity.my",
+  "sync": "https://sync-staging.lucidity.my",
+  "project": "bold-block-88564894",
+  "source": "43fbef7f",
+  "groups": [
+    "HTTPS, route boundaries and API-issued JWT verification",
+    "Authorized snapshot, outsider isolation and exact typed projections",
+    "Offline project/task creation and persistent queue across SQLite restart",
+    "Neon WebSocket transaction upload and authoritative project numbering",
+    "Offline project move preserves UUID and records former identifier",
+    "Lost acknowledgment survives restart and replays exactly once",
+    "External database write reaches the connected member",
+    "Storage/service restart preserves pending upload and reconnects a live member",
+    "More than 1100 tasks: fresh hosted snapshot, exact projection and deletion",
+    "Offline rejected edit retained for recovery; revoked rows removed on reconnect",
+    "Final account projections and empty outsider remain consistent"
+  ],
+  "timings": {
+    "offlineReconnectMs": 1450,
+    "bulkInsertMs": 1868,
+    "bulkSnapshotMs": 5081
+  },
+  "authentication": "Random synthetic API keys in isolated staging; real API-issued RS256 JWTs and HTTPS JWKS. No native Clerk sign-in claim.",
+  "restart": {
+    "before": {
+      "lucidity-sync-staging-storage-1": {
+        "id": "83ae37029fc3d3ef636aa3ce4db059a1d862b6b5730119f8e5304c1b03775238",
+        "startedAt": "2026-10-06T16:12:06.748376807Z",
+        "oomKilled": false
+      },
+      "lucidity-sync-staging-powersync-1": {
+        "id": "569f9783b1a75e0966d48a0d940bc5ca775e4fe627540a2de9c8c5c6d2713d53",
+        "startedAt": "2026-10-06T16:12:12.578044755Z",
+        "oomKilled": false
+      }
+    },
+    "after": {
+      "lucidity-sync-staging-storage-1": {
+        "id": "83ae37029fc3d3ef636aa3ce4db059a1d862b6b5730119f8e5304c1b03775238",
+        "startedAt": "2026-10-06T16:24:35.906558904Z",
+        "oomKilled": false
+      },
+      "lucidity-sync-staging-powersync-1": {
+        "id": "569f9783b1a75e0966d48a0d940bc5ca775e4fe627540a2de9c8c5c6d2713d53",
+        "startedAt": "2026-10-06T16:24:36.445063598Z",
+        "oomKilled": false
+      }
+    },
+    "storageRestarted": true,
+    "powerSyncRestarted": true,
+    "at": "2026-10-06T16:24:36.751834+00:00",
+    "nonce": "fbdf5a9088115ed64c32e7226943ecb1"
+  },
+  "status": "passed",
+  "generatedKeysRemaining": 0,
+  "finishedAt": "2026-10-06T16:25:08.230Z",
+  "sdkErrors": 6,
+  "fixtureUserIds": [
+    "01a11207-6ec3-7791-ab51-4d55eaa71d60",
+    "01a11207-6ec4-7345-b1d6-85182a972a86",
+    "01a11207-6ec4-7345-b1d6-8519ae1fa554"
+  ],
+  "cleanup": "Synthetic fixtures and local SQLite evidence retained. See generatedKeysRemaining for credential revocation verification.",
+  "runnerSha256": "64c9cb6cf669531e9df154147903bec31cd382ef650886c7a8e5009cee8f185a",
+  "serviceImage": "sha256:8cd2d8d65de00139fafb7a9f90518ea938d9497b9b610255654595a3441085a6",
+  "limitations": [
+    "Node SDK with mobile schema/store/connector; native and physical-device checks remain separate.",
+    "Six SDK error-level events occurred during the intentional container outage; both queued upload and an already-connected member recovered.",
+    "The same storage volume and service containers were restarted, not rebuilt or deleted.",
+    "Normal staging migrations used an empty database; realistic backfill timing remains separate."
+  ]
+}

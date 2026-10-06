@@ -1,0 +1,15 @@
+# Production activation: use only after the hosted acceptance gates pass.
+sync.lucidity.my {
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+}
+
+# Staging is stopped after rehearsal to let its Neon compute suspend.
+sync-staging.lucidity.my {
+	respond "Staging sync is stopped." 503
+}
+
+api-sync-staging.lucidity.my {
+	respond "Staging API is stopped." 503
+}

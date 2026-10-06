@@ -1,24 +1,154 @@
 # Mobile interactions and synchronization
 
-Status, 6 October 2026: **PowerSync integrated; local native acceptance and hosted preparation complete**.
+Status, 6 October 2026: **production PowerSync is live on DigitalOcean; beta mobile activation is next**.
 Track Lucidity **M13: Local-first sync**, under existing parent **#25**. The task
-service is authoritative for current status. Notes/iCloud and Card Studio keep
-their own storage contracts.
-
-[PR #437](https://github.com/opencore-x/lucidity/pull/437) is merged with all
-127 commits preserved. The version-only [PR #440](https://github.com/opencore-x/lucidity/pull/440)
-is also merged; EAS 0.8.0 builds use source `e75b1251`. The existing Render pipeline
-successfully deployed API source `7c18fbe7` and ran its database migrations.
-TestFlight now has iOS 0.8.0 (1205); Android remains built but unsubmitted.
-PowerSync hosting is unchanged. Store build profiles explicitly disable task
-sync; logical replication remains disabled.
+service is authoritative. Notes/iCloud and Card Studio retain their own contracts.
 
 ## Current implementation checkpoint
 
-Lucidity tasks #478-#486 are complete for implementation, local acceptance,
-hosted preparation, offline numbering, merges and verified EAS builds.
-Parent #25 remains open for the wider feature audit; actual
-hosting and release remain under #471. The task service is authoritative.
+- Branch `infra/digitalocean-sync`, PR #443, includes main `d8acb989` through merge
+  `0098e91c`. The offline plain-project implementation is `72d5c5a0`; hosted and
+  native receipts are `938d7695` / `ed4d47d9`. All 56 capture/real SQLite checks
+  and mobile types also pass after merging main.
+- Production API **remains on Render**, source `8d5845e5`, deployment
+  `dep-db2imtd9fdbs739ia4cg` live at 17:16 UTC. Only its two sync configuration
+  variables were added. API health/JWKS return 200; anonymous credentials return
+  401. Migrating the production API is outside #491 and remains in broader #471.
+- The tested PowerSync 1.27.0 image `lucidity-powersync:43fbef7f` and private
+  PostgreSQL storage run on the approved Singapore $12/month DigitalOcean host.
+  `Caddyfile.production` serves `https://sync.lucidity.my`; readiness returns 200.
+  Neon production logical replication is enabled, with dedicated `lucidity_sync`
+  credentials and slot `powersync_1_fe8c`. Five projection tables completed their
+  initial snapshot. This subscriber keeps production Neon compute awake.
+- Hosted native acceptance passes on iOS Simulator and Android Emulator, including
+  offline task creation/restart, account isolation, revoked edits/recovery, and
+  creating usable plain projects with tasks before reconnecting. Project/task UUIDs
+  remain stable; server-assigned IIP-1 / AIP-1 arrive automatically. These are real
+  native executables with verified fresh bundles, not new store binaries or
+  physical-device battery/background results.
+- Staging API/PowerSync/storage are stopped. Storage backup is protected at
+  `/opt/apps/backups/staging-sync-storage-20261006.sql.gz`; its volume/configuration
+  and source data remain. Only confirmed inactive staging slot `powersync_1_2d8e`
+  was dropped. Neon internal slots were untouched. Both staging hostnames return
+  503. A future staging run must use fresh sync storage and a fresh snapshot,
+  coordinated with its source slot; do not restart the old bucket volume blindly.
+- PR #437 preserved all 127 commits; version PR #440 shipped iOS 0.8.0 (1205)
+  to internal TestFlight. Android 0.8.0 (1204) is built but unsubmitted. Those store
+  builds **disable task sync**. The [production read-only snapshot check](../infra/powersync/test/results/production-2026-10-06.json)
+  passes exact authorized projections for both accounts with zero SDK errors. The
+  signed-in account obtains its JWT from the real API; the other uses a short-lived
+  infrastructure-signed token because it has no active Clerk session. Next: merge
+  #443 preserving commits, enable only beta profiles, prepare a separate
+  version-only release commit, then build and submit the new beta binaries.
+- GitHub Actions is blocked by account billing. The owner declined payment;
+  the existing Mac mini runner task is separate. Use the retained remote image
+  and actual local/hosted acceptance evidence. No local Docker build is needed.
+  Secrets stay outside Git; protected working evidence is under
+  `.context/digitalocean-sync/`. Shared account facts stay in the hosting memory.
+
+### Historical staging evidence, 6 October (superseded by the checkpoint above)
+
+- Branch `infra/digitalocean-sync` starts from main `43fbef7f`. Host bootstrap is
+  committed in `55ddda69`, isolated Compose/HTTPS configuration in `e6565e6e`.
+  The approved Singapore $12/month host is `opencore-apps-sgp1`,
+  `68.183.179.14`; see [the deployment runbook](../infra/powersync/README.md).
+  Key-only SSH, firewall, Docker/Compose/Caddy, swap and monitoring are verified.
+  The idle memory measurement is not a service-capacity result.
+- A fresh PowerSync 1.27.0 image from reviewed main `43fbef7f` passes all 14
+  real replication assertion groups, including JSON-null equality. The image's
+  embedded rules/config hashes match that source. The run used disposable local
+  PostgreSQL on a temporary DigitalOcean builder, not Neon or GitHub Actions.
+  The [build receipt](../infra/powersync/test/results/digitalocean-2026-10-06.json)
+  records the verified image loaded on the host and retained archives. The
+  builder/firewall/tag are deleted; only the $12/month host remains. No staged
+  API or sync process was running at that build checkpoint; both staging services
+  are now healthy as described below.
+- The owner declined GitHub payment; the existing Mac mini runner task remains
+  separate. No GitHub billing changes or local Docker builds are authorized by
+  this deployment. Use the tested remote artifact and retain its receipt.
+- DNS and HTTPS are verified for `sync.lucidity.my`, `sync-staging.lucidity.my`
+  and `api-sync-staging.lucidity.my`: DNS-only A records point to the host, TTL
+  Auto, and certificate/hostname validation passes. The owner's existing DNS
+  token was recovered from protected provider configuration and copied to
+  Keychain; its location is recorded in the shared hosting memory. The older
+  zone-specific token is invalid. No new Cloudflare token is needed.
+- Neon CLI profile `lucidity` is authenticated with credentials in Keychain.
+  Separate staging project `bold-block-88564894` (`lucidity-sync-staging`), branch
+  `br-holy-haze-azbezmj0`, PostgreSQL 17 in Singapore, is fixed at 0.25 CU with
+  default scale-to-zero. Logical replication is enabled **only on staging**;
+  production remains unchanged. Normal Drizzle migrations from `43fbef7f` pass.
+  SQL creation of the dedicated replication role succeeds without administrator
+  membership, CREATE ROLE/DB or RLS bypass. Five projection grants/publication
+  are installed. [Effective access checks](../infra/powersync/test/results/neon-permissions-2026-10-06.json)
+  pass; `pgoutput` also reads a separate probe publication, and `wal2json` /
+  `test_decoding` slot creation succeeds. The credential is trusted infrastructure,
+  not a WAL isolation boundary. All audit objects/slots are removed. The staged
+  service now connects with this role and completes its initial snapshot.
+  Protected role URLs and the guarded SQL helper are under
+  `.context/digitalocean-sync/`. Do not change production's project-wide
+  replication setting before staging passes.
+- Staging uses its own Compose project/storage, loopback sync port 8081 and API
+  port 3002; the production sync hostname remains disabled. Commit `7e912934`
+  adds the guarded staging API, with only task-related routes and no background
+  workers. Real Clerk keys authenticate native testers; account deletion and
+  unrelated integrations are blocked. API/PowerSync health probes pass.
+- Commit `c31dbda6` adds the guarded hosted acceptance runner and its
+  [ten-group passing receipt](../infra/powersync/test/results/hosted-staging-2026-10-06.json).
+  Real Node SDK clients use the mobile SQLite schema, store and connector through
+  public HTTPS. Offline project/task creation survives restart and syncs through
+  Neon transactions; project numbering/moves, exact typed downloads, lost-ack
+  replay, external SQL changes, 1,100-task snapshots and revocation/recovery pass.
+  Final reconnect is 1.175 s and fresh bulk snapshot 3.304 s; no SDK errors.
+  Synthetic API keys are revoked and absence verified. These are not native
+  Clerk or physical-device results. Thirty host samples during preceding runs
+  retain at least 1,144.8 MiB available RAM, use at most 0.8 MiB swap and show no
+  PowerSync OOM kill; PowerSync peaks at 96.53% of one CPU during the burst.
+  This is a short small-client rehearsal, not sustained multi-application capacity.
+- The [eleven-group restart run](../infra/powersync/test/results/hosted-restart-2026-10-06.json)
+  also passes: after stopping PowerSync and restarting its storage, a queued task
+  uploads and a connected member resumes downloads automatically. Six SDK errors
+  occur during the deliberate outage; the same volume survives. This does not
+  establish native background-execution behavior.
+- The [populated migration rehearsal](../infra/powersync/test/results/neon-backfill-2026-10-06.json)
+  also passes on a separate disposable database in staging: 5,000 tasks,
+  9,200 occurrences, 20 projects, 108 memberships and 100 milestones survive
+  migration from 0060 through 0064 with exact task payload/audience equality.
+  Wall time including container/Drizzle startup is 12.004 s; concurrent reads and
+  writes have no errors, with maximum observed latencies of 396 / 1,092 ms.
+  The synthetic rehearsal database is deleted and absence verified.
+- The [hosted native receipt](../infra/powersync/test/results/native-hosted-2026-10-06.json)
+  passes task creation/restart/reconnect on both platforms. iOS stopped task
+  endpoints; Android used actual airplane mode with no route. Pending labels
+  become HOP-1 / HOP-2 after automatic upload, with one server row each.
+  Two authorized real accounts are isolated after switching; pristine Android
+  retains a revoked offline edit in recovery and copies it to Inbox. The copy
+  reaches an already-open pristine iOS list. Temporary real Clerk sign-in helpers
+  were used only for second-account setup; normal bundles were restored for
+  assertions. This reuses existing native executables, not a new store build;
+  physical-device background/battery behavior remains unverified.
+- The owner-approved #492 is implemented in `72d5c5a0`: new plain-name projects
+  save immediately to local SQLite and become usable offline. A persisted routing
+  choice preserves older HTTP captures and AI planning. An atomic local receipt
+  prevents duplicate handoff after a crash, even after upload rejection; account
+  and environment guards bind writes to the correct database. All 56 capture /
+  SQLite checks pass, including a real SQLITE_FULL rollback; types pass and lint
+  has only the existing getToken ref warning. The [hosted test](../infra/powersync/test/results/hosted-offline-project-2026-10-06.json)
+  passes all ten groups using the new handoff. [Native acceptance](../infra/powersync/test/results/native-offline-project-2026-10-06.json)
+  verifies creating a project, adding its task offline and cold-restarting on
+  both platforms. Automatic reconnect produces IIP-1 / AIP-1 once each and updates
+  both open native lists. Fresh bundles match tracked source; the native binaries
+  are reused and store profiles still disable sync.
+- Production preflight finds all migration timestamps present, including exact
+  hashes for 0060–0064. Its 66 journal rows include an older extra entry; no journal
+  was edited. Render's live API is now `8d5845e5`, with the same API/database/sync
+  source as the tested artifact. Production replication and release sync flags
+  remain off. Separate production secrets and validated proxy configuration are
+  prepared; native project-creation acceptance now passes. Production API sync variables have
+  been configured; its deployment is being verified before replication activation.
+- Do not leave an unused staging subscriber running indefinitely; it keeps the
+  staging Neon compute awake. Protected working evidence is under
+  `.context/digitalocean-sync/`; credentials stay in Keychain/protected provider
+  configuration, never this document.
 
 | Task | Completed evidence | Staged rollout remaining |
 | --- | --- | --- |
@@ -59,8 +189,8 @@ after it; already-open native task and recovery screens now reflect changes.
   changed-file lint has no errors and four existing task-sheet warnings; the
   earlier account-provider check retains one existing effect warning. The actual
   PowerSync 1.27 service passes 14 strict source-projection assertion groups, including the
-  corrected JSON-null rule. The older container CI artifact predates that rule
-  correction and must be rebuilt and tested before deployment.
+  corrected JSON-null rule. The fresh container acceptance recorded above now
+  covers that correction; the older GitHub container artifact is superseded.
 - Both full native fixtures pass 32 checks, including lost acknowledgment,
   process restart and additive schema evolution with the same SDK. Receipts:
   `spikes/mobile-sync/results/native-{ios,android}-full-app/`. Reopening a

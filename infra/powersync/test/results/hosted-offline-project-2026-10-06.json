@@ -1,0 +1,38 @@
+{
+  "startedAt": "2026-10-06T17:07:46.544Z",
+  "api": "https://api-sync-staging.lucidity.my",
+  "sync": "https://sync-staging.lucidity.my",
+  "project": "bold-block-88564894",
+  "source": "43fbef7f",
+  "groups": [
+    "HTTPS, route boundaries and API-issued JWT verification",
+    "Authorized snapshot, outsider isolation and exact typed projections",
+    "Offline project/task creation and persistent queue across SQLite restart",
+    "Neon WebSocket transaction upload and authoritative project numbering",
+    "Offline project move preserves UUID and records former identifier",
+    "Lost acknowledgment survives restart and replays exactly once",
+    "External database write reaches the connected member",
+    "More than 1100 tasks: fresh hosted snapshot, exact projection and deletion",
+    "Offline rejected edit retained for recovery; revoked rows removed on reconnect",
+    "Final account projections and empty outsider remain consistent"
+  ],
+  "timings": {
+    "offlineReconnectMs": 1405,
+    "bulkInsertMs": 1660,
+    "bulkSnapshotMs": 5212
+  },
+  "authentication": "Random synthetic API keys in isolated staging; real API-issued RS256 JWTs and HTTPS JWKS. No native Clerk sign-in claim.",
+  "status": "passed",
+  "generatedKeysRemaining": 0,
+  "finishedAt": "2026-10-06T17:08:16.688Z",
+  "sdkErrors": 0,
+  "fixtureUserIds": [
+    "01a1122f-84f0-75b4-ae7c-08891ee24e7e",
+    "01a1122f-84f0-75b4-ae7c-088a4d4ea805",
+    "01a1122f-84f0-75b4-ae7c-088b7eb420d7"
+  ],
+  "cleanup": "Synthetic fixtures and local SQLite evidence retained. See generatedKeysRemaining for credential revocation verification.",
+  "clientSource": "72d5c5a0",
+  "runnerSha256": "5bbd2ef66e9da5983928a43fd8728e439f4199b610bde7442ded6b69c8c80e9e",
+  "additionalCoverage": "Plain project capture uses the same persisted local handoff as the mobile composer. Repeating the handoff creates one project command; its project and child task upload in order and receive canonical numbering."
+}

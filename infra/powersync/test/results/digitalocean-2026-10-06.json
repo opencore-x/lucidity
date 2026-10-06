@@ -1,0 +1,65 @@
+{
+  "source_commit": "43fbef7ff5a76cc0a408c388b08588daec1013b9",
+  "checked_at": "2026-10-06T14:30:34.944Z",
+  "environment": {
+    "provider": "DigitalOcean",
+    "region": "sgp1",
+    "builder_size": "s-2vcpu-4gb",
+    "platform": "linux/amd64",
+    "node": "24.21.0",
+    "pnpm": "10.28.1",
+    "source_database": "disposable local PostgreSQL 16.15; not Neon",
+    "github_actions": false
+  },
+  "service": "1.27.0",
+  "image_tag": "lucidity-powersync:43fbef7f",
+  "image_id": "sha256:8cd2d8d65de00139fafb7a9f90518ea938d9497b9b610255654595a3441085a6",
+  "embedded_input_sha256": {
+    "service.yaml": "f6e260d3fb7effbbca1be4cee2a1918294dc149e600579a5dbdac0bd34d945f8",
+    "sync-rules.yaml": "8cae44cac242be0f3d6c8939711e041d157c87555a4634f46b4b9e0d84b85a6d"
+  },
+  "build_exit": 0,
+  "test_command": "pnpm --filter @lucidity/api exec tsx --test --test-force-exit ../../infra/powersync/test/replication.mts",
+  "assertions": [
+    "real API JWT/JWKS authentication",
+    "source role direct SQL grants deny users SELECT and projection DELETE",
+    "strict downloaded nullable UUID/date/number/JSON equality with source projections",
+    "literal null text, numeric zero and boolean false survive snapshot and CDC",
+    "1100+ tasks without per-task bucket explosion",
+    "initial tasks/projects/milestones/occurrences",
+    "public-link non-enumeration",
+    "direct PostgreSQL writer",
+    "recursive private request revocation",
+    "offline privacy and ancestry catch-up",
+    "Trash write access",
+    "membership revocation removes every table",
+    "org suspension and explicit membership semantics",
+    "assignee display without email"
+  ],
+  "artifact_sha256": {
+    "lucidity-powersync-43fbef7f.tar.gz": "511c5c5a48a2f020fe5108769d2adc353430ee084334224463ca88708b423e49",
+    "lucidity-api-43fbef7f.tar.gz": "edabac0103e8e9aadcf06e82112a0f43dafa4ae79dcf3e7afb67e674918f16ac"
+  },
+  "retained_on_host": {
+    "droplet_id": 606642548,
+    "directory": "/opt/apps/artifacts",
+    "archive_checksums_verified": true,
+    "loaded_image_id_matches": true,
+    "compiled_api_health": "HTTP 200 with Docker networking disabled",
+    "service_started": false
+  },
+  "cleanup": {
+    "builder_id": 606643237,
+    "deleted": true,
+    "verified_at": "2026-10-06T14:38:32.779229+00:00",
+    "temporary_firewall_and_tag_removed": true
+  },
+  "remaining_gates": [
+    "Cloudflare DNS token and HTTPS",
+    "Neon management authentication and separate staging project",
+    "effective Neon replication permissions",
+    "hosted migration/snapshot/reconnect capacity",
+    "native staged acceptance",
+    "production activation and release cohort"
+  ]
+}
