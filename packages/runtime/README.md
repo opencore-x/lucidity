@@ -71,3 +71,37 @@ regenerate with `node scripts/generate-codex-protocol.mjs`, and run the pin chec
 and authenticated provider smoke checks. Keep changes reviewable in one PR. Never regenerate
 against a PATH-selected Codex. Model availability, shared login state, and provider-side behavior
 can still change independently of the local package pin.
+
+## Restart inspection
+
+Adapters expose `recoveryCapability`, `inspect(ref, { cwd, timeoutMs })`, and a
+synchronous `onRecovery` callback on executions. The callback persists native
+session/thread, turn and process identifiers before execution continues. Tool
+events retain native item IDs and outcomes when the provider supplies them.
+`inspect` never starts inference or runs a tool.
+
+- Codex 0.160.0 supports `native-turn`: a fresh App Server connection uses
+  `thread/read`, matches the exact saved thread and turn, requires a completed
+  turn with full items, and recovers its final answer. An active thread, partial
+  items, missing turn, timeout, authentication problem or unreadable history stays
+  unknown. Native command turns are excluded from this recovery path.
+- Claude Agent SDK 0.3.287 supports `completion-receipt`: Lucidity persists the
+  successful native result before publishing it. The pinned SDK's session-message
+  history does not expose a durable terminal run result, so native history alone
+  cannot recover the gap before this receipt. Its inspector explicitly reports
+  that limitation. A session ID or partial assistant message is never completion
+  evidence.
+
+The daemon wraps ordinary streaming Ask and Code turns in `RecoveryExecutor`.
+Structured planning results still require their normal consumer validation, and
+host-controlled briefing steps use `SavedWorkflow`. Startup reconciliation happens
+under the daemon lease before queue admission. A surviving prior owner/native
+process prevents a replacement from starting work. Proven answers flow through the
+ordered event log once. Already-terminal uncertain runs retain their original
+terminal and receive a linked reconciliation record for review.
+
+Verification on 6 October 2026: runtime regressions and process-kill fixtures cover
+both capabilities; live Codex inspection recovered a native answer without a new
+inference. Live Claude validation was blocked because `claude auth status` reported
+`loggedIn: false` and no configured OAuth token authenticated the SDK. Rerun that
+live check after subscription sign-in; this does not authorize API-key billing.

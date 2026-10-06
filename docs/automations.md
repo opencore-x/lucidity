@@ -39,3 +39,54 @@ See [UI designer setup and review](deck-designer.md). Product dimensions and sty
 The daemon owns `~/.lucidity/automations/`. The mobile app uses its authenticated room; MCP and CLI use authenticated loopback HTTP. Observers may read history but must control the computer to change jobs. No automation source credentials are saved in the repo or sent to the phone.
 
 This first version saves results in the hub; it does not add a push notification for every custom result. It uses the paired computer, not a hosted/cloud worker. General workflows are reports/research; additional write integrations need dedicated execution policies before they can be scheduled.
+
+## Restarting accepted briefings
+
+The built-in Daily briefing now keeps a versioned step journal. It collects context,
+then saves generation, the briefing artifact, board publication, notification delivery,
+reflection and memory progress separately. Completed generation is reused after a
+restart. The same run ID remains visible in History, with completed steps, recovery
+attempts, possible extra model cost and any uncertain effect. The session artifact
+uses that run ID and is saved before notification delivery.
+
+Accepted work resumes independently of missed-occurrence catch-up. A paused or
+disabled job, or the computer's scheduled-work switch, holds recovery until enabled.
+Cancellation is persisted before aborting work and survives restart. Other built-in
+and custom jobs keep their existing interruption behavior until explicitly migrated.
+
+Production jobs, runs, occurrence claims and workflow steps share
+`~/.lucidity/turns/runtime.sqlite`. Schedule advancement and run creation commit in
+one transaction. Existing `~/.lucidity/automations/jobs.json` and `runs/*.json` are
+imported once, preserving settings and history; original files remain untouched.
+After migration, the SQLite database is authoritative. Back up its WAL together with
+the database while the daemon is running, or stop the daemon before copying it.
+
+### Adding another workflow
+
+1. Opt in the exact job through `AutomationService.resumable` and pass its accepted
+   run ID and cancellation signal into `SavedWorkflow`. Keep one scheduler and the
+   existing `AutomationStore.admit` transaction.
+2. Save a JSON-serializable context/input snapshot as the first step. Use stable step
+   keys and version the workflow before changing the meaning of saved values. Never
+   persist API credentials in a snapshot.
+3. Wrap each operation with `workflow.step(key, policy, action)`. `retry` permits at
+   most three attempts across recoveries. Use it for reads, tool-less generation,
+   or writes with a verified idempotency/receipt contract. A completed step returns
+   its saved value without invoking the action. Repeated generation reports possible
+   additional cost, since the lost attempt's bill may not be available.
+4. Use `effect` for operations without that contract. A saved start without completion
+   is uncertain and interrupts recovery. Notification delivery has no deduplication
+   contract, so it cannot be blindly repeated. The briefing file uses a stable path
+   and exact-content check; a changed file fails safely. Board publication replaces
+   its dated value without regressing a newer board. Memory merges current facts
+   synchronously, and a missing write receipt leaves the update uncertain.
+5. Keep the normal service completion path as the authoritative result. Check
+   cancellation before steps and honor the signal in any model/tool operation.
+   Publish only the public progress metadata to the phone, not private step inputs.
+
+`workflowCrash.test.ts` kills real child processes before and after each running and
+completed journal commit. Store tests kill between schedule advancement and run
+creation and after admission. Regression tests also cover one artifact after uncertain
+delivery, concurrent occurrence claims, cancellation, pauses, storage failures,
+incompatible versions and preservation of newer memory facts. The Pi Durable pilot
+remains independent of this production contract.
