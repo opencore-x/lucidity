@@ -211,12 +211,13 @@ export function useFleet() {
         activeFollowups.current.delete(workerId);
       };
       return {
-        onQueueState: (state, seq) => {
+        onQueueState: (state, seq, held) => {
           if (state === 'running') activeFollowups.current.add(workerId);
           patch((m) => ({
             ...m,
             state: state === 'running' ? 'streaming' : 'queued',
-            note: undefined,
+            note: held?.message,
+            blockedBy: held?.blockedBy,
             lastSeq: seq ?? m.lastSeq,
           }));
         },

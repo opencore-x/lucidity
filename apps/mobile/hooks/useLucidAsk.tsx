@@ -82,6 +82,8 @@ export interface AskMessage {
   note?: string;
   /** Stable daemon outcome, retained through live delivery and history replay. */
   errorCode?: string;
+  /** An uncertain predecessor keeps this queued instruction held for review. */
+  blockedBy?: string;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
   requestId?: string;
   /** Highest daemon-authored `seq` whose content is already committed to this turn's
@@ -613,12 +615,13 @@ function useLucidAskState() {
       };
 
       return {
-        onQueueState: (state, seq) => {
+        onQueueState: (state, seq, held) => {
           if (state === 'running') runningRef.current[session] = lucidId;
           patch((m) => ({
             ...m,
             state: state === 'running' ? 'streaming' : 'queued',
-            note: undefined,
+            note: held?.message,
+            blockedBy: held?.blockedBy,
             lastSeq: seq ?? m.lastSeq,
           }));
         },

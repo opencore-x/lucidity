@@ -29,8 +29,11 @@ export function workerRunMessages(
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
     message.lastSeq = seq;
-    if (frame.type === 'queue_state')
+    if (frame.type === 'queue_state') {
       message.state = frame.state === 'running' ? 'streaming' : 'queued';
+      message.blockedBy = typeof frame.blockedBy === 'string' ? frame.blockedBy : undefined;
+      message.note = typeof frame.message === 'string' ? frame.message : undefined;
+    }
     if (frame.type === 'delta' && typeof frame.text === 'string') {
       message.text += frame.text;
       message.state = 'streaming';

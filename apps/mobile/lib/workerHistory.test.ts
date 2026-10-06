@@ -110,3 +110,19 @@ test('history retains an uncertain execution outcome and its review instruction'
   assert.equal(messages[1]?.errorCode, 'interrupted_unknown');
   assert.equal(messages[1]?.note, 'Review its work before continuing.');
 });
+
+
+test('reconnect retains held follow-ups and discards expired approvals on uncertain turns', () => {
+  const unknown = workerRunMessages({ requestId: 'original', prompt: 'edit', terminated: true, frames: [
+    { seq: 1, type: 'approval_request', id: 'approval', toolName: 'Bash' },
+    { seq: 2, type: 'error', code: 'interrupted_unknown', message: 'Review first' },
+  ] });
+  assert.equal(unknown[1]?.approvals, undefined);
+  assert.equal(unknown[1]?.errorCode, 'interrupted_unknown');
+  const held = workerRunMessages({ requestId: 'followup', prompt: 'publish', terminated: false, frames: [
+    { seq: 1, type: 'queue_state', state: 'queued', blockedBy: 'original', message: 'Held for review' },
+  ] });
+  assert.equal(held[1]?.state, 'queued');
+  assert.equal(held[1]?.blockedBy, 'original');
+  assert.equal(held[1]?.note, 'Held for review');
+});
