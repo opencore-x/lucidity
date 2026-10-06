@@ -1,6 +1,6 @@
 # Mobile interactions and synchronization
 
-Status, 6 October 2026: **PowerSync integrated; final native recovery/account checks are in progress**.
+Status, 6 October 2026: **PowerSync integrated; local native acceptance and hosted preparation complete**.
 Track Lucidity **M13: Local-first sync**, under existing parent **#25**. The task
 service is authoritative for current status. Notes/iCloud and Card Studio keep
 their own storage contracts.
@@ -13,85 +13,106 @@ before its signed-in native acceptance and staged service setup pass.
 
 ## Current implementation checkpoint
 
-| Task | Implementation | Remaining verification or rollout |
+Lucidity tasks #478-#484 are complete for implementation, local acceptance and
+hosted preparation. Parent #25 remains open for the wider feature audit; actual
+hosting and release remain under #471. The task service is authoritative.
+
+| Task | Completed evidence | Staged rollout remaining |
 | --- | --- | --- |
-| #478 Retry-safe uploads | Account-scoped receipts and existing authenticated domain handlers | Staged migration/deployment |
-| #479 Account replication | Authorized CDC projections, JWT/JWKS, cached account bootstrap; iOS pending/in-flight switches pass | Android account switches on the final bundle |
-| #480 Device reads | SQLite lists, details, search, counts, projects, milestones and occurrences; both native task UIs read saved data | Finish final native acceptance record |
-| #481 Offline mutations | Atomic task/tree commands, creation, order, completion, recurrence, Trash and Undo; Android airplane-mode edits survive restart | Final bundle reconnect repeat and account checks |
-| #482 Status/recovery | Native saved-tasks screens; iOS retry/copy/export/discard passes; real SQLITE_FULL rollback passes | Finish final native recovery/account checks |
-| #483 Native acceptance | Both full native fixtures pass 32 checks; six iOS full-UI scenarios pass | Android final bundle/account/recovery; iOS Clerk-unavailable full-app bootstrap and launch timing |
-| #484 Hosted preparation | Pinned service, Compose, JWT/rules, monitoring/runbook; Neon Launch and compute assumptions verified | Complete local acceptance; actual host capacity, effective grants, reviewed image and deployment remain staged rollout gates under #471 |
+| #478 Retry-safe uploads | Account-scoped receipts; lost-ack and remote-Trash replay through the actual API | Migrations and API deployment |
+| #479 Account replication | Authorized CDC projections; real two-account pending/in-flight switches on both platforms | Effective Neon role grants and staging |
+| #480 Device reads | SQLite lists, details, search, counts, projects, milestones and occurrences; mounted native lists receive downloads | Staging dataset and release cohort |
+| #481 Offline mutations | Atomic task/tree commands, creation, order, completion, recurrence, Trash and Undo; restart and automatic reconnect | Staging and native release |
+| #482 Status/recovery | Native retry/copy/export/discard; mounted recovery updates; real SQLITE_FULL rollback | Staging and operational monitoring |
+| #483 Native acceptance | 32 fixture checks on each platform; 12 Android and nine iOS full-UI check groups | Physical-device battery and release checks |
+| #484 Hosted preparation | Pinned service, Compose, JWT/rules, monitoring/runbook; Neon plan and compute assumptions verified | Host capacity, effective grants, reviewed image and deployment under #471 |
 
 ### Current evidence and next action
 
-`fb0eb9b6` hardens authentication: cancelled token acquisition now rejects
-promptly, and the next attempt bypasses an abandoned SDK token lookup. Concurrent
-retry callers share that lookup; late completion cannot replace its successor or
-cross an account boundary. Healthy requests retain Clerk Expo's zero-argument
-session-JWT-cache behavior. This is independently tested cancellation hardening,
-not a proven explanation for the intermittent Android stall described below.
+Final product source is `7070e760`; subsequent commits only record evidence.
+Android full-UI evidence is committed in `0301e4ad`, iOS in `0fb9bd0e`, under
+`spikes/mobile-sync/results/native-{android,ios}-full-ui/result.json`. Both
+pristine application bundles are restored. The existing EAS native executables
+remain `38f8054c`; later JavaScript/Hermes bundles compiled locally. This was not
+a fresh local native compilation or a store release. GitHub refused newer jobs
+because of the account billing/spending limit; local acceptance did not require
+changing billing or requesting another cloud build.
 
-The latest product change, `7070e760`, fixes live query invalidation. The pinned
-SDK watches no tables when its `onChange` table list is omitted; the provider now
-subscribes to all task schema tables and the pending-command table. A real SQLite
-and mounted QueryObserver regression failed before the fix, then passed external
-updates, local Trash/restore, recovery insertion/retry/acknowledgment and disposal.
-An open Android project list also reflected a server-side fixture edit without
-navigation or another app action on the fixed production bundle.
+`fb0eb9b6` makes cancelled token acquisition reject promptly and lets the next
+attempt bypass an abandoned SDK lookup. Healthy requests retain Clerk Expo's
+zero-argument session-JWT-cache behavior. `7070e760` fixes live query invalidation:
+the pinned SDK watches no tables when its `onChange` list is omitted, so the
+provider explicitly watches task schema tables and the pending-command table.
+A real SQLite/mounted QueryObserver regression failed before that fix and passed
+after it; already-open native task and recovery screens now reflect changes.
 
-All four final local bundles (pristine/auth-helper Android and pristine/transport-
-fault iOS) are source-verified against `7070e760`. Android is testing that source;
-iOS still has its earlier pristine `be563a69` bundle installed until its next
-window. Native executables remain `38f8054c`. Both EAS artifacts are downloaded;
-later application bundles compile locally. No further cloud build or GitHub billing change is needed for acceptance.
-Cleanup removed 5.6 GiB of rebuildable simulator shared caches, retaining installed
-runtimes and app data. Run one device window at a time.
-
-- Current automated checks: 456 mobile unit, 38 real SQLite, 388 API, and two
-  SQLite-to-real-API upload cases. Mobile types and changed-file lint pass. The authentication change retains an
-  existing account-provider effect warning; the query-watch fix has none. `7c5ee719` covers remote Trash
-  racing queued edits: source deletion wins, latest content survives reopening,
-  and copying to Inbox creates one new task. The actual PowerSync service passes
-  14 strict source-projection assertion groups.
+- Automated checks pass: 456 mobile unit, 38 real SQLite, 388 API and two
+  SQLite-to-real-API upload cases. Mobile types and changed-file lint pass, with
+  one pre-existing account-provider effect warning. The actual PowerSync 1.27
+  service passes 14 strict source-projection assertion groups, including the
+  corrected JSON-null rule. The older container CI artifact predates that rule
+  correction and must be rebuilt and tested before deployment.
 - Both full native fixtures pass 32 checks, including lost acknowledgment,
   process restart and additive schema evolution with the same SDK. Receipts:
   `spikes/mobile-sync/results/native-{ios,android}-full-app/`. Reopening a
   1,100-task / 11,036-occurrence sample and reading 50 rows took 50.96 ms on iOS
   and 101.27 ms on Android; clock refresh took 7.22/28.74 ms with five statements.
   These are simulator/emulator observations with OS caches retained.
-- iOS full UI passes edits/restart/Undo, recurrence, reconnect, rejected-sharing
-  recovery and pending/in-flight account switches using two real Clerk accounts.
-  Receipt: `spikes/mobile-sync/results/native-ios-full-ui/result.json`. That run
-  disabled task services while Clerk remained reachable. Normal production JS
-  is restored with no pending work. A context-only transport-fault bundle is
-  prepared to check the full app with Clerk unavailable; it has not run yet.
-- Android true airplane mode passes cached startup after both observed token
+- Android actual airplane mode covers cached startup after observed token
   expiries, offline parent/subtask edits, completion/Trash/Undo, recurrence and
-  Today/Week/search/milestone reads. Cached project rows were observed 3,737 ms
-  after cold launch, including UIAutomator overhead; activity launch was 963 ms.
-  One run stalled after reconnect for about eight minutes with no app API traffic;
-  its ten queued operations remained intact and later uploaded once in a
-  diagnostic control. A second diagnostic offline control also recovered.
-- A subsequent **unchanged production** Android control stayed in airplane mode
-  for 322.97 s after cold launch. Restoring Wi-Fi without Sync now, foregrounding,
-  sign-in or diagnostic probes obtained credentials and uploaded its edit once
-  about 7.4 s later. A fresh SDK client strictly matches 14 tasks, three projects,
-  one milestone, 46 occurrences and three access rows. This demonstrates normal
-  automatic recovery but does not establish the original transient's root cause.
-- Android recovery acceptance found a separate live UI refresh failure: while
-  Saved tasks remains open, its header shows a newly rejected edit but the list
-  remains empty until reopening. The saved content is intact. `7070e760` fixes
-  its database notification cause; native verification stays on that screen while
-  a rejection arrives. The final account checks are not yet complete.
+  Today/Week/search/milestone reads. Final pristine source automatically drained
+  three commands within 15.93 seconds of Wi-Fi restoration after a cold offline
+  restart. Rejected edits survive and support recovery. Real account switches
+  isolate pending work, including a held acknowledgment released after account B
+  became visible in the same process. Returning to A replays the operation once.
+- One earlier Android reconnect stalled for about eight minutes with no app API
+  traffic. Its ten queued commands remained intact and later uploaded once.
+  Subsequent unchanged-production and final-source automatic reconnect controls
+  passed, including a 322.97-second cold offline hold. The original transient's
+  root cause remains unresolved; token cancellation hardening is not presented
+  as a proven causal fix.
+- iOS full UI covers task edits/restart/Undo, recurrence, reconnect, sharing
+  rejection recovery and both pending/in-flight real account switches. Final
+  source also boots with Clerk transport unavailable, creates a task and retains
+  it across a second cold process held offline for 120.497 seconds. The transport
+  fault preserves real Clerk/providers; separately stopped API/PowerSync services
+  cover direct native fetch. This is Simulator injection, not physical airplane
+  mode. Pristine reconnect uploads the creation exactly once. A passive screenshot
+  verifies an Android-created task reaches the already-mounted iOS list before
+  any test activation, navigation, foreground event or Sync now action.
+- iOS cold-process launch observations reached the cached account's Tasks tab in
+  5.14 seconds with transport faults and 5.43 seconds with the pristine bundle and
+  task services stopped. These include XCTest accessibility overhead and are not
+  first-row or physical-device timings. Android's final cached-row observation
+  was 4.25 seconds including UIAutomator, with activity launch measured separately
+  at 1.36 seconds. No physical battery measurement or OS-terminated background
+  upload guarantee is claimed.
 
-Next: finish Android recovery/account/reconnect checks on the final local bundles. Then use the separate
-iOS device window for full-app transport-fault bootstrap and launch timing, restore
-pristine bundles, and update task status from the resulting evidence. Preserve both
-accounts' queued data. Protected scripts, logs and screenshots are under
-`.context/native-acceptance/`; the signed-in API/PowerSync fixtures use disposable
-databases on ports 58081/58080. Port 3001 belongs to another workspace. Production
-rollout remains separate.
+Final disposable source has 39 operation receipts and 17 tasks. Account A's
+local database and fresh SDK contain 16 authorized tasks; B retains its one
+private task. Both accounts have zero pending commands and recovery items. The
+last iOS proof compares B's current projection with its earlier authenticated
+SDK snapshot, without claiming a new connection after that token expired. Both
+owned devices and the API/PowerSync processes are stopped; app data and local
+PostgreSQL databases are preserved. Protected raw evidence and screenshots stay
+under `.context/native-acceptance/`; service scripts use ports 58081/58080.
+Port 3001 belongs to another workspace.
+Cleanup removed approximately 5.6 GiB of rebuildable simulator shared caches
+before the final tests. A later cleanup of an inactive checkout's dependencies
+and JavaScript compilation caches recovered another 1.37 GiB, leaving 1.65 GiB
+free at 00:45 UTC after testing. Simulator runtimes, both devices' application
+data, test artifacts and databases remain intact. Cache receipts are in
+`.context/native-acceptance/disk-*-cleanup.json`; macOS swap is untouched.
+
+Next is review of draft PR #437, then the staged gates in
+[`infra/powersync/README.md`](../infra/powersync/README.md) and task #471: authenticate
+and provision the host, measure shared-host capacity, verify effective replication
+permissions in isolated staging, build/test the reviewed service image, then stage
+migrations/API/service configuration and a new native release. A separate Neon
+project is required for rehearsing irreversible project-wide logical replication.
+The production flag remains off. No production migration, paid provisioning,
+merge or store publication was performed. Disk cleanup and native acceptance do
+not authorize those later actions.
 
 ### Implemented behavior
 
@@ -139,7 +160,7 @@ rollout remains separate.
 ### Historical validation and build record
 
 The following records earlier checkpoints and explains fixes and build provenance.
-The current evidence and pending actions above supersede earlier test totals and
+The current evidence and rollout gates above supersede earlier test totals and
 forward-looking acceptance statements in this history.
 
 The merged implementation passes 451 mobile unit tests, 37 real SQLite integration
