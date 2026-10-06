@@ -28,7 +28,8 @@
       },
       "android": {
         "env": {
-          "LUCIDITY_ICLOUD_VAULT": "0"
+          "LUCIDITY_ICLOUD_VAULT": "0",
+          "GRADLE_OPTS": "-Dorg.gradle.jvmargs=\"-Xmx3g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8\" -Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.daemon=false"
         }
       },
       "autoIncrement": true
