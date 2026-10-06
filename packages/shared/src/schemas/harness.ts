@@ -874,6 +874,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     name: z.string(),
     phase: z.enum(['start', 'end']),
+    itemId: z.string().optional(),
+    outcome: z.string().optional(),
   }),
   z.object({
     type: z.literal('done'),
@@ -886,6 +888,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     // has no memory of earlier turns — the phone surfaces/counts this so a silent
     // conversation reset is never invisible again (the root cause behind the #107 wipe).
     freshStart: z.boolean().optional(),
+    recovered: z.boolean().optional(),
   }),
   z.object({
     // The result of a `code` turn (M7): the diff the turn produced, ready for the
