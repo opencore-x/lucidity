@@ -1,0 +1,59 @@
+{
+  "checked_at": "2026-10-06T15:40:44.426683+00:00",
+  "host_ipv4": "68.183.179.14",
+  "checks": [
+    {
+      "hostname": "sync.lucidity.my",
+      "dns_a": ["68.183.179.14"],
+      "tls_verified": true,
+      "certificate_not_after": "Jan  4 14:41:47 2027 GMT",
+      "certificate_sans": ["sync.lucidity.my"],
+      "http_status": 503
+    },
+    {
+      "hostname": "sync-staging.lucidity.my",
+      "dns_a": ["68.183.179.14"],
+      "tls_verified": true,
+      "certificate_not_after": "Jan  4 14:41:47 2027 GMT",
+      "certificate_sans": ["sync-staging.lucidity.my"],
+      "http_status": 502
+    },
+    {
+      "hostname": "api-sync-staging.lucidity.my",
+      "dns_a": ["68.183.179.14"],
+      "tls_verified": true,
+      "certificate_not_after": "Jan  4 14:41:47 2027 GMT",
+      "certificate_sans": ["api-sync-staging.lucidity.my"],
+      "http_status": 502
+    }
+  ],
+  "dns_records": [
+    {
+      "type": "A",
+      "name": "sync.lucidity.my",
+      "content": "68.183.179.14",
+      "ttl": 1,
+      "proxied": false
+    },
+    {
+      "type": "A",
+      "name": "sync-staging.lucidity.my",
+      "content": "68.183.179.14",
+      "ttl": 1,
+      "proxied": false
+    },
+    {
+      "type": "A",
+      "name": "api-sync-staging.lucidity.my",
+      "content": "68.183.179.14",
+      "ttl": 1,
+      "proxied": false
+    }
+  ],
+  "caddy_config": "infra/powersync/Caddyfile.staging",
+  "expected_responses": {
+    "production": "503: task sync intentionally disabled",
+    "staging": "502: upstream API and sync processes not started"
+  },
+  "hosted_replication_verified": false
+}

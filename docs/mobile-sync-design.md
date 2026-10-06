@@ -41,8 +41,13 @@ service is authoritative.
 - The owner declined GitHub payment; the existing Mac mini runner task remains
   separate. No GitHub billing changes or local Docker builds are authorized by
   this deployment. Use the tested remote artifact and retain its receipt.
-- Next: receive the scoped Cloudflare DNS token and complete Neon management
-  authentication, configure the three hostnames and HTTPS, then create a
+- DNS and HTTPS are verified for `sync.lucidity.my`, `sync-staging.lucidity.my`
+  and `api-sync-staging.lucidity.my`: DNS-only A records point to the host, TTL
+  Auto, and certificate/hostname validation passes. The owner's existing DNS
+  token was recovered from protected provider configuration and copied to
+  Keychain; its location is recorded in the shared hosting memory. The older
+  zone-specific token is invalid. No new Cloudflare token is needed.
+- Next: complete Neon management authentication, then create a
   **separate Neon project** for role/replication verification. The earlier Neon
   browser authorization expired after 60 seconds. Do not change production's
   project-wide replication setting before staging passes.

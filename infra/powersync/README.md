@@ -53,6 +53,15 @@ No hosted sync/API process has been started. The temporary builder, its firewall
 and its tag were deleted and absence verified on 6 October at 14:38 UTC. Only
 the approved $12/month host remains; GitHub billing was unchanged.
 
+DNS and HTTPS were verified at 15:40 UTC on 6 October; see the
+[endpoint receipt](test/results/digitalocean-https-2026-10-06.json). All three
+DNS-only A records point to the host with TTL Auto, and public certificate and
+hostname validation passes. `Caddyfile.staging` is installed. Production returns
+the intended 503 placeholder; both staging routes return 502 because their
+upstream API/sync processes are not started. This verifies DNS/TLS and routing
+configuration, not hosted replication readiness. Neon management authentication
+and isolated staging remain the next gates.
+
 ## What the service can distribute
 
 Migrations `0061_task_sync_projection.sql` through `0064_task_sync_domain_lock_order.sql` maintain five CDC projection tables inside the same transaction as the source change. Each task, project, milestone and occurrence has one payload and an audience array. The fifth table holds account-specific project access. The configured `powersync` publication includes only these tables. The intended direct SQL grants allow SELECT only on these projections; compatibility and effective permissions on Neon remain a deployment gate below. Sync Rules explicitly select fields, never the audience itself or future columns added to a source table. All records for an account occupy one bucket, avoiding a separate bucket for each task.
