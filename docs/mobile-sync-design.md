@@ -6,15 +6,16 @@ service is authoritative for current status. Notes/iCloud and Card Studio keep
 their own storage contracts.
 
 Work is on `ankitsejwal/offline-first-mobile-app` in
-[draft PR #437](https://github.com/opencore-x/lucidity/pull/437). Production database
-schema/configuration, paid hosting and the released mobile app have not changed. The native path is
+[draft PR #437](https://github.com/opencore-x/lucidity/pull/437). Production
+PowerSync hosting and the released mobile app have not changed. The authorized main-branch merge will run the existing Render API deployment and database migrations; logical replication remains disabled. The native path is
 opt-in with `EXPO_PUBLIC_TASK_SYNC_ENABLED=1`; do not enable a release cohort
 before its signed-in native acceptance and staged service setup pass.
 
 ## Current implementation checkpoint
 
-Lucidity tasks #478-#484 are complete for implementation, local acceptance and
-hosted preparation. Parent #25 remains open for the wider feature audit; actual
+Lucidity tasks #478-#485 are complete for implementation, local acceptance,
+hosted preparation and offline numbering. #486 tracks the authorized merge and
+EAS builds. Parent #25 remains open for the wider feature audit; actual
 hosting and release remain under #471. The task service is authoritative.
 
 | Task | Completed evidence | Staged rollout remaining |
@@ -26,10 +27,13 @@ hosting and release remain under #471. The task service is authoritative.
 | #482 Status/recovery | Native retry/copy/export/discard; mounted recovery updates; real SQLITE_FULL rollback | Staging and operational monitoring |
 | #483 Native acceptance | 32 fixture checks on each platform; 12 Android and nine iOS full-UI check groups | Physical-device battery and release checks |
 | #484 Hosted preparation | Pinned service, Compose, JWT/rules, monitoring/runbook; Neon plan and compute assumptions verified | Host capacity, effective grants, reviewed image and deployment under #471 |
+| #485 Offline project numbers | Stable UUIDs, explicit pending labels, authoritative numbering, checkpoint/replay/concurrency regressions | New native builds under #486 |
 
 ### Current evidence and next action
 
-Final product source is `7070e760`; subsequent commits only record evidence.
+The signed-in native acceptance checkpoint is `7070e760`. The later numbering
+follow-up below adds UI/API fixes and focused regressions; its text change has
+type/lint coverage and will be compiled in the new store binaries.
 Android full-UI evidence is committed in `0301e4ad`, iOS in `0fb9bd0e`, under
 `spikes/mobile-sync/results/native-{android,ios}-full-ui/result.json`. Both
 pristine application bundles are restored. The existing EAS native executables
@@ -46,7 +50,7 @@ provider explicitly watches task schema tables and the pending-command table.
 A real SQLite/mounted QueryObserver regression failed before that fix and passed
 after it; already-open native task and recovery screens now reflect changes.
 
-- Automated checks pass: 456 mobile unit, 38 real SQLite, 388 API and two
+- Automated checks pass: 456 mobile unit, 41 real SQLite, 391 API and two
   SQLite-to-real-API upload cases. Mobile types and changed-file lint pass, with
   one pre-existing account-provider effect warning. The actual PowerSync 1.27
   service passes 14 strict source-projection assertion groups, including the
@@ -104,15 +108,48 @@ free at 00:45 UTC after testing. Simulator runtimes, both devices' application
 data, test artifacts and databases remain intact. Cache receipts are in
 `.context/native-acceptance/disk-*-cleanup.json`; macOS swap is untouched.
 
-Next is review of draft PR #437, then the staged gates in
-[`infra/powersync/README.md`](../infra/powersync/README.md) and task #471: authenticate
-and provision the host, measure shared-host capacity, verify effective replication
-permissions in isolated staging, build/test the reviewed service image, then stage
-migrations/API/service configuration and a new native release. A separate Neon
-project is required for rehearsing irreversible project-wide logical replication.
-The production flag remains off. No production migration, paid provisioning,
-merge or store publication was performed. Disk cleanup and native acceptance do
-not authorize those later actions.
+On 6 October the owner authorized finishing the numbering follow-up, merging
+PR #437 with its history preserved, and building new iOS/Android binaries on EAS.
+DigitalOcean remains for the next session. The merge triggers Render's existing
+API build and migration pipeline; verify its outcome before claiming deployment.
+Prepare the version bump in its own release commit, build `testflight` and
+`play-internal`, and verify the actual signed artifacts. These commands do not
+submit to either store. Production profiles explicitly set task sync to `0` and
+Android inherits the resource limits tested by native acceptance.
+
+The staged gates in [`infra/powersync/README.md`](../infra/powersync/README.md)
+and task #471 remain: authenticate/provision the host, measure shared-host
+capacity, verify effective replication permissions in isolated staging, build/test
+the reviewed service image, and configure the hosted service before enabling a
+mobile cohort. Rehearse irreversible project-wide logical replication in a
+separate Neon project. Store submission and hosted PowerSync activation are not
+part of the overnight build request.
+
+### Offline project numbers, task #485
+
+A task's UUID is its permanent identity, generated before the local save. Its
+project label, such as `LUC-123`, is assigned by the server at commit. Offline
+creation and project moves leave `taskNumber` null, clear the old project's number
+for every moved descendant, and show **Number after sync** in both native rows
+and sheets. Inbox tasks have no project number. Returning to an earlier project
+gets a fresh number; previous identifiers still resolve to the same UUID.
+
+`1e1bab8d` replaces the indefinite allocation spinner and makes the iOS title's
+native remount key include its project and complete label. `d37a6781` fixes a
+separate server race: two REST moves to the same destination could overwrite an
+already allocated number with null after reading stale state. The database now
+owns the number and alias history under its row lock. The deterministic regression
+failed before the fix. No additional database migration is needed for this fix.
+
+Three real SQLite tests cover create/move chains, tree moves, restart, replay and
+the actual pinned PowerSync core's checkpoint barrier. Synthetic protocol lines
+exercise that barrier without claiming another hosted service run: intermediate
+A/B numbers remain hidden behind a later C move, even after restart and upload
+acknowledgment, until the post-upload checkpoint arrives. Two actual PostgreSQL
+upload regressions cover A/B/C/Inbox move chains, historical links, retries,
+published source fields, and concurrent two-account creates/subtree moves mixed
+with REST writes. Twelve distinct tasks receive numbers 1 through 12; duplicate
+delivery consumes none, and the next task receives 13.
 
 ### Implemented behavior
 
