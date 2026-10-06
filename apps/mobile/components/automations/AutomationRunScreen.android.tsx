@@ -5,6 +5,7 @@ import { type AutomationCommand, AUTOMATION_SOURCE_LABELS } from '@lucidity/shar
 import { useAutomationStore } from '@/stores/automationStore';
 import { useComputerAvailability } from '@/stores/computerStore';
 import { Action, Copy, Field, Page, Panel, row, runRoute } from './controls';
+import { WorkflowProgress } from './WorkflowProgress';
 
 export default function AutomationRunScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -74,16 +75,7 @@ export default function AutomationRunScreen() {
               />
             )}
           </Panel>
-          {run.workflow && (
-            <Panel>
-              <Copy title>Saved progress</Copy>
-              <Copy>Attempt {run.workflow.attempts}{run.workflow.attempts > 1 ? ', resumed from saved work' : ''}</Copy>
-              {run.workflow.steps.map((step) => (
-                <Copy key={step.key}>{step.key}: {step.status}{step.attempts > 1 ? ` (attempt ${step.attempts})` : ''}{step.error ? `\n${step.error}` : ''}</Copy>
-              ))}
-              {run.workflow.possibleAdditionalCost && <Copy muted>Interrupted generation may have incurred additional model usage.</Copy>}
-            </Panel>
-          )}
+          {run.workflow ? <WorkflowProgress workflow={run.workflow} /> : null}
           {run.input && (
             <Panel>
               <Copy title>Sources and brief</Copy>

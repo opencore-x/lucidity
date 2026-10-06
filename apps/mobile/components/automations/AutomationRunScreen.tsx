@@ -42,6 +42,7 @@ import {
   whenPast,
 } from './automationShared';
 import { ActionRow, FormField, ListRow, MUTED, useNativePalette } from './nativeRows';
+import { WorkflowProgress } from './WorkflowProgress';
 
 type Direction = AutomationRun['directions'][number];
 
@@ -195,17 +196,6 @@ export default function AutomationRunScreen() {
             padding({ horizontal: palette.gutter }),
             refreshable(() => state.refresh({ runId: id })),
           ]}>
-          {run.workflow ? (
-            <Section title="Saved progress">
-              <Text>Attempt {run.workflow.attempts}{run.workflow.attempts > 1 ? ', resumed from saved work' : ''}</Text>
-              {run.workflow.steps.map((step) => (
-                <Text key={step.key} modifiers={[textSelection(true)]}>
-                  {step.key}: {step.status}{step.attempts > 1 ? ` (attempt ${step.attempts})` : ''}{step.error ? `\n${step.error}` : ''}
-                </Text>
-              ))}
-              {run.workflow.possibleAdditionalCost ? <Text>Interrupted generation may have incurred additional model usage.</Text> : null}
-            </Section>
-          ) : null}
           <Section>
             <ListRow
               busy={run.status === 'running'}
@@ -277,6 +267,8 @@ export default function AutomationRunScreen() {
               <MarkdownView content={run.summary} dark={palette.scheme === 'dark'} />
             </Section>
           ) : null}
+
+          {run.workflow ? <WorkflowProgress workflow={run.workflow} /> : null}
 
           {run.directions.map(direction)}
 
