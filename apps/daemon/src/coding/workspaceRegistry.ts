@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { sessionProvider, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { sessionProvider, type RunReview, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -91,6 +91,7 @@ export class WorkspaceRegistry {
   }
 
   async prepare(request: CodeTurnRequest): Promise<Workspace> {
+    this.checkRecoveryWorkspace(request);
     const repo = this.repo(request.repoId);
     let gitWorkerId = request.workerId;
     if (request.workerId) {
@@ -220,6 +221,17 @@ export class WorkspaceRegistry {
     this.repo(command.repoId);
     if (command.workerId && this.store.get<SavedWorker>('workers', command.workerId)?.state !== 'ready')
       throw new Error('Restore this worker before continuing.');
-    return continuationRequest(this.store, command);
+    const request = continuationRequest(this.store, command);
+    this.checkRecoveryWorkspace(request);
+    return request;
+  }
+  private checkRecoveryWorkspace(request: CodeTurnRequest) {
+    if (!request.recoveryOf) return;
+    const review = this.store.get<RunReview>('run-reviews', request.recoveryOf);
+    const worker = request.workerId ? this.store.get<SavedWorker>('workers', request.workerId) : undefined;
+    const path = !request.workerId && request.mode === 'in-place' ? this.repo(request.repoId).root :
+      sessionWorktreePath(request.repoId, this.baseDir, worker?.sessionCheckout ? undefined : request.workerId);
+    if (!review?.workspace || !existsSync(review.workspace) || !existsSync(path) || realpathSync(path) !== realpathSync(review.workspace))
+      throw new Error('The configured workspace changed since this turn. Restore the reviewed workspace before continuing.');
   }
 }

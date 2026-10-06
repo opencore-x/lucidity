@@ -47,6 +47,23 @@ test('Main history imports once, rebuilds after restart and stays separate from 
   } finally { f.close(); }
 });
 
+test('review continuation cannot move to a repointed repository after admission or restart', async () => {
+  const f = fixture();
+  try {
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const, repoId: 'repo', prompt: 'Edit the file', stream: true };
+    f.store.accept(request);
+    f.store.reconcile(() => false);
+    const command = { action: 'inspect-run' as const, checkout: true, repoId: 'repo', requestId: request.id };
+    const snapshot = await f.registry.command(command);
+    const continueCommand = { ...command, action: 'continue-run' as const, reviewId: snapshot.review!.reviewId, instruction: 'Check the saved changes first' };
+    const continuation = f.registry.continuation(continueCommand);
+    const changed = new WorkspaceRegistry(f.store, () => [{ id: 'repo', path: f.remote }], f.base);
+    assert.throws(() => changed.continuation(continueCommand), /workspace changed/);
+    await assert.rejects(changed.prepare(continuation), /workspace changed/);
+    assert.equal((await f.registry.prepare(continuation)).path, f.repo);
+  } finally { f.close(); }
+});
+
 test('clearing Main creates a durable boundary without deleting receipts or checkout files', async () => {
   const f = fixture();
   try {
