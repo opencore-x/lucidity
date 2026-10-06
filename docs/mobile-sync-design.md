@@ -41,14 +41,16 @@ service is authoritative. Notes/iCloud and Card Studio retain their own contract
   infrastructure-signed token because it has no active Clerk session.
 - Beta profiles now enable sync; the public production profile stays disabled.
   iOS 0.9.0 (1206), EAS `c0cc04f0-3b13-49b0-ba14-abc2ebe83b97`, is built and its
-  original signed artifact passes verification. Submission
-  `c07d8099-4bbb-4438-b7e0-d3f070888335` is queued. Android 0.9.0 (1205), EAS
-  `a82a7cbe-a234-4c40-89d4-a8310c3c002d`, is queued. These are not yet available
-  in the stores. Existing TestFlight 0.8.0 (1205) disables sync; Play internal is
+  original signed artifact passes verification. Its queued EAS submission was
+  canceled, then the same IPA was uploaded directly with Apple validation/upload
+  success. App Store build `5242d0d4-9986-4137-8a1a-430e5d629f09` is VALID /
+  IN_BETA_TESTING. Android 0.9.0 (1205), EAS
+  `a82a7cbe-a234-4c40-89d4-a8310c3c002d`, is queued. TestFlight 0.9.0 is available; physical installation is unverified.
+  Older TestFlight 0.8.0 (1205) disables sync; Play internal is
   still 0.7.2 (1203). Do not request duplicate builds. Protected status, artifact
   verification and submission helpers are under `.context/release-0.9.0/`.
 - Next: wait for EAS, verify the Android signed artifact, submit that exact build,
-  then verify App Store processing and the Play internal track. Finish #493 and
+  then verify the Play internal track. Finish #493 and
   record the actual store result. Physical installation remains unverified.
 - The owner chose to test sync for a couple of days before moving the production
   API from Render to DigitalOcean. Existing #471 is updated and reused, with no

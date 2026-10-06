@@ -4,7 +4,7 @@
 
 PowerSync is live on the Singapore DigitalOcean host, with production Neon replication active. Plain projects can now be created and used offline. PR #443 and release PR #446 are merged; hosting #491 and offline-project #492 are complete. The API remains on Render. Existing task #471 now records testing sync for a couple of days before assessing the API migration, with no duplicate task.
 
-Beta profiles enable task sync in 0.9.0; the public production profile stays disabled. iOS build 1206 is finished and its signed artifact is verified, with TestFlight submission queued. Android build 1205 is queued at EAS. Track completion in #493 and the [current sync checkpoint](mobile-sync-design.md). Do not duplicate these builds or confuse the existing sync-disabled TestFlight 0.8.0 with the new beta.
+Beta profiles enable task sync in 0.9.0; the public production profile stays disabled. iOS build 1206 is available in internal TestFlight: its signed artifact is verified and App Store Connect confirms VALID / IN_BETA_TESTING after a direct upload of the unchanged EAS IPA. Android build 1205 is queued at EAS. Track completion in #493, the [release receipt](mobile-release-2026-10-06.md), and the [current sync checkpoint](mobile-sync-design.md). Do not duplicate these builds or confuse the existing sync-disabled TestFlight 0.8.0 with the new beta.
 
 ## TestFlight 0.8.0, 6 October 2026
 

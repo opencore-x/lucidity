@@ -1,0 +1,15 @@
+# Mobile 0.9.0: local-first sync beta
+
+Release [PR #446](https://github.com/opencore-x/lucidity/pull/446) enables task sync in the TestFlight and Play internal profiles, with the version bump in a separate commit. Both EAS requests use merged source `96575965822319e09821496139d6ea99eea71c79`. The public production profile remains disabled. Hosting and offline plain-project work is merged in [PR #443](https://github.com/opencore-x/lucidity/pull/443).
+
+**iOS 0.9.0 (1206) is available in internal TestFlight.** [EAS build `c0cc04f0`](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/c0cc04f0-3b13-49b0-ba14-abc2ebe83b97) finished and its unchanged signed IPA passed version, source, production configuration, beta channel, native dependency, signature and entitlement checks. Task sync is enabled; Notes uses production iCloud. Apple confirms build `5242d0d4-9986-4137-8a1a-430e5d629f09` is `VALID` / `IN_BETA_TESTING`. Physical installation is unverified.
+
+The original IPA is 63,229,191 bytes, SHA256 `b4a19b76f9980f440b21c4a58f0f2297a095fc187a04ca067b7d9da561a79afe`. EAS submission `c07d8099` remained queued, so I canceled it, verified cancellation and absence of build 1206 in App Store Connect, then uploaded the same file directly with Apple's uploader. Validation and upload succeeded with no errors. Delivery ID matches the App Store build above. No rebuild, repackaging or plan upgrade was needed.
+
+**Android 0.9.0 (1205) is queued at EAS.** [Build `a82a7cbe`](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/a82a7cbe-a234-4c40-89d4-a8310c3c002d) uses the Play internal profile and the same source. Artifact verification, submission and internal-track verification remain in Lucidity #493. Google Play internal testing remains on 0.7.2 (1203). Do not start a duplicate build.
+
+The release checks pass: 457 mobile unit tests, 46 real SQLite integrations, mobile types and generated branding. Hosted iOS Simulator and Android Emulator acceptance verifies offline project/task creation, cold restart, automatic reconnect, stable identity, canonical numbering, account isolation and recovery. These checks do not establish physical-phone battery or terminated-app background behavior. Signed-artifact and store evidence is retained under `.context/release-0.9.0/`.
+
+PowerSync is healthy on the approved $12/month DigitalOcean host; its [production receipt](../infra/powersync/test/results/production-2026-10-06.json) records exact authorized snapshots, infrastructure and staging retirement. Production Neon replication stays awake. The API remains on Render. Existing Lucidity #471 is updated to assess the Render-to-DigitalOcean API move after a couple of days of real sync testing, without a duplicate task or API cutover during the trial.
+
+Open the updated beta online once to download the initial task snapshot. Then test airplane mode, plain project/task creation, app restart, task moves and reconnection. The [sync checkpoint](mobile-sync-design.md) is the current implementation/deployment handoff.
