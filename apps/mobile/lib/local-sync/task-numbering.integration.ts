@@ -4,12 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PowerSyncDatabase } from '@powersync/node';
-import { taskIdentifier, type TaskSyncCommand } from '@lucidity/shared';
+import { taskIdentifier, type Project, type TaskSyncCommand } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
-import { taskSyncSchema } from './task-schema';
+import { projectColumns, taskColumns, taskSyncSchema } from './task-schema';
 import { saveProjectAction, saveTaskAction } from './task-store';
 import { taskConnector } from './task-connector';
-import { projectFromRow, taskFromRow } from './task-rows';
+import { columnsFor, projectFromRow, taskFromRow } from './task-rows';
 import { projectQuery, taskQuery } from './task-queries';
 
 const userId = '01900000-0000-7000-8000-0000000000a1';
@@ -74,7 +74,12 @@ async function fixture(t: TestContext) {
       return (
         await saveProjectAction(database, userId, {
           kind: 'create_project',
-          data: { id: uuidv7(), name, isArchived: false, aiReviewDepth: 'light' },
+          data: {
+            id: uuidv7(),
+            name,
+            isArchived: false,
+            aiReviewDepth: 'light',
+          },
         })
       ).project;
     },
@@ -272,4 +277,203 @@ test('moving a numbered tree clears every old number immediately and does not re
     null,
     'The accepted move still waits for its authoritative download',
   );
+});
+
+test('the real sync checkpoint barrier keeps intermediate project numbers behind pending moves across restart', async (t) => {
+  const f = await fixture(t);
+  const projects: Project[] = [];
+  for (const name of ['A', 'B', 'C']) projects.push(await f.project(name));
+  await f.drain();
+  const created = await f.create(projects[0].id);
+  const intermediate = (
+    await saveTaskAction(f.database, userId, {
+      kind: 'update',
+      taskId: created.id,
+      data: { projectId: projects[1].id },
+    })
+  ).task;
+  const final = (
+    await saveTaskAction(f.database, userId, {
+      kind: 'update',
+      taskId: created.id,
+      data: { projectId: projects[2].id },
+    })
+  ).task;
+  await saveTaskAction(f.database, userId, {
+    kind: 'update',
+    taskId: created.id,
+    data: { title: 'Newest offline title' },
+  });
+
+  // Feed deterministic server protocol lines through the actual SQLite sync engine.
+  // Writing backing tables directly would bypass the checkpoint barrier being tested.
+  async function control(command: string, payload: unknown = null) {
+    const value =
+      typeof payload === 'string'
+        ? payload
+        : payload === null
+          ? null
+          : JSON.stringify(payload);
+    return f.database.writeTransaction(async (tx) => {
+      const { result } = await tx.get<{ result: string }>(
+        'SELECT CAST(powersync_control(?, ?) AS TEXT) AS result',
+        [command, value],
+      );
+      return result;
+    });
+  }
+  async function start() {
+    await control('start', {
+      parameters: {},
+      active_streams: [],
+      include_defaults: true,
+      checkpoint_mode: 'legacy',
+    });
+    await control('connection', 'established');
+  }
+  let op = 0;
+  function put(table: string, id: string, data: Record<string, unknown>) {
+    return {
+      op: 'PUT',
+      op_id: String(++op),
+      object_type: table,
+      object_id: id,
+      checksum: 1,
+      subkey: '',
+      data: JSON.stringify(data),
+    };
+  }
+  async function checkpoint() {
+    await control('line_text', {
+      checkpoint: {
+        last_op_id: String(op),
+        write_checkpoint: String(op),
+        buckets: [{ bucket: 'numbering', checksum: op, count: op }],
+      },
+    });
+  }
+  async function download(entries: ReturnType<typeof put>[]) {
+    await checkpoint();
+    await control('line_text', {
+      data: {
+        bucket: 'numbering',
+        data: entries,
+        has_more: false,
+        after: String(op - entries.length),
+        next_after: String(op),
+      },
+    });
+    return control('line_text', {
+      checkpoint_complete: { last_op_id: String(op) },
+    });
+  }
+  async function assertPendingDestination() {
+    const local = await f.task(created.id);
+    assert.equal(local.id, created.id);
+    assert.equal(local.projectId, projects[2].id);
+    assert.equal(local.title, 'Newest offline title');
+    assert.equal(local.taskNumber, null);
+  }
+  await start();
+  try {
+    await download([
+      ...projects.map((project, index) =>
+        put(
+          'projects',
+          project.id,
+          Object.fromEntries(
+            columnsFor(
+              { ...project, key: ['AA', 'BB', 'CC'][index] },
+              projectColumns,
+            ),
+          ),
+        ),
+      ),
+      put(
+        'tasks',
+        created.id,
+        Object.fromEntries(
+          columnsFor({ ...created, taskNumber: 17 }, taskColumns),
+        ),
+      ),
+    ]);
+    await assertPendingDestination();
+    await f.uploadOne();
+    await control('completed_upload');
+    await assertPendingDestination();
+    await f.uploadOne();
+    await download([
+      put(
+        'tasks',
+        created.id,
+        Object.fromEntries(
+          columnsFor({ ...intermediate, taskNumber: 21 }, taskColumns),
+        ),
+      ),
+    ]);
+    await assertPendingDestination();
+
+    await control('stop');
+    await f.reopen();
+    await start();
+    await checkpoint();
+    await control('line_text', {
+      checkpoint_complete: { last_op_id: String(op) },
+    });
+    await assertPendingDestination();
+    await f.uploadOne();
+    await download([
+      put(
+        'tasks',
+        created.id,
+        Object.fromEntries(
+          columnsFor({ ...final, taskNumber: 23 }, taskColumns),
+        ),
+      ),
+    ]);
+    await assertPendingDestination();
+    await f.uploadOne();
+    assert.equal(await f.database.getNextCrudTransaction(), null);
+    await control('completed_upload');
+    await assertPendingDestination();
+
+    // The SDK requests this checkpoint after the connector has drained the queue.
+    await control('target_checkpoint_request_id', String(op + 1));
+    await control('completed_upload');
+    await assertPendingDestination();
+    const applied = await download([
+      put(
+        'tasks',
+        created.id,
+        Object.fromEntries(
+          columnsFor(
+            {
+              ...final,
+              title: 'Newest offline title',
+              taskNumber: 23,
+              previousIdentifiers: ['AA-17', 'BB-21'],
+            },
+            taskColumns,
+          ),
+        ),
+      ),
+    ]);
+    assert.match(
+      applied,
+      /DidCompleteSync/,
+      'The final checked stream must actually apply',
+    );
+    const canonical = await f.task(created.id);
+    assert.equal(canonical.id, created.id);
+    assert.equal(canonical.projectId, projects[2].id);
+    assert.equal(canonical.title, 'Newest offline title');
+    assert.equal(canonical.taskNumber, 23);
+    assert.deepEqual(canonical.previousIdentifiers, ['AA-17', 'BB-21']);
+    const query = projectQuery(canonical.projectId!);
+    const project = projectFromRow(await f.database.get(query.sql, query.parameters));
+    assert.equal(taskIdentifier(project.key, canonical.taskNumber), 'CC-23');
+    assert.equal(await f.database.getNextCrudTransaction(), null);
+  } finally {
+    await control('stop');
+  }
 });
