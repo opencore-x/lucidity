@@ -99,6 +99,7 @@ const STREAM_EVENT_TYPES = new Set([
 
 export type CodeHandler = (
   req: {
+    recoveryOf?: string;
     id: string;
     repoId: string;
     prompt: string;
@@ -733,6 +734,10 @@ export async function dispatchRequest(
       });
     } else if (req.kind === 'workspaces') {
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
+      if (req.command.action === 'continue-run') {
+        if (!deps.turnQueue) throw new Error('The computer queue is unavailable.');
+        deps.turnQueue.enqueue(deps.workspaces.continuation(req.command));
+      }
       send({ requestId: req.id, kind: 'workspaces', snapshot: await deps.workspaces.command(req.command, req.id) });
     } else if (req.kind === 'repos') {
       send({
@@ -847,6 +852,7 @@ export async function dispatchRequest(
             mode: req.mode,
             expectedBranch: req.expectedBranch,
             workerId: req.workerId,
+            ...(req.recoveryOf ? { recoveryOf: req.recoveryOf } : {}),
           },
           { send, signal },
         ),
