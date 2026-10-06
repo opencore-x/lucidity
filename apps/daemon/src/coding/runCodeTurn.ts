@@ -196,10 +196,8 @@ export async function runCodeTurn(
       send({ type: 'delta', requestId: req.id, text: ev.text });
     } else if (ev.type === 'tool_call') {
       send({
-        type: 'tool_call',
+        ...ev,
         requestId: req.id,
-        name: ev.name,
-        phase: ev.phase,
       });
     } else if (ev.type === 'done') {
       if (maintenance || review) {

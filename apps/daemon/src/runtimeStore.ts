@@ -175,6 +175,10 @@ export class RuntimeStore {
   lastCommand(conversation: string): string | undefined {
     return this.db.prepare('SELECT id FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid DESC LIMIT 1').get(conversation)?.id;
   }
+  command(id: string): HarnessRequest | undefined {
+    const row = this.db.prepare('SELECT command FROM runs WHERE id=?').get(id);
+    return row?.command ? JSON.parse(row.command) : undefined;
+  }
   unfinished(conversation: string): boolean {
     return !!this.db.prepare('SELECT id FROM runs WHERE conversation=? AND terminal IS NULL LIMIT 1').get(conversation);
   }

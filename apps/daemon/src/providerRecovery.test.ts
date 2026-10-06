@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
+import type { AgentExecutor, ExecutorRunInput } from '@lucidity/runtime';
+import { TurnLogStore } from './turnLog.js';
+import { RecoveryExecutor, recoverProviderRuns, type SavedProviderRun } from './providerRecovery.js';
+import { DurableTurnQueue } from './room/turnQueue.js';
+import { LaneQueue } from './queue.js';
+
+function fixture(t: test.TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-recovery-'));
+  let logs = new TurnLogStore({ dir });
+  t.after(() => { logs.close(); rmSync(dir, { recursive: true, force: true }); });
+  const request = { id: uuidv7(), kind: 'code' as const, repoId: 'repo', workerId: uuidv7(), senderKind: 'human' as const, prompt: 'edit', stream: true, queue: true };
+  logs.runtime.accept(request, { request, state: 'running' });
+  return { request, get logs() { return logs; }, reopen() { logs.close(); logs = new TurnLogStore({ dir }); } };
+}
+const neverRun: AgentExecutor = { name: 'test', run: async () => { throw new Error('must not run inference'); } };
+
+for (const provider of ['claude', 'codex'] as const) test(`${provider} completion receipt survives death before publication and recovers once`, async (t) => {
+  const f = fixture(t);
+  const fake: AgentExecutor = { ...neverRun, async *runStream(input: ExecutorRunInput) {
+    input.onRecovery?.({ sessionId: 'native-session', turnId: 'native-turn', pid: 9999 });
+    yield { type: 'done', text: 'Saved answer', sessionId: 'native-session' };
+  } };
+  const executor = new RecoveryExecutor(fake, provider, f.logs.runtime);
+  for await (const event of executor.runStream({ requestId: f.request.id, userPrompt: 'edit' })) {
+    assert.equal(event.type, 'done'); // Simulated crash before any consumer publishes it.
+  }
+  f.reopen();
+  await recoverProviderRuns(f.logs, { claude: neverRun, codex: neverRun }, () => false);
+  await recoverProviderRuns(f.logs, { claude: neverRun, codex: neverRun }, () => false);
+  const frames = f.logs.read(f.request.id).frames;
+  assert.equal(frames.filter((frame) => frame.type === 'done').length, 1);
+  assert.equal(frames.at(-1)?.text, 'Saved answer');
+  const queue = new DurableTurnQueue({ dir: f.logs.queueDirectory(), logs: f.logs, lanes: new LaneQueue(), sendRaw() {}, execute: async () => { assert.fail('must not rerun'); } });
+  assert.equal(queue.owns(f.request.id), false);
+  queue.stop();
+  assert.equal(f.logs.runtime.accept(f.request).duplicate, true);
+});
+
+test('native inspection recovers only proven outcomes and preserves an existing unknown terminal', async (t) => {
+  const f = fixture(t);
+  const saved: SavedProviderRun = { version: 1, provider: 'codex', requestId: f.request.id, ownerPid: 99, sessionId: 'native', turnId: 'turn' };
+  f.logs.runtime.set('provider-runs', f.request.id, saved);
+  f.logs.reconcile(() => false);
+  const before = f.logs.read(f.request.id);
+  let inspections = 0;
+  const inspector = { ...neverRun, inspect: async () => { inspections++; return { status: 'completed' as const, result: { text: 'Native answer' } }; } };
+  await recoverProviderRuns(f.logs, { claude: neverRun, codex: inspector }, () => false);
+  assert.equal(inspections, 1);
+  assert.deepEqual(f.logs.read(f.request.id), before);
+  assert.equal(f.logs.runtime.get<any>('reconciliation', f.request.id)?.result.text, 'Native answer');
+});
+
+test('live prior owner prevents inspection and startup admission', async (t) => {
+  const f = fixture(t);
+  f.logs.runtime.set('provider-runs', f.request.id, { version: 1, provider: 'codex', requestId: f.request.id, ownerPid: 99, pid: 100 });
+  const inspector = { ...neverRun, inspect: async () => { assert.fail('must not inspect a live writer'); } };
+  await assert.rejects(recoverProviderRuns(f.logs, { claude: inspector, codex: inspector }, (pid) => pid === 100), /still running/);
+  assert.equal(f.logs.read(f.request.id).terminated, false);
+});
+
+test('missing result during streaming or approval remains unknown without a second inference', async (t) => {
+  const f = fixture(t);
+  f.logs.runtime.set('provider-runs', f.request.id, { version: 1, provider: 'claude', requestId: f.request.id, ownerPid: 99, sessionId: 'native' });
+  f.logs.append(f.request.id, { type: 'delta', text: 'partial' });
+  f.logs.append(f.request.id, { type: 'approval_request', approvalId: 'expired' });
+  await recoverProviderRuns(f.logs, { claude: neverRun, codex: neverRun }, () => false);
+  f.logs.reconcile(() => false);
+  assert.equal(f.logs.read(f.request.id).frames.at(-1)?.code, 'interrupted_unknown');
+  assert.equal(f.logs.runtime.get<any>('reconciliation', f.request.id)?.status, 'unsupported');
+});
+
+test('failed initial evidence write prevents provider execution', async (t) => {
+  const f = fixture(t);
+  const executor = new RecoveryExecutor({ ...neverRun, async *runStream() { assert.fail('must not execute'); } }, 'claude', f.logs.runtime);
+  f.logs.runtime.set = () => { throw new Error('disk full'); };
+  await assert.rejects(async () => { for await (const _ of executor.runStream({ requestId: f.request.id, userPrompt: 'edit' })) {} }, /disk full/);
+});
