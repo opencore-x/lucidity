@@ -11,7 +11,7 @@ is also merged; EAS 0.8.0 builds use source `e75b1251`. The existing Render pipe
 successfully deployed API source `7c18fbe7` and ran its database migrations.
 TestFlight now has iOS 0.8.0 (1205); Android remains built but unsubmitted.
 The DigitalOcean host is provisioned and its bootstrap is verified. Hosted
-staging is in progress under #491; source replication has not been enabled.
+staging is in progress under #491; replication is enabled only in isolated staging.
 Store build profiles still explicitly disable task sync.
 
 ## Current implementation checkpoint
@@ -37,7 +37,8 @@ service is authoritative.
   The [build receipt](../infra/powersync/test/results/digitalocean-2026-10-06.json)
   records the verified image loaded on the host and retained archives. The
   builder/firewall/tag are deleted; only the $12/month host remains. No staged
-  API or sync process is running yet.
+  API or sync process was running at that build checkpoint; both staging services
+  are now healthy as described below.
 - The owner declined GitHub payment; the existing Mac mini runner task remains
   separate. No GitHub billing changes or local Docker builds are authorized by
   this deployment. Use the tested remote artifact and retain its receipt.
@@ -57,15 +58,33 @@ service is authoritative.
   are installed. [Effective access checks](../infra/powersync/test/results/neon-permissions-2026-10-06.json)
   pass; `pgoutput` also reads a separate probe publication, and `wal2json` /
   `test_decoding` slot creation succeeds. The credential is trusted infrastructure,
-  not a WAL isolation boundary. All audit objects/slots are removed. Service
-  connection and hosted acceptance continue next.
+  not a WAL isolation boundary. All audit objects/slots are removed. The staged
+  service now connects with this role and completes its initial snapshot.
   Protected role URLs and the guarded SQL helper are under
   `.context/digitalocean-sync/`. Do not change production's project-wide
   replication setting before staging passes.
 - Staging uses its own Compose project/storage, loopback sync port 8081 and API
-  port 3002; the production sync hostname remains disabled. Effective Neon
-  grants, migration/snapshot load, host capacity and native staged acceptance
-  remain required. Protected working evidence is in
+  port 3002; the production sync hostname remains disabled. Commit `7e912934`
+  adds the guarded staging API, with only task-related routes and no background
+  workers. Real Clerk keys authenticate native testers; account deletion and
+  unrelated integrations are blocked. API/PowerSync health probes pass.
+- Commit `c31dbda6` adds the guarded hosted acceptance runner and its
+  [ten-group passing receipt](../infra/powersync/test/results/hosted-staging-2026-10-06.json).
+  Real Node SDK clients use the mobile SQLite schema, store and connector through
+  public HTTPS. Offline project/task creation survives restart and syncs through
+  Neon transactions; project numbering/moves, exact typed downloads, lost-ack
+  replay, external SQL changes, 1,100-task snapshots and revocation/recovery pass.
+  Final reconnect is 1.175 s and fresh bulk snapshot 3.304 s; no SDK errors.
+  Synthetic API keys are revoked and absence verified. These are not native
+  Clerk or physical-device results. Thirty host samples during preceding runs
+  retain at least 1,144.8 MiB available RAM, use at most 0.8 MiB swap and show no
+  PowerSync OOM kill; PowerSync peaks at 96.53% of one CPU during the burst.
+  This is a short small-client rehearsal, not sustained multi-application capacity.
+- Next: native hosted acceptance, service-restart recovery, and realistic
+  pre-existing-data backfill/load timing, then review production activation and
+  the mobile release cohort. The normal staging migrations used an empty database.
+  Do not leave an unused staging subscriber running indefinitely; it keeps the
+  staging Neon compute awake. Protected working evidence is in
   `.context/digitalocean-sync/`; account credentials stay in Keychain/protected
   provider configuration, never this document.
 
