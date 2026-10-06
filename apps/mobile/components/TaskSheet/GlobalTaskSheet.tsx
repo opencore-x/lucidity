@@ -85,7 +85,8 @@ import {
   formatRelativeTime,
 } from '@/utils/helpers';
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
-import { taskIdentifier, formatCapturedDueDate } from '@lucidity/shared';
+import { formatCapturedDueDate } from '@lucidity/shared';
+import { taskNumberLabel } from '@/lib/taskNumberLabel';
 import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
 import { commentAgentAsset } from './commentAgentAssets';
 
@@ -641,6 +642,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // After `task` above, not before — `.find` runs immediately, so reading `task`
   // any earlier is a TDZ crash that typecheck can't see through the closure.
   const taskProject = allProjects.find((p) => p.id === task?.projectId);
+  const numberLabel = task ? taskNumberLabel(task, taskProject?.key) : null;
   const assignees = useAssignees(taskProject);
 
   const { data: milestones = [] } = useMilestones(task?.projectId ?? null);
@@ -870,7 +872,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           // a concatenated Text keeps its first string when only a child's text changes, so
           // a rename from Fast mode or another device left the old title here.
           <Text
-            key={`${task.title}|${task.taskNumber ?? ''}`}
+            key={`${task.title}|${task.projectId ?? ''}|${numberLabel ?? ''}`}
             modifiers={[
               font({ size: 22, weight: 'semibold' }),
               multilineTextAlignment('leading'),
@@ -882,15 +884,13 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               }),
             ]}>
             <Text>{task.title}</Text>
-            {task.taskNumber != null ? (
+            {numberLabel ? (
               <Text
                 modifiers={[
                   foregroundStyle(MENU_VALUE_GRAY),
                   font({ size: 15, weight: 'regular' }),
                 ]}>
-                {/* PROC-142 when the project has a key, bare #142 when it doesn't —
-                    the same string the row shows and the one people quote. */}
-                {`  ${taskIdentifier(taskProject?.key, task.taskNumber) ?? `#${task.taskNumber}`}`}
+                {`  ${numberLabel}`}
               </Text>
             ) : null}
           </Text>

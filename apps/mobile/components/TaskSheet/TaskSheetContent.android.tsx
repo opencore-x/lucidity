@@ -67,7 +67,6 @@ import {
 } from '@expo/ui/jetpack-compose/modifiers';
 import {
   TASK_STATUS_VALUES,
-  taskIdentifier,
   type Comment,
   type TaskEvent,
   type Milestone,
@@ -79,6 +78,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { SURFACES } from '@/lib/androidTheme';
 import { FONTS } from '@/lib/fonts';
 import { useTaskGoals } from '@/hooks/useTaskGoals';
+import { taskNumberLabel } from '@/lib/taskNumberLabel';
 import { TASK_SHEET_COLORS } from './taskSheetTheme.android';
 import { commentAgentAsset } from './commentAgentAssets';
 import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
@@ -798,7 +798,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
   const project = props.projects.find((row) => row.id === task.projectId);
   const subtasks = allTasks.filter((row) => row.parentTaskId === task.id);
   const parents = taskParentCandidates(allTasks, task);
-  const identifier = taskIdentifier(project?.key, task.taskNumber);
+  const identifier = taskNumberLabel(task, project?.key);
 
   React.useEffect(() => {
     onEditingChange(!!editor);
