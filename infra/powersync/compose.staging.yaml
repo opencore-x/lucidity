@@ -1,0 +1,36 @@
+services:
+  api:
+    # Reuse the verified Node 24 runtime; API dependencies are in the checked
+    # deployment archive. No second image build or production entry point.
+    image: ${POWERSYNC_IMAGE:?Set the reviewed and tested image}
+    entrypoint: ['node', '/workspace/infra/powersync/staging-api.mjs']
+    working_dir: /workspace
+    restart: unless-stopped
+    init: true
+    user: '1000:1000'
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    env_file: ./api.staging.env
+    ports:
+      - '127.0.0.1:3002:3002'
+    volumes:
+      - ${STAGING_API_ROOT:?Set the verified API archive directory}:/workspace:ro
+      - ./staging-api.mjs:/workspace/infra/powersync/staging-api.mjs:ro
+    mem_limit: 384m
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3002/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }

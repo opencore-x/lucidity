@@ -37,6 +37,36 @@ project name isolates its storage volume and network from production. The
 staging API must use its separate Neon project and listen only on loopback port
 3002 (or publish its container port only there).
 
+`compose.staging.yaml` adds that API using the verified image's Node runtime and
+the checksum-verified API archive. Set `STAGING_API_ROOT` to its extracted root;
+create `infra/powersync/staging-api.mjs` as an empty mount target inside that root.
+Copy the two Compose files and `staging-api.mjs` to the deployment directory.
+Keep `api.staging.env` owner-only there, containing only `NODE_ENV=production`,
+the staging owner `DATABASE_URL`, approved Clerk publishable/secret keys,
+`POWERSYNC_URL=https://sync-staging.lucidity.my`, and a dedicated
+`POWERSYNC_PRIVATE_KEY` (PEM newlines may be literal `\n`). Do not copy a production
+environment file. The separate Compose environment contains the replication URL,
+storage password, image, bind port, API archive path and JWKS URL.
+
+Run both files with the explicit staging project:
+
+```sh
+sudo docker compose --env-file compose.staging.env -p lucidity-sync-staging \
+  -f compose.yaml -f compose.staging.yaml config --quiet
+sudo docker compose --env-file compose.staging.env -p lucidity-sync-staging \
+  -f compose.yaml -f compose.staging.yaml up -d
+```
+
+The staging entry point refuses any database hostname/name/owner or sync endpoint
+other than the isolated rehearsal environment. It exposes only task, project,
+milestone, user, search and sync routes through the real API. It runs no background
+workers or room sockets; account deletion and unrelated integrations return 403.
+This protects the live Clerk identities used for native sign-in. The container
+runs without root or Linux capabilities, with a read-only filesystem, loopback
+binding and a 384 MiB memory cap. Public root/JWKS checks return 200, anonymous
+task/credential requests return 401, and a wrong-database startup check fails
+before loading the API. This is a staging-only entry point, not the production API.
+
 After DNS points to the host, validate and install `Caddyfile.staging` as
 `/etc/caddy/Caddyfile`, then reload Caddy. It provisions HTTPS for the three
 hostnames, forwards staged sync with immediate streaming flushes, and leaves
