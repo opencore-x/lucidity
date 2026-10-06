@@ -1,10 +1,34 @@
 # Lucidity task replication
 
-PowerSync 1.27.0 distributes the task domain from PostgreSQL to an account's SQLite database. Writes still go through Lucidity's authenticated API and its operation receipts. Notes and Card Studio keep their existing storage paths. This directory prepares deployment for M13 task #484; no hosted instance, production migration or mobile release has been performed.
+PowerSync 1.27.0 distributes the task domain from PostgreSQL to an account's SQLite database. Writes still go through Lucidity's authenticated API and its operation receipts. Notes and Card Studio keep their existing storage paths. The implementation and production API migrations are merged; iOS 0.8.0 is in TestFlight with task sync disabled. Host setup and staged activation are tracked in task #491, under #471. See the [current rollout checkpoint](../../docs/mobile-sync-design.md).
 
-The source is the existing Neon database. PowerSync stores its buckets in a separate PostgreSQL database on the sync host. `compose.yaml` exposes the service only on `127.0.0.1:8080`; the host's HTTPS reverse proxy forwards the chosen sync hostname there, including streaming responses without buffering or a short request timeout. PostgreSQL storage has no published port. The proposed DigitalOcean machine and account preferences remain in the shared hosting record and task #471.
+The source is the existing Neon database. PowerSync stores its buckets in a separate PostgreSQL database on the sync host. `compose.yaml` exposes the service only on `127.0.0.1:8080`; the host's HTTPS reverse proxy forwards the chosen sync hostname there, including streaming responses without buffering or a short request timeout. PostgreSQL storage has no published port. DigitalOcean account preferences remain in the shared hosting record and task #471.
 
 `Dockerfile` installs the exact npm service version with the checked-in lockfile. The Docker Hub service image did not yet offer a 1.27.0 tag when checked, so this builds the tested package instead of silently using an older `latest` image. Node 24 and PostgreSQL 16.15 base images are pinned by digest. CI builds this image and runs the real application replication acceptance against it. Local development uses the same published Node service without building Docker images. The image recorded by [container acceptance run 37370481034](https://github.com/opencore-x/lucidity/actions/runs/37370481034) predates the JSON-null rule correction, so build and test a fresh image from the reviewed commit before publishing a release artifact.
+
+## Host bootstrap
+
+`cloud-init.yaml` provisions Ubuntu 24.04 with Docker, Compose, Caddy, a key-only
+`deploy` login, bounded container/system logs and 2 GiB of swap. Supply the
+operator's SSH public key through the Droplet creation API; no credentials belong
+in user-data. Attach a cloud firewall before creation: SSH only from the
+operator's current IP, public TCP 80/443, and outbound access for package pulls,
+Neon and certificate issuance. Enable DigitalOcean monitoring separately.
+
+The approved Singapore 1 vCPU / 2 GiB host is `opencore-apps-sgp1`
+(`68.183.179.14`, Droplet `606642548`). On 6 October, cloud-init completed,
+schema and shell validation passed, and a separate `deploy` SSH session verified
+password authentication disabled, Docker/Compose/Caddy running, swap active and
+no public database listener. The idle host had 1,581 MiB available memory and
+44 GiB free disk. These are bootstrap measurements, not service capacity tests.
+The initial Caddy configuration deliberately returns HTTP 503 until DNS and
+service configuration are ready. Keep the production sync build flag disabled.
+
+Check `sudo cloud-init status --long` before deploying. Ubuntu's SSH socket
+activation may not create `/run/sshd` before bootstrap validates the config;
+the script creates it explicitly. Keep the private SSH key and environment files
+outside Git. If the operator's public IP changes, update the narrow firewall
+rule through DigitalOcean before reconnecting.
 
 ## What the service can distribute
 
@@ -47,7 +71,7 @@ The real service uses API-issued JWTs and the API's JWKS endpoint. Acceptance co
 
 The Compose memory limits cap PowerSync at 768 MiB and storage at 512 MiB; they do not reserve host memory. These are starting limits, not a capacity measurement. A 2 GiB host shared with five apps has little remaining headroom; measure actual memory and replication load before placing all of them there. Increase capacity if the host cannot retain operating-system and application headroom. Local synthetic timings do not establish a production bill or phone performance.
 
-Read-only Neon Console inspection on 2026-10-06 verified the current plan, organization charges and usage, source autoscaling bounds, connection limits, and scale-to-zero setting. Account-specific evidence is maintained in the shared hosting record. The configured spending notification is an email threshold, not a hard spending cap. Estimate continuous replication from average compute size × running hours × the plan's CU-hour rate; that is total source compute, not necessarily additional spend. Storage, history, transfer, other projects, and any credits or account-specific terms still affect the bill. See [Neon's billing rates and calculation](https://neon.com/docs/introduction/plans#compute). The proposed DigitalOcean host remains unverified; a saved CLI context returned HTTP 401, so it supplies no capacity evidence. Measure realistic migration, initial snapshot, steady-state replication and reconnect load on the selected host before choosing the release cohort.
+Read-only Neon Console inspection on 2026-10-06 verified the current plan, organization charges and usage, source autoscaling bounds, connection limits, and scale-to-zero setting. Account-specific evidence is maintained in the shared hosting record. The configured spending notification is an email threshold, not a hard spending cap. Estimate continuous replication from average compute size × running hours × the plan's CU-hour rate; that is total source compute, not necessarily additional spend. Storage, history, transfer, other projects, and any credits or account-specific terms still affect the bill. See [Neon's billing rates and calculation](https://neon.com/docs/introduction/plans#compute). The DigitalOcean host bootstrap is verified above; service capacity remains unmeasured. Measure realistic migration, initial snapshot, steady-state replication and reconnect load on the selected host before choosing the release cohort.
 
 ## Operation and recovery
 
