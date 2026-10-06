@@ -1,0 +1,92 @@
+{
+  "startedAt": "2026-10-06T17:26:43.819Z",
+  "api": "https://api.lucidity.my",
+  "sync": "https://sync.lucidity.my",
+  "mode": "Read-only production snapshot for two authorized accounts; per-account authentication recorded below. No task/project writes.",
+  "accounts": [
+    {
+      "account": 1,
+      "authentication": "Read-only infrastructure-signed short-lived JWT (no active Clerk session)",
+      "counts": {
+        "tasks": 2,
+        "projects": 1,
+        "milestones": 0,
+        "task_occurrences": 0
+      },
+      "snapshotMs": 1712,
+      "exactAuthorizedProjection": true,
+      "pendingUploads": 0
+    },
+    {
+      "account": 2,
+      "authentication": "Existing Clerk session and API-issued JWT",
+      "counts": {
+        "tasks": 772,
+        "projects": 35,
+        "milestones": 36,
+        "task_occurrences": 182
+      },
+      "snapshotMs": 7905,
+      "exactAuthorizedProjection": true,
+      "pendingUploads": 0
+    }
+  ],
+  "sdkErrors": 0,
+  "finishedAt": "2026-10-06T17:26:57.666Z",
+  "status": "passed",
+  "source": "0098e91c",
+  "imageSource": "43fbef7f",
+  "image": "lucidity-powersync:43fbef7f",
+  "host": {
+    "id": 606642548,
+    "ip": "68.183.179.14",
+    "monthlyUSD": 12,
+    "availableMemoryMiB": 1352,
+    "swapUsedMiB": 0
+  },
+  "apiHosting": "Render (unchanged)",
+  "apiDeployment": "dep-db2imtd9fdbs739ia4cg",
+  "apiCommit": "8d5845e5a3adf0eaf32a4d1e59013f947a8b9b63",
+  "neonProject": "super-heart-71162262",
+  "productionSlot": "powersync_1_fe8c",
+  "observedLagBytes": 0,
+  "replicationRole": {
+    "name": "lucidity_sync",
+    "replication": true,
+    "superuser": false,
+    "createDb": false,
+    "createRole": false,
+    "bypassRls": false,
+    "ordinarySelectTables": [
+      "task_sync_tasks",
+      "task_sync_projects",
+      "task_sync_milestones",
+      "task_sync_occurrences",
+      "task_sync_project_access"
+    ],
+    "walScope": "Trusted infrastructure credential; publication and SELECT grants do not isolate WAL."
+  },
+  "proxyConfigSha256": "a03247d6456e87ceaad5b97df6f3d156cb49757c6cf95ae9ba5a2208252fc738",
+  "probes": {
+    "api": 200,
+    "jwks": 200,
+    "anonymousCredentials": 401,
+    "syncReadiness": 200,
+    "stagingSync": 503,
+    "stagingApi": 503
+  },
+  "stagingRetirement": {
+    "servicesStopped": 3,
+    "droppedInactiveSlot": "powersync_1_2d8e",
+    "neonPhysicalSlotsPreserved": true,
+    "retainedSourceDataAndStorageVolume": true,
+    "storageBackup": "/opt/apps/backups/staging-sync-storage-20261006.sql.gz",
+    "futureRestart": "Requires coordinated fresh sync storage and snapshot."
+  },
+  "clientCheckNotes": "Mac resolver cached negative answers for new hostnames. Check resolved public DNS and preserved original HTTPS/TLS hostname using a custom Node fetch dispatcher. Initial probe attempts failed locally before the final passing run. No client auth or service configuration was relaxed.",
+  "limitations": [
+    "No production task mutations were issued by this check. Hosted isolated native acceptance covers writes.",
+    "Physical-device battery and terminated-app background sync are not established.",
+    "Existing store binaries still disable task sync."
+  ]
+}

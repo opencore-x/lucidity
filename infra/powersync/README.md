@@ -1,12 +1,49 @@
 # Lucidity task replication
 
-PowerSync 1.27.0 distributes the task domain from PostgreSQL to an account's SQLite database. Writes still go through Lucidity's authenticated API and its operation receipts. Notes and Card Studio keep their existing storage paths. The implementation and production API migrations are merged; iOS 0.8.0 is in TestFlight with task sync disabled. Host setup and staged activation are tracked in task #491, under #471. See the [current rollout checkpoint](../../docs/mobile-sync-design.md).
+PowerSync 1.27.0 distributes the task domain from PostgreSQL to an account's SQLite database. Writes still go through Lucidity's authenticated API and its operation receipts. Notes and Card Studio keep their existing storage paths. The implementation and production API migrations are merged; iOS 0.8.0 is in TestFlight with task sync disabled. Production PowerSync is live on DigitalOcean; beta mobile activation follows under M13. Hosting is tracked in #491, under #471. See the [current rollout checkpoint](../../docs/mobile-sync-design.md).
 
 The source is the existing Neon database. PowerSync stores its buckets in a separate PostgreSQL database on the sync host. `compose.yaml` exposes the service only on `127.0.0.1:8080`; the host's HTTPS reverse proxy forwards the chosen sync hostname there, including streaming responses without buffering or a short request timeout. PostgreSQL storage has no published port. DigitalOcean account preferences remain in the shared hosting record and task #471.
 
 `Dockerfile` installs the exact npm service version with the checked-in lockfile. The Docker Hub service image did not yet offer a 1.27.0 tag when checked, so this builds the tested package instead of silently using an older `latest` image. Node 24 and PostgreSQL 16.15 base images are pinned by digest. The CI workflow builds this image and runs real application replication acceptance against it; the same commands can run on a disposable remote builder. Local development uses the same published Node service without building Docker images. The fresh remote build from main `43fbef7f` passes all 14 assertion groups and supersedes the older GitHub container artifact that predates the JSON-null correction. The image embeds the exact tested Sync Rules and service configuration.
 
-## Host bootstrap
+## Current deployment, 6 October
+
+Production sync runs at `https://sync.lucidity.my` on the approved DigitalOcean
+host. The production API stays on Render at `https://api.lucidity.my`; only
+`POWERSYNC_URL` and its dedicated signing key were added to that existing service.
+Render deployment `dep-db2imtd9fdbs739ia4cg` is live. Production Neon project
+`super-heart-71162262` now has logical replication enabled. Role `lucidity_sync`
+has SELECT on the five projection tables, no administrator membership or elevated
+attributes except REPLICATION. Slot `powersync_1_fe8c` is active. Its credential
+is trusted infrastructure because WAL access is broader than table grants.
+
+Production Compose is under `/opt/apps/lucidity-sync`, with owner-only
+`compose.production.env`. `Caddyfile.production` is installed; public readiness
+returns 200. The initial snapshot includes 774 tasks, 39 projects, 36 milestones,
+182 occurrences and 42 access rows. After staging shutdown the host has 1,352 MiB
+available RAM, zero swap use, and approximately 107 / 52 MiB used by PowerSync /
+storage. This is an initial observation, not a sustained capacity promise.
+
+All staging containers are stopped. Its private storage backup is
+`/opt/apps/backups/staging-sync-storage-20261006.sql.gz`; its volume, protected
+configuration and Neon source data remain. Only the confirmed inactive staging
+slot `powersync_1_2d8e` was dropped. Neon physical slots are unchanged. Both
+staging HTTPS hostnames return 503. A future rehearsal needs fresh sync storage
+and a fresh source snapshot; the retained old volume no longer has its source
+slot and must not be restarted blindly. Staging can now suspend; the active
+production subscriber keeps production compute awake.
+
+The bootstrap/staging observations below record the earlier rehearsal. Current
+mobile release state is in the linked rollout checkpoint.
+
+The [production receipt](test/results/production-2026-10-06.json) verifies exact
+authorized projections for two real accounts, zero SDK errors and no pending
+uploads. One uses an existing Clerk session and the real API credential endpoint;
+the other uses a short-lived infrastructure-signed token, explicitly recorded.
+The check performs no task/project mutations. Native writes were verified against
+isolated staging before activation.
+
+## Host bootstrap and staging rehearsal
 
 `cloud-init.yaml` provisions Ubuntu 24.04 with Docker, Compose, Caddy, a key-only
 `deploy` login, bounded container/system logs and 2 GiB of swap. Supply the

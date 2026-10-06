@@ -1,28 +1,52 @@
 # Mobile interactions and synchronization
 
-Status, 6 October 2026: **PowerSync integrated; local native acceptance and hosted preparation complete**.
+Status, 6 October 2026: **production PowerSync is live on DigitalOcean; beta mobile activation is next**.
 Track Lucidity **M13: Local-first sync**, under existing parent **#25**. The task
-service is authoritative for current status. Notes/iCloud and Card Studio keep
-their own storage contracts.
-
-[PR #437](https://github.com/opencore-x/lucidity/pull/437) is merged with all
-127 commits preserved. The version-only [PR #440](https://github.com/opencore-x/lucidity/pull/440)
-is also merged; EAS 0.8.0 builds use source `e75b1251`. The existing Render pipeline
-successfully deployed API source `7c18fbe7` and ran its database migrations.
-TestFlight now has iOS 0.8.0 (1205); Android remains built but unsubmitted.
-The DigitalOcean host is provisioned and its bootstrap is verified. Hosted
-staging is in progress under #491; replication is enabled only in isolated staging.
-Store build profiles still explicitly disable task sync.
+service is authoritative. Notes/iCloud and Card Studio retain their own contracts.
 
 ## Current implementation checkpoint
 
-Lucidity tasks #478-#486 are complete for implementation, local acceptance,
-hosted preparation, offline numbering, merges and verified EAS builds.
-Parent #25 remains open for the wider feature audit; actual
-hosting and release remain under #471 and its sync-service child #491. The task
-service is authoritative.
+- Branch `infra/digitalocean-sync`, PR #443, includes main `d8acb989` through merge
+  `0098e91c`. The offline plain-project implementation is `72d5c5a0`; hosted and
+  native receipts are `938d7695` / `ed4d47d9`. All 56 capture/real SQLite checks
+  and mobile types also pass after merging main.
+- Production API **remains on Render**, source `8d5845e5`, deployment
+  `dep-db2imtd9fdbs739ia4cg` live at 17:16 UTC. Only its two sync configuration
+  variables were added. API health/JWKS return 200; anonymous credentials return
+  401. Migrating the production API is outside #491 and remains in broader #471.
+- The tested PowerSync 1.27.0 image `lucidity-powersync:43fbef7f` and private
+  PostgreSQL storage run on the approved Singapore $12/month DigitalOcean host.
+  `Caddyfile.production` serves `https://sync.lucidity.my`; readiness returns 200.
+  Neon production logical replication is enabled, with dedicated `lucidity_sync`
+  credentials and slot `powersync_1_fe8c`. Five projection tables completed their
+  initial snapshot. This subscriber keeps production Neon compute awake.
+- Hosted native acceptance passes on iOS Simulator and Android Emulator, including
+  offline task creation/restart, account isolation, revoked edits/recovery, and
+  creating usable plain projects with tasks before reconnecting. Project/task UUIDs
+  remain stable; server-assigned IIP-1 / AIP-1 arrive automatically. These are real
+  native executables with verified fresh bundles, not new store binaries or
+  physical-device battery/background results.
+- Staging API/PowerSync/storage are stopped. Storage backup is protected at
+  `/opt/apps/backups/staging-sync-storage-20261006.sql.gz`; its volume/configuration
+  and source data remain. Only confirmed inactive staging slot `powersync_1_2d8e`
+  was dropped. Neon internal slots were untouched. Both staging hostnames return
+  503. A future staging run must use fresh sync storage and a fresh snapshot,
+  coordinated with its source slot; do not restart the old bucket volume blindly.
+- PR #437 preserved all 127 commits; version PR #440 shipped iOS 0.8.0 (1205)
+  to internal TestFlight. Android 0.8.0 (1204) is built but unsubmitted. Those store
+  builds **disable task sync**. The [production read-only snapshot check](../infra/powersync/test/results/production-2026-10-06.json)
+  passes exact authorized projections for both accounts with zero SDK errors. The
+  signed-in account obtains its JWT from the real API; the other uses a short-lived
+  infrastructure-signed token because it has no active Clerk session. Next: merge
+  #443 preserving commits, enable only beta profiles, prepare a separate
+  version-only release commit, then build and submit the new beta binaries.
+- GitHub Actions is blocked by account billing. The owner declined payment;
+  the existing Mac mini runner task is separate. Use the retained remote image
+  and actual local/hosted acceptance evidence. No local Docker build is needed.
+  Secrets stay outside Git; protected working evidence is under
+  `.context/digitalocean-sync/`. Shared account facts stay in the hosting memory.
 
-### Hosted staging checkpoint, 6 October
+### Historical staging evidence, 6 October (superseded by the checkpoint above)
 
 - Branch `infra/digitalocean-sync` starts from main `43fbef7f`. Host bootstrap is
   committed in `55ddda69`, isolated Compose/HTTPS configuration in `e6565e6e`.
