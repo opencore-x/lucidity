@@ -132,6 +132,10 @@ test('resending an accepted request replays its receipt without executing twice'
     await until(() => f.logs.read(a.id).terminated);
     q.enqueue(a);
     assert.equal(f.calls.length, 1);
+    q.stop();
+    // Server-created continuations and parsed phone requests need not have the same key order.
+    f.create().enqueue(Object.fromEntries(Object.entries(a).reverse()) as CodeRequest);
+    assert.equal(f.calls.length, 1);
     assert.throws(
       () => q.enqueue({ ...a, prompt: 'different request' }),
       /already belongs/,

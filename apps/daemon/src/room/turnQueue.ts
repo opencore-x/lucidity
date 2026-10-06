@@ -165,7 +165,7 @@ export class DurableTurnQueue {
       throw new Error('Queued turns require streaming replies.');
     const existing = this.entries.get(request.id);
     if (existing) {
-      if (JSON.stringify(existing.request) !== JSON.stringify(request))
+      if (JSON.stringify(HarnessRequestSchema.parse(existing.request)) !== JSON.stringify(HarnessRequestSchema.parse(request)))
         throw new Error('Request ID already belongs to another message.');
       for (const frame of this.deps.logs.read(request.id).frames)
         this.deps.sendRaw(frame);
