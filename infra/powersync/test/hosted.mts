@@ -14,17 +14,16 @@ import {
   milestoneColumns,
   occurrenceColumns,
 } from '../../../apps/mobile/lib/local-sync/task-schema';
-import {
-  saveTaskAction,
-  saveProjectAction,
-} from '../../../apps/mobile/lib/local-sync/task-store';
+import { saveTaskAction } from '../../../apps/mobile/lib/local-sync/task-store';
 import { taskConnector } from '../../../apps/mobile/lib/local-sync/task-connector';
+import { saveLocalProjectCapture } from '../../../apps/mobile/lib/local-sync/project-capture';
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const requireMobile = createRequire(join(repo, 'apps/mobile/package.json'));
 const requireDb = createRequire(join(repo, 'packages/db/package.json'));
 const { PowerSyncDatabase, LogLevels } = requireMobile('@powersync/node');
 const { uuidv7 } = requireMobile('uuidv7');
+const { literalProjectPlan } = requireMobile('@lucidity/shared');
 const { Client } = requireDb('pg');
 const api = 'https://api-sync-staging.lucidity.my';
 const sync = 'https://sync-staging.lucidity.my';
@@ -317,10 +316,39 @@ try {
   await projections(b, member);
   passed('Authorized snapshot, outsider isolation and exact typed projections');
   await a.disconnect();
-  const offlineProject = await saveProjectAction(a, owner.id, {
-    kind: 'create_project',
-    data: { id: uuidv7(), name: 'Offline project' },
-  });
+  const capture = {
+    id: uuidv7(),
+    planId: uuidv7(),
+    text: 'Offline project',
+    organizationId: null,
+    capturedAt: new Date().toISOString(),
+    timeZone: 'UTC',
+    state: 'queued' as const,
+    saveMode: 'local' as const,
+    plan: literalProjectPlan('Offline project', null),
+  };
+  const captureScope = { accountId: owner.id, apiUrl: api };
+  const captureRuntime = {
+    ...captureScope,
+    database: a,
+    userId: owner.id,
+    assertActive() {},
+  };
+  const offlineProject = {
+    project: await saveLocalProjectCapture(
+      capture,
+      new AbortController().signal,
+      captureScope,
+      captureRuntime,
+    ),
+  };
+  // The draft queue may restart before recording its acknowledgment.
+  await saveLocalProjectCapture(
+    capture,
+    new AbortController().signal,
+    captureScope,
+    captureRuntime,
+  );
   const offline = await saveTaskAction(a, owner.id, {
     kind: 'create',
     data: {
