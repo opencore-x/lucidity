@@ -16,12 +16,22 @@ import { useComputerStore } from '@/stores/computerStore';
 import { useApiNetworkStore } from '@/stores/apiNetworkStore';
 import { invalidateTasks } from '@/hooks/taskCache';
 import { withRequestTimeout } from '@/lib/request-timeout';
+import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
+import { saveLocalProjectCapture } from '@/lib/local-sync/project-capture';
 
 const Context = React.createContext<ProjectCaptureQueue | null>(null);
 
 export function ProjectCaptureProvider({ children }: { children: React.ReactNode }) {
   const { userId, getToken } = useAuth();
   const queryClient = useQueryClient();
+  const {
+    database,
+    userId: taskUserId,
+    accountId: taskAccountId,
+    apiUrl: taskApiUrl,
+    assertActive: assertTaskActive,
+  } = useTaskSync() ?? {};
   const getTokenRef = React.useRef(getToken);
   getTokenRef.current = getToken;
   const [queue, setQueue] = React.useState<ProjectCaptureQueue | null>(null);
@@ -160,6 +170,23 @@ export function ProjectCaptureProvider({ children }: { children: React.ReactNode
         ]);
         return project;
       },
+      createLocal: taskSyncEnabled
+        ? (capture, signal) =>
+            saveLocalProjectCapture(
+              capture,
+              signal,
+              { accountId: userId, apiUrl: base },
+              database && taskUserId && taskAccountId && taskApiUrl && assertTaskActive
+                ? {
+                    database,
+                    userId: taskUserId,
+                    accountId: taskAccountId,
+                    apiUrl: taskApiUrl,
+                    assertActive: assertTaskActive,
+                  }
+                : undefined
+            )
+        : undefined,
       onCreated: () => {
         void queryClient.invalidateQueries({ queryKey: ['projects'] });
         void queryClient.invalidateQueries({ queryKey: ['organizations'] });
@@ -182,7 +209,7 @@ export function ProjectCaptureProvider({ children }: { children: React.ReactNode
       lifecycle.remove();
       current.dispose();
     };
-  }, [userId, queryClient]);
+  }, [userId, queryClient, database, taskUserId, taskAccountId, taskApiUrl, assertTaskActive]);
   return <Context.Provider value={queue}>{children}</Context.Provider>;
 }
 

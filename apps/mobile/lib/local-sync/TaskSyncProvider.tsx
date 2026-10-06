@@ -17,6 +17,8 @@ import { registerTaskRuntime, type TaskRuntime } from './task-runtime';
 import { createTaskSyncSession } from './task-session';
 
 type State = TaskRuntime & {
+  accountId: string;
+  apiUrl: string;
   status: SyncStatus;
   pending: number;
   recoveryCount: number;
@@ -113,6 +115,8 @@ function AccountTaskSync({
       };
       const initial: State = {
         ...runtime,
+        accountId,
+        apiUrl,
         status: database.currentStatus,
         pending: 0,
         recoveryCount: 0,

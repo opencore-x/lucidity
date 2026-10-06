@@ -105,6 +105,12 @@ export const taskSyncSchema = new Schema({
   ),
   task_recurrence_clock: new Table({ today: column.text }, { localOnly: true }),
   task_sync_profile: new Table({ data: column.text }, { localOnly: true }),
+  // Atomic handoff receipt from the separate project-input queue. Retained after
+  // upload/rejection so a crash before that queue's acknowledgment cannot replay it.
+  task_sync_project_captures: new Table(
+    { command: column.text, project: column.text },
+    { localOnly: true },
+  ),
   task_sync_recoveries: new Table(
     {
       command: column.text,
