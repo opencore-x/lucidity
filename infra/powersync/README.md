@@ -30,6 +30,20 @@ the script creates it explicitly. Keep the private SSH key and environment files
 outside Git. If the operator's public IP changes, update the narrow firewall
 rule through DigitalOcean before reconnecting.
 
+For staging, use Compose project `lucidity-sync-staging`,
+`POWERSYNC_BIND_PORT=8081`, a separate protected environment file, and
+`PS_JWKS_URL=https://api-sync-staging.lucidity.my/api/sync/keys`. The explicit
+project name isolates its storage volume and network from production. The
+staging API must use its separate Neon project and listen only on loopback port
+3002 (or publish its container port only there).
+
+After DNS points to the host, validate and install `Caddyfile.staging` as
+`/etc/caddy/Caddyfile`, then reload Caddy. It provisions HTTPS for the three
+hostnames, forwards staged sync with immediate streaming flushes, and leaves
+`sync.lucidity.my` returning 503. An HTTPS certificate alone does not establish
+service readiness. Keep this staging configuration until the activation gates
+below pass; production eventually forwards to loopback 8080.
+
 ## What the service can distribute
 
 Migrations `0061_task_sync_projection.sql` through `0064_task_sync_domain_lock_order.sql` maintain five CDC projection tables inside the same transaction as the source change. Each task, project, milestone and occurrence has one payload and an audience array. The fifth table holds account-specific project access. The configured `powersync` publication includes only these tables. The intended direct SQL grants allow SELECT only on these projections; compatibility and effective permissions on Neon remain a deployment gate below. Sync Rules explicitly select fields, never the audience itself or future columns added to a source table. All records for an account occupy one bucket, avoiding a separate bucket for each task.

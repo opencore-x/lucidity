@@ -1,0 +1,14 @@
+# Keep production disabled until Neon staging and native acceptance pass.
+sync.lucidity.my {
+	respond "Task sync is not enabled yet." 503
+}
+
+sync-staging.lucidity.my {
+	reverse_proxy 127.0.0.1:8081 {
+		flush_interval -1
+	}
+}
+
+api-sync-staging.lucidity.my {
+	reverse_proxy 127.0.0.1:3002
+}
