@@ -27,6 +27,7 @@ import {
 import { LaneQueue } from './queue.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
+import { SavedWorkflow } from './automations/workflow.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
 import { runAutomationsCli } from './automations/cli.js';
@@ -278,6 +279,7 @@ async function main(): Promise<void> {
       }
     },
     store: automationStore,
+    resumable: (job) => job.id === 'builtin:briefing',
     validateRepo: designer.validateRepo,
     saveGuidance: designer.saveGuidance,
     connections: designer.connections,
@@ -293,7 +295,7 @@ async function main(): Promise<void> {
       let result: import('./jobs/runner.js').JobResult | undefined;
       await runJob(job.id.replace('builtin:', ''), queue, async () => {
         if (job.id === 'builtin:briefing')
-          result = await runBriefing(config, bounded, deliverer, attention);
+          result = await runBriefing(config, bounded, deliverer, attention, new SavedWorkflow(automationStore, run.id, signal));
         else if (job.id === 'builtin:weekly-review')
           result = await runWeeklyReview(config, bounded, deliverer);
         else if (job.id === 'builtin:goals')
