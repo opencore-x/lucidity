@@ -195,6 +195,17 @@ export default function AutomationRunScreen() {
             padding({ horizontal: palette.gutter }),
             refreshable(() => state.refresh({ runId: id })),
           ]}>
+          {run.workflow ? (
+            <Section title="Saved progress">
+              <Text>Attempt {run.workflow.attempts}{run.workflow.attempts > 1 ? ', resumed from saved work' : ''}</Text>
+              {run.workflow.steps.map((step) => (
+                <Text key={step.key} modifiers={[textSelection(true)]}>
+                  {step.key}: {step.status}{step.attempts > 1 ? ` (attempt ${step.attempts})` : ''}{step.error ? `\n${step.error}` : ''}
+                </Text>
+              ))}
+              {run.workflow.possibleAdditionalCost ? <Text>Interrupted generation may have incurred additional model usage.</Text> : null}
+            </Section>
+          ) : null}
           <Section>
             <ListRow
               busy={run.status === 'running'}
