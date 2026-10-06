@@ -1,6 +1,7 @@
--- Ordinary PostgreSQL reference setup, verified by the local acceptance suite.
--- Neon role creation and effective permissions must first pass the deployment
--- gate in README.md; do not run this unchanged or substitute an admin credential.
+-- Verified on local PostgreSQL 16 and isolated Neon PostgreSQL 17 staging.
+-- See README.md and test/results/neon-permissions-2026-10-06.json for the
+-- effective role grants and broader WAL access. Verify any pre-existing role;
+-- do not substitute an administrator credential.
 -- Run as the database owner after normal Drizzle migrations, on the selected branch.
 -- Create the password out of band; this script deliberately contains no password.
 -- SELECT grants and this publication limit configured reads, not all WAL access.

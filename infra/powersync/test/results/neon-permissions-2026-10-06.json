@@ -1,0 +1,52 @@
+{
+  "checked_at": "2026-10-06T16:02:22.983265+00:00",
+  "project_id": "bold-block-88564894",
+  "database": "lucidity_sync_staging",
+  "sql_role_creation_succeeded": true,
+  "role": {
+    "name": "lucidity_sync",
+    "superuser": false,
+    "replication": true,
+    "create_role": false,
+    "create_db": false,
+    "bypass_rls": false,
+    "memberships": []
+  },
+  "direct_sql": {
+    "users_select": false,
+    "tasks_select": false,
+    "projection_delete": false,
+    "schema_create": false,
+    "readable_tables": [
+      "task_sync_milestones",
+      "task_sync_occurrences",
+      "task_sync_project_access",
+      "task_sync_projects",
+      "task_sync_tasks"
+    ]
+  },
+  "migrations": {
+    "journal_entries": 65,
+    "latest_created_at": 1791227751568
+  },
+  "plugins": {
+    "pgoutput": {
+      "slot_creation_succeeded": true,
+      "outside_powersync_publication": {
+        "messages": 4,
+        "bytes": 172
+      }
+    },
+    "wal2json": {
+      "slot_creation_succeeded": true
+    },
+    "test_decoding": {
+      "slot_creation_succeeded": true
+    }
+  },
+  "probe_cleanup": {
+    "slots_remaining": 0,
+    "probe_table": null,
+    "publications": ["powersync"]
+  }
+}

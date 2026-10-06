@@ -47,10 +47,21 @@ service is authoritative.
   token was recovered from protected provider configuration and copied to
   Keychain; its location is recorded in the shared hosting memory. The older
   zone-specific token is invalid. No new Cloudflare token is needed.
-- Next: complete Neon management authentication, then create a
-  **separate Neon project** for role/replication verification. The earlier Neon
-  browser authorization expired after 60 seconds. Do not change production's
-  project-wide replication setting before staging passes.
+- Neon CLI profile `lucidity` is authenticated with credentials in Keychain.
+  Separate staging project `bold-block-88564894` (`lucidity-sync-staging`), branch
+  `br-holy-haze-azbezmj0`, PostgreSQL 17 in Singapore, is fixed at 0.25 CU with
+  default scale-to-zero. Logical replication is enabled **only on staging**;
+  production remains unchanged. Normal Drizzle migrations from `43fbef7f` pass.
+  SQL creation of the dedicated replication role succeeds without administrator
+  membership, CREATE ROLE/DB or RLS bypass. Five projection grants/publication
+  are installed. [Effective access checks](../infra/powersync/test/results/neon-permissions-2026-10-06.json)
+  pass; `pgoutput` also reads a separate probe publication, and `wal2json` /
+  `test_decoding` slot creation succeeds. The credential is trusted infrastructure,
+  not a WAL isolation boundary. All audit objects/slots are removed. Service
+  connection and hosted acceptance continue next.
+  Protected role URLs and the guarded SQL helper are under
+  `.context/digitalocean-sync/`. Do not change production's project-wide
+  replication setting before staging passes.
 - Staging uses its own Compose project/storage, loopback sync port 8081 and API
   port 3002; the production sync hostname remains disabled. Effective Neon
   grants, migration/snapshot load, host capacity and native staged acceptance
