@@ -102,17 +102,25 @@ service is authoritative.
   were used only for second-account setup; normal bundles were restored for
   assertions. This reuses existing native executables, not a new store build;
   physical-device background/battery behavior remains unverified.
-- The owner approved #492: plain project names must become immediately usable
-  offline so tasks can be added inside them. Implementation follows as a bounded
-  change to the existing capture/local-sync integration; older pending captures
-  and AI planning must retain their retry-safe route. Current receipt source
-  `5a0a0356` still queues plain project names until reconnecting.
+- The owner-approved #492 is implemented in `72d5c5a0`: new plain-name projects
+  save immediately to local SQLite and become usable offline. A persisted routing
+  choice preserves older HTTP captures and AI planning. An atomic local receipt
+  prevents duplicate handoff after a crash, even after upload rejection; account
+  and environment guards bind writes to the correct database. All 56 capture /
+  SQLite checks pass, including a real SQLITE_FULL rollback; types pass and lint
+  has only the existing getToken ref warning. The [hosted test](../infra/powersync/test/results/hosted-offline-project-2026-10-06.json)
+  passes all ten groups using the new handoff. [Native acceptance](../infra/powersync/test/results/native-offline-project-2026-10-06.json)
+  verifies creating a project, adding its task offline and cold-restarting on
+  both platforms. Automatic reconnect produces IIP-1 / AIP-1 once each and updates
+  both open native lists. Fresh bundles match tracked source; the native binaries
+  are reused and store profiles still disable sync.
 - Production preflight finds all migration timestamps present, including exact
   hashes for 0060–0064. Its 66 journal rows include an older extra entry; no journal
   was edited. Render's live API is now `8d5845e5`, with the same API/database/sync
   source as the tested artifact. Production replication and release sync flags
   remain off. Separate production secrets and validated proxy configuration are
-  prepared; activation follows the remaining project-creation work.
+  prepared; native project-creation acceptance now passes. Production API sync variables have
+  been configured; its deployment is being verified before replication activation.
 - Do not leave an unused staging subscriber running indefinitely; it keeps the
   staging Neon compute awake. Protected working evidence is under
   `.context/digitalocean-sync/`; credentials stay in Keychain/protected provider
