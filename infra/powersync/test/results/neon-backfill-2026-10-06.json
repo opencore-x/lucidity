@@ -1,0 +1,58 @@
+{
+  "status": "passed",
+  "startedAt": "2026-10-06T16:33:23.728Z",
+  "finishedAt": "2026-10-06T16:33:37.718Z",
+  "database": "lucidity_sync_migration_rehearsal",
+  "source": "43fbef7f",
+  "before": {
+    "users": 10,
+    "projects": 20,
+    "project_members": 108,
+    "milestones": 100,
+    "tasks": 5000,
+    "task_occurrences": 9200
+  },
+  "after": {
+    "users": 10,
+    "projects": 20,
+    "project_members": 108,
+    "milestones": 100,
+    "tasks": 5000,
+    "task_occurrences": 9200
+  },
+  "projections": {
+    "task_sync_tasks": 5000,
+    "task_sync_projects": 20,
+    "task_sync_milestones": 100,
+    "task_sync_occurrences": 9200,
+    "task_sync_project_access": 128
+  },
+  "baselineMigrations": 61,
+  "finalMigrations": 65,
+  "projectionMismatches": 0,
+  "upgradeWallMs": 12004,
+  "concurrentTraffic": {
+    "reads": {
+      "count": 46,
+      "errors": 0,
+      "maxLatencyMs": 396
+    },
+    "writes": {
+      "count": 41,
+      "errors": 0,
+      "maxLatencyMs": 1092
+    }
+  },
+  "scope": "Synthetic populated baseline through0060 upgraded through0064 on staging 0.25CU Neon. Wall time includes remote Docker/Drizzle startup; samples include TCP round trips. Production database untouched.",
+  "fixtureSqlSha256": "e3f1afe5c937bb54b483970504d79dcd284cb27ebe7378accab38c9a3300573a",
+  "cleanup": {
+    "databaseDeleted": true,
+    "absenceVerified": true,
+    "stagingSourceDatabasePreserved": true
+  },
+  "limitations": [
+    "Synthetic workload with explicit project memberships and daily recurrence; not a copy of production data.",
+    "Wall time includes SSH/container/Drizzle startup; concurrent SQL latencies include network round trips.",
+    "Single short migration at fixed 0.25CU; this is not a sustained capacity guarantee."
+  ]
+}

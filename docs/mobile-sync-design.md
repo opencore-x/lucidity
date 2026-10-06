@@ -85,9 +85,23 @@ service is authoritative.
   uploads and a connected member resumes downloads automatically. Six SDK errors
   occur during the deliberate outage; the same volume survives. This does not
   establish native background-execution behavior.
-- Next: native hosted acceptance and realistic
-  pre-existing-data backfill/load timing, then review production activation and
-  the mobile release cohort. The normal staging migrations used an empty database.
+- The [populated migration rehearsal](../infra/powersync/test/results/neon-backfill-2026-10-06.json)
+  also passes on a separate disposable database in staging: 5,000 tasks,
+  9,200 occurrences, 20 projects, 108 memberships and 100 milestones survive
+  migration from 0060 through 0064 with exact task payload/audience equality.
+  Wall time including container/Drizzle startup is 12.004 s; concurrent reads and
+  writes have no errors, with maximum observed latencies of 396 / 1,092 ms.
+  The synthetic rehearsal database is deleted and absence verified.
+- Next: native hosted acceptance, then review production activation and
+  the mobile release cohort. Native bundles from app source `5a0a0356` are under
+  `.context/digitalocean-sync/native-{ios,android}/`; both source maps match
+  tracked app code and freshly compiled shared code. The existing development
+  iOS executable is unchanged, with its bundle/config backed up; its normal
+  sign-in reaches staging and reports Up to date. Native testing is in progress,
+  not yet accepted. The projects composer retains its existing capture queue;
+  plain-name project creation currently waits for network even though the local
+  project facade is implemented. The owner was asked whether to make those
+  projects immediately usable offline while task-in-project checks continue.
   Do not leave an unused staging subscriber running indefinitely; it keeps the
   staging Neon compute awake. Protected working evidence is in
   `.context/digitalocean-sync/`; account credentials stay in Keychain/protected

@@ -100,9 +100,9 @@ A fresh 1,100-task snapshot converged in 3.304 seconds in the final run.
 Thirty host samples during preceding runs retained at least 1,144.8 MiB available
 memory, with at most 0.8 MiB swap used and no PowerSync OOM kill. PowerSync reached
 96.53% of one CPU in the short burst. This supports this small rehearsal, not a
-sustained load or five-application capacity claim. Native hosted acceptance,
-and realistic backfill/load rehearsal remain before
-production activation. Production replication and store sync flags remain off.
+sustained load or five-application capacity claim. Native hosted acceptance
+remains before production activation. Production replication and store sync flags
+remain off.
 
 The [restart receipt](test/results/hosted-restart-2026-10-06.json) additionally
 verifies stopping PowerSync, restarting its PostgreSQL storage, then starting
@@ -110,6 +110,27 @@ PowerSync with the same persistent volume. A queued task uploads afterward, and
 an already-connected member resumes downloads automatically. All eleven groups
 pass; six SDK error events occur during the deliberate outage. This is service
 recovery evidence, not a physical phone's background-execution guarantee.
+
+The [populated backfill rehearsal](test/results/neon-backfill-2026-10-06.json)
+upgraded a separate disposable database on staging's fixed 0.25-CU compute from
+the 61-entry journal through migration 0060 to all 65 entries through 0064.
+The synthetic workload contains 5,000 tasks, 9,200 occurrences, 20 projects,
+108 memberships, 100 milestones and ten users; all counts survive and all task
+payloads/audiences match their source functions. Upgrade wall time, including
+remote container/Drizzle startup, was 12.004 seconds. Concurrent reads and writes
+had no errors; their maximum observed latencies were 396 ms and 1,092 ms.
+The rehearsal database was deleted and absence verified afterward; the staging
+sync database was preserved. This was synthetic data, not a production copy.
+
+To reproduce, create only `lucidity_sync_migration_rehearsal` in the isolated
+staging project. Run the verified API archive's normal Drizzle migration command
+with an owner-only environment file targeting that database and an overlay of
+`meta/_journal.json` containing entries 0 through 60. Then apply
+`test/backfill-fixtures.sql`, which refuses another database or a populated /
+already-projected schema. Remove the journal overlay and run the normal migration
+command again while measuring concurrent reads/writes. Verify counts, payloads,
+audiences and journal completion before deleting this disposable database. Never
+edit the production journal or manually apply migrations outside it.
 
 ## What the service can distribute
 
