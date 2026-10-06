@@ -233,6 +233,18 @@ export const AutomationRunSchema = z.object({
   costUsd: z.number().optional(),
   sessionId: z.string().optional(),
   summary: z.string().default(''),
+  cancelRequested: z.boolean().optional(),
+  workflow: z.object({
+    version: z.number().int(),
+    attempts: z.number().int(),
+    possibleAdditionalCost: z.boolean(),
+    steps: z.array(z.object({
+      key: z.string(),
+      status: z.enum(['running', 'completed', 'uncertain', 'failed']),
+      attempts: z.number().int(),
+      error: z.string().optional(),
+    })),
+  }).optional(),
   error: z.string().optional(),
   parentRunId: id.optional(),
   input: AutomationInputSchema.optional(),

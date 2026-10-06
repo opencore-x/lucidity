@@ -431,3 +431,41 @@ test('editing a temporarily paused job preserves its pause and next scheduled ru
   assert.equal(f.store.jobs()[0]!.pausedUntil, '2026-10-16T08:00:00.000Z');
   assert.equal(f.store.jobs()[0]!.nextRunAt, '2026-10-18T04:30:00.000Z');
 });
+
+test('accepted resumable work waits while paused or disabled and cancellation survives restart', async (t) => {
+  const f = fixture(t);
+  f.deps.resumable = (job) => job.id === 'builtin:briefing';
+  f.service.registerBuiltin('builtin:briefing', 'Briefing', { ...input().schedule, frequency: 'daily' });
+  const run: AutomationRun = { id: 'accepted', jobId: 'builtin:briefing', jobName: 'Briefing', stage: 'builtin', trigger: 'scheduled', status: 'running', startedAt: '2026-09-18T10:00:00.000Z', summary: 'Saved answer', feedback: [], directions: [], workflow: { version: 1, attempts: 1, steps: [], possibleAdditionalCost: false } };
+  f.store.saveRun(run);
+  const job = f.store.jobs()[0]!;
+  f.store.saveJob({ ...job, enabled: false });
+  const restarted = new AutomationService(f.deps);
+  restarted.tick();
+  await settle();
+  assert.equal(f.calls.length, 0);
+  f.store.saveJob({ ...job, pausedUntil: '2026-09-19T10:00:00.000Z' });
+  restarted.tick();
+  await settle();
+  assert.equal(f.calls.length, 0);
+  await restarted.command({ action: 'cancel', runId: run.id });
+  f.store.saveJob(job);
+  new AutomationService(f.deps).tick();
+  await settle();
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.store.run(run.id).status, 'cancelled');
+});
+
+test('an accepted briefing resumes its same identity even when missed-occurrence catch-up is disabled', async (t) => {
+  const f = fixture(t);
+  f.deps.resumable = (job) => job.id === 'builtin:briefing';
+  f.service.registerBuiltin('builtin:briefing', 'Briefing', { ...input().schedule, frequency: 'daily' });
+  f.store.saveRun({ id: 'accepted', jobId: 'builtin:briefing', jobName: 'Briefing', stage: 'builtin', trigger: 'scheduled', status: 'running', startedAt: '2026-09-18T10:00:00.000Z', summary: 'Saved answer', feedback: [], directions: [], workflow: { version: 1, attempts: 1, steps: [], possibleAdditionalCost: false } });
+  const restarted = new AutomationService(f.deps);
+  restarted.tick();
+  restarted.tick();
+  await settle();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0]?.id, 'accepted');
+  assert.equal(f.store.run('accepted').workflow?.attempts, 2);
+});
