@@ -202,6 +202,32 @@ The Compose memory limits cap PowerSync at 768 MiB and storage at 512 MiB; they 
 
 Read-only Neon Console inspection on 2026-10-06 verified the current plan, organization charges and usage, source autoscaling bounds, connection limits, and scale-to-zero setting. Account-specific evidence is maintained in the shared hosting record. The configured spending notification is an email threshold, not a hard spending cap. Estimate continuous replication from average compute size × running hours × the plan's CU-hour rate; that is total source compute, not necessarily additional spend. Storage, history, transfer, other projects, and any credits or account-specific terms still affect the bill. See [Neon's billing rates and calculation](https://neon.com/docs/introduction/plans#compute). The DigitalOcean host bootstrap is verified above; service capacity remains unmeasured. Measure realistic migration, initial snapshot, steady-state replication and reconnect load on the selected host before choosing the release cohort.
 
+### Production activation and staging retirement
+
+After the staged acceptance gates pass, use Compose project `lucidity-sync`
+with the reviewed image, `POWERSYNC_BIND_PORT=8080`, a separate storage password
+and the production direct replication URL. Keep its protected environment file
+in `/opt/apps/lucidity-sync/compose.production.env`. The production API remains
+on Render; add only its `POWERSYNC_URL=https://sync.lucidity.my` and a separately
+generated `POWERSYNC_PRIVATE_KEY`, then deploy the existing reviewed API source.
+Verify the public JWKS before starting the subscriber. Do not copy the staging
+API entry point, staging signing key or staging database URL into production.
+
+Validate and install `Caddyfile.production` only after the production subscriber
+is ready and its first snapshot succeeds. It exposes production sync with
+streaming flushes and returns 503 for both retired staging routes. Mobile release
+flags remain a separate rollout: provisioning a server does not enable installed
+clients. Keep the authenticated upload API available for enabled clients.
+
+Before retiring staging, verify native test queues are empty and retain recovery
+records and test evidence. Stop only the `lucidity-sync-staging` services, back up
+its private storage, and drop only its confirmed inactive logical slot in the
+staging database. Never touch Neon's internal physical slots or production's
+logical slot. Keep source data and protected configuration for inspection; a
+future staging rehearsal needs fresh sync storage and a new snapshot after its
+slot is dropped. This removes the idle subscriber that otherwise keeps staging's
+compute awake. Do not reuse this teardown for a routine production outage.
+
 ## Operation and recovery
 
 Monitor readiness, replication lag, oldest pending mobile upload, rejected edits, storage disk use, PostgreSQL connections and memory. Alert before disk reaches 80% and before the source replication slot retains 1 GiB of WAL; tune these initial thresholds to the actual source/host capacity. Inspect `pg_replication_slots` with `pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)` for the retained-byte count. A stopped service can retain source WAL until slot cleanup. Neon currently documents automatic removal of inactive slots after approximately 40 hours, so an extended outage can require a new snapshot; verify the actual slot before restarting. Stopping containers is not a complete rollback. Avoid dropping an active slot or deleting storage to resolve a routine incident. See [Neon's inactive-slot behavior](https://neon.com/docs/guides/logical-replication-neon#unused-replication-slots).
