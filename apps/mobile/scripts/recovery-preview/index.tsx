@@ -8,6 +8,11 @@ import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import RunReview from '../../components/code/run-review-screen';
+import AutomationRun from '../../components/automations/AutomationRunScreen';
+import { AutomationSnapshotSchema } from '@lucidity/shared';
+import { useAutomationStore } from '../../stores/automationStore';
+import { LARGE_TITLE_SCREEN_OPTIONS } from '../../lib/headerConfig';
+import { navigationRef } from '../goals-preview/router';
 import { LucidRoomClient, setSharedRoomClient } from '../../lib/roomClient';
 import { useComputerStore } from '../../stores/computerStore';
 import { useComputerDraftStore } from '../../stores/computerDraftStore';
@@ -35,11 +40,44 @@ setSharedRoomClient(client);
 void client.connect();
 const cache = new QueryClient();
 const Stack = createNativeStackNavigator();
-function Screen() {
+const workflow = {
+  version: 1,
+  attempts: 2,
+  possibleAdditionalCost: true,
+  steps: [
+    { key: 'Collect context', status: 'completed', attempts: 1 },
+    { key: 'Generate briefing', status: 'completed', attempts: 2 },
+    { key: 'Save briefing', status: 'completed', attempts: 1 },
+    { key: 'Deliver notification', status: 'uncertain', attempts: 1 },
+  ],
+};
+useAutomationStore.setState({
+  snapshot: AutomationSnapshotSchema.parse({
+    jobs: [],
+    runs: [
+      {
+        id: 'workflow-fixture',
+        jobId: 'builtin:briefing',
+        jobName: 'Daily briefing',
+        stage: 'builtin',
+        trigger: 'scheduled',
+        status: 'interrupted',
+        startedAt: new Date().toISOString(),
+        summary:
+          'Your briefing was saved. Check whether the notification arrived before running it again.',
+        workflow,
+      },
+    ],
+    pendingRuns: [],
+    scheduledWork: false,
+    connections: { figma: false, pinterest: false },
+  }),
+});
+function Menu() {
   const connected = useComputerStore((s) => s.status === 'open');
   const { colorScheme, setColorScheme } = useColorScheme();
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, paddingTop: 190, gap: 24 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
         <Button
           title={connected ? 'Disconnect' : 'Reconnect'}
@@ -52,7 +90,21 @@ function Screen() {
           }
         />
       </View>
-      <RunReview />
+      <Button
+        title="Interrupted work"
+        onPress={() =>
+          navigationRef.navigate('review', {
+            id: '019c3705-bee7-7d39-aed8-18bfd0344870',
+            repoId: 'fixture',
+          })
+        }
+      />
+      <Button
+        title="Saved workflow progress"
+        onPress={() =>
+          navigationRef.navigate('workflow', { id: 'workflow-fixture' })
+        }
+      />
     </View>
   );
 }
@@ -64,16 +116,22 @@ function Preview() {
   }, [loaded]);
   if (!loaded) return null;
   return (
-    <NavigationContainer theme={NAV_THEME[colorScheme]}>
-      <Stack.Navigator>
+    <NavigationContainer ref={navigationRef} theme={NAV_THEME[colorScheme]}>
+      <Stack.Navigator screenOptions={LARGE_TITLE_SCREEN_OPTIONS}>
+        <Stack.Screen
+          name="preview"
+          component={Menu}
+          options={{ title: 'Preview' }}
+        />
         <Stack.Screen
           name="review"
-          component={Screen}
+          component={RunReview}
           initialParams={{
             id: '019c3705-bee7-7d39-aed8-18bfd0344870',
             repoId: 'fixture',
           }}
         />
+        <Stack.Screen name="workflow" component={AutomationRun} />
       </Stack.Navigator>
     </NavigationContainer>
   );
