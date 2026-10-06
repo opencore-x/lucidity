@@ -32,7 +32,9 @@ function AccountSession({ children, getToken, resetUi }: Omit<Props, 'sessionKey
     latestGetToken.current = getToken;
   }, [getToken]);
   React.useLayoutEffect(() => {
-    const release = setTokenGetter(() => latestGetToken.current());
+    const release = setTokenGetter((options) =>
+      options ? latestGetToken.current(options) : latestGetToken.current(),
+    );
     setReady(true);
     return release;
   }, []);
