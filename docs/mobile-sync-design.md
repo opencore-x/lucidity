@@ -5,40 +5,43 @@ Track Lucidity **M13: Local-first sync**, under existing parent **#25**. The tas
 service is authoritative for current status. Notes/iCloud and Card Studio keep
 their own storage contracts.
 
-Work is on `ankitsejwal/offline-first-mobile-app` in
-[draft PR #437](https://github.com/opencore-x/lucidity/pull/437). Production
-PowerSync hosting and the released mobile app have not changed. The authorized main-branch merge will run the existing Render API deployment and database migrations; logical replication remains disabled. The native path is
-opt-in with `EXPO_PUBLIC_TASK_SYNC_ENABLED=1`; do not enable a release cohort
-before its signed-in native acceptance and staged service setup pass.
+[PR #437](https://github.com/opencore-x/lucidity/pull/437) is merged with all
+127 commits preserved. The version-only [PR #440](https://github.com/opencore-x/lucidity/pull/440)
+is also merged; EAS 0.8.0 builds use source `e75b1251`. The existing Render pipeline
+successfully deployed API source `7c18fbe7` and ran its database migrations.
+PowerSync hosting and the published mobile app have not changed. Store build
+profiles explicitly disable task sync; logical replication remains disabled.
 
 ## Current implementation checkpoint
 
-Lucidity tasks #478-#485 are complete for implementation, local acceptance,
-hosted preparation and offline numbering. #486 tracks the authorized merge and
-EAS builds. Parent #25 remains open for the wider feature audit; actual
+Lucidity tasks #478-#486 are complete for implementation, local acceptance,
+hosted preparation, offline numbering, merges and verified EAS builds.
+Parent #25 remains open for the wider feature audit; actual
 hosting and release remain under #471. The task service is authoritative.
 
 | Task | Completed evidence | Staged rollout remaining |
 | --- | --- | --- |
-| #478 Retry-safe uploads | Account-scoped receipts; lost-ack and remote-Trash replay through the actual API | Migrations and API deployment |
+| #478 Retry-safe uploads | Account-scoped receipts; lost-ack and remote-Trash replay through the actual API | Hosted activation and mobile cohort |
 | #479 Account replication | Authorized CDC projections; real two-account pending/in-flight switches on both platforms | Effective Neon role grants and staging |
 | #480 Device reads | SQLite lists, details, search, counts, projects, milestones and occurrences; mounted native lists receive downloads | Staging dataset and release cohort |
 | #481 Offline mutations | Atomic task/tree commands, creation, order, completion, recurrence, Trash and Undo; restart and automatic reconnect | Staging and native release |
 | #482 Status/recovery | Native retry/copy/export/discard; mounted recovery updates; real SQLITE_FULL rollback | Staging and operational monitoring |
 | #483 Native acceptance | 32 fixture checks on each platform; 12 Android and nine iOS full-UI check groups | Physical-device battery and release checks |
 | #484 Hosted preparation | Pinned service, Compose, JWT/rules, monitoring/runbook; Neon plan and compute assumptions verified | Host capacity, effective grants, reviewed image and deployment under #471 |
-| #485 Offline project numbers | Stable UUIDs, explicit pending labels, authoritative numbering, checkpoint/replay/concurrency regressions | New native builds under #486 |
+| #485 Offline project numbers | Stable UUIDs, explicit pending labels, authoritative numbering, checkpoint/replay/concurrency regressions | Hosted activation and mobile cohort |
+| #486 Merge and EAS builds | PR #437 preserves 127 commits; version PR #440; verified iOS 1205 and Android 1204 artifacts; API live | Store submission and staged activation |
 
 ### Current evidence and next action
 
 The signed-in native acceptance checkpoint is `7070e760`. The later numbering
 follow-up below adds UI/API fixes and focused regressions; its text change has
-type/lint coverage and will be compiled in the new store binaries.
+type/lint coverage and is compiled in the new store binaries.
 Android full-UI evidence is committed in `0301e4ad`, iOS in `0fb9bd0e`, under
 `spikes/mobile-sync/results/native-{android,ios}-full-ui/result.json`. Both
-pristine application bundles are restored. The existing EAS native executables
-remain `38f8054c`; later JavaScript/Hermes bundles compiled locally. This was not
-a fresh local native compilation or a store release. GitHub refused newer jobs
+pristine application bundles are restored. Those acceptance runs used EAS native
+executables from `38f8054c`; later JavaScript/Hermes bundles compiled locally.
+Those runs were not fresh local native compilations or a store release. The new
+EAS store binaries are recorded below. GitHub refused newer jobs
 because of the account billing/spending limit; local acceptance did not require
 changing billing or requesting another cloud build.
 
@@ -51,9 +54,10 @@ A real SQLite/mounted QueryObserver regression failed before that fix and passed
 after it; already-open native task and recovery screens now reflect changes.
 
 - Automated checks pass: 456 mobile unit, 41 real SQLite, 391 API and two
-  SQLite-to-real-API upload cases. Mobile types and changed-file lint pass, with
-  one pre-existing account-provider effect warning. The actual PowerSync 1.27
-  service passes 14 strict source-projection assertion groups, including the
+  SQLite-to-real-API upload cases. Mobile types pass. The numbering follow-up's
+  changed-file lint has no errors and four existing task-sheet warnings; the
+  earlier account-provider check retains one existing effect warning. The actual
+  PowerSync 1.27 service passes 14 strict source-projection assertion groups, including the
   corrected JSON-null rule. The older container CI artifact predates that rule
   correction and must be rebuilt and tested before deployment.
 - Both full native fixtures pass 32 checks, including lost acknowledgment,
@@ -108,13 +112,12 @@ free at 00:45 UTC after testing. Simulator runtimes, both devices' application
 data, test artifacts and databases remain intact. Cache receipts are in
 `.context/native-acceptance/disk-*-cleanup.json`; macOS swap is untouched.
 
-On 6 October the owner authorized finishing the numbering follow-up, merging
-PR #437 with its history preserved, and building new iOS/Android binaries on EAS.
-DigitalOcean remains for the next session. The merge triggers Render's existing
-API build and migration pipeline; verify its outcome before claiming deployment.
-Prepare the version bump in its own release commit, build `testflight` and
-`play-internal`, and verify the actual signed artifacts. These commands do not
-submit to either store. Production profiles explicitly set task sync to `0` and
+On 6 October the owner authorized the merges and both new EAS builds, leaving
+DigitalOcean for the morning. The merges and existing Render deployment are
+complete. Both store builds finished from clean merged source `e75b1251` and
+passed signed-artifact verification: iOS 0.8.0 (1205), Android 0.8.0 (1204).
+#486 is complete. See [the build record](mobile-builds-2026-10-06.md) for exact
+build IDs, hashes and verification scope. No store submission was made.
 Android inherits the resource limits tested by native acceptance.
 
 The staged gates in [`infra/powersync/README.md`](../infra/powersync/README.md)
