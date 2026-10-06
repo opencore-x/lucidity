@@ -82,6 +82,7 @@ export function ListRow({
   symbol,
   symbolColor,
   busy = false,
+  wrap = false,
   title,
   subtitle,
   subtitleColor = MUTED,
@@ -93,6 +94,7 @@ export function ListRow({
   symbol?: string;
   symbolColor?: string;
   busy?: boolean;
+  wrap?: boolean;
   title: string;
   subtitle?: string;
   subtitleColor?: string;
@@ -112,9 +114,9 @@ export function ListRow({
         <Glyph symbol={symbol} color={symbolColor ?? palette.accent} />
       ) : null}
       <VStack alignment="leading" spacing={2}>
-        <Text modifiers={[lineLimit(1)]}>{title}</Text>
+        <Text modifiers={[wrap ? lineLimit() : lineLimit(1)]}>{title}</Text>
         {subtitle ? (
-          <Text modifiers={[font({ size: 13 }), foregroundStyle(subtitleColor), lineLimit(2)]}>
+          <Text modifiers={[font({ size: 13 }), foregroundStyle(subtitleColor), wrap ? lineLimit() : lineLimit(2)]}>
             {subtitle}
           </Text>
         ) : null}
