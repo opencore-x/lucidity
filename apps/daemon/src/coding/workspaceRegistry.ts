@@ -8,6 +8,7 @@ import { LaneQueue } from '../queue.js';
 import { resolveRepo } from './repos.js';
 import { ensureWorkspace, sessionWorktreePath, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
 import type { CodeTurnRequest } from './runCodeTurn.js';
+import { inspectRun, continuationRequest } from './runReview.js';
 
 const cities = ['Delhi', 'Chicago', 'San Diego', 'Lisbon', 'Kyoto', 'Oslo', 'Lima', 'Perth'];
 type SavedWorker = WorkerWorkspace & { path?: string; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
@@ -159,6 +160,13 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'inspect-run' || command.action === 'continue-run') {
+      if (!command.repoId) throw new Error('Select a repository.');
+      const repo = this.repo(command.repoId);
+      const path = command.checkout ? repo.root : command.workerId ? this.store.get<SavedWorker>('workers', command.workerId)?.path : undefined;
+      if (command.action === 'continue-run') return { workers: this.list(command.repoId), review: this.store.get('run-reviews', command.requestId!) };
+      return { workers: this.list(command.repoId), review: await inspectRun(this.store, command, path) };
+    }
     if (command.checkout) return this.checkout(command, commandId);
     if (command.action === 'clear-history') throw new Error('Select Main checkout to clear its history.');
     const { action, repoId } = command;
@@ -206,5 +214,12 @@ export class WorkspaceRegistry {
       }
     }
     return { workers: this.list(repoId) };
+  }
+  continuation(command: WorkspaceCommand) {
+    if (!command.repoId) throw new Error('Select a repository.');
+    this.repo(command.repoId);
+    if (command.workerId && this.store.get<SavedWorker>('workers', command.workerId)?.state !== 'ready')
+      throw new Error('Restore this worker before continuing.');
+    return continuationRequest(this.store, command);
   }
 }

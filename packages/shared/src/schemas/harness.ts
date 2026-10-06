@@ -113,6 +113,8 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // server-side through the daemon's allowlist to an absolute path — the phone
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
+  recoveryOf: z.uuidv7().optional(),
+  recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
@@ -843,6 +845,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),
     state: z.enum(['queued', 'running']),
+    blockedBy: z.uuidv7().optional(),
+    message: z.string().optional(),
   }),
   z.object({
     // Durable receipt written before execution; recovery only pulls saved output.

@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { HarnessRequest } from '@lucidity/shared';
+import type { HarnessRequest, RunReview } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
 
 const terminalTypes = new Set(['done', 'error', 'cancelled']);
@@ -95,6 +95,16 @@ export class RuntimeStore {
       if (old?.command && old.command !== payload)
         throw new Error('This request ID already belongs to different input.');
       if (old) return { duplicate: true, frames: this.read(request.id).frames };
+      if (request.kind === 'code' && request.recoveryOf) {
+        const review = this.get<RunReview>('run-reviews', request.recoveryOf);
+        const source = this.command(request.recoveryOf);
+        if (!review || review.reviewId !== request.recoveryReviewId || review.continuationId !== request.id ||
+            source?.kind !== 'code' || conversationKey(source) !== conversationKey(request) ||
+            this.read(source.id).frames.at(-1)?.code !== 'interrupted_unknown' ||
+            review.continuedAt || !request.prompt.trim() || request.prompt.trim().startsWith('/') || request.prompt.trim() === source.prompt.trim())
+          throw new Error('A current review is required before continuing this interrupted turn.');
+        this.set('run-reviews', source.id, { ...review, continuedAt: new Date().toISOString(), instruction: request.prompt });
+      }
       this.db.prepare('INSERT INTO runs (id,command,conversation,updated) VALUES (?,?,?,?)')
         .run(request.id, payload, conversationKey(request), Date.now());
       const scope = {
