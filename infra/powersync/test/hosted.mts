@@ -438,6 +438,64 @@ try {
     'external writer CDC',
   );
   passed('External database write reaches the connected member');
+  if (process.env.STAGING_RESTART_REHEARSAL === '1') {
+    await a.disconnect();
+    const duringRestart = await saveTaskAction(a, owner.id, {
+      kind: 'create',
+      data: {
+        id: uuidv7(),
+        title: 'Pending during service restart',
+        projectId: offlineProject.project.id,
+        status: 'pending',
+        priority: 500,
+      },
+    });
+    // The operator controls only the isolated staging containers. A fresh run
+    // directory and unique nonce prevent a stale receipt from satisfying this.
+    const nonce = randomBytes(16).toString('hex');
+    await writeFile(
+      join(runtime, 'restart-ready.json'),
+      JSON.stringify({ nonce, at: new Date().toISOString() }),
+      { mode: 0o600 },
+    );
+    await until(
+      async () => {
+        try {
+          const proof = JSON.parse(
+            await readFile(join(runtime, 'restart-complete.json'), 'utf8'),
+          );
+          assert.equal(proof.nonce, nonce);
+          assert.equal(proof.storageRestarted, true);
+          assert.equal(proof.powerSyncRestarted, true);
+          receipt.restart = proof;
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      'operator staging-container restart receipt',
+      180000,
+    );
+    await a.connect(connector(owner));
+    await until(
+      async () =>
+        !(await a.getUploadQueueStats()).count &&
+        (await row(a, duringRestart.task.id))?.task_number != null,
+      'pending upload after service/storage restart',
+    );
+    await pg.query(
+      "UPDATE tasks SET description='After service restart' WHERE id=$1",
+      [retry.task.id],
+    );
+    await until(
+      async () =>
+        (await row(b, retry.task.id))?.description === 'After service restart',
+      'member stream automatically reconnects after service restart',
+    );
+    passed(
+      'Storage/service restart preserves pending upload and reconnects a live member',
+    );
+  }
   start = performance.now();
   const bulk = await pg.query(
     "INSERT INTO tasks(id,user_id,project_id,title) SELECT gen_random_uuid(),$1,$2,'Hosted load '||n FROM generate_series(1,1100)n RETURNING id",

@@ -80,7 +80,12 @@ service is authoritative.
   retain at least 1,144.8 MiB available RAM, use at most 0.8 MiB swap and show no
   PowerSync OOM kill; PowerSync peaks at 96.53% of one CPU during the burst.
   This is a short small-client rehearsal, not sustained multi-application capacity.
-- Next: native hosted acceptance, service-restart recovery, and realistic
+- The [eleven-group restart run](../infra/powersync/test/results/hosted-restart-2026-10-06.json)
+  also passes: after stopping PowerSync and restarting its storage, a queued task
+  uploads and a connected member resumes downloads automatically. Six SDK errors
+  occur during the deliberate outage; the same volume survives. This does not
+  establish native background-execution behavior.
+- Next: native hosted acceptance and realistic
   pre-existing-data backfill/load timing, then review production activation and
   the mobile release cohort. The normal staging migrations used an empty database.
   Do not leave an unused staging subscriber running indefinitely; it keeps the

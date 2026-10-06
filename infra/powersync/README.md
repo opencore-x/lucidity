@@ -101,8 +101,15 @@ Thirty host samples during preceding runs retained at least 1,144.8 MiB availabl
 memory, with at most 0.8 MiB swap used and no PowerSync OOM kill. PowerSync reached
 96.53% of one CPU in the short burst. This supports this small rehearsal, not a
 sustained load or five-application capacity claim. Native hosted acceptance,
-service-restart recovery and realistic backfill/load rehearsal remain before
+and realistic backfill/load rehearsal remain before
 production activation. Production replication and store sync flags remain off.
+
+The [restart receipt](test/results/hosted-restart-2026-10-06.json) additionally
+verifies stopping PowerSync, restarting its PostgreSQL storage, then starting
+PowerSync with the same persistent volume. A queued task uploads afterward, and
+an already-connected member resumes downloads automatically. All eleven groups
+pass; six SDK error events occur during the deliberate outage. This is service
+recovery evidence, not a physical phone's background-execution guarantee.
 
 ## What the service can distribute
 
@@ -150,6 +157,16 @@ replication slot. Use a fresh output directory per run. Synthetic users get rand
 API keys; every key is revoked and absence verified in cleanup. Fixtures remain
 in the disposable project for inspection. Credentials are never printed or saved
 in the result. This runner does not relax the local runner's database guards.
+
+Set `STAGING_RESTART_REHEARSAL=1` only when coordinating the restart variant.
+The runner leaves `restart-ready.json` in its fresh output directory with a nonce
+and waits up to three minutes. Verify the Compose project labels, stop only
+`lucidity-sync-staging-powersync-1`, restart only
+`lucidity-sync-staging-storage-1`, wait for `pg_isready`, and restart PowerSync
+even if the storage check fails. Record before/after container IDs and start
+times in `restart-complete.json`, together with that nonce and
+`storageRestarted: true` / `powerSyncRestarted: true`. The runner verifies queued
+upload and automatic live-stream recovery before continuing its other checks.
 
 ## Deployment order
 
