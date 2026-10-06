@@ -1,6 +1,6 @@
 # Mobile interactions and synchronization
 
-Status, 6 October 2026: **PowerSync integrated; Android offline-start reconnect is under investigation**.
+Status, 6 October 2026: **PowerSync integrated; final native recovery/account checks are in progress**.
 Track Lucidity **M13: Local-first sync**, under existing parent **#25**. The task
 service is authoritative for current status. Notes/iCloud and Card Studio keep
 their own storage contracts.
@@ -16,27 +16,34 @@ before its signed-in native acceptance and staged service setup pass.
 | Task | Implementation | Remaining verification or rollout |
 | --- | --- | --- |
 | #478 Retry-safe uploads | Account-scoped receipts and existing authenticated domain handlers | Staged migration/deployment |
-| #479 Account replication | Authorized CDC projections, JWT/JWKS, cached account bootstrap; iOS pending/in-flight switches pass | Android reconnect after offline cold start, then account switches |
+| #479 Account replication | Authorized CDC projections, JWT/JWKS, cached account bootstrap; iOS pending/in-flight switches pass | Android account switches on the final bundle |
 | #480 Device reads | SQLite lists, details, search, counts, projects, milestones and occurrences; both native task UIs read saved data | Finish final native acceptance record |
-| #481 Offline mutations | Atomic task/tree commands, creation, order, completion, recurrence, Trash and Undo; Android airplane-mode edits survive restart | Resolve reconnect and verify second-client results |
-| #482 Status/recovery | Native saved-tasks screens; iOS retry/copy/export/discard passes; real SQLITE_FULL rollback passes | Android rejected-edit interaction checks |
-| #483 Native acceptance | Both full native fixtures pass 32 checks; six iOS full-UI scenarios pass | Android reconnect/account/recovery; iOS Clerk-unavailable full-app bootstrap and launch timing |
+| #481 Offline mutations | Atomic task/tree commands, creation, order, completion, recurrence, Trash and Undo; Android airplane-mode edits survive restart | Final bundle reconnect repeat and account checks |
+| #482 Status/recovery | Native saved-tasks screens; iOS retry/copy/export/discard passes; real SQLITE_FULL rollback passes | Fix live recovery-list refresh found by Android UI acceptance |
+| #483 Native acceptance | Both full native fixtures pass 32 checks; six iOS full-UI scenarios pass | Android final bundle/account/recovery; iOS Clerk-unavailable full-app bootstrap and launch timing |
 | #484 Hosted preparation | Pinned service, Compose, JWT/rules, monitoring/runbook; Neon Launch and compute assumptions verified | Complete local acceptance; actual host capacity, effective grants, reviewed image and deployment remain staged rollout gates under #471 |
 
 ### Current evidence and next action
 
-Production source is unchanged since the final native UI fixes in `bafa2a8b`.
-Normal local application bundles are from `be563a69`; the iOS and Android native
-executables are from `38f8054c`. Both EAS artifacts are downloaded; later bundles
-compile locally. No further cloud build or GitHub billing change is needed for
-this acceptance work. Cleanup removed 5.6 GiB of rebuildable simulator shared
-caches, retaining installed runtimes and app data. Run one device window at a time.
+The latest product change is `fb0eb9b6`: cancelled token acquisition now rejects
+promptly, and the next attempt bypasses an abandoned SDK token lookup. Concurrent
+retry callers share that lookup; late completion cannot replace its successor or
+cross an account boundary. Healthy requests retain Clerk Expo's zero-argument
+session-JWT-cache behavior. This is independently tested cancellation hardening,
+not a proven explanation for the intermittent Android stall described below.
 
-- Current automated checks: 451 mobile unit, 37 real SQLite, 388 API, and two
-  SQLite-to-real-API upload cases. `7c5ee719` adds remote Trash racing queued edits:
-  the source stays deleted, latest content survives in recovery across reopening,
-  and copying to Inbox creates one new task. The two upload cases pass in 2.12 s.
-  The actual PowerSync service passes 14 strict source-projection assertion groups.
+Normal installed bundles currently use `be563a69`; native executables use
+`38f8054c`. Both EAS artifacts are downloaded; later application bundles compile
+locally. No further cloud build or GitHub billing change is needed for acceptance.
+Cleanup removed 5.6 GiB of rebuildable simulator shared caches, retaining installed
+runtimes and app data. Run one device window at a time.
+
+- Current automated checks: 456 mobile unit, 37 real SQLite, 388 API, and two
+  SQLite-to-real-API upload cases. Mobile types and changed-file lint pass, with
+  the existing account-provider effect warning. `7c5ee719` covers remote Trash
+  racing queued edits: source deletion wins, latest content survives reopening,
+  and copying to Inbox creates one new task. The actual PowerSync service passes
+  14 strict source-projection assertion groups.
 - Both full native fixtures pass 32 checks, including lost acknowledgment,
   process restart and additive schema evolution with the same SDK. Receipts:
   `spikes/mobile-sync/results/native-{ios,android}-full-app/`. Reopening a
@@ -52,21 +59,29 @@ caches, retaining installed runtimes and app data. Run one device window at a ti
 - Android true airplane mode passes cached startup after both observed token
   expiries, offline parent/subtask edits, completion/Trash/Undo, recurrence and
   Today/Week/search/milestone reads. Cached project rows were observed 3,737 ms
-  after cold launch, including UIAutomator observation overhead; activity launch
-  alone was 963 ms. Ten saved operations remain intact, but do not upload after
-  Wi-Fi returns. API, PowerSync and public Clerk HTTPS probes succeed from the
-  emulator shell; API request logs show no subsequent app requests. Repeated
-  bounded-authentication timeouts persist after Sync now and foregrounding.
-  This is an unresolved acceptance failure, not a completed reconnect check.
+  after cold launch, including UIAutomator overhead; activity launch was 963 ms.
+  One run stalled after reconnect for about eight minutes with no app API traffic;
+  its ten queued operations remained intact and later uploaded once in a
+  diagnostic control. A second diagnostic offline control also recovered.
+- A subsequent **unchanged production** Android control stayed in airplane mode
+  for 322.97 s after cold launch. Restoring Wi-Fi without Sync now, foregrounding,
+  sign-in or diagnostic probes obtained credentials and uploaded its edit once
+  about 7.4 s later. A fresh SDK client strictly matches 14 tasks, three projects,
+  one milestone, 46 occurrences and three access rows. This demonstrates normal
+  automatic recovery but does not establish the original transient's root cause.
+- Android recovery acceptance found a separate live UI refresh failure: while
+  Saved tasks remains open, its header shows a newly rejected edit but the list
+  remains empty until reopening. The saved content is intact. This is under fix;
+  the final bundle and native account checks are not yet complete.
 
-Next: use sanitized, pass-through app transport/token diagnostics to locate the
-Android stall, fix it and repeat offline cold-start/reconnect before finishing
-account/recovery checks. Then use the separate iOS device window for full-app
-transport-fault bootstrap and launch timing, restore pristine bundles, and update
-task status from the resulting evidence. Preserve both accounts' queued data.
-Protected scripts, logs and screenshots are under `.context/native-acceptance/`;
-the signed-in API/PowerSync fixtures use disposable databases on ports 58081/58080.
-Port 3001 belongs to another workspace. Production rollout remains separate.
+Next: fix and regression-test the recovery-list refresh, export the final local
+bundles, and finish Android recovery/account/reconnect checks. Then use the separate
+iOS device window for full-app transport-fault bootstrap and launch timing, restore
+pristine bundles, and update task status from the resulting evidence. Preserve both
+accounts' queued data. Protected scripts, logs and screenshots are under
+`.context/native-acceptance/`; the signed-in API/PowerSync fixtures use disposable
+databases on ports 58081/58080. Port 3001 belongs to another workspace. Production
+rollout remains separate.
 
 ### Implemented behavior
 
