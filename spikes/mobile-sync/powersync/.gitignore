@@ -1,0 +1,8 @@
+node_modules/
+.runtime/
+native/node_modules/
+native/ios/
+native/android/
+native/.expo/
+native/dist/
+.probes/

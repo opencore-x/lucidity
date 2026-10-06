@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
@@ -106,7 +108,7 @@ router.post('/', async (c) => {
   // Creating a milestone requires write access to its project.
   await assertProjectAccess(user.id, parsed.data.projectId, 'write');
 
-  const id = uuidv7();
+  const id = c.req.header(TASK_SYNC_OPERATION_HEADER) ? z.uuidv7().parse(body.id) : uuidv7();
 
   const [newMilestone] = await db
     .insert(milestones)

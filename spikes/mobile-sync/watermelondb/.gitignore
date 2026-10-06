@@ -1,0 +1,6 @@
+node_modules/
+.run/
+.env
+native/ios/
+native/android/
+native/.expo/

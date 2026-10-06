@@ -5,11 +5,11 @@ import { withTaskActor, type TaskActor } from './taskActivity.js';
 import { assertTaskTreeWrite } from './taskTree.js';
 import { forbiddenError } from './errors.js';
 
-export async function trashTask(id: string, actor: TaskActor): Promise<string[]> {
+export async function trashTask(id: string, actor: TaskActor, batchId = uuidv7()): Promise<string[]> {
   if (!actor.userId) throw forbiddenError();
   await assertTaskTreeWrite(id, actor.userId);
   const result = await withTaskActor(actor, (database) => database.execute(sql`
-    SELECT trash_task(${id}::uuid, ${actor.userId}::uuid, ${uuidv7()}::uuid) AS ids
+    SELECT trash_task(${id}::uuid, ${actor.userId}::uuid, ${batchId}::uuid) AS ids
   `));
   return result.rows[0]?.ids as string[] ?? [];
 }
@@ -22,6 +22,8 @@ export async function restoreTask(id: string, actor: TaskActor): Promise<string[
 }
 
 export async function purgeExpiredTasks(): Promise<number> {
+  // Expire download audiences even when the bounded physical purge has a backlog.
+  await db.execute(sql`SELECT task_sync_expire_trash()`);
   const result = await db.execute(sql`SELECT purge_expired_tasks(100) AS count`);
   return Number(result.rows[0]?.count ?? 0);
 }

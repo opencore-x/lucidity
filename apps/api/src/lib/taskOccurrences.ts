@@ -53,3 +53,31 @@ export function startOccurrenceWorker() {
     onError: error => { console.error('Occurrence maintenance failed', error); },
   });
 }
+
+/** Offline rows capture the server's immutable series identity before a UUID is downloaded. */
+export async function resolveSyncOccurrence(taskId: string, occurrenceId: string, identity?: { version: number; ordinal: number }) {
+  const [byId] = await db.select().from(taskOccurrences).where(and(eq(taskOccurrences.id, occurrenceId), eq(taskOccurrences.taskId, taskId)));
+  if (byId) {
+    if (identity && (byId.version !== identity.version || byId.ordinal !== identity.ordinal)) {
+      throw createError('SYNC_OCCURRENCE_CHANGED', 'The selected occurrence identity changed.', 409);
+    }
+    return byId;
+  }
+  if (!identity) return undefined;
+  await db.execute(sql`SELECT maintain_task_occurrences(${taskId}::uuid)`);
+  // An offline series may upload after the server's rolling window has passed
+  // a captured day. Derive that occurrence from the current rule, never from a
+  // client-supplied date. An obsolete rule version cannot create new history.
+  await db.execute(sql`
+    INSERT INTO task_occurrences(task_id, version, ordinal, scheduled_date, due_date, reminder_at)
+    SELECT id, recurrence_version, ${identity.ordinal}::integer,
+      recurrence_date(recurrence_anchor, recurring_frequency, ${identity.ordinal}::integer),
+      recurrence_date(recurrence_anchor, recurring_frequency, ${identity.ordinal}::integer),
+      occurrence_reminder(recurrence_date(recurrence_anchor, recurring_frequency, ${identity.ordinal}::integer), recurring_reminder, recurrence_time_zone)
+    FROM tasks WHERE id = ${taskId}::uuid AND recurrence_version = ${identity.version}::integer
+      AND recurring_frequency IS NOT NULL AND deleted_at IS NULL
+    ON CONFLICT(task_id, version, ordinal) DO NOTHING
+  `);
+  const [byIdentity] = await db.select().from(taskOccurrences).where(and(eq(taskOccurrences.taskId, taskId), eq(taskOccurrences.version, identity.version), eq(taskOccurrences.ordinal, identity.ordinal)));
+  return byIdentity;
+}

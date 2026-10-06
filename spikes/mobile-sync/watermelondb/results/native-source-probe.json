@@ -1,0 +1,21 @@
+{
+  "testedAt": "2026-10-05T11:54:40.915Z",
+  "watermelondb": "0.28.0",
+  "expo": "57.0.21",
+  "reactNative": "0.86.3",
+  "adapter": "asynchronous native SQLite (jsi:false)",
+  "checks": {
+    "iosSimdjsonDependency": true,
+    "androidAutolink": true,
+    "androidNamespace": true,
+    "asynchronousNativeBridge": true,
+    "legacyJSIRuntimeDependency": true
+  },
+  "nativeBuild": "untested",
+  "nativeLaunch": "untested",
+  "note": "Static package inspection only. Legacy JSI bridge access is avoided with jsi:false; async module compatibility still requires a native build and launch. RN 0.86.3 RCTBridge+Private.h retains RCTCxxBridge/runtime declarations.",
+  "sources": [
+    "https://raw.githubusercontent.com/facebook/react-native/v0.86.3/packages/react-native/React/Base/RCTBridge%2BPrivate.h",
+    "https://watermelondb.dev/docs/Installation"
+  ]
+}

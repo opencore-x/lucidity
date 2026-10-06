@@ -176,6 +176,8 @@ Traps that have each cost real debugging time. They share a shape: the code look
 correct, typecheck and lint pass, and the symptom points somewhere else entirely. Read
 this before concluding something is broken.
 
+**A successful `expo export:embed --config` can still use the default Metro config.** Expo CLI 57.0.23 accepts the argument but drops it before creating and loading Metro. A native acceptance bundle therefore compiled with its development sign-in hook removed even though the wrapper recorded the intended override. Verify the selected module in the source map and emitted bundle, not just the wrapper configuration or successful export. The context-only acceptance builder loads the override through the actual Metro config module instead.
+
 **EAS can produce a signed app after Expo Doctor fails.** The first 0.2.0 pilot
 builds compiled with Expo 57.0.8 / React Native 0.86.0 while Doctor reported the
 Hermes V1 memory regression affecting Reanimated/Worklets. We only inspected that

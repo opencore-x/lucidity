@@ -1,0 +1,52 @@
+name: lucidity-sync
+services:
+  powersync:
+    image: ${POWERSYNC_IMAGE:?Set the image built and tested in CI}
+    restart: unless-stopped
+    init: true
+    ports:
+      - '127.0.0.1:8080:8080'
+    environment:
+      PS_SOURCE_DATABASE_URL: ${PS_SOURCE_DATABASE_URL:?Set the direct Neon replication URL}
+      PS_STORAGE_DATABASE_URL: postgresql://powersync:${PS_STORAGE_PASSWORD:?Set a URI-safe random password}@storage:5432/powersync
+      PS_JWKS_URL: ${PS_JWKS_URL:?Set the HTTPS Lucidity /api/sync/keys URL}
+    depends_on:
+      storage:
+        condition: service_healthy
+    mem_limit: 768m
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/probes/liveness').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }
+  storage:
+    image: postgres:16.15-bookworm@sha256:efedf3595f1d6f415c08568ba171029bf54052e754cc9f030e3f2412b21f3d67
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: powersync
+      POSTGRES_PASSWORD: ${PS_STORAGE_PASSWORD:?Set a URI-safe random password}
+      POSTGRES_DB: powersync
+    volumes:
+      - sync-storage:/var/lib/postgresql/data
+    mem_limit: 512m
+    command:
+      ['postgres', '-c', 'shared_buffers=128MB', '-c', 'max_connections=40']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U powersync -d powersync']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }
+volumes:
+  sync-storage:

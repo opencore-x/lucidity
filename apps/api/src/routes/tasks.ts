@@ -1,9 +1,11 @@
+import { OccurrenceIdentitySchema } from '@lucidity/shared';
+import { resolveSyncOccurrence } from '../lib/taskOccurrences.js';
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { db } from '../lib/db.js';
 import { tasks, projects, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
-import { CreateTaskSchema, UpdateTaskSchema, taskIdentifier } from '@lucidity/shared';
+import { CreateTaskSchema, UpdateTaskSchema, taskIdentifier, TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { notify } from '../lib/notify.js';
@@ -218,6 +220,9 @@ router.patch('/reorder', async (c) => {
     ),
   );
 
+  if (c.req.header(TASK_SYNC_OPERATION_HEADER) && updates.flat().length !== taskIds.length) {
+    return c.json({ error: 'Some tasks are no longer writable.', code: 'SYNC_REORDER_ACCESS' }, 403);
+  }
   return c.json({ updated: updates.flat().length });
 });
 
@@ -279,7 +284,7 @@ router.patch('/:id', async (c) => {
     updateData.recurringFrequency = null;
   }
 
-  // Assign new taskNumber when projectId changes
+  // Authorize project changes; the database owns number allocation and aliases.
   if (
     parsed.data.projectId !== undefined &&
     parsed.data.projectId !== existingTask.projectId
@@ -288,29 +293,9 @@ router.patch('/:id', async (c) => {
     if (parsed.data.projectId) {
       // Moving a task into a project requires write access to the destination.
       await assertProjectAccess(user.id, parsed.data.projectId, 'write');
-      // The database allocates all subtree numbers in the mutation transaction.
-      updateData.taskNumber = null;
-    } else {
-      updateData.taskNumber = null;
     }
-
-    // Keep whatever it used to answer to. A move allocates a fresh number in the
-    // destination, so the old identifier is gone the instant this writes — and
-    // it can't be reconstructed afterwards. Resolving these back to the task is
-    // a later, mostly-web concern; recording them can't wait for it.
-    if (existingTask.projectId && existingTask.taskNumber != null) {
-      const [from] = await db
-        .select({ key: projects.key })
-        .from(projects)
-        .where(eq(projects.id, existingTask.projectId));
-      const old = taskIdentifier(from?.key, existingTask.taskNumber);
-      if (old) {
-        updateData.previousIdentifiers = [
-          ...(existingTask.previousIdentifiers ?? []),
-          old,
-        ];
-      }
-    }
+    // Use the row locked by the mutation, since another client may have moved
+    // this task after our read. Never overwrite its number or identifier history.
   }
 
   // Validate the assignee against where the task will END UP, since this same
@@ -366,7 +351,8 @@ router.patch('/:id', async (c) => {
         JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
       )
       UPDATE tasks
-      SET due_date = ${updated.dueDate}
+      -- Raw Date parameters use the Node host timezone, unlike Drizzle's column mapper.
+      SET due_date = ${updated.dueDate?.toISOString() ?? null}::timestamp
       WHERE id IN (SELECT id FROM descendants)
     `));
   }
@@ -385,7 +371,7 @@ router.delete('/:id', async (c) => {
   if (!task) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, task, 'write');
 
-  await trashTask(id, taskActor(c, user.id));
+  await trashTask(id, taskActor(c, user.id), c.req.header(TASK_SYNC_OPERATION_HEADER));
 
   return c.body(null, 204);
 });
@@ -399,7 +385,7 @@ router.patch('/:id/complete', async (c) => {
   await assertTaskAccess(user.id, task, 'write');
 
   const body = await c.req.json().catch(() => ({}));
-  const parsed = z.object({ occurrenceId: z.uuid().optional(), state: z.enum(['pending', 'completed']).optional() }).safeParse(body);
+  const parsed = z.object({ occurrenceId: z.uuid().optional(), occurrenceIdentity: OccurrenceIdentitySchema.optional(), state: z.enum(['pending', 'completed']).optional() }).safeParse(body);
   if (!parsed.success) return c.json({ error: 'Invalid completion request' }, 400);
   if (task.recurringFrequency || parsed.data.occurrenceId) {
     if (!parsed.data.occurrenceId || !parsed.data.state) return c.json({
@@ -407,10 +393,7 @@ router.patch('/:id/complete', async (c) => {
       code: 'OCCURRENCE_REQUIRED', task,
     }, 409);
     // Route through the same access/identity validation as individual occurrence editing.
-    const { taskOccurrences } = await import('@lucidity/db');
-    const [occurrence] = await db.select().from(taskOccurrences).where(and(
-      eq(taskOccurrences.id, parsed.data.occurrenceId), eq(taskOccurrences.taskId, id),
-    ));
+    const occurrence = await resolveSyncOccurrence(id, parsed.data.occurrenceId, c.req.header(TASK_SYNC_OPERATION_HEADER) ? parsed.data.occurrenceIdentity : undefined);
     if (!occurrence) return c.json({ error: 'Occurrence not found' }, 404);
     if (occurrence.state === 'cancelled') return c.json({ error: 'This occurrence was cancelled by a series edit' }, 409);
     const result = await updateOccurrence(id, occurrence.id, { state: parsed.data.state }, taskActor(c, user.id));

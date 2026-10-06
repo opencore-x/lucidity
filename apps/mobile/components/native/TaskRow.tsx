@@ -1,10 +1,10 @@
 import { displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
-import { HStack, VStack, Image, Text, ProgressView, Button, ContextMenu } from '@expo/ui/swift-ui';
+import { HStack, VStack, Image, Text, Button, ContextMenu } from '@expo/ui/swift-ui';
 import { Monogram } from '@/components/native/Monogram';
 import { WrappingStack } from '@/components/native/wrapping-stack';
 import { useMyUserId } from '@/hooks/useMe';
-import { taskIdentifier } from '@lucidity/shared';
+import { taskNumberLabel } from '@/lib/taskNumberLabel';
 import {
   contentShape,
   shapes,
@@ -15,9 +15,6 @@ import {
   font,
   glassEffect,
   padding,
-  controlSize,
-  scaleEffect,
-  tint,
 } from '@/lib/ui/modifiers';
 import { formatRelativeTime } from '@/utils/helpers';
 import { useProjects } from '@/hooks/useProjects';
@@ -144,28 +141,13 @@ export function TaskRow({
   if (showProject && rowProject) {
     meta.push(<ProjectChip key="project" project={rowProject} org={rowOrg} />);
   }
-  if (task.taskNumber != null) {
-    // PROC-142 when the project has a key, bare #142 when it doesn't. The
-    // identifier is the thing people quote out loud and write on paper, so it
-    // wants to be the same string everywhere it appears.
-    const identifier = taskIdentifier(rowProject?.key, task.taskNumber) ?? `#${task.taskNumber}`;
+  const numberLabel = taskNumberLabel(task, rowProject?.key);
+  if (numberLabel) {
     meta.push(
       <HStack key="num" modifiers={CHIP_MODS}>
         <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: META_FONT })]}>
-          {identifier}
+          {numberLabel}
         </Text>
-      </HStack>
-    );
-  } else if (task.projectId != null) {
-    // The server assigns the per-project #number on insert (and reassigns it on a
-    // project move), so a project task with no number yet is mid-flight — the
-    // optimistic row before the create/update refetch lands. Show a spinner in the
-    // #number pill's place so the ~1s gap reads as "assigning a number" rather than a
-    // pill popping in late. Inbox tasks (projectId null) never get a number, so they
-    // correctly show nothing here.
-    meta.push(
-      <HStack key="num" modifiers={CHIP_MODS}>
-        <ProgressView modifiers={[controlSize('mini'), scaleEffect(0.7), tint(MUTED_GRAY)]} />
       </HStack>
     );
   }

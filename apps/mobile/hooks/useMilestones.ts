@@ -1,3 +1,5 @@
+import { Alert } from 'react-native';
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { milestonesApi } from '@/api/milestones';
 import {
@@ -13,6 +15,7 @@ export function useCreateMilestone() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode: taskSyncEnabled ? 'always' : 'online',
     mutationFn: (data: CreateMilestone) => milestonesApi.create(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['milestones'] });
@@ -39,9 +42,11 @@ export function useUpdateMilestone() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode: taskSyncEnabled ? 'always' : 'online',
     mutationFn: ({ id, data }: { id: string; data: UpdateMilestone }) =>
       milestonesApi.update(id, data),
     onMutate: async ({ id, data }) => {
+      if (taskSyncEnabled) return;
       await queryClient.cancelQueries({ queryKey: ['milestones'] });
       const previousMilestones = queryClient.getQueryData<Milestone[]>(['milestones']);
 
@@ -54,6 +59,7 @@ export function useUpdateMilestone() {
       return { previousMilestones };
     },
     onError: (_err, _vars, context) => {
+      if (taskSyncEnabled) Alert.alert('Couldn’t save milestone', 'Milestone settings need a connection. Please try again when connected.');
       if (context?.previousMilestones) {
         queryClient.setQueryData(['milestones'], context.previousMilestones);
       }
@@ -75,8 +81,10 @@ export function useDeleteMilestone() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode: taskSyncEnabled ? 'always' : 'online',
     mutationFn: (id: string) => milestonesApi.delete(id),
     onMutate: async (id) => {
+      if (taskSyncEnabled) return;
       await queryClient.cancelQueries({ queryKey: ['milestones'] });
       await cancelTaskFetches(queryClient);
 
@@ -94,6 +102,7 @@ export function useDeleteMilestone() {
       return { previousMilestones, previousTasks };
     },
     onError: (_err, _id, context) => {
+      if (taskSyncEnabled) Alert.alert('Couldn’t delete', 'Deleting this item needs a connection. Please try again when connected.');
       if (context?.previousMilestones) {
         queryClient.setQueryData(['milestones'], context.previousMilestones);
       }

@@ -1,3 +1,5 @@
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
+import { useTaskDetail } from '@/hooks/useLocalTasks';
 import { displayTaskDueDate } from '@lucidity/shared';
 import { TaskRecurrenceSection, TaskReminderRows } from './TaskRecurrenceSection';
 import { TaskOptionRow as MenuRow } from './TaskOptionRow';
@@ -23,6 +25,7 @@ import {
   padding,
   presentationDetents,
   presentationDragIndicator,
+  interactiveDismissDisabled,
   buttonStyle,
   glassEffect,
   hidden,
@@ -82,7 +85,8 @@ import {
   formatRelativeTime,
 } from '@/utils/helpers';
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
-import { taskIdentifier, formatCapturedDueDate } from '@lucidity/shared';
+import { formatCapturedDueDate } from '@lucidity/shared';
+import { taskNumberLabel } from '@/lib/taskNumberLabel';
 import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
 import { commentAgentAsset } from './commentAgentAssets';
 
@@ -286,7 +290,7 @@ const SubtaskSection = React.memo(function SubtaskSection({
                 // Mirror SwiftUI's Array.move(fromOffsets:toOffset:) index semantics.
                 next.splice(src < to ? to - 1 : to, 0, moved);
                 setOrder(next);
-                reorderTasks.mutate(next.map((t) => t.id));
+                reorderTasks.mutate(next.map((t) => t.id), { onError: () => setOrder(order) });
               }}
               onDelete={(indices) => {
                 indices.forEach((i) => {
@@ -538,9 +542,9 @@ function Composer({
   const createTask = useCreateTask();
   const createComment = useCreateComment();
 
-  const handleSubmit = (v: string) => {
+  const handleSubmit = async (v: string) => {
     if (mode === 'subtask') {
-      createTask.mutate({
+      await createTask.mutateAsync({
         ...splitTaskInput(v),
         projectId: task.projectId,
         parentTaskId: task.id,
@@ -548,7 +552,7 @@ function Composer({
         priority: 500,
       });
     } else {
-      createComment.mutate({ taskId: task.id, content: v });
+      await createComment.mutateAsync({ taskId: task.id, content: v });
     }
   };
 
@@ -617,8 +621,9 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // Source data globally (replaces the per-screen props). Auto-close if the open
   // task disappears from the list (deleted elsewhere). Scoped to the open task's own
   // project, which is where its subtasks live too, and not fetched at all with no sheet up.
+  const detail = useTaskDetail(stackTask?.id, taskSyncEnabled);
   const taskList = useTasks(
-    { projectId: stackTask?.projectId ?? null },
+    { projectId: detail.data?.projectId ?? stackTask?.projectId ?? null },
     { enabled: !!stackTask },
   );
   const { data: allTasks = [] } = taskList;
@@ -630,13 +635,14 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // flow through the cache (useUpdateTask.onMutate), so this stays immediate. Falls back to
   // the stack snapshot only while the task isn't in the list yet (or is mid-delete).
   const task = React.useMemo(
-    () => (stackTask ? (allTasks.find((t) => t.id === stackTask.id) ?? stackTask) : null),
-    [stackTask, allTasks]
+    () => (stackTask ? (detail.data ?? allTasks.find((t) => t.id === stackTask.id) ?? stackTask) : null),
+    [stackTask, allTasks, detail.data]
   );
 
   // After `task` above, not before — `.find` runs immediately, so reading `task`
   // any earlier is a TDZ crash that typecheck can't see through the closure.
   const taskProject = allProjects.find((p) => p.id === task?.projectId);
+  const numberLabel = task ? taskNumberLabel(task, taskProject?.key) : null;
   const assignees = useAssignees(taskProject);
 
   const { data: milestones = [] } = useMilestones(task?.projectId ?? null);
@@ -654,7 +660,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     [allTasks, task?.id]
   );
 
-  const taskRemoved = taskListConfirmsRemoval(task?.id, taskList);
+  const taskRemoved = taskSyncEnabled ? detail.isSuccess && detail.data === null : taskListConfirmsRemoval(task?.id, taskList);
   React.useEffect(() => {
     if (taskRemoved) {
       // The task at this level vanished (deleted here or elsewhere): pop this level
@@ -701,20 +707,20 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     ];
   }, [task, allTasks]);
 
-  // Optimistic field update; sync the server response back into the task stack
-  // so the open sheet stays fresh (matches the old per-screen TaskSheet flow).
   const updateTask = useUpdateTask();
   const handleUpdateField = React.useCallback(
-    (data: Partial<UpdateTask>) => {
-      if (!task || readOnly) return;
-      // Reflect the change in the open sheet immediately (optimistic) so the UI
-      // doesn't wait for the server round-trip; the mutation also updates the
-      // query cache and re-syncs the authoritative task on success.
-      updateTaskAt(depth, { ...task, ...data } as Task);
-      updateTask.mutate(
-        { id: task.id, data },
-        { onSuccess: (updatedTask) => updateTaskAt(depth, updatedTask) }
-      );
+    async (data: Partial<UpdateTask>): Promise<boolean> => {
+      if (!task || readOnly) return false;
+      if (!taskSyncEnabled) updateTaskAt(depth, { ...task, ...data } as Task);
+      try {
+        const updated = await updateTask.mutateAsync({ id: task.id, data });
+        if (useSheetStore.getState().taskStack[depth]?.id === updated.id)
+          updateTaskAt(depth, updated);
+        return true;
+      } catch {
+        // The mutation reports the error. Keep the native text draft available for retry.
+        return false;
+      }
     },
     [task, readOnly, depth, updateTask, updateTaskAt]
   );
@@ -790,6 +796,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     padding({ top: 28, leading: 8, trailing: 8 }),
     presentationDetents(['medium', 'large']),
     presentationDragIndicator('visible'),
+    interactiveDismissDisabled(updateTask.isPending),
   ];
 
   // The full, interactive content for the top-of-stack task. It lives in the root sheet
@@ -865,7 +872,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           // a concatenated Text keeps its first string when only a child's text changes, so
           // a rename from Fast mode or another device left the old title here.
           <Text
-            key={`${task.title}|${task.taskNumber ?? ''}`}
+            key={`${task.title}|${task.projectId ?? ''}|${numberLabel ?? ''}`}
             modifiers={[
               font({ size: 22, weight: 'semibold' }),
               multilineTextAlignment('leading'),
@@ -877,15 +884,13 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               }),
             ]}>
             <Text>{task.title}</Text>
-            {task.taskNumber != null ? (
+            {numberLabel ? (
               <Text
                 modifiers={[
                   foregroundStyle(MENU_VALUE_GRAY),
                   font({ size: 15, weight: 'regular' }),
                 ]}>
-                {/* PROC-142 when the project has a key, bare #142 when it doesn't —
-                    the same string the row shows and the one people quote. */}
-                {`  ${taskIdentifier(taskProject?.key, task.taskNumber) ?? `#${task.taskNumber}`}`}
+                {`  ${numberLabel}`}
               </Text>
             ) : null}
           </Text>
@@ -1001,7 +1006,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                   icon="person"
                   label="Assignee"
                   value={
-                    assignees.find((a) => a.id === task.assigneeId)?.name ?? 'Anyone'
+                    task.assignee?.name ?? assignees.find((a) => a.id === task.assigneeId)?.name ?? (task.assigneeId ? 'Assigned' : 'Anyone')
                   }
                   selection={task.assigneeId ?? UNASSIGNED}
                   options={[

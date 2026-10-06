@@ -1,3 +1,5 @@
+import { useTaskDetail } from '@/hooks/useLocalTasks';
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import * as React from 'react';
 import { splitTaskInput } from '@/lib/taskInput';
 import {
@@ -132,10 +134,11 @@ function TaskDetails({
   const queryClient = useQueryClient();
   const router = useRouter();
   const { colorScheme } = useColorScheme();
-  const list = useTasks({ projectId: snapshot.projectId ?? null });
+  const detail = useTaskDetail(snapshot.id, taskSyncEnabled);
+  const list = useTasks({ projectId: detail.data?.projectId ?? snapshot.projectId ?? null });
   const projects = useProjects();
   const allTasks = list.data ?? [];
-  const task = allTasks.find((row) => row.id === snapshot.id) ?? snapshot;
+  const task = detail.data ?? allTasks.find((row) => row.id === snapshot.id) ?? snapshot;
   const project = projects.data?.find((row) => row.id === task.projectId);
   const assignees = useAssigneeOptions(project);
   const milestones = useMilestones(task.projectId);
@@ -165,7 +168,7 @@ function TaskDetails({
     const state = useSheetStore.getState();
     if (state.taskStack[depth]?.id === updated.id) state.updateTaskAt(depth, updated);
   };
-  const taskRemoved = taskListConfirmsRemoval(task.id, list);
+  const taskRemoved = taskSyncEnabled ? detail.isSuccess && detail.data === null : taskListConfirmsRemoval(task.id, list);
   React.useEffect(() => {
     if (busy || !taskRemoved) return;
     if (depth > 0) useSheetStore.getState().popToDepth(depth);
@@ -200,6 +203,7 @@ function TaskDetails({
     if (index < 0 || target < 0 || target >= children.length) return;
     [children[index], children[target]] = [children[target], children[index]];
     void perform(async () => {
+      if (taskSyncEnabled) { await reorder.mutateAsync(children.map((row) => row.id)); return; }
       const previous = snapshotTasks(queryClient);
       const ranks = new Map(children.map((row, rank) => [row.id, rank]));
       patchTasks(queryClient, (rows) => {
@@ -220,7 +224,7 @@ function TaskDetails({
   const removeTask = (id: string) => {
     if (!canEdit || busy) return;
     deleteTask(id);
-    if (id === task.id) {
+    if (!taskSyncEnabled && id === task.id) {
       if (depth > 0) goBack();
       else onClose();
     }

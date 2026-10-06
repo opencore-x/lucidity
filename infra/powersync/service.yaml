@@ -1,0 +1,19 @@
+replication:
+  connections:
+    - type: postgresql
+      uri: !env PS_SOURCE_DATABASE_URL
+      sslmode: verify-full
+storage:
+  type: postgresql
+  uri: !env PS_STORAGE_DATABASE_URL
+  # The storage database is on the private Compose network on the same host.
+  sslmode: disable
+port: 8080
+sync_rules:
+  path: /app/sync-rules.yaml
+client_auth:
+  jwks_uri: !env PS_JWKS_URL
+  audience: [lucidity-sync]
+  block_local_jwks: true
+telemetry:
+  disable_telemetry_sharing: true

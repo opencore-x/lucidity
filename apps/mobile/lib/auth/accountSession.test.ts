@@ -9,6 +9,7 @@ import { resetAccountUi } from './resetAccountUi';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useRequestSheetStore } from '../../stores/requestSheetStore';
 import { useTeamsStore } from '../../stores/teamsStore';
+import { useToastStore } from '../../stores/toastStore';
 import type { Task } from '@lucidity/shared';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -54,6 +55,8 @@ test('switching accounts remounts consumers with no previous identity, organizat
   useSheetStore.getState().openSheet({ id: 'private-task', title: 'Private task' } as Task);
   useRequestSheetStore.getState().openNew('private-org', { title: 'Private request' });
   useTeamsStore.getState().selectOrganization('private-org');
+  let undos = 0;
+  useToastStore.getState().showToast('Undo Alice completion', () => { undos++; });
   await act(async () => {
     root.update(tree('bob'));
   });
@@ -63,6 +66,10 @@ test('switching accounts remounts consumers with no previous identity, organizat
   assert.deepEqual(sheetTasks, [null, null]);
   assert.equal(useRequestSheetStore.getState().draft, null);
   assert.equal(useTeamsStore.getState().organizationId, null);
+  assert.equal(useToastStore.getState().visible, false);
+  assert.equal(useToastStore.getState().onUndo, null);
+  useToastStore.getState().handleUndo();
+  assert.equal(undos, 0);
   assert.equal(bob.getQueryCache().getAll().length, 0);
   assert.equal(bob.getMutationCache().getAll().length, 0);
   assert.equal(alice.getQueryCache().getAll().length, 0);

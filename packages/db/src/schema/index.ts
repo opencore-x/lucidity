@@ -6,6 +6,7 @@ export * from './projects.js';
 export * from './milestones.js';
 export * from './comments.js';
 export * from './taskEvents.js';
+export * from './taskSyncReceipts.js';
 export * from './taskTombstones.js';
 export * from './taskIdentifiers.js';
 export * from './taskOccurrences.js';
@@ -34,3 +35,5 @@ export * from './dayPlans.js';
 export * from './accountDeletions.js';
 
 export * from './goals.js';
+
+export * from './taskSyncProjection.js';

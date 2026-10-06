@@ -1,3 +1,4 @@
+import { TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 import { Hono } from 'hono';
 import projectCaptureRouter from './projectCapture.js';
 import { z } from 'zod';
@@ -121,7 +122,7 @@ router.post('/', async (c) => {
     await assertOrgRole(user.id, parsed.data.organizationId, 'member');
   }
 
-  const id = uuidv7();
+  const id = c.req.header(TASK_SYNC_OPERATION_HEADER) ? z.uuidv7().parse(body.id) : uuidv7();
 
   // The namespace that owns it decides where the key must be unique.
   const key = await reserveProjectKey(

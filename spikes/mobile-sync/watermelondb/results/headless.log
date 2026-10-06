@@ -1,0 +1,101 @@
+
+> lucidity-watermelondb-pilot@0.0.0 test
+> node --test --test-concurrency=1 test/*.test.mjs
+
+▶ WatermelonDB SDK observations (includes documented acceptance gaps)
+  ✔ offline-restart (611.107042ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ offline-unvisited-project (229.939375ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ reconnect-crud (251.449416ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ lost-acknowledgment (189.788792ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ dependent-creation (209.131167ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ newer-local-edit (187.156667ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ concurrent-fields (206.122875ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ same-field-conflict (233.22375ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ delete-edit-conflict (205.384458ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ delete-after-pull-race (199.928875ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ external-writer (218.0755ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ recurring-occurrence (338.150667ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ expired-auth (199.191209ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ account-isolation (198.862ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ permission-revoked (228.485292ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ permanent-rejection (196.296625ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ disk-failure (221.622375ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Database needs migrations
+[🍉] [SQLite] Migrating from version 1 to 2...
+[🍉] [SQLite] Migration successful
+[🍉] [Sync] Performing migration sync from 1 to 2
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ schema-upgrade (233.030125ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ performance-1000 (184.520375ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ performance-10000 (2137.008458ms)
+✔ WatermelonDB SDK observations (includes documented acceptance gaps) (6705.351291ms)
+✔ custom cursor is ordered by commit and conflict failures roll back the batch (236.684917ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+✔ actual SQLite SDK pulls Postgres, saves offline and uploads (272.298625ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+✔ Undo restores only its deletion batch and requires a restored parent (11.2375ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7719.772792

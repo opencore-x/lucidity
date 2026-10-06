@@ -1,0 +1,95 @@
+
+> lucidity-watermelondb-pilot@0.0.0 test
+> node --test --test-concurrency=1 test/*.test.mjs
+
+▶ WatermelonDB SDK observations (includes documented acceptance gaps)
+  ✔ offline-restart (486.845916ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ offline-unvisited-project (251.615625ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ reconnect-crud (503.400042ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ lost-acknowledgment (234.731333ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ dependent-creation (247.110583ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ newer-local-edit (226.73775ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ concurrent-fields (292.515ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ same-field-conflict (252.836916ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ delete-edit-conflict (263.117458ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ external-writer (218.338416ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ recurring-occurrence (250.930209ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ expired-auth (195.182083ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ account-isolation (214.558208ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ permission-revoked (240.750833ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ permanent-rejection (208.427708ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ disk-failure (224.8435ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+[🍉] [SQLite] Database needs migrations
+[🍉] [SQLite] Migrating from version 1 to 2...
+[🍉] [SQLite] Migration successful
+[🍉] [Sync] Performing migration sync from 1 to 2
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ schema-upgrade (318.306208ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ performance-1000 (212.586583ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+  ✔ performance-10000 (2354.55275ms)
+✔ WatermelonDB SDK observations (includes documented acceptance gaps) (7208.607041ms)
+✔ custom cursor is ordered by commit and conflict failures roll back the batch (313.250208ms)
+[🍉] [SQLite] Setting up database with schema version 1
+[🍉] [SQLite] Schema set up successfully
+✔ actual SQLite SDK pulls Postgres, saves offline and uploads (327.213584ms)
+ℹ tests 22
+ℹ suites 0
+ℹ pass 22
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8425.079917

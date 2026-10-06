@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { Alert } from 'react-native';
 import { TextField, useNativeState } from '@expo/ui/swift-ui';
 import type { TextFieldRef } from '@expo/ui/swift-ui';
+import { disabled } from '@/lib/ui/modifiers';
 
 /**
  * Always-editable native `TextField` for inline title / name / description editing.
@@ -24,7 +26,8 @@ export function EditableField({
   modifiers: extraModifiers = [],
 }: {
   value: string;
-  onCommit: (text: string) => void;
+  /** A false result keeps the draft open after a failed save. */
+  onCommit: (text: string) => void | boolean | Promise<void | boolean>;
   allowEmpty?: boolean;
   multiline?: boolean;
   placeholder?: string;
@@ -37,6 +40,46 @@ export function EditableField({
 }) {
   const textState = useNativeState(value);
   const ref = React.useRef<TextFieldRef>(null);
+  const [saving, setSaving] = React.useState(false);
+  const savingRef = React.useRef(false);
+  const finishedRef = React.useRef(false);
+  const mounted = React.useRef(true);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const commit = async () => {
+    if (!mounted.current || savingRef.current || finishedRef.current) return;
+    const trimmed = textState.get().trim();
+    if (!allowEmpty && !trimmed) {
+      void ref.current?.setText(value);
+    } else if (trimmed !== value.trim()) {
+      savingRef.current = true;
+      setSaving(true);
+      try {
+        if ((await onCommit(trimmed)) === false) return;
+      } catch (error) {
+        if (mounted.current)
+          Alert.alert(
+            'Could not save',
+            error instanceof Error
+              ? error.message
+              : 'Your text is kept here. Try again.',
+          );
+        return;
+      } finally {
+        savingRef.current = false;
+        if (mounted.current) setSaving(false);
+      }
+    }
+    if (!mounted.current) return;
+    finishedRef.current = true;
+    onFocusLeave?.();
+    void ref.current?.blur();
+  };
 
   return (
     <TextField
@@ -47,18 +90,16 @@ export function EditableField({
       axis={multiline ? 'vertical' : 'horizontal'}
       onFocusChange={(focused) => {
         if (focused) {
-          onFocusEnter?.(() => ref.current?.blur());
+          finishedRef.current = false;
+          // Done can retry a failed save even when the native field already lost focus.
+          onFocusEnter?.(() => {
+            void commit();
+          });
           return;
         }
-        const trimmed = textState.get().trim();
-        if (!allowEmpty && !trimmed) {
-          ref.current?.setText(value);
-        } else if (trimmed !== value.trim()) {
-          onCommit(trimmed);
-        }
-        onFocusLeave?.();
+        void commit();
       }}
-      modifiers={extraModifiers}
+      modifiers={[...extraModifiers, ...(saving ? [disabled(true)] : [])]}
     />
   );
 }

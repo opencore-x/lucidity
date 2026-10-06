@@ -1,0 +1,207 @@
+name: Local-first full app builds
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/shared/**'
+      - 'pnpm-lock.yaml'
+      - 'spikes/mobile-sync/full-app/**'
+      - '.github/workflows/mobile-sync-app.yml'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Development binaries to compile
+        type: choice
+        options: [all, ios, android]
+        default: all
+      clerk_publishable_key:
+        description: Optional public Clerk key, otherwise uses MOBILE_SYNC_CLERK_PUBLISHABLE_KEY
+        type: string
+        required: false
+      ios_runner:
+        description: Standard host used to compile the arm64 Simulator app
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
+      android_abis:
+        description: ARM64 for local acceptance; include x86_64 for Linux emulators when needed
+        type: choice
+        options: [arm64-v8a, 'arm64-v8a,x86_64']
+        default: arm64-v8a
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-sync-app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+  APP_ENV: development
+  EXPO_NO_TELEMETRY: '1'
+  EXPO_NO_DOTENV: '1'
+  DOTENV_CONFIG_QUIET: 'true'
+  EXPO_PUBLIC_TASK_SYNC_ENABLED: '1'
+  EXPO_PUBLIC_API_URL: http://localhost:58081
+  # This is public client configuration. No Clerk backend key enters either build.
+  EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key || vars.MOBILE_SYNC_CLERK_PUBLISHABLE_KEY || 'pk_test_bG9jYWwtc3luYy5pbnZhbGlkJA' }}
+  LUCIDITY_ICLOUD_VAULT: '0'
+
+jobs:
+  ios:
+    name: Compile full Lucidity Dev / iOS simulator
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
+    # This job compiles arm64 but does not run the app; an Intel host is sufficient.
+    runs-on: ${{ inputs.ios_runner || 'macos-26-intel' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install mobile dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
+      - run: pnpm --filter @lucidity/shared build
+      - name: Verify the iOS Simulator compiler target
+        run: node spikes/mobile-sync/full-app/ios-toolchain.mjs
+      - name: Prepare pinned native binaries and development configuration
+        run: node spikes/mobile-sync/full-app/prepare.mjs ios
+      - name: Generate the full iOS project
+        run: pnpm --filter @lucidity/mobile exec expo prebuild --platform ios --no-install
+      - name: Install CocoaPods
+        working-directory: apps/mobile/ios
+        run: pod install
+      - name: Compile unsigned simulator application with its embedded bundle
+        working-directory: apps/mobile
+        run: |
+          set -o pipefail
+          mkdir -p ../../.context/full-sync/ios
+          xcodebuild -workspace ios/Lucidity.xcworkspace -scheme Lucidity \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ../../.context/full-sync/ios/derived -jobs 2 \
+            'ARCHS=arm64' 'CODE_SIGNING_ALLOWED=NO' 'CODE_SIGNING_REQUIRED=NO' \
+            build 2>&1 | tee ../../.context/full-sync/ios/build.log
+      - name: Verify the embedded sync configuration and package the app
+        run: node spikes/mobile-sync/full-app/verify.mjs ios
+      - name: Keep a recovery copy of the packaged iOS build
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            .context/full-sync/ios/*.json
+            .context/full-sync/ios/*.tar.gz
+          key: local-sync-ios-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        id: upload
+        if: always()
+        continue-on-error: true
+        with:
+          name: lucidity-dev-local-sync-ios
+          path: |
+            .context/full-sync/ios/*.json
+            .context/full-sync/ios/*.log
+            .context/full-sync/ios/*.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      # Preserve the compiled app when the artifact service has a brief outage.
+      - name: Retry iOS artifact upload
+        uses: actions/upload-artifact@v4
+        if: always() && steps.upload.outcome == 'failure'
+        with:
+          name: lucidity-dev-local-sync-ios
+          path: |
+            .context/full-sync/ios/*.json
+            .context/full-sync/ios/*.log
+            .context/full-sync/ios/*.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  android:
+    name: Compile full Lucidity Dev / Android emulator
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'ios'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LUCIDITY_ANDROID_ABIS: ${{ inputs.android_abis || 'arm64-v8a' }}
+      # Override the generated project's 512 MiB metaspace cap without skipping lint.
+      GRADLE_OPTS: >-
+        -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8"
+        -Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.daemon=false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reserve space for full native dependencies
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h .
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install mobile dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
+      - run: pnpm --filter @lucidity/shared build
+      - name: Prepare pinned native binaries and development configuration
+        run: node spikes/mobile-sync/full-app/prepare.mjs android
+      - name: Generate the full Android project
+        run: pnpm --filter @lucidity/mobile exec expo prebuild --platform android --no-install
+      - name: Allow the isolated loopback API in this development artifact
+        run: node spikes/mobile-sync/full-app/prepare.mjs android-local-api
+      - name: Compile embedded bundle with the disposable debug signing key
+        working-directory: apps/mobile/android
+        run: |
+          set -o pipefail
+          mkdir -p ../../../.context/full-sync/android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures="$LUCIDITY_ANDROID_ABIS" \
+            --no-daemon --max-workers=2 2>&1 | tee ../../../.context/full-sync/android/build.log
+      - name: Verify the embedded sync configuration and package the app
+        run: node spikes/mobile-sync/full-app/verify.mjs android
+      - name: Keep a recovery copy of the packaged Android build
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            .context/full-sync/android/*.json
+            .context/full-sync/android/*.apk
+          key: local-sync-android-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        id: upload
+        if: always()
+        continue-on-error: true
+        with:
+          name: lucidity-dev-local-sync-android
+          path: |
+            .context/full-sync/android/*.json
+            .context/full-sync/android/*.log
+            .context/full-sync/android/*.apk
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retry Android artifact upload
+        uses: actions/upload-artifact@v4
+        if: always() && steps.upload.outcome == 'failure'
+        with:
+          name: lucidity-dev-local-sync-android
+          path: |
+            .context/full-sync/android/*.json
+            .context/full-sync/android/*.log
+            .context/full-sync/android/*.apk
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true

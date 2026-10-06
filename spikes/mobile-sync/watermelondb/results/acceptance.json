@@ -1,0 +1,151 @@
+{
+  "measuredAt": "2026-10-05T12:09:24.660Z",
+  "command": "npm test",
+  "sdk": "@nozbe/watermelondb@0.28.0",
+  "storage": "better-sqlite3@13.0.3; PostgreSQL16 localhost",
+  "nativeStatus": "blocked; coordinator CI pending",
+  "results": [
+    {
+      "id": "native-ios",
+      "state": "blocked",
+      "platform": "ios",
+      "detail": "Standalone native app prepared; coordinator owns native build and launch evidence."
+    },
+    {
+      "id": "native-android",
+      "state": "blocked",
+      "platform": "android",
+      "detail": "Standalone native app prepared; coordinator owns native build and launch evidence."
+    },
+    {
+      "id": "offline-restart",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "A separate process pulled 1,000 tasks, saved one create and one edit, then was SIGKILLed. Fresh process reopened with unreachable API: all 1,001 records and both pending writes retained. Mobile sign-in/launch still untested."
+    },
+    {
+      "id": "offline-unvisited-project",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Initial full account sync stored 500 tasks in the second project before any project query; all readable with unreachable API. No mobile screen exercised."
+    },
+    {
+      "id": "reconnect-crud",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Create/edit/complete/delete synchronized. Custom deleted_at/deletion_batch fields and atomic descendant writes preserve identity for Undo before sync and after server sync plus SQLite reopen. Parent/subtask IDs remained stable. App-level trash modeling is extra code; SDK hard deletion is reserved for final server tombstones."
+    },
+    {
+      "id": "lost-acknowledgment",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Dropped successful response after PostgreSQL commit. SDK retained dirty record, re-pulled and retried stable UUID; exactly one server task. General side effects need separate receipts."
+    },
+    {
+      "id": "dependent-creation",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Project then parent then child uploaded in one transaction and appeared on another client. Custom backend orders collections and validates parent/project relationships; reverse-order dependencies need a further pass."
+    },
+    {
+      "id": "newer-local-edit",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Newer local title written after server commit but before SDK acknowledgment remained dirty and uploaded on the next sync. SDK record comparison supplied protection."
+    },
+    {
+      "id": "concurrent-fields",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Default per-column client-wins resolver retained independently changed title and description after two clients reconciled."
+    },
+    {
+      "id": "same-field-conflict",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Three repeated rounds: the last reconnecting client B won the same title field even if its offline intent was older. Default resolver; no custom conflict resolver."
+    },
+    {
+      "id": "delete-edit-conflict",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Remote deletion won. Custom local-only archive committed atomically with the edit retained even an edit racing after pull and before remote apply, including after database reopen. It is available for copy/export; does not automatically recreate deleted tasks."
+    },
+    {
+      "id": "external-writer",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Synthetic API-style mutation used the same event writer; both clients received title edit and recursive parent/subtask tombstones. Real Lucidity API/MCP routes are not wired into this ledger yet."
+    },
+    {
+      "id": "recurring-occurrence",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Custom immutable completion records capture occurrence number; Postgres unique(task,occurrence) receipts make two devices and lost-ack retry advance once. Row status replication alone is rejected for recurring completions. Daily interval only; Lucidity timezone/monthly rules untested."
+    },
+    {
+      "id": "expired-auth",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Synthetic HTTP401 stopped sync before sending; local reads and dirty flags survived; correct token resumed. Clerk credential lifecycle/mobile navigation untested."
+    },
+    {
+      "id": "account-isolation",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Separate account+device filenames and server membership filters prevented read/upload crossover while owner had pending work. Synthetic account switch after pull aborted before apply/upload; local-only recovery records also stayed isolated. Clerk/mobile navigation remains untested."
+    },
+    {
+      "id": "permission-revoked",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Revocation removed accessible project/task rows and prevented server write; changed-field intent survived in account-scoped local-only archive after reopen. Export is explicit; no unauthorized restore/upload."
+    },
+    {
+      "id": "permanent-rejection",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Custom validation returned SDK experimentalRejectedIds; invalid task stayed dirty/readable while valid task synchronized. Editing rejected title then retrying recovered it. Typed rejection reason UI/backoff remains to implement."
+    },
+    {
+      "id": "disk-failure",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "Actual SQLite max_page_count constrained growth: 2MB insert rejected SQLITE_FULL, prior pending task remained on disk, failed new row absent after reopening. UI success reporting and real mobile full filesystem still untested."
+    },
+    {
+      "id": "schema-upgrade",
+      "state": "passed",
+      "platform": "Node v24.9.0 darwin-arm64; SQLite via official Node adapter",
+      "detail": "SQLite schema1→2 added priority and retained pending edit; migration pull populated server priority500. Minimum-version HTTP426 preserved old-client pending work. Production upgrade UX and broader schema evolution untested."
+    }
+  ],
+  "measurements": [
+    {
+      "fixtureSize": 1000,
+      "initialSyncMs": 16.442332999999962,
+      "coldLocalReadMs": 1.1688749999993888,
+      "localWriteMs": 0.5767500000001746,
+      "reconnectMs": 2.828207999999904,
+      "bytesTransferred": 787,
+      "initialSyncBytes": 280467,
+      "localDatabaseBytes": 274432,
+      "nativeAppBytes": null,
+      "platform": "darwin-arm64",
+      "note": "Single headless Node measurement, includes JS database setup/read; HTTP JSON body bytes only. Not comparable to phone/other engine runtime."
+    },
+    {
+      "fixtureSize": 10000,
+      "initialSyncMs": 141.9549160000006,
+      "coldLocalReadMs": 9.602791999999681,
+      "localWriteMs": 0.7327910000003612,
+      "reconnectMs": 12.12604199999987,
+      "bytesTransferred": 791,
+      "initialSyncBytes": 2800468,
+      "localDatabaseBytes": 2134016,
+      "nativeAppBytes": null,
+      "platform": "darwin-arm64",
+      "note": "Single headless Node measurement, includes JS database setup/read; HTTP JSON body bytes only. Not comparable to phone/other engine runtime."
+    }
+  ]
+}

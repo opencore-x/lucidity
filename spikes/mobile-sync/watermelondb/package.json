@@ -1,0 +1,15 @@
+{
+  "name": "lucidity-watermelondb-pilot",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "probe:native": "node native/probe.mjs"
+  },
+  "dependencies": {
+    "@nozbe/watermelondb": "0.28.0",
+    "better-sqlite3": "13.0.3",
+    "pg": "8.16.3"
+  }
+}

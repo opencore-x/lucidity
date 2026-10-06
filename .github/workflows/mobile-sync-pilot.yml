@@ -1,0 +1,179 @@
+name: Mobile sync pilot
+
+on:
+  pull_request:
+    paths:
+      - 'spikes/mobile-sync/**'
+      - '.github/workflows/mobile-sync-pilot.yml'
+      - 'apps/mobile/lib/local-sync/**'
+      - 'apps/mobile/lib/request-timeout.ts'
+      - 'packages/shared/src/**'
+  workflow_dispatch:
+    inputs:
+      include_watermelon:
+        description: Also rebuild the earlier Watermelon native comparison
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-sync-pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  headless:
+    name: Postgres sync / ${{ matrix.candidate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - candidate: powersync
+            database: pilot_powersync
+            script: pilot
+          - candidate: watermelondb
+            database: pilot_watermelon
+            script: test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: pilot-local-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PILOT_DATABASE_URL: postgresql://postgres:pilot-local-only@127.0.0.1:5432/${{ matrix.database }}
+      PILOT_STORAGE_URL: postgresql://postgres:pilot-local-only@127.0.0.1:5432/pilot_powersync_storage
+    defaults:
+      run:
+        working-directory: spikes/mobile-sync/${{ matrix.candidate }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare disposable logical replication database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" psql -U postgres -c "ALTER SYSTEM SET wal_level = logical"
+          docker restart "$POSTGRES_CONTAINER"
+          for attempt in {1..30}; do
+            if docker exec "$POSTGRES_CONTAINER" pg_isready -U postgres; then break; fi
+            sleep 1
+          done
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres ${{ matrix.database }}
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres pilot_powersync_storage
+      - run: npm ci --workspaces=false --no-audit --no-fund
+      - run: npm run ${{ matrix.script }}
+      - if: matrix.candidate == 'powersync'
+        run: npm run performance
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: headless-${{ matrix.candidate }}
+          path: spikes/mobile-sync/${{ matrix.candidate }}/results
+
+  ios:
+    name: iOS SQLite / ${{ matrix.candidate }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: ${{ fromJSON(inputs.include_watermelon && '["powersync", "watermelondb"]' || '["powersync"]') }}
+    env:
+      CI: 'true'
+      EXPO_NO_TELEMETRY: '1'
+    defaults:
+      run:
+        working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --workspaces=false --no-audit --no-fund
+      - run: npx --no-install expo prebuild --platform ios --no-install
+      - run: pod install --project-directory=ios
+      - name: Build and exercise native task persistence across process restarts
+        run: node ../../native-smoke.mjs ${{ matrix.candidate }} ios
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-ios-${{ matrix.candidate }}
+          path: spikes/mobile-sync/${{ matrix.candidate }}/native/.evidence
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  android:
+    name: Android SQLite / ${{ matrix.candidate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: ${{ fromJSON(inputs.include_watermelon && '["powersync", "watermelondb"]' || '["powersync"]') }}
+    env:
+      CI: 'true'
+      EXPO_NO_TELEMETRY: '1'
+    defaults:
+      run:
+        working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reserve disk for native compilation and the emulator
+        run: |
+          # These preinstalled toolchains are unused by this disposable Android job.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: npm ci --workspaces=false --no-audit --no-fund
+      - run: npx --no-install expo prebuild --platform android --no-install
+      - name: Build embedded release bundle for the emulator
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon --max-workers=2
+        working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native/android
+      - name: Remove completed build intermediates before installing the emulator
+        run: |
+          test -f android/app/build/outputs/apk/release/app-release.apk
+          rm -rf android/.gradle android/.cxx android/app/.cxx android/app/build/intermediates node_modules
+          rm -rf "$HOME/.gradle/caches"
+          df -h .
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: node spikes/mobile-sync/native-smoke.mjs ${{ matrix.candidate }} android
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-android-${{ matrix.candidate }}
+          path: spikes/mobile-sync/${{ matrix.candidate }}/native/.evidence
+          include-hidden-files: true
+          if-no-files-found: warn

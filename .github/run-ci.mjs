@@ -11,6 +11,12 @@ const commands = [
   ['exec', 'turbo', 'run', 'check-types', 'lint', 'test', ...filters],
 ];
 if (packages.includes('@lucidity/runtime')) commands.unshift(['--filter', '@lucidity/runtime', 'check-runtime-pins']);
+// This cross-package check owns the same test database as the API suite. Run it
+// after Turbo finishes, never concurrently with API fixtures resetting tables.
+if (process.env.TEST_DATABASE_URL && packages.includes('@lucidity/api') && packages.includes('@lucidity/mobile')) {
+  commands.push(['--filter', '@lucidity/mobile', 'exec', 'tsx', '--test', '--test-force-exit',
+    '../../spikes/mobile-sync/powersync/task-api.test.mts']);
+}
 for (const args of commands) {
   console.log('pnpm', ...args);
   if (!process.argv.includes('--dry-run')) execFileSync('pnpm', args, { stdio: 'inherit' });

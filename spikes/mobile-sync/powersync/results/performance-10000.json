@@ -1,0 +1,25 @@
+{
+  "platform": "Node v24.9.0 on macOS arm64; not mobile performance",
+  "fixtureSize": 10000,
+  "initialSyncMs": 184.144,
+  "coldLocalReadMs": 106.20379200000002,
+  "warmProject5000ReadMs": [
+    11.051791999999978,
+    10.801082999999949,
+    11.135041999999999,
+    10.568041999999991,
+    10.099249999999984,
+    10.76150000000007,
+    10.56045800000004,
+    10.821291999999971,
+    10.621208000000024,
+    9.939875000000029
+  ],
+  "localWriteMs": 5.187624999999912,
+  "reconnectMs": 57.079792,
+  "uploadPayloadBytes": 353,
+  "localDatabaseBytes": 12189696,
+  "downloadCompressedBytes": 499308,
+  "downloadLogicalBytes": 5502298,
+  "nativeAppBytes": null
+}

@@ -16,7 +16,7 @@ import type { Task } from '@lucidity/shared';
 const TODAY_AMBER = '#F59E0B';
 // Indigo "Remove from Today", matching the old Today-screen leading-action color.
 const REMOVE_INDIGO = '#6366F1';
-// iOS gets this one from `role="destructive"`, which is the system red. Named here so all
+// Match the explicit red tint on iOS's undoable Delete action. Named here so all
 // three action colors come from the same place and the two platforms agree on what red,
 // amber and indigo mean. Not a Material error color on purpose: `error` is a dark maroon in
 // light mode and a pale pink in dark, and a swipe-to-delete panel wants one saturated red

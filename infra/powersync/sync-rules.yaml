@@ -1,0 +1,93 @@
+config:
+  # Preserve JSON null scalars. Legacy extraction emits text "null",
+  # which breaks SQL IS NULL filters and coerces nullable numbers to zero.
+  fixed_json_extract: true
+bucket_definitions:
+  account_tasks:
+    parameters: SELECT request.user_id() AS user_id
+    data:
+      - |
+        SELECT
+          id,
+          payload ->> 'assignee' AS assignee,
+          payload ->> 'user_id' AS user_id,
+          payload ->> 'project_id' AS project_id,
+          payload ->> 'milestone_id' AS milestone_id,
+          payload ->> 'parent_task_id' AS parent_task_id,
+          payload ->> 'assignee_id' AS assignee_id,
+          payload ->> 'title' AS title,
+          payload ->> 'description' AS description,
+          payload ->> 'status' AS status,
+          payload ->> 'priority' AS priority,
+          payload ->> 'position' AS position,
+          payload ->> 'task_number' AS task_number,
+          payload ->> 'previous_identifiers' AS previous_identifiers,
+          payload ->> 'due_date' AS due_date,
+          payload ->> 'due_date_precision' AS due_date_precision,
+          payload ->> 'due_time_zone' AS due_time_zone,
+          payload ->> 'capture_context' AS capture_context,
+          payload ->> 'capture_revision' AS capture_revision,
+          payload ->> 'reminder_at' AS reminder_at,
+          payload ->> 'reminder_updated_at' AS reminder_updated_at,
+          payload ->> 'completed_at' AS completed_at,
+          payload ->> 'deleted_at' AS deleted_at,
+          payload ->> 'deleted_by' AS deleted_by,
+          payload ->> 'deletion_batch_id' AS deletion_batch_id,
+          payload ->> 'recurring_frequency' AS recurring_frequency,
+          payload ->> 'recurrence_anchor' AS recurrence_anchor,
+          payload ->> 'recurrence_time_zone' AS recurrence_time_zone,
+          payload ->> 'recurrence_version' AS recurrence_version,
+          payload ->> 'current_occurrence_id' AS current_occurrence_id,
+          payload ->> 'recurring_reminder' AS recurring_reminder,
+          payload ->> 'reviewed_at' AS reviewed_at,
+          payload ->> 'active_timer_started_at' AS active_timer_started_at,
+          payload ->> 'total_elapsed_seconds' AS total_elapsed_seconds,
+          payload ->> 'created_at' AS created_at,
+          payload ->> 'updated_at' AS updated_at
+        FROM task_sync_tasks AS tasks WHERE bucket.user_id IN audience
+      - |
+        SELECT
+          id,
+          payload ->> 'user_id' AS user_id,
+          payload ->> 'organization_id' AS organization_id,
+          payload ->> 'name' AS name,
+          payload ->> 'key' AS key,
+          payload ->> 'previous_keys' AS previous_keys,
+          payload ->> 'next_task_number' AS next_task_number,
+          payload ->> 'color' AS color,
+          payload ->> 'description' AS description,
+          payload ->> 'is_archived' AS is_archived,
+          payload ->> 'ai_review_depth' AS ai_review_depth,
+          payload ->> 'visibility' AS visibility,
+          payload ->> 'created_at' AS created_at,
+          payload ->> 'updated_at' AS updated_at
+        FROM task_sync_projects AS projects WHERE bucket.user_id IN audience
+      - |
+        SELECT
+          id,
+          payload ->> 'project_id' AS project_id,
+          payload ->> 'user_id' AS user_id,
+          payload ->> 'name' AS name,
+          payload ->> 'description' AS description,
+          payload ->> 'due_date' AS due_date,
+          payload ->> 'created_at' AS created_at,
+          payload ->> 'updated_at' AS updated_at
+        FROM task_sync_milestones AS milestones WHERE bucket.user_id IN audience
+      - |
+        SELECT
+          id,
+          payload ->> 'task_id' AS task_id,
+          payload ->> 'version' AS version,
+          payload ->> 'ordinal' AS ordinal,
+          payload ->> 'scheduled_date' AS scheduled_date,
+          payload ->> 'due_date' AS due_date,
+          payload ->> 'state' AS state,
+          payload ->> 'reminder_at' AS reminder_at,
+          payload ->> 'one_time_reminder_at' AS one_time_reminder_at,
+          payload ->> 'reminder_updated_at' AS reminder_updated_at,
+          payload ->> 'completed_at' AS completed_at,
+          payload ->> 'created_at' AS created_at
+        FROM task_sync_occurrences AS task_occurrences WHERE bucket.user_id IN audience
+      - |
+        SELECT project_id AS id, user_access
+        FROM task_sync_project_access AS project_access WHERE user_id = bucket.user_id

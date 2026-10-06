@@ -1,3 +1,5 @@
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
+import { useLocalUndoableDeleteTask } from './useLocalUndoableDeleteTask';
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
@@ -8,7 +10,7 @@ import { pendingTaskDeletions } from '@/lib/pendingTaskDeletions';
 import { startTrashOperation } from '@/lib/trashOperation';
 import { invalidateTasks, insertTask, patchTasks, selectTasks } from '@/hooks/taskCache';
 
-export function useUndoableDeleteTask() {
+function useRemoteUndoableDeleteTask() {
   const queryClient = useQueryClient();
   const showToast = useToastStore((s) => s.showToast);
   const deleteTask = useCallback(
@@ -77,3 +79,5 @@ export function useUndoableDeleteTask() {
     }, [queryClient, showToast]);
   return { deleteTask };
 }
+
+export const useUndoableDeleteTask = taskSyncEnabled ? useLocalUndoableDeleteTask : useRemoteUndoableDeleteTask;

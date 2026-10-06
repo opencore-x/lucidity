@@ -1,5 +1,6 @@
 import { drizzle, type NeonHttpDatabase } from 'drizzle-orm/neon-http';
-import { neon } from '@neondatabase/serverless';
+import { neon, Pool, neonConfig } from '@neondatabase/serverless';
+import { drizzle as drizzleSocket } from 'drizzle-orm/neon-serverless';
 import { createRequire } from 'node:module';
 import * as schema from './schema/index.js';
 
@@ -16,6 +17,7 @@ export * from './schema/projects.js';
 export * from './schema/milestones.js';
 export * from './schema/comments.js';
 export * from './schema/taskEvents.js';
+export * from './schema/taskSyncReceipts.js';
 export * from './schema/taskTombstones.js';
 export * from './schema/taskIdentifiers.js';
 export * from './schema/taskOccurrences.js';
@@ -82,6 +84,18 @@ export function createDb(databaseUrl: string): NeonHttpDatabase<typeof schema> {
   const client = neon(databaseUrl);
   return drizzle(client, { schema });
 }
+
+/** Interactive transactions are used only by the durable task upload path. */
+export function createTransactionDb(
+  databaseUrl: string,
+  webSocketConstructor: NonNullable<typeof neonConfig.webSocketConstructor>,
+): NeonHttpDatabase<typeof schema> {
+  if (!databaseUrl.includes('neon.tech')) return createDb(databaseUrl);
+  neonConfig.webSocketConstructor = webSocketConstructor;
+  return drizzleSocket(new Pool({ connectionString: databaseUrl, max: 5, idleTimeoutMillis: 30_000 }), {
+    schema,
+  }) as unknown as NeonHttpDatabase<typeof schema>;
+}
 export * from './schema/computers.js';
 export * from './schema/computerCredentials.js';
 export * from './schema/cardStudio.js';
@@ -94,3 +108,5 @@ export * from './schema/dayPlans.js';
 export * from './schema/accountDeletions.js';
 
 export * from './schema/goals.js';
+
+export * from './schema/taskSyncProjection.js';

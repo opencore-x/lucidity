@@ -1,3 +1,5 @@
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
+import { useLocalTasks, useLocalCreateTask, useLocalUpdateTask, useLocalToggleTask, useLocalDeleteTask, useLocalReorderTasks, useLocalProjectTaskCounts, useLocalTaskSearch } from './useLocalTasks';
 import { createCaptureContext, displayTaskDueDate } from '@lucidity/shared';
 import { Alert } from 'react-native';
 import { useToastStore } from '@/stores/toastStore';
@@ -40,7 +42,7 @@ async function afterPendingCreate<T>(id: string, op: () => Promise<T>): Promise<
  * The tasks in one scope. The filter is required: every screen says what it is about, and
  * nothing asks for the whole table any more.
  */
-export function useTasks(filter: TaskFilter, options?: { enabled?: boolean }) {
+function useRemoteTasks(filter: TaskFilter, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: taskListKey(filter),
     queryFn: () => tasksApi.list(filter),
@@ -51,7 +53,7 @@ export function useTasks(filter: TaskFilter, options?: { enabled?: boolean }) {
   });
 }
 
-export function useCreateTask() {
+function useRemoteCreateTask() {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -140,7 +142,7 @@ export function useCreateTask() {
   });
 }
 
-export function useUpdateTask() {
+function useRemoteUpdateTask() {
   const queryClient = useQueryClient();
   type Variables = { id: string; data: UpdateTask; completion?: TaskCompletion };
 
@@ -203,7 +205,7 @@ export function useUpdateTask() {
   });
 }
 
-export function useToggleTask() {
+function useRemoteToggleTask() {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: (request: TaskCompletion) => afterPendingCreate(request.id, () => {
@@ -252,7 +254,7 @@ export function useToggleTask() {
   };
 }
 
-export function useDeleteTask() {
+function useRemoteDeleteTask() {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -280,7 +282,7 @@ export function useDeleteTask() {
   });
 }
 
-export function useReorderTasks() {
+function useRemoteReorderTasks() {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -297,7 +299,7 @@ export function useReorderTasks() {
  * An aggregate from the server. The Projects screen and the Tasks screen's project tiles
  * each want a couple of numbers per project, and both used to load every task to count them.
  */
-export function useProjectTaskCounts() {
+function useRemoteProjectTaskCounts() {
   return useQuery({ queryKey: ['taskCounts', 'byProject'], queryFn: projectTaskCounts });
 }
 export async function projectTaskCounts() {
@@ -306,7 +308,7 @@ export async function projectTaskCounts() {
 }
 
 /** Server-side task search. Empty query returns nothing without asking. */
-export function useTaskSearch(query: string) {
+function useRemoteTaskSearch(query: string) {
   const q = query.trim();
   return useQuery({
     queryKey: ['taskSearch', q],
@@ -314,3 +316,19 @@ export function useTaskSearch(query: string) {
     enabled: q.length > 0,
   });
 }
+
+export const useTasks = taskSyncEnabled ? useLocalTasks : useRemoteTasks;
+
+export const useCreateTask = taskSyncEnabled ? useLocalCreateTask : useRemoteCreateTask;
+
+export const useUpdateTask = taskSyncEnabled ? useLocalUpdateTask : useRemoteUpdateTask;
+
+export const useToggleTask = taskSyncEnabled ? useLocalToggleTask : useRemoteToggleTask;
+
+export const useDeleteTask = taskSyncEnabled ? useLocalDeleteTask : useRemoteDeleteTask;
+
+export const useReorderTasks = taskSyncEnabled ? useLocalReorderTasks : useRemoteReorderTasks;
+
+export const useProjectTaskCounts = taskSyncEnabled ? useLocalProjectTaskCounts : useRemoteProjectTaskCounts;
+
+export const useTaskSearch = taskSyncEnabled ? useLocalTaskSearch : useRemoteTaskSearch;

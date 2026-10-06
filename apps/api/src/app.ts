@@ -6,11 +6,13 @@ import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { clerkMigrationMiddleware } from './lib/clerkMigration.js';
 import { wakeTaskWorkersAfterWrite } from './lib/taskWorkers.js';
+import { taskSyncUpload } from './lib/taskSync.js';
 import { isAppError } from './lib/errors.js';
 import { createRoomHandler } from './room/index.js';
 
 // Router
 import taskRouter from './routes/tasks.js';
+import syncRouter from './routes/sync.js';
 import taskActivityRouter from './routes/taskActivity.js';
 import taskTrashRouter from './routes/taskTrash.js';
 import taskOccurrenceRouter from './routes/taskOccurrences.js';
@@ -76,6 +78,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   // the sign-in UI has a chance to recover during the production cutover.
   app.use('/api/*', clerkMigrationMiddleware());
   app.use('/api/*', wakeTaskWorkersAfterWrite);
+  app.use('/api/*', taskSyncUpload);
 
   app.onError((err, c) => {
   if (isAppError(err)) {
@@ -104,6 +107,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/invite', inviteLandingRouter);
 
   app.route('/api/auth/api-key', apiKeyRouter);
+  app.route('/api/sync', syncRouter);
   app.route('/api/auth/computers', createComputerPairingRouter());
   app.route('/connect-computer', computerApprovalRouter);
   app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id

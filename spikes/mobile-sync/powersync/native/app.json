@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "PowerSync Acceptance",
+    "slug": "lucidity-powersync-pilot",
+    "version": "0.0.1",
+    "plugins": ["./withFixtureNetwork"],
+    "ios": {
+      "bundleIdentifier": "my.lucidity.syncpilot.powersync",
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+      }
+    },
+    "android": { "package": "my.lucidity.syncpilot.powersync" }
+  }
+}

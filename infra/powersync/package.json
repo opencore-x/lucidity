@@ -1,0 +1,9 @@
+{
+  "name": "lucidity-powersync-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24 <25" },
+  "scripts": { "start": "powersync-service start -c service.yaml" },
+  "dependencies": { "@powersync/service-image": "1.27.0" }
+}

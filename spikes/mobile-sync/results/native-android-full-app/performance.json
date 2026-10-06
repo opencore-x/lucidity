@@ -1,0 +1,45 @@
+{
+  "seedMs": 2407.044626000017,
+  "recurrenceToday": "2026-10-05",
+  "dataset": {
+    "tasks": 1100,
+    "occurrences": 11036,
+    "derivedOccurrences": 0
+  },
+  "first50RowsAfterReopenMs": 101.27183399998466,
+  "subsequent50RowQueryMs": [88.70458300001337, 95.92037499998696],
+  "clockRefreshMs": 28.73512500000652,
+  "clockSqlStatements": 5,
+  "sqliteVersion": "3.53.4",
+  "scope": "Simulator/emulator observation; first query after reopening SQLite, with OS caches retained. Current-day recurrence refresh. Separate database never connected to a sync service.",
+  "databaseFileBytesAfterClose": {
+    "database": 6479872,
+    "wal": 6645592,
+    "shm": 32768
+  },
+  "nativeRuntime": {
+    "os": "android",
+    "version": 36,
+    "hermes": true
+  },
+  "sourceRevision": "2bd7aea4ce0276c6a71aa89b4c80e14fb699f440",
+  "sourceHashes": {
+    "task-schema.ts": "ecc0a8e5449fe0d5cd5a5fa45cd172814514b75e582dbbec418a80f8dc519c26",
+    "task-queries.ts": "1c91358f0944c0d7e1d8ec409fb0a756160f94b5829cf8b9b8ea5e2ea2528100",
+    "task-recurrence.ts": "f25aa1cb9a047d0dd178976f9cfd7c7aa189d86f2f2265da4633526a7de7db3a",
+    "task-occurrence-source.ts": "4ba224bcba8778294597337b2cb66ea1c7821b042e7aa3acabd8316c71425384"
+  },
+  "versions": {
+    "expo": "57.0.21",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "@powersync/react-native": "2.3.1",
+    "@powersync/common": "2.3.1",
+    "@op-engineering/op-sqlite": "18.2.5",
+    "expo-file-system": "57.0.6",
+    "uuidv7": "1.1.0",
+    "zod": "4.3.6",
+    "chrono-node": "2.10.1"
+  },
+  "nativeSourceRevision": "38f8054c9ed45a64962e4b37babd5fdbd9649072"
+}

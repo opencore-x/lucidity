@@ -1,6 +1,6 @@
 import { displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MenuView, type MenuAction, type MenuComponentRef } from '@expo/ui/community/menu';
 import { Monogram } from '@/components/native/Monogram';
 import { useMyUserId } from '@/hooks/useMe';
@@ -11,7 +11,7 @@ import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
 import { COLORS } from '@/lib/theme';
 import { formatRelativeTime } from '@/utils/helpers';
-import { taskIdentifier } from '@lucidity/shared';
+import { taskNumberLabel } from '@/lib/taskNumberLabel';
 import type { Task } from '@lucidity/shared';
 
 // Metadata below the title is deliberately small + quiet.
@@ -224,28 +224,13 @@ export function TaskRow({
   if (showProject && task.projectId) {
     meta.push(<ProjectChip key="project" task={task} background={chipBg} muted={muted} />);
   }
-  if (task.taskNumber != null) {
-    // PROC-142 when the project has a key, bare #142 when it doesn't. The
-    // identifier is the thing people quote out loud and write on paper, so it
-    // wants to be the same string everywhere it appears.
-    const identifier = taskIdentifier(rowProject?.key, task.taskNumber) ?? `#${task.taskNumber}`;
+  const numberLabel = taskNumberLabel(task, rowProject?.key);
+  if (numberLabel) {
     meta.push(
       <Chip key="num" background={chipBg}>
         <Text numberOfLines={1} style={[styles.metaText, { color: muted }]}>
-          {identifier}
+          {numberLabel}
         </Text>
-      </Chip>
-    );
-  } else if (task.projectId != null) {
-    // The server assigns the per-project #number on insert (and reassigns it on a
-    // project move), so a project task with no number yet is mid-flight: the
-    // optimistic row before the create/update refetch lands. Show a spinner in the
-    // #number pill's place so the ~1s gap reads as "assigning a number" rather than a
-    // pill popping in late. Inbox tasks (projectId null) never get a number, so they
-    // correctly show nothing here.
-    meta.push(
-      <Chip key="num" background={chipBg}>
-        <ActivityIndicator size="small" color={muted} style={styles.spinner} />
       </Chip>
     );
   }
@@ -390,9 +375,6 @@ const styles = StyleSheet.create({
   metaText: { fontSize: META_FONT, lineHeight: 16, flexShrink: 1 },
   projectDot: { width: 7, height: 7, borderRadius: 3.5, flexShrink: 0 },
   statusDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
-  // `ActivityIndicator size="small"` is 20pt of layout whatever it draws, so it is scaled
-  // down to sit inside a 22pt chip without pushing the chip's height around.
-  spinner: { transform: [{ scale: 0.6 }], width: 14, height: 16 },
   menuAnchor: { position: 'absolute', left: 0, bottom: 0, width: 1, height: 1 },
   menuAnchorDot: { width: 1, height: 1 },
 });

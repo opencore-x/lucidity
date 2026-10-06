@@ -421,6 +421,41 @@
       "when": 1791029161557,
       "tag": "0059_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1791221844372,
+      "tag": "0060_task_sync_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1791226209096,
+      "tag": "0061_task_sync_projection",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1791227157788,
+      "tag": "0062_task_sync_write_barrier",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1791227541367,
+      "tag": "0063_task_sync_support_barrier",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1791227751568,
+      "tag": "0064_task_sync_domain_lock_order",
+      "breakpoints": true
     }
   ]
 }
