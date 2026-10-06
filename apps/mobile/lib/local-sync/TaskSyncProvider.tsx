@@ -1,3 +1,4 @@
+import { taskQueryRoots, watchTaskQueries } from './task-query-watch';
 import { refreshLocalRecurrenceClock } from './task-recurrence';
 import { pendingTaskCommandsQuery } from './task-queries';
 import * as React from 'react';
@@ -24,18 +25,6 @@ type State = TaskRuntime & {
 };
 const Context = React.createContext<State | null>(null);
 export const useTaskSync = () => React.useContext(Context);
-const taskQueryRoots = new Set([
-  'tasks',
-  'task',
-  'taskSearch',
-  'taskCounts',
-  'task-trash',
-  'task-occurrences',
-  'task-sync-recoveries',
-  'projects',
-  'milestones',
-  'milestoneProgress',
-]);
 
 export function TaskSyncProvider({
   accountId,
@@ -180,21 +169,9 @@ function AccountTaskSync({
           },
         }),
       );
-      disposers.push(
-        database.onChange(
-          {
-            onChange: () => {
-              if (!active) return;
-              void cache.invalidateQueries({
-                predicate: (query) =>
-                  taskQueryRoots.has(String(query.queryKey[0])),
-              });
-              void refreshCounts().catch(report);
-            },
-          },
-          { throttleMs: 50 },
-        ),
-      );
+      disposers.push(watchTaskQueries(database, cache, () => {
+        if (active) void refreshCounts().catch(report);
+      }));
       disposers.push(database.onChange({onChange: () => {
         if (active) void refreshClock().catch(report);
       }}, {tables: ['tasks', 'task_occurrences'], throttleMs: 100}));
