@@ -188,7 +188,7 @@ export interface RoomSnapshot {
 export interface AskCallbacks {
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
-  onQueueState?: (state: 'queued' | 'running', seq?: number) => void;
+  onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
   onCommands?: (commands: AgentCommandOption[]) => void;
@@ -1602,7 +1602,7 @@ export class LucidRoomClient {
       this.recorder.frame(ev.requestId, seq);
     if (ev.type === 'queue_state') {
       this.clearTimeout(ev.requestId);
-      cb.onQueueState?.(ev.state, seq);
+      cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message });
       if (ev.state === 'running') this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
     } else if (ev.type === 'session') {
       cb.onSession?.(ev.sessionId, seq);

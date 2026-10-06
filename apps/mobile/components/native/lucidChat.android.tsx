@@ -740,12 +740,14 @@ const LucidBubble = React.memo(function LucidBubble({
   scheme,
   dark,
   onResend,
+  onReview,
   onTap,
 }: {
   msg: AskMessage;
   scheme: 'dark' | 'light';
   dark: boolean;
   onResend?: (lucidId: string) => void;
+  onReview?: (requestId: string) => void;
   onTap?: () => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
@@ -759,7 +761,9 @@ const LucidBubble = React.memo(function LucidBubble({
   // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
   // reconnect/recover on its own, so a manual resend would race it.
   const resendButton =
-    canResendTurn(msg) && onResend ? (
+    msg.errorCode === 'interrupted_unknown' && msg.requestId && onReview ? (
+      <Pressable accessibilityRole="button" onPress={() => onReview(msg.requestId!)} style={styles.resend}><Text style={[styles.resendLabel, { color: ANDROID_ACCENT[scheme] }]}>Review interrupted work</Text></Pressable>
+    ) : canResendTurn(msg) && onResend ? (
       <Pressable
         onPress={() => onResend(msg.id)}
         accessibilityRole="button"
@@ -993,6 +997,7 @@ export function ChatSurface({
   sending,
   onDropQueued,
   onResend,
+  onReview,
   composerRef: externalComposerRef,
   scheme,
   dark,
@@ -1041,6 +1046,7 @@ export function ChatSurface({
   /** Re-send the prompt behind a settled cut-off/errored reply. Wired per-surface (the screen
    *  knows its session); absent → no Resend affordance. */
   onResend?: (lucidId: string) => void;
+  onReview?: (requestId: string) => void;
   composerRef?: React.RefObject<LucidComposerHandle | null>;
   /** Which model/effort pair the composer's pill edits — `code` on the Code tab, `chat`
    *  (default) for Ask Lucid. */
@@ -1497,7 +1503,7 @@ export function ChatSurface({
                   msg={m}
                   scheme={scheme}
                   dark={dark}
-                  onResend={onResend}
+                  onResend={onResend} onReview={onReview}
                   onTap={onTranscriptTap}
                 />
               )

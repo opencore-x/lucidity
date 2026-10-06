@@ -77,6 +77,7 @@ export function QueueStrip({
                     style={{ fontSize: 14, color: COLORS[scheme].foreground }}>
                     {promptFor(messages, message.id)}
                   </Text>
+                  {message.blockedBy ? <Text style={{ fontSize: 12, color: muted }}>Held for review of the interrupted turn</Text> : null}
                   {message.state === 'sending' ? (
                     <Text style={{ fontSize: 12, color: muted }}>Sending…</Text>
                   ) : null}
