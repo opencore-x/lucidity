@@ -282,7 +282,7 @@ test('cancellation aborts execution and stays cancelled even if a provider retur
 test('store corruption is surfaced instead of overwritten and path traversal is rejected', (t) => {
   const f = fixture(t);
   assert.throws(() => f.store.run('../jobs'), /Invalid run ID/);
-  writeFileSync(join(f.dir, 'jobs.json'), '{broken');
+  f.store.runtime.set('automation-jobs', 'broken', { id: 'broken' });
   assert.throws(() => f.store.jobs());
 });
 
