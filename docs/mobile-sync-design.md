@@ -9,8 +9,9 @@ their own storage contracts.
 127 commits preserved. The version-only [PR #440](https://github.com/opencore-x/lucidity/pull/440)
 is also merged; EAS 0.8.0 builds use source `e75b1251`. The existing Render pipeline
 successfully deployed API source `7c18fbe7` and ran its database migrations.
-PowerSync hosting and the published mobile app have not changed. Store build
-profiles explicitly disable task sync; logical replication remains disabled.
+TestFlight now has iOS 0.8.0 (1205); Android remains built but unsubmitted.
+PowerSync hosting is unchanged. Store build profiles explicitly disable task
+sync; logical replication remains disabled.
 
 ## Current implementation checkpoint
 
@@ -29,7 +30,7 @@ hosting and release remain under #471. The task service is authoritative.
 | #483 Native acceptance | 32 fixture checks on each platform; 12 Android and nine iOS full-UI check groups | Physical-device battery and release checks |
 | #484 Hosted preparation | Pinned service, Compose, JWT/rules, monitoring/runbook; Neon plan and compute assumptions verified | Host capacity, effective grants, reviewed image and deployment under #471 |
 | #485 Offline project numbers | Stable UUIDs, explicit pending labels, authoritative numbering, checkpoint/replay/concurrency regressions | Hosted activation and mobile cohort |
-| #486 Merge and EAS builds | PR #437 preserves 127 commits; version PR #440; verified iOS 1205 and Android 1204 artifacts; API live | Store submission and staged activation |
+| #486 Merge and EAS builds | PR #437 preserves 127 commits; version PR #440; verified iOS 1205 and Android 1204 artifacts; API live; iOS in TestFlight | Android submission and staged activation |
 
 ### Current evidence and next action
 
@@ -117,7 +118,9 @@ DigitalOcean for the morning. The merges and existing Render deployment are
 complete. Both store builds finished from clean merged source `e75b1251` and
 passed signed-artifact verification: iOS 0.8.0 (1205), Android 0.8.0 (1204).
 #486 is complete. See [the build record](mobile-builds-2026-10-06.md) for exact
-build IDs, hashes and verification scope. No store submission was made.
+build IDs, hashes and verification scope. The later iOS submission finished, and
+App Store Connect confirms 0.8.0 (1205) is `VALID` / `IN_BETA_TESTING`.
+Android remains built but unsubmitted. Production sync is still disabled.
 Android inherits the resource limits tested by native acceptance.
 
 The staged gates in [`infra/powersync/README.md`](../infra/powersync/README.md)
