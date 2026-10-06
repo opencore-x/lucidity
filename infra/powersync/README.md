@@ -79,7 +79,7 @@ source, image ID, input hashes, archive hashes and 14 passing assertion groups.
 The checked image is loaded on the host as `lucidity-powersync:43fbef7f`;
 checksummed service/API archives remain in `/opt/apps/artifacts`. The retained
 API imports and serves its root health response with Docker networking disabled.
-No hosted sync/API process has been started. The temporary builder, its firewall
+The temporary builder, its firewall
 and its tag were deleted and absence verified on 6 October at 14:38 UTC. Only
 the approved $12/month host remains; GitHub billing was unchanged.
 
@@ -87,10 +87,22 @@ DNS and HTTPS were verified at 15:40 UTC on 6 October; see the
 [endpoint receipt](test/results/digitalocean-https-2026-10-06.json). All three
 DNS-only A records point to the host with TTL Auto, and public certificate and
 hostname validation passes. `Caddyfile.staging` is installed. Production returns
-the intended 503 placeholder; both staging routes return 502 because their
-upstream API/sync processes are not started. This verifies DNS/TLS and routing
-configuration, not hosted replication readiness. The isolated Neon project now passes normal migrations and role checks; hosted
-replication and native staging acceptance remain the next gates.
+the intended 503 placeholder. The original staging 502 responses were replaced
+by healthy API and PowerSync services after Neon setup. Normal migrations,
+effective role checks, the initial snapshot and all three PowerSync probes pass.
+The [hosted acceptance receipt](test/results/hosted-staging-2026-10-06.json)
+records ten passing groups through the public HTTPS endpoints, using the mobile
+schema/store/connector and real Node SDK. Offline project/task creation survives
+a SQLite restart and uploads through Neon's WebSocket transactions; numbering,
+project moves, lost acknowledgments, external writes and revocation/recovery pass.
+A fresh 1,100-task snapshot converged in 3.304 seconds in the final run.
+
+Thirty host samples during preceding runs retained at least 1,144.8 MiB available
+memory, with at most 0.8 MiB swap used and no PowerSync OOM kill. PowerSync reached
+96.53% of one CPU in the short burst. This supports this small rehearsal, not a
+sustained load or five-application capacity claim. Native hosted acceptance,
+service-restart recovery and realistic backfill/load rehearsal remain before
+production activation. Production replication and store sync flags remain off.
 
 ## What the service can distribute
 
@@ -121,6 +133,23 @@ POWERSYNC_TEST_STORAGE_URL=postgresql://localhost/lucidity_sync_download_storage
 ```
 
 The real service uses API-issued JWTs and the API's JWKS endpoint. Acceptance covers more than 1,100 tasks, external writers, supporting records, private ancestors and descendants, offline privacy and parent moves, role changes, suspension, complete membership revocation, and narrow assignee display. The API suite also compares projection audiences with actual REST responses. Results and logs are under `.context/powersync-acceptance/`; this does not replace native airplane-mode acceptance.
+
+For the existing isolated hosted staging project, run `test/hosted.mts` from the
+repository root with Node 24 and the mobile development dependencies installed:
+
+```sh
+STAGING_DATABASE_URL_FILE=/protected/path/staging-owner.url \
+STAGING_TEST_DIRECTORY=.context/digitalocean-sync/hosted-unique-run \
+  node --import ./apps/mobile/node_modules/tsx/dist/loader.mjs \
+  infra/powersync/test/hosted.mts
+```
+
+It checks the exact staging hostname/database/owner, uses only the fixed staging
+HTTPS endpoints, and never reads root `.env`, resets a database or modifies a
+replication slot. Use a fresh output directory per run. Synthetic users get random
+API keys; every key is revoked and absence verified in cleanup. Fixtures remain
+in the disposable project for inspection. Credentials are never printed or saved
+in the result. This runner does not relax the local runner's database guards.
 
 ## Deployment order
 

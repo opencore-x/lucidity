@@ -1,0 +1,65 @@
+{
+  "startedAt": "2026-10-06T16:19:24.458Z",
+  "api": "https://api-sync-staging.lucidity.my",
+  "sync": "https://sync-staging.lucidity.my",
+  "project": "bold-block-88564894",
+  "source": "43fbef7f",
+  "groups": [
+    "HTTPS, route boundaries and API-issued JWT verification",
+    "Authorized snapshot, outsider isolation and exact typed projections",
+    "Offline project/task creation and persistent queue across SQLite restart",
+    "Neon WebSocket transaction upload and authoritative project numbering",
+    "Offline project move preserves UUID and records former identifier",
+    "Lost acknowledgment survives restart and replays exactly once",
+    "External database write reaches the connected member",
+    "More than 1100 tasks: fresh hosted snapshot, exact projection and deletion",
+    "Offline rejected edit retained for recovery; revoked rows removed on reconnect",
+    "Final account projections and empty outsider remain consistent"
+  ],
+  "timings": {
+    "offlineReconnectMs": 1175,
+    "bulkInsertMs": 1772,
+    "bulkSnapshotMs": 3304
+  },
+  "authentication": "Random synthetic API keys in isolated staging; real API-issued RS256 JWTs and HTTPS JWKS. No native Clerk sign-in claim.",
+  "status": "passed",
+  "generatedKeysRemaining": 0,
+  "finishedAt": "2026-10-06T16:19:48.223Z",
+  "sdkErrors": 0,
+  "fixtureUserIds": [
+    "01a11203-3ca9-740a-b406-dc2c5304ad89",
+    "01a11203-3caa-7ba0-aedb-8b8530527210",
+    "01a11203-3caa-7ba0-aedb-8b86949f61a4"
+  ],
+  "cleanup": "Synthetic fixtures and local SQLite evidence retained. See generatedKeysRemaining for credential revocation verification.",
+  "runnerSha256": "299fa646355c9dff1d48a781ef949568c3879b900a984262980dd5893724717e",
+  "serviceImage": "sha256:8cd2d8d65de00139fafb7a9f90518ea938d9497b9b610255654595a3441085a6",
+  "apiEntryCommit": "7e91293496212fa935e151b436deef7054f6fc4c",
+  "limitations": [
+    "Real Node SDK with the mobile schema, store and connector; no native app or physical-device claim.",
+    "API keys authenticate disposable fixtures; native Clerk sign-in is separate.",
+    "Short three/four-client rehearsal with a 1100-task burst; not a sustained capacity or five-application host qualification.",
+    "Normal migrations ran on an empty staging database; no realistic pre-existing dataset backfill timing."
+  ],
+  "capacity": {
+    "windowStart": "2026-10-06T16:15:28.941416+00:00",
+    "windowEnd": "2026-10-06T16:18:54.731015+00:00",
+    "sampleCount": 30,
+    "minimumAvailableMiB": 1144.8,
+    "maximumSwapUsedMiB": 0.8,
+    "powerSyncOomKilled": false,
+    "scope": "Sampled during initial hosted acceptance runs, including the same 1100-task scenario; final run is independently timed above.",
+    "powersync": {
+      "peakSampledCpuPercent": 96.53,
+      "lastMemoryUsage": "186.3MiB / 768MiB"
+    },
+    "storage": {
+      "peakSampledCpuPercent": 10.0,
+      "lastMemoryUsage": "82.48MiB / 512MiB"
+    },
+    "api": {
+      "peakSampledCpuPercent": 17.68,
+      "lastMemoryUsage": "101.2MiB / 384MiB"
+    }
+  }
+}
