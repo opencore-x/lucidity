@@ -1,0 +1,48 @@
+{
+  "observedAt": "2026-10-06T17:02:47.400623+00:00",
+  "status": "passed",
+  "appSource": "5a0a03564ea131aab56f88e21c43cba95e09280f",
+  "api": "https://api-sync-staging.lucidity.my",
+  "sync": "https://sync-staging.lucidity.my",
+  "nativeSource": "38f8054c9ed45a64962e4b37babd5fdbd9649072",
+  "nativeExecutablesReused": true,
+  "bundles": {
+    "ios": {
+      "sha256": "08b68bd18d13c51b0259a452e9116d64bc02bd39f2067f58b4aa0f937b761c39",
+      "verifiedProductModuleCount": 586,
+      "sourceMapProductModulesMatchGit": true,
+      "sharedDistVerification": "Compared with a fresh TypeScript compilation of the archived packages/shared source at sourceRevision"
+    },
+    "android": {
+      "sha256": "af3188f69dd48527526da3cda5c8d262221239128a6774bd12940cf571983a44",
+      "verifiedProductModuleCount": 583,
+      "sourceMapProductModulesMatchGit": true,
+      "sharedDistVerification": "Compared with a fresh TypeScript compilation of the archived packages/shared source at sourceRevision"
+    }
+  },
+  "checks": [
+    "Cached real Clerk sign-in reaches hosted task SQLite and authenticated sync on both platforms",
+    "iOS: create task inside project with API and PowerSync endpoints unavailable, cold restart retains Number after sync",
+    "iOS: reconnect without interaction drains queue from one to zero; same UUID appears exactly once as HOP-1",
+    "Android: actual airplane mode, Wi-Fi/mobile disabled and empty routes; task inside project survives force-stop/cold launch",
+    "Android: restore connectivity without app interaction; exactly one task appears as HOP-2 and native status becomes Up to date",
+    "Second authorized real Clerk account has no first-account tasks on Android; first account on iOS receives no second-account private task",
+    "iOS switched to second account and restored pristine bundle: sees its own task, no first-account tasks",
+    "Android: shared task edited offline, membership revoked; reconnect removes inaccessible rows, preserves rejected edit in native recovery",
+    "Android: Copy to Inbox creates a new task owned by the second account; original owner task unchanged",
+    "Already-open pristine iOS second-account list receives the recovered task without navigation or Sync now"
+  ],
+  "timings": {
+    "iosServiceRestoreThroughConvergenceMs": 31380,
+    "androidConnectivityRestoreThroughServerRowMs": 6654
+  },
+  "authentication": "Existing cached normal Clerk sessions for first-account offline checks. Temporary context-only real Clerk ticket helper used solely for authorized second-account sign-in; source-verified production bundles restored before task/isolation/recovery checks. No production auth source changed.",
+  "scopeLimits": [
+    "Simulator/emulator, not physical-device battery or OS-terminated background execution.",
+    "iOS outages stop task endpoints; no physical airplane-mode claim. Android uses actual airplane mode.",
+    "These are fresh JS/Hermes bundles in retained native executables, not newly compiled native binaries or store submissions.",
+    "Pending/in-flight account switches and iOS recovery were separately covered by earlier local native acceptance; not repeated in this hosted pass.",
+    "Plain-name project capture still waits for network in this source. The owner approved follow-up #492; this receipt does not cover that future change."
+  ],
+  "privateEvidenceDirectory": ".context/digitalocean-sync/"
+}

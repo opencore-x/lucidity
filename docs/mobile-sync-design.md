@@ -92,20 +92,31 @@ service is authoritative.
   Wall time including container/Drizzle startup is 12.004 s; concurrent reads and
   writes have no errors, with maximum observed latencies of 396 / 1,092 ms.
   The synthetic rehearsal database is deleted and absence verified.
-- Next: native hosted acceptance, then review production activation and
-  the mobile release cohort. Native bundles from app source `5a0a0356` are under
-  `.context/digitalocean-sync/native-{ios,android}/`; both source maps match
-  tracked app code and freshly compiled shared code. The existing development
-  iOS executable is unchanged, with its bundle/config backed up; its normal
-  sign-in reaches staging and reports Up to date. Native testing is in progress,
-  not yet accepted. The projects composer retains its existing capture queue;
-  plain-name project creation currently waits for network even though the local
-  project facade is implemented. The owner was asked whether to make those
-  projects immediately usable offline while task-in-project checks continue.
-  Do not leave an unused staging subscriber running indefinitely; it keeps the
-  staging Neon compute awake. Protected working evidence is in
-  `.context/digitalocean-sync/`; account credentials stay in Keychain/protected
-  provider configuration, never this document.
+- The [hosted native receipt](../infra/powersync/test/results/native-hosted-2026-10-06.json)
+  passes task creation/restart/reconnect on both platforms. iOS stopped task
+  endpoints; Android used actual airplane mode with no route. Pending labels
+  become HOP-1 / HOP-2 after automatic upload, with one server row each.
+  Two authorized real accounts are isolated after switching; pristine Android
+  retains a revoked offline edit in recovery and copies it to Inbox. The copy
+  reaches an already-open pristine iOS list. Temporary real Clerk sign-in helpers
+  were used only for second-account setup; normal bundles were restored for
+  assertions. This reuses existing native executables, not a new store build;
+  physical-device background/battery behavior remains unverified.
+- The owner approved #492: plain project names must become immediately usable
+  offline so tasks can be added inside them. Implementation follows as a bounded
+  change to the existing capture/local-sync integration; older pending captures
+  and AI planning must retain their retry-safe route. Current receipt source
+  `5a0a0356` still queues plain project names until reconnecting.
+- Production preflight finds all migration timestamps present, including exact
+  hashes for 0060–0064. Its 66 journal rows include an older extra entry; no journal
+  was edited. Render's live API is now `8d5845e5`, with the same API/database/sync
+  source as the tested artifact. Production replication and release sync flags
+  remain off. Separate production secrets and validated proxy configuration are
+  prepared; activation follows the remaining project-creation work.
+- Do not leave an unused staging subscriber running indefinitely; it keeps the
+  staging Neon compute awake. Protected working evidence is under
+  `.context/digitalocean-sync/`; credentials stay in Keychain/protected provider
+  configuration, never this document.
 
 | Task | Completed evidence | Staged rollout remaining |
 | --- | --- | --- |
