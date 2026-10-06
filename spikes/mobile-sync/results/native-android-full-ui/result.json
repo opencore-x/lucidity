@@ -1,0 +1,505 @@
+{
+  "candidate": "powersync",
+  "platform": "android",
+  "status": "passed",
+  "scope": "Full Lucidity task UI in the existing EAS arm64 Android emulator binary, local API/PostgreSQL/PowerSync services, and real Clerk sessions. No synthetic authentication or upload responses in these UI scenarios.",
+  "native": {
+    "sourceRevision": "38f8054c9ed45a64962e4b37babd5fdbd9649072",
+    "buildProvider": "EAS",
+    "configuration": "local-sync-acceptance",
+    "runtime": "Android API 36.1 arm64 emulator",
+    "executableUnchangedForJavaScriptReexports": true
+  },
+  "javascriptBundles": {
+    "originalPristine": {
+      "sourceRevision": "be563a6906a0b366e736fde7fc53268013eaf3b3",
+      "sha256": "0499a27cf02a8c59c83ee7311e5dd1e9f4840e5096b261afc08422a5f53982ca",
+      "bytes": 13737426,
+      "sourceMapSha256": "8eaf88d41b8c20fbb8d9f09dd08b2dca06011a4cdd19ac120b2292cad4a115a5",
+      "productionAuthGuardUnchanged": true,
+      "contextAppModulesAbsent": true,
+      "productModulesMatchGit": true
+    },
+    "passThroughDiagnostic": {
+      "sourceRevision": "a5986dbc876ccf0797424515684853b24553c6e3",
+      "sha256": "acc84d1babb42ae5b38989621b67f64a17ff305dc1e20228acb565e70f9880f1",
+      "bytes": 13760747,
+      "sourceMapSha256": "8b0c1e3d265df96ba5fb07f8b5feff6f5250de8315a238f90bd4660243bbe60e",
+      "productEquivalentTo": "be563a6906a0b366e736fde7fc53268013eaf3b3",
+      "scope": "All requests and getter arguments pass through unchanged. Context timing overlay and an additional unauthenticated public Clerk environment probe observe recovery; their effect on transport warmup/timing is not excluded.",
+      "singleReactQueryProviderVerified": true
+    },
+    "currentPristine": {
+      "sourceRevision": "7070e760cf75412e7e16ba2d013c4af8b19b7025",
+      "sha256": "d5a1235c88fc531f73e4983ced3130c8bfdc76e692acdb3922dcac66a2279c9b",
+      "bytes": 13740640,
+      "sourceMapSha256": "ac2386cf28a16c7f6c77dc8474985c25e0959b6bd1c3bbe0cb0bfc9aa88b3c28",
+      "verifiedProductModuleCount": 538,
+      "scope": "Pristine production application JavaScript from the recorded source, with local acceptance environment and original __DEV__ ticket guard. No auth override or context app modules. Emitted envStore and API client evaluated independently; no network execution.",
+      "sourceMapProductModulesMatchGit": true
+    },
+    "currentAuthHelper": {
+      "sourceRevision": "7070e760cf75412e7e16ba2d013c4af8b19b7025",
+      "sha256": "1a7ebc51ed24c19f16efea8eaa1abe9fb7abc40d51f55bb1bdf6d3e73d05cd24",
+      "bytes": 13751954,
+      "sourceMapSha256": "140202c2d4029b5e03f98ab6d7e159816b57cd152b6aa3b501072088d82b9a6e",
+      "verifiedProductModuleCount": 537,
+      "scope": "Full production UI with the existing real-Clerk development ticket hook enabled only by a context export resolver. Account providers and Clerk authentication unchanged. Override selection verified in resolver trace, exact source-map content, and Hermes string table.",
+      "sourceMapProductModulesMatchGit": true
+    }
+  },
+  "offlineScope": "Android airplane mode enabled, Wi-Fi disabled, no routes, and API/PowerSync transport probes failed with Network is unreachable. This is an emulator transport-isolation check, not a physical-radio test.",
+  "checks": [
+    {
+      "name": "pristine_airplane_offline_task_ui",
+      "status": "passed",
+      "observed": {
+        "unopened_project_first_read_offline": true,
+        "offline_create_and_edit": true,
+        "completed_parent_and_child_after_undo_and_cold_restart": true,
+        "durable_trash_parent_and_child_after_missed_timed_undo": true,
+        "recurrence_completion_toast": true,
+        "recurrence_restored_due_today": true,
+        "offline_today_view": true,
+        "offline_week_view": true,
+        "offline_milestone_view": true,
+        "offline_search_completed_task": true,
+        "offline_queue_ten_no_recovery": true
+      },
+      "queuedCommands": 10,
+      "recoveryItems": 0,
+      "supportingReceipts": [
+        "android/full-ui-airplane-checks.json",
+        "android/airplane-start-transport.json",
+        "android/airplane-after-cold-restart-transport.json",
+        "android/airplane-final-before-reconnect-transport.json",
+        "android/reconnected-transport.json",
+        "android/clerk-public-https-probe.json"
+      ],
+      "testCorrection": "Initial two hierarchy dumps exceeded 4s Undo toast; cold restart truthfully showed parent+child in Trash. Restored via actual Trash UI then repeated Delete with immediate Undo; next cold restart proved restored completed parent+child. No database reset.",
+      "bundle": "originalPristine"
+    },
+    {
+      "name": "cached_launch_after_auth_and_sync_token_expiry",
+      "status": "passed",
+      "samples": [
+        {
+          "at": "2026-10-05T23:31:24.492136+00:00",
+          "taskReadyObservedMs": 3737.316708,
+          "measurement": "Host monotonic time immediately before am start to first UIAutomator hierarchy containing known cached task; includes adb and UIAutomator observation overhead, app process cold but OS caches retained",
+          "airplaneHoldSeconds": 352.492136,
+          "clerkExpiryToColdLaunchSeconds": 342.492136,
+          "powerSyncExpiryToColdLaunchSeconds": 101.492136,
+          "supportingReceipt": "android/airplane-cold-launch.json",
+          "processCold": true,
+          "airplaneModeEnabled": true
+        },
+        {
+          "at": "2026-10-05T23:32:37.654940+00:00",
+          "taskReadyObservedMs": 3330.9205,
+          "measurement": "Host monotonic time immediately before am start to first UIAutomator hierarchy containing known cached task; includes adb and UIAutomator observation overhead, app process cold but OS caches retained",
+          "airplaneHoldSeconds": 425.65494,
+          "clerkExpiryToColdLaunchSeconds": 415.65494,
+          "powerSyncExpiryToColdLaunchSeconds": 174.65494,
+          "supportingReceipt": "android/airplane-undo-cold-launch.json",
+          "processCold": true,
+          "airplaneModeEnabled": true
+        }
+      ],
+      "measurementLimit": "Host observation includes adb and UIAutomator hierarchy overhead; these are not instrumented first-frame measurements.",
+      "bundle": "originalPristine"
+    },
+    {
+      "name": "original_queue_later_drain",
+      "status": "passed",
+      "scope": "Original pristine-production10queued operations drained after later short-offline diagnostic control restored authentication. This does not claim the original long-offline reconnect defect is fixed.",
+      "acceptedOperationAliases": [
+        "original-operation-01",
+        "original-operation-02",
+        "original-operation-03",
+        "original-operation-04",
+        "original-operation-05",
+        "original-operation-06",
+        "original-operation-07",
+        "original-operation-08",
+        "original-operation-09",
+        "original-operation-10"
+      ],
+      "eachAcceptedOnce": true,
+      "sourceTotalReceipts": 27,
+      "parent": {
+        "alias": "offline-parent",
+        "title": "Android offline edited task",
+        "status": "completed",
+        "deletedAt": null
+      },
+      "child": {
+        "alias": "offline-child",
+        "parentAlias": "offline-parent",
+        "status": "pending",
+        "deletedAt": null
+      },
+      "recurrence": {
+        "taskAlias": "recurring-task",
+        "occurrenceAlias": "captured-occurrence",
+        "version": 1,
+        "ordinal": 0,
+        "state": "pending",
+        "completedAt": null
+      },
+      "freshSdkMatchesSource": true,
+      "freshSdkErrors": 0,
+      "supportingReceipts": [
+        "android-original-airplane-drain-proof.json"
+      ],
+      "bundle": "passThroughDiagnostic"
+    },
+    {
+      "name": "diagnostic_long_offline_reconnect_control",
+      "status": "passed",
+      "scope": "Pass-through diagnostic bundle,114.4-second cold-start offline repeat. No production fix applied. Successful reconnection narrows original stall; does not erase original evidence.",
+      "offlineHoldSeconds": 114.365439,
+      "newOperationAlias": "diagnostic-operation-01",
+      "requestHash": "52d248dfdf8d04fb7033e640403d92c76de7be0408af0675f487cfd0d6c094c4",
+      "sourceTotalReceipts": 28,
+      "freshSdkMatchesSource": true,
+      "freshSdkErrors": 0,
+      "freshSdkCounts": {
+        "tasks": 14,
+        "projects": 3,
+        "milestones": 1,
+        "task_occurrences": 46,
+        "project_access": 3
+      },
+      "supportingReceipts": [
+        "android-long-offline-diagnostic-reconnect-proof.json",
+        "android/diagnostic-long-reconnected-drained.json"
+      ],
+      "bundle": "passThroughDiagnostic"
+    },
+    {
+      "name": "pristine_five_minute_airplane_reconnect_control",
+      "status": "passed",
+      "sameProcess": true,
+      "bundle": "originalPristine",
+      "offlineHoldSeconds": 322.965616,
+      "reconnectInterventions": [
+        "airplane-mode disable",
+        "wifi enable"
+      ],
+      "manualSyncForegroundOrSignIn": false,
+      "publicJavaScriptProbePresent": false,
+      "installedApkSha256": "3d6281c02b247c76acf0cb17b5881242e61be4ec75b5943d5661e63196b5d11e",
+      "firstCredentialAfterReconnectSecondsApproximately": 7.4,
+      "newOperationAlias": "pristine-control-operation-01",
+      "requestHash": "6899c7ea6a83d2096f474c9ce83f6c4549ad050cbfb5dc424a8bc9b6bc04f5e1",
+      "acceptedExactlyOnce": true,
+      "sourceTotalReceipts": 29,
+      "freshSdkMatchesSource": true,
+      "freshSdkErrors": 0,
+      "freshSdkCounts": {
+        "tasks": 14,
+        "projects": 3,
+        "milestones": 1,
+        "task_occurrences": 46,
+        "project_access": 3
+      },
+      "originalStallRetained": true,
+      "supportingReceipts": [
+        "android/pristine-long-control-installed-proof.json",
+        "android/pristine-long-offline-start.json",
+        "android/pristine-five-minute-offline-transport.json",
+        "android/pristine-five-minute-reconnect-start.json",
+        "android/pristine-reconnect-early.xml",
+        "android-pristine-long-offline-reconnect-proof.json"
+      ]
+    },
+    {
+      "name": "saved_recovery_copy_and_discard_before_live_refresh_fix",
+      "status": "passed",
+      "bundle": "originalPristine",
+      "scope": "Recovery data and actions succeeded; this older bundle required navigation away and back to refresh the recovery list. Live invalidation is verified separately on the corrected bundle.",
+      "observed": {
+        "copySavedAlertVisible": true,
+        "copyIsNewInboxTask": true,
+        "copyProjectId": null,
+        "copyStatus": "pending",
+        "copyTitle": "Android copy recoveryAndroid rejected shared edit",
+        "matchingCopyReceiptCount": 1,
+        "originalSharedTaskUnchanged": true,
+        "confirmedDiscardClearsRecovery": true,
+        "freshSdkMatchesSource": true,
+        "freshSdkErrors": 0
+      },
+      "testCorrection": "Automation text selection prepended the requested text to the previous title. The copied source title exactly matches the actual combined draft; no corrected text or hidden database edit is claimed.",
+      "supportingReceipts": [
+        "android/copy-card-remounted.xml",
+        "android/copy-inbox-alert-confirmed.xml",
+        "android/copy-discard-confirm.xml",
+        "android/copy-discard-cleared.xml",
+        "android-recovery-copy-proof.json"
+      ]
+    },
+    {
+      "name": "native_export_and_new_identity_retry_before_live_refresh_fix",
+      "status": "passed",
+      "bundle": "originalPristine",
+      "scope": "System share chooser showed serialized saved recovery, including original and distinct retry operation. No external share target was selected. Older mounted list required navigation to show successful removal.",
+      "observed": {
+        "nativeShareChooserWithJson": true,
+        "originalOperationAlias": "original-rejected-operation",
+        "retryOperationAlias": "accepted-retry-operation",
+        "operationIdsDiffer": true,
+        "originalAcceptedReceiptCount": 0,
+        "retryAcceptedReceiptCount": 1,
+        "freshSdkMatchesSource": true,
+        "freshSdkErrors": 0
+      },
+      "supportingReceipts": [
+        "android/recovery-export-share-sheet.xml",
+        "android/recovery-export-original-and-retry.json",
+        "android-recovery-retry-proof.json"
+      ]
+    },
+    {
+      "name": "download_refreshes_already_mounted_task_list",
+      "status": "passed",
+      "bundle": "currentPristine",
+      "sameProcess": true,
+      "navigationOrManualRefresh": false,
+      "sourceWriter": "Guarded SQL update in the disposable local fixture database, then real projection triggers and PowerSync CDC. No API upload or second-device UI write is claimed.",
+      "observedTitle": "Android remote refreshed task",
+      "unchangedUploadReceiptCount": 31,
+      "freshSdkMatchesSource": true,
+      "freshSdkErrors": 0,
+      "supportingReceipts": [
+        "android/final-live-refresh.json",
+        "android/fixed-shared-list-before-download.xml",
+        "android/fixed-shared-download-final.xml",
+        "android-external-download-source-write.json",
+        "android-final-external-download-fresh-client.json"
+      ]
+    },
+    {
+      "name": "recovery_insert_and_successful_retry_refresh_mounted_list",
+      "status": "passed",
+      "bundle": "currentPristine",
+      "sameProcess": true,
+      "observed": {
+        "rejectedHttpStatus": 403,
+        "sourceOriginalUnchanged": true,
+        "recoveryCardAppearedWithoutNavigationOrManualRefresh": true,
+        "savedTitle": "Android final recovery edit",
+        "savedReason": "Forbidden",
+        "retryOnlyActionBeforeRemoval": true,
+        "recoveryCardRemovedWithoutNavigationOrManualRefresh": true,
+        "finalStatus": "Up to date",
+        "finalList": "No changes need attention.",
+        "retryAcceptedReceiptCount": 1,
+        "sourceTotalReceipts": 32,
+        "freshSdkMatchesSource": true,
+        "freshSdkErrors": 0
+      },
+      "supportingReceipts": [
+        "android/final-live-refresh.json",
+        "android/fixed-recovery-one-pending.xml",
+        "android/fixed-recovery-live-card.xml",
+        "android/fixed-recovery-retry-live.xml",
+        "android/fixed-recovery-live-cleared.xml",
+        "android-final-recovery-rejection-proof.json",
+        "android-final-recovery-retry-proof.json"
+      ]
+    },
+    {
+      "name": "pending_writes_survive_same_process_account_switch",
+      "status": "passed",
+      "bundle": "currentAuthHelper",
+      "sameProcess": true,
+      "authentication": "Actual Sign Out UI, then context development-ticket delivery through normal Clerk sign-in. Account providers and API authentication are unchanged; password/MFA forms were not exercised.",
+      "offlineScope": "Task API and PowerSync services stopped; Clerk remained reachable for normal account switching.",
+      "observed": {
+        "accountAPendingBeforeSignOut": 1,
+        "accountBPending": 0,
+        "accountBVisiblePrivateTasks": 1,
+        "sourceTasksUnchangedWhileBActive": true,
+        "sourceReceiptsUnchangedWhileBActive": true,
+        "accountATitleOnReturn": "Android account pending edit",
+        "accountAPendingOnReturn": 0,
+        "accountAAddedReceiptCount": 1,
+        "freshAccountASdkMatchesSource": true,
+        "freshAccountBSdkMatchesSource": true,
+        "freshSdkErrors": 0
+      },
+      "operationAlias": "account-a-pending-operation",
+      "requestHash": "6cefae1254a80b86388618c327d164abcf25e8e730d9462639df7b61eb9a2592",
+      "supportingReceipts": [
+        "android/account-switch-ledger.json",
+        "android/account-a-pending-before-signout.xml",
+        "android/account-pending-signout.xml",
+        "android/account-b-projects-service-offline.xml",
+        "android/account-b-private-service-offline.xml",
+        "android/account-b-queue-service-offline.xml",
+        "android/account-b-after-service-restart.xml",
+        "android/account-a-return-pending-edit-retained.xml",
+        "android/account-a-return-pending-drained.xml",
+        "android-b-pending-isolation-proof.json",
+        "android-a-pending-return-proof.json"
+      ]
+    },
+    {
+      "name": "account_switch_while_upload_acknowledgment_is_in_flight",
+      "status": "passed",
+      "bundle": "currentAuthHelper",
+      "sameProcess": true,
+      "clockScope": "Save, sign-out, account visibility and server gate timings use the host clock; no Android logcat-to-host subtraction.",
+      "observed": {
+        "sourceCommittedBeforeSignOut": true,
+        "accountBVisibleSecondsAfterSave": 10.717,
+        "ackReleasedSecondsAfterSave": 25.015,
+        "uploadTimeoutSeconds": 30,
+        "releaseBeforeFirstUploadTimeout": true,
+        "acknowledgmentsHeld": 1,
+        "oldRequestAbortedAtRelease": true,
+        "accountBPrivateTaskCount": 1,
+        "accountBPending": 0,
+        "accountBRecoveries": 0,
+        "sourceUnchangedWhileBActive": true,
+        "acknowledgmentsAfterAccountAReturn": 1,
+        "sourceUnchangedByRetry": true,
+        "operationReceiptCount": 1,
+        "accountAPendingAfterReturn": 0,
+        "freshAccountASdkMatchesSource": true,
+        "freshAccountBSdkMatchesSource": true,
+        "freshSdkErrors": 0
+      },
+      "operationAlias": "inflight-ack-operation",
+      "requestHash": "bc447962a90763e8cd48795a32775f8e86bca9c6cb7f1338255d26c9f73cda4f",
+      "supportingReceipts": [
+        "android/account-switch-ledger.json",
+        "android/inflight-fast-switch.json",
+        "android/inflight-fast-after-signout.xml",
+        "android/inflight-fast-b-projects.xml",
+        "android/inflight-fast-b-inbox.xml",
+        "android/inflight-fast-b-queue.xml",
+        "android/inflight-fast-a-return-drained.xml",
+        "android-inflight-ack-b-release-proof.json",
+        "android-inflight-ack-a-return-proof.json"
+      ],
+      "testCorrection": "An earlier slower gate run is retained as a separate control. This faster repeat establishes account switch and release before the first upload timeout."
+    },
+    {
+      "name": "final_pristine_offline_cold_start_edit_trash_undo_and_automatic_reconnect",
+      "status": "passed",
+      "bundle": "currentPristine",
+      "sameProcessOnReconnect": true,
+      "observed": {
+        "airplaneModeEnabled": true,
+        "coldOfflineSeconds": 98.913645,
+        "clerkSessionJwtExpiredBeforeReconnect": true,
+        "powerSyncJwtExpiredBeforeReconnect": false,
+        "knownTaskReadyObservedMs": 4253.898208,
+        "taskAbsentAfterTrashBeforeUndo": true,
+        "deleteToUndoMs": 2273.548,
+        "undoRestoredRowOnSamePage": true,
+        "pendingBeforeReconnect": 3,
+        "automaticQueueDrainObservedWithinSeconds": 15.930821,
+        "manualRefreshForegroundOrSignIn": false,
+        "diagnosticProbePresent": false,
+        "finalPending": 0,
+        "finalRecovery": 0,
+        "sourceParentTitle": "Android final offline edit",
+        "sourceParentStatus": "completed",
+        "sourceParentDeletedAt": null,
+        "sourceChildDeletedAt": null,
+        "eachNewOperationAcceptedOnce": true,
+        "totalSourceReceipts": 38
+      },
+      "measurementLimit": "Host monotonic time immediately before am start to first UIAutomator hierarchy containing known cached task; includes adb and UIAutomator observation overhead, app process cold but OS caches retained",
+      "tokenExpiryScope": "This final run exceeded the Clerk JWT expiry; its cached PowerSync JWT remained valid. The earlier pristine launch separately occurred after both captured JWT expiries.",
+      "acceptedOperations": [
+        {
+          "alias": "final-offline-operation-01",
+          "requestHash": "fb569e37da10e1be8edceb52278e28673f74358d1e7a283bcaf78a8bd4968f93"
+        },
+        {
+          "alias": "final-offline-operation-02",
+          "requestHash": "723b57614d4e4703df209754807dd1d86ffabe2e241dc14c29d0d34cc788e02f"
+        },
+        {
+          "alias": "final-offline-operation-03",
+          "requestHash": "8b5ac8d2f72d302f940ed5d2a99c185f855a7265f67dcd4e7c23cfe83dea7a76"
+        }
+      ],
+      "supportingReceipts": [
+        "android/final-production-acceptance.json",
+        "android/final-installed-production-proof.json",
+        "android/final-production-cold-launch.json",
+        "android/final-airplane-transport-transport.json",
+        "android/final-production-reconnect-start.json",
+        "android/final-trash-undo.json",
+        "android/final-trash-live-restored.xml",
+        "android/final-production-auto-reconnect-check.xml",
+        "android-final-pristine-reconnect-proof.json"
+      ]
+    }
+  ],
+  "limitations": [
+    "Android emulator only; no physical-device battery measurement.",
+    "Original reconnect stall remains recorded and root cause unresolved.",
+    "Diagnostic recovery is not proof of a production code fix.",
+    "SDK/native dependency upgrade was not exercised.",
+    "Android Discard confirmation was exercised; Cancel is covered by iOS acceptance and is not claimed as an Android UI check."
+  ],
+  "evidenceLocation": ".context/native-acceptance/. Raw receipts remain gitignored because they contain account and device details. Stable aliases replace operation and entity UUIDs in this artifact.",
+  "historicalFindings": [
+    {
+      "name": "initial_pristine_reconnect",
+      "status": "cause_unresolved",
+      "observed": "Ten durable changes remained queued after network returned while shell API, PowerSync and public Clerk probes were healthy; repeated credential acquisition timeouts persisted for approximately eight minutes. No data loss observed.",
+      "subsequentRecovery": "Original ten commands later uploaded once each during the separate diagnostic control. This does not establish the initial stall cause or a fix.",
+      "bundle": "originalPristine",
+      "subsequentControls": "An unchanged pristine five-minute airplane control and the corrected 7070 pristine control both recovered automatically. The auth cancellation hardening has controlled hung-token regressions; it is not claimed as a proven explanation or causal fix for the original stall."
+    }
+  ],
+  "authentication": "Real Clerk sessions throughout. The original and final pristine offline runs use the unchanged production auth guard. Separate account-switch flows use the existing development-ticket helper through normal Clerk sign-in; no auth-provider or API-authentication mocks.",
+  "cleanup": {
+    "normalApplicationBundleRestored": true,
+    "bundle": "currentPristine",
+    "installedApkSha256": "ba7a9a6ea6e21f9c0a909933f9494d50c6f565f1d6f88978c3c19a16e9b6e90a",
+    "unchangedNativeLibraries": 42,
+    "finalPending": 0,
+    "finalRecovery": 0,
+    "finalAccountAFreshSdkCounts": {
+      "tasks": 15,
+      "projects": 3,
+      "milestones": 1,
+      "task_occurrences": 46,
+      "project_access": 3
+    },
+    "finalAccountBFreshSdkCounts": {
+      "tasks": 1,
+      "projects": 0,
+      "milestones": 0,
+      "task_occurrences": 0,
+      "project_access": 0
+    },
+    "freshAccountASdkMatchesSource": true,
+    "freshAccountBSdkMatchesSource": true,
+    "freshSdkErrors": 0,
+    "acknowledgmentGate": "disabled",
+    "sharedMembership": "edit",
+    "sharedTaskDownloadable": true,
+    "servicesHealthy": true,
+    "sourceAndNativeDataPreserved": true,
+    "ownedDisposableEmulatorStopped": true,
+    "emulatorUserdataPreserved": true,
+    "supportingReceipts": [
+      "android/final-shutdown.json",
+      "android-final-a-fresh-client.json",
+      "android-final-b-fresh-client.json",
+      "android-final-pristine-reconnect-proof.json"
+    ],
+    "screenshot": "android/final-production-up-to-date.png"
+  },
+  "completedAt": "2026-10-06T00:24:25.311Z"
+}
