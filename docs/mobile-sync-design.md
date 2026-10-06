@@ -1,15 +1,18 @@
 # Mobile interactions and synchronization
 
-Status, 6 October 2026: **production PowerSync is live on DigitalOcean; beta mobile activation is next**.
+Status, 6 October 2026: **production PowerSync is live; sync-enabled beta 0.9.0 is building/submitting**.
 Track Lucidity **M13: Local-first sync**, under existing parent **#25**. The task
 service is authoritative. Notes/iCloud and Card Studio retain their own contracts.
 
 ## Current implementation checkpoint
 
-- Branch `infra/digitalocean-sync`, PR #443, includes main `d8acb989` through merge
-  `0098e91c`. The offline plain-project implementation is `72d5c5a0`; hosted and
-  native receipts are `938d7695` / `ed4d47d9`. All 56 capture/real SQLite checks
-  and mobile types also pass after merging main.
+- Hosting/offline-project PR #443 is merged at `606ac722`, with history preserved.
+  Release PR #446 is merged at `96575965`, with separate beta-activation and
+  version commits. Current branch is `release/mobile-0.9.0-local-sync`; store
+  artifacts use exact source `96575965822319e09821496139d6ea99eea71c79`.
+  The offline plain-project implementation is `72d5c5a0`; hosted/native receipts
+  are `938d7695` / `ed4d47d9`. All 457 mobile unit tests, 46 real SQLite checks,
+  mobile types and branding pass. #491 and #492 are complete; release #493 is open.
 - Production API **remains on Render**, source `8d5845e5`, deployment
   `dep-db2imtd9fdbs739ia4cg` live at 17:16 UTC. Only its two sync configuration
   variables were added. API health/JWKS return 200; anonymous credentials return
@@ -32,14 +35,25 @@ service is authoritative. Notes/iCloud and Card Studio retain their own contract
   was dropped. Neon internal slots were untouched. Both staging hostnames return
   503. A future staging run must use fresh sync storage and a fresh snapshot,
   coordinated with its source slot; do not restart the old bucket volume blindly.
-- PR #437 preserved all 127 commits; version PR #440 shipped iOS 0.8.0 (1205)
-  to internal TestFlight. Android 0.8.0 (1204) is built but unsubmitted. Those store
-  builds **disable task sync**. The [production read-only snapshot check](../infra/powersync/test/results/production-2026-10-06.json)
+- The [production read-only snapshot check](../infra/powersync/test/results/production-2026-10-06.json)
   passes exact authorized projections for both accounts with zero SDK errors. The
   signed-in account obtains its JWT from the real API; the other uses a short-lived
-  infrastructure-signed token because it has no active Clerk session. Next: merge
-  #443 preserving commits, enable only beta profiles, prepare a separate
-  version-only release commit, then build and submit the new beta binaries.
+  infrastructure-signed token because it has no active Clerk session.
+- Beta profiles now enable sync; the public production profile stays disabled.
+  iOS 0.9.0 (1206), EAS `c0cc04f0-3b13-49b0-ba14-abc2ebe83b97`, is built and its
+  original signed artifact passes verification. Submission
+  `c07d8099-4bbb-4438-b7e0-d3f070888335` is queued. Android 0.9.0 (1205), EAS
+  `a82a7cbe-a234-4c40-89d4-a8310c3c002d`, is queued. These are not yet available
+  in the stores. Existing TestFlight 0.8.0 (1205) disables sync; Play internal is
+  still 0.7.2 (1203). Do not request duplicate builds. Protected status, artifact
+  verification and submission helpers are under `.context/release-0.9.0/`.
+- Next: wait for EAS, verify the Android signed artifact, submit that exact build,
+  then verify App Store processing and the Play internal track. Finish #493 and
+  record the actual store result. Physical installation remains unverified.
+- The owner chose to test sync for a couple of days before moving the production
+  API from Render to DigitalOcean. Existing #471 is updated and reused, with no
+  duplicate task or API cutover. Assess trial behavior and host capacity before
+  the move; Neon remains the source database.
 - GitHub Actions is blocked by account billing. The owner declined payment;
   the existing Mac mini runner task is separate. Use the retained remote image
   and actual local/hosted acceptance evidence. No local Docker build is needed.
