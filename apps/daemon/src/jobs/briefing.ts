@@ -57,9 +57,9 @@ export async function runBriefing(
   let costUsd = briefing.costUsd;
 
   // The local artifact has a stable identity and an exact-content receipt. Save before delivery.
-  await step('Save briefing', 'retry', () => vault.writeSessionLog({
-    startedAt: context.startedAt, body: text, deliveredVia: workflow ? 'See automation run for delivery outcome' : deliverer.name, factsLearned: [],
-  }, workflow ? { id: workflow.runId, strict: true } : undefined));
+  if (workflow) await step('Save briefing', 'retry', () => vault.writeSessionLog({
+    startedAt: context.startedAt, body: text, deliveredVia: 'See automation run for delivery outcome', factsLearned: [],
+  }, { id: workflow.runId, strict: true }));
 
   // Board publication replaces one dated value. Rehydrate it on resume without regressing a newer board.
   if (attention && split.boards.length && (!attention.latest() || attention.latest()!.writtenAt <= context.startedAt))
@@ -97,5 +97,10 @@ export async function runBriefing(
       console.error(`[briefing] reflection failed: ${String(error)}`);
     }
   }
+  if (!workflow) vault.writeSessionLog({
+    startedAt: context.startedAt, body: text,
+    deliveredVia: deliveryError ? `${deliverer.name} (failed)` : deliverer.name,
+    factsLearned: learned,
+  });
   return { text, costUsd, sessionId: briefing.sessionId, delivered: context.delivery, deliveryError, factsLearned: learned.length, boardsPublished: split.boards.length };
 }
