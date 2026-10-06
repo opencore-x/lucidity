@@ -23,6 +23,8 @@ import type {
   ExecutorStreamEvent,
   ExecutorModel,
   ExecutorResult,
+  ProviderRunRef,
+  ProviderInspection,
 } from './types.js';
 import type { ThreadStartParams } from './codexProtocol/v2/ThreadStartParams.js';
 import type { ThreadResumeParams } from './codexProtocol/v2/ThreadResumeParams.js';
@@ -34,6 +36,8 @@ import type { ReviewStartParams } from './codexProtocol/v2/ReviewStartParams.js'
 import type { ThreadSetNameParams } from './codexProtocol/v2/ThreadSetNameParams.js';
 import type { GetAccountRateLimitsResponse } from './codexProtocol/v2/GetAccountRateLimitsResponse.js';
 import type { SkillsListResponse } from './codexProtocol/v2/SkillsListResponse.js';
+import type { ThreadReadResponse } from './codexProtocol/v2/ThreadReadResponse.js';
+import type { ThreadReadParams } from './codexProtocol/v2/ThreadReadParams.js';
 
 // App-server does not persist an empty thread until its first turn. Keep a durable
 // reset marker in Lucidity's provider session envelope until that turn starts.
@@ -161,6 +165,7 @@ export function codexRunConfig(
 export class CodexExecutor implements AgentExecutor {
   readonly name = 'codex-app-server';
   readonly strictResume = true;
+  readonly recoveryCapability = 'native-turn';
   private readonly turns = new LiveTurns();
   private readonly sessions = new CodexSessions();
   constructor(
@@ -173,6 +178,39 @@ export class CodexExecutor implements AgentExecutor {
     return (
       this.options.connect?.(cwd) ?? new CodexRpc(this.options.command, cwd)
     );
+  }
+  async inspect(ref: ProviderRunRef, options: { cwd?: string; timeoutMs?: number } = {}): Promise<ProviderInspection> {
+    if (!ref.sessionId || !ref.turnId || ref.inspectionDisabled)
+      return { status: 'unsupported', reason: 'No inspectable native Codex turn was recorded.' };
+    const rpc = this.connect(options.cwd);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async (): Promise<ProviderInspection> => {
+          await initializeCodex(rpc);
+          const { thread } = await rpc.request<ThreadReadResponse>('thread/read', {
+            threadId: ref.sessionId!, includeTurns: true,
+          } satisfies ThreadReadParams);
+          if (thread.id !== ref.sessionId || thread.status?.type === 'active')
+            return { status: 'unknown', reason: 'Codex history does not identify an inactive matching thread.' };
+          const turn = thread.turns?.find((turn) => turn.id === ref.turnId);
+          if (!turn || turn.status !== 'completed' || turn.itemsView !== 'full')
+            return { status: 'unknown', reason: 'Codex has no complete result for this exact turn.' };
+          const answer = [...turn.items].reverse().find((item) => item.type === 'agentMessage' && item.phase !== 'commentary');
+          if (!answer || answer.type !== 'agentMessage' || typeof answer.text !== 'string')
+            return { status: 'unknown', reason: 'The completed turn has no retained final answer.' };
+          return { status: 'completed', result: { text: answer.text.trim(), sessionId: thread.id } };
+        })(),
+        new Promise<ProviderInspection>((resolve) => {
+          timer = setTimeout(() => resolve({ status: 'unknown', reason: 'Codex history inspection timed out.' }), Math.min(options.timeoutMs ?? 10_000, 30_000));
+        }),
+      ]);
+    } catch {
+      return { status: 'unknown', reason: 'Codex history is unavailable or unreadable with the installed runtime.' };
+    } finally {
+      clearTimeout(timer);
+      await rpc.close();
+    }
   }
   steer(requestId: string, text: string) {
     return this.turns.steer(requestId, text);
@@ -395,6 +433,7 @@ export class CodexExecutor implements AgentExecutor {
       owner.check();
       const pooled = await this.sessions.take(input.resume);
       rpc = pooled?.rpc ?? this.connect(input.cwd);
+      input.onRecovery?.({ pid: rpc.pid, inspectionDisabled: !!command });
       rpc.onRequest = onRequest;
       owner.check();
       if (!pooled) await initializeCodex(rpc);
@@ -442,6 +481,7 @@ export class CodexExecutor implements AgentExecutor {
         await rpc.close();
         owner.check();
         rpc = this.connect(input.cwd);
+        input.onRecovery?.({ pid: rpc.pid });
         rpc.onRequest = onRequest;
         await initializeCodex(rpc);
       }
@@ -455,6 +495,7 @@ export class CodexExecutor implements AgentExecutor {
               } satisfies ThreadResumeParams)
             : await rpc.request<CodexThread>('thread/start', params);
       threadId = thread.thread.id;
+      input.onRecovery?.({ sessionId: threadId });
       const sessionId =
         isEmptySession(input.resume) &&
         command &&
@@ -554,6 +595,7 @@ export class CodexExecutor implements AgentExecutor {
         );
         turnId = turn.turn.id;
       }
+      if (turnId) input.onRecovery?.({ turnId });
       let finalText = '';
       let streamedText = '';
       for await (const event of rpc.events) {
@@ -576,6 +618,8 @@ export class CodexExecutor implements AgentExecutor {
           event.method === 'item/completed'
         ) {
           const item = p.item as {
+            id?: string;
+            status?: string;
             type: string;
             text?: string;
             phase?: string;
@@ -614,6 +658,8 @@ export class CodexExecutor implements AgentExecutor {
             yield {
               type: 'tool_call',
               name,
+              ...(item.id ? { itemId: item.id } : {}),
+              ...(item.status ? { outcome: item.status } : {}),
               phase: event.method === 'item/started' ? 'start' : 'end',
             };
         } else if (event.method === 'turn/completed') {

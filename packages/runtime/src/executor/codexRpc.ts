@@ -18,6 +18,7 @@ export interface RpcMessage {
   error?: { message: string };
 }
 export interface CodexConnection {
+  readonly pid?: number;
   readonly isConnected?: boolean;
   events: AsyncIterable<RpcMessage>;
   request<T>(method: string, params: unknown): Promise<T>;
@@ -37,6 +38,7 @@ export function codexSubscriptionEnv(): NodeJS.ProcessEnv {
 
 /** Bidirectional stdio JSON-RPC. Pending requests fail on timeout or child exit. */
 export class CodexRpc implements CodexConnection {
+  get pid(): number | undefined { return this.child.pid; }
   readonly events = new AsyncQueue<RpcMessage>();
   onRequest?: (message: RpcMessage) => Promise<unknown>;
   private child: ChildProcessWithoutNullStreams;
