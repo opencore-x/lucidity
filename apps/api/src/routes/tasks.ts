@@ -284,7 +284,7 @@ router.patch('/:id', async (c) => {
     updateData.recurringFrequency = null;
   }
 
-  // Assign new taskNumber when projectId changes
+  // Authorize project changes; the database owns number allocation and aliases.
   if (
     parsed.data.projectId !== undefined &&
     parsed.data.projectId !== existingTask.projectId
@@ -293,29 +293,9 @@ router.patch('/:id', async (c) => {
     if (parsed.data.projectId) {
       // Moving a task into a project requires write access to the destination.
       await assertProjectAccess(user.id, parsed.data.projectId, 'write');
-      // The database allocates all subtree numbers in the mutation transaction.
-      updateData.taskNumber = null;
-    } else {
-      updateData.taskNumber = null;
     }
-
-    // Keep whatever it used to answer to. A move allocates a fresh number in the
-    // destination, so the old identifier is gone the instant this writes — and
-    // it can't be reconstructed afterwards. Resolving these back to the task is
-    // a later, mostly-web concern; recording them can't wait for it.
-    if (existingTask.projectId && existingTask.taskNumber != null) {
-      const [from] = await db
-        .select({ key: projects.key })
-        .from(projects)
-        .where(eq(projects.id, existingTask.projectId));
-      const old = taskIdentifier(from?.key, existingTask.taskNumber);
-      if (old) {
-        updateData.previousIdentifiers = [
-          ...(existingTask.previousIdentifiers ?? []),
-          old,
-        ];
-      }
-    }
+    // Use the row locked by the mutation, since another client may have moved
+    // this task after our read. Never overwrite its number or identifier history.
   }
 
   // Validate the assignee against where the task will END UP, since this same

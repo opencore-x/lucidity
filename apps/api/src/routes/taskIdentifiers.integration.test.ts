@@ -72,4 +72,49 @@ describe('task transfers and identifier namespaces', { skip: !hasDb && 'set TEST
       assert.equal((await alice('GET', `/api/tasks/by-identifier/${from.key}-${original.taskNumber}`)).body.task.id, original.id);
     }
   });
+
+  test('concurrent moves to the same destination retain the allocated number', async () => {
+    const root = await create('Root');
+    const child = await create('Child', root.id);
+    const { db, withDatabaseTransaction } = await import('../lib/db.js');
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const blocker = withDatabaseTransaction(async () => {
+      await db.execute('SELECT pg_advisory_xact_lock(721439811123)');
+      enter();
+      await gate;
+    });
+    await entered;
+    // Both REST handlers read the old project before either mutation can commit.
+    const moves = Promise.all([1, 2].map(() =>
+      alice('PATCH', `/api/tasks/${root.id}`, { projectId: to.id })));
+    try {
+      const deadline = Date.now() + 5000;
+      let waiting = 0;
+      while (Date.now() < deadline && waiting < 2) {
+        waiting = Number((await db.execute(`SELECT count(*) AS count FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)).rows[0]?.count);
+        if (waiting < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.equal(waiting, 2, 'both task updates must wait after reading the old project');
+    } finally {
+      release();
+      await blocker;
+      await moves;
+    }
+    const results = await moves;
+    assert.ok(results.every((result) => result.status === 200));
+    for (const [index, original] of [root, child].entries()) {
+      const current = (await alice('GET', `/api/tasks/${original.id}`)).body;
+      assert.equal(current.projectId, to.id);
+      assert.equal(current.taskNumber, index + 1);
+      assert.deepEqual(current.previousIdentifiers, [`${from.key}-${original.taskNumber}`]);
+      const oldLink = await alice('GET', `/api/tasks/by-identifier/${from.key}-${original.taskNumber}?project_id=${from.id}`);
+      assert.equal(oldLink.body.task.id, original.id);
+      assert.equal(oldLink.body.identifier, `${to.key}-${index + 1}`);
+    }
+    assert.equal((await alice('POST', '/api/tasks', { title: 'Next', projectId: to.id })).body.taskNumber, 3);
+  });
 });
