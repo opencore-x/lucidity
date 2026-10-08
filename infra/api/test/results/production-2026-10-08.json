@@ -1,0 +1,160 @@
+{
+  "verifiedAt": "2026-10-08T16:17:20.950490+00:00",
+  "apiSource": "96575965822319e09821496139d6ea99eea71c79",
+  "deploymentCommits": [
+    "a7ad4310",
+    "048a5c4c"
+  ],
+  "host": {
+    "dropletId": 606642548,
+    "ipv4": "68.183.179.14",
+    "region": "sgp1",
+    "plan": "Existing 1 vCPU / 2 GB / $12 host; no new server"
+  },
+  "runtime": {
+    "image": "node:24-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6",
+    "loopbackPort": 3001,
+    "memoryLimitMiB": 512,
+    "user": "1000:1000",
+    "readOnlyFilesystem": true,
+    "workers": {
+      "smartCaptureEnabled": true,
+      "captureDailyLimit": 1000,
+      "remindersEnabled": true,
+      "remoteDatabaseOptIn": true
+    }
+  },
+  "artifact": {
+    "apiSource": "96575965822319e09821496139d6ea99eea71c79",
+    "dependencySource": "43fbef7ff5a76cc0a408c388b08588daec1013b9",
+    "dependencyArchiveSha256": "edabac0103e8e9aadcf06e82112a0f43dafa4ae79dcf3e7afb67e674918f16ac",
+    "dependencyInputsUnchanged": true,
+    "overlaySha256": "ea5328c73fcd97207f12fed59ed12e1cf6bfee4ee676e79d3111b36d6737c0e8",
+    "build": "TypeScript built on Mac; existing verified Linux amd64 dependency archive reused. No macOS node_modules copied.",
+    "releaseDirectory": "/opt/apps/lucidity-api/releases/96575965822319e09821496139d6ea99eea71c79"
+  },
+  "preserved": {
+    "renderEnvironmentValues": 16,
+    "samePowerSyncJwks": true,
+    "database": "Existing production Neon; no schema or credential changes",
+    "dnsOnlyChangedThreeWebAddressRecords": true,
+    "cloudflareProxyModesPreserved": true
+  },
+  "dns": {
+    "mode": "cutover",
+    "beganAt": "2026-10-08T16:05:01.690187+00:00",
+    "records": [
+      {
+        "id": "83a0b2c38d0a58b6f42e6277eab9ca6f",
+        "type": "A",
+        "name": "api.lucidity.my",
+        "content": "68.183.179.14",
+        "ttl": 1,
+        "proxied": false
+      },
+      {
+        "id": "c4663171c2d489f9c55f601eb3c87052",
+        "type": "A",
+        "name": "lucidity.my",
+        "content": "68.183.179.14",
+        "ttl": 1,
+        "proxied": true
+      },
+      {
+        "id": "99f1bbac5ae11b5f58457cf4307870c7",
+        "type": "A",
+        "name": "www.lucidity.my",
+        "content": "68.183.179.14",
+        "ttl": 1,
+        "proxied": true
+      }
+    ],
+    "unrelatedRecordsPreserved": true,
+    "finishedAt": "2026-10-08T16:05:06.615295+00:00"
+  },
+  "render": {
+    "at": "2026-10-08T16:10:47.413418+00:00",
+    "action": "suspend",
+    "id": "srv-d5tgaep4tr6s73b6jdag",
+    "suspended": "suspended"
+  },
+  "validation": {
+    "apiBuild": "passed",
+    "apiUnitTests": 110,
+    "focusedWorkerShutdownTests": 3,
+    "databaseIntegrationSuites": "Not re-run for this hosting-only change; live production upload/replication is checked separately",
+    "publicAuthAndTls": [
+      "/ 200",
+      "/api/sync/keys 200",
+      "/api/users/me unauthenticated 401",
+      "/api/tasks unauthenticated 401",
+      "/api/sync/credentials unauthenticated 401",
+      "api.lucidity.my valid TLS and live Clerk sign-in page",
+      "lucidity.my valid TLS and live Clerk sign-in page",
+      "www.lucidity.my valid TLS and live Clerk sign-in page"
+    ],
+    "existingClerkSessionReadAndCredentials": true,
+    "exactAuthorizedSnapshots": [
+      {
+        "account": 1,
+        "authentication": "Read-only infrastructure-signed short-lived JWT (no active Clerk session)",
+        "counts": {
+          "tasks": 2,
+          "projects": 1,
+          "milestones": 0,
+          "task_occurrences": 0
+        },
+        "exactAuthorizedProjection": true
+      },
+      {
+        "account": 2,
+        "authentication": "Existing Clerk session and API-issued JWT",
+        "counts": {
+          "tasks": 779,
+          "projects": 35,
+          "milestones": 36,
+          "task_occurrences": 182
+        },
+        "exactAuthorizedProjection": true
+      }
+    ],
+    "sdkErrors": 0,
+    "writeAcceptance": {
+      "stableTaskId": true,
+      "serverNumber": 1,
+      "replayedProjectAndTaskCreates": true,
+      "oneSourceTask": true,
+      "editReplicated": true,
+      "cleanupReplicated": true
+    },
+    "existingDaemonReconnected": true,
+    "realWebSocketKeepalive": true,
+    "intentionalBadDeploymentAutomaticallyRolledBack": true,
+    "containerRestartRecovered": true,
+    "apiOom": false,
+    "apiCrashRestarts": 0,
+    "certificateRenewalDryRun": "passed, including Caddy deploy hook",
+    "certificateExpires": "2027-01-06",
+    "readBurst": {
+      "at": "2026-10-08T16:09:33.155Z",
+      "requests": 30,
+      "concurrency": 3,
+      "p50Ms": 384,
+      "p95Ms": 1536,
+      "maxMs": 1582,
+      "errors": 0,
+      "scope": "Authenticated read burst against public DigitalOcean API; no writes."
+    },
+    "capacitySamples": 15,
+    "minimumAvailableMiB": 1192.4,
+    "maximumSwapUsedMiB": 1.0
+  },
+  "limitations": [
+    "Limited phone trial; no new physical-phone acceptance",
+    "Short observation, not sustained five-app capacity",
+    "Brief reconnect/restart during cutover; not a zero-downtime claim",
+    "Build/deploy scripts are manual until the separate runner is available"
+  ],
+  "rollback": "Resume retained Render service, restore protected original DNS, stop the DigitalOcean API after Render health. Keep PowerSync and Neon unchanged.",
+  "caddySha256": "f01bd7335400048d51969182c10d4ee5e5a89cadc925668229db89842f4118e7"
+}

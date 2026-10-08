@@ -1,5 +1,10 @@
 # Mobile tasks: session handoff
 
+## API hosting, 8 October 2026
+
+The production API and public/sign-in pages now run alongside PowerSync on the existing DigitalOcean host. Render is suspended and retained for rollback; Neon is unchanged. Auth, task uploads and replication, TLS renewal, failed-deployment rollback and the existing Mac daemon's reconnection pass. The phone trial remains limited. The [current sync checkpoint](mobile-sync-design.md) and [API runbook](../infra/api/README.md) supersede the earlier Render hosting notes. Existing #471 stays open for other apps and deployment automation.
+
+
 ## TestFlight 0.8.0, 6 October 2026
 
 Mobile 0.8.0 finished on EAS as iOS build 1205 and Android build 1204 from clean merged source `e75b1251`. Both original signed artifacts passed version, source, configuration and native dependency verification. PR #437 preserved all 127 commits, and the version-only PR #440 is merged. The existing Render API deployment and database migrations succeeded. See the [build receipt](mobile-builds-2026-10-06.md) before creating another build.
