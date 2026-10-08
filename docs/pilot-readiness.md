@@ -1,5 +1,7 @@
 # Company pilot readiness: 0.2.0
 
+Historical assessment of the September pilot. For current public-release blockers, use [the 9 October assessment](app-store-readiness-2026-10-09.md) and Lucidity #460. Account setup, production Clerk, release automation, OTA and iPhone reminders have progressed since this report.
+
 Assessment as of **12 September 2026**: ready for **3–5 supervised volunteers
 using disposable projects**, with Android and Windows receiving first priority.
 It is not yet ready to be the company's primary task tracker. Use the
