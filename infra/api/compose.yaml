@@ -20,6 +20,7 @@ services:
       NODE_ENV: production
       PORT: '3001'
       NODE_OPTIONS: --max-old-space-size=320
+      JEV_CAPTURE_ALLOW_REMOTE_DATABASE: 'true'
     ports: ['127.0.0.1:3001:3001']
     volumes:
       - ${API_RELEASE_DIR:?Set the verified release directory}:/workspace:ro
