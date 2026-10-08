@@ -1,4 +1,11 @@
-# Production activation: use only after the hosted acceptance gates pass.
+# API certificates are issued with DNS validation before traffic moves.
+api.lucidity.my, lucidity.my, www.lucidity.my {
+	tls /etc/caddy/certs/lucidity-api/fullchain.pem /etc/caddy/certs/lucidity-api/privkey.pem
+	reverse_proxy 127.0.0.1:3001 {
+		flush_interval -1
+	}
+}
+
 sync.lucidity.my {
 	reverse_proxy 127.0.0.1:8080 {
 		flush_interval -1
