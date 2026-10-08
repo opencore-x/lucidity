@@ -1,10 +1,13 @@
 # Mobile tasks: session handoff
 
-## Production sync and beta 0.9.0, 6 October 2026
+## API hosting, 8 October 2026
 
-PowerSync is live on the Singapore DigitalOcean host, with production Neon replication active. Plain projects can now be created and used offline. PR #443 and release PR #446 are merged; hosting #491 and offline-project #492 are complete. The API remains on Render. Existing task #471 now records testing sync for a couple of days before assessing the API migration, with no duplicate task.
+The production API and public/sign-in pages now run alongside PowerSync on the existing DigitalOcean host. Render is suspended and retained for rollback; Neon is unchanged. Auth, task uploads and replication, TLS renewal, failed-deployment rollback and the existing Mac daemon's reconnection pass. The phone trial remains limited. The [current sync checkpoint](mobile-sync-design.md) and [API runbook](../infra/api/README.md) supersede the earlier Render hosting notes. Existing #471 stays open for other apps and deployment automation.
 
-Beta profiles enable task sync in 0.9.0; the public production profile stays disabled. iOS build 1206 is available in internal TestFlight: its signed artifact is verified and App Store Connect confirms VALID / IN_BETA_TESTING after a direct upload of the unchanged EAS IPA. Android build 1205 is queued at EAS. Track completion in #493, the [release receipt](mobile-release-2026-10-06.md), and the [current sync checkpoint](mobile-sync-design.md). Do not duplicate these builds or confuse the existing sync-disabled TestFlight 0.8.0 with the new beta.
+
+## Production sync and beta 0.9.0
+
+Plain projects can now be created and used offline. PR #443 and release PR #446 are merged; hosting #491 and offline-project #492 are complete. Beta profiles enable task sync; the public production profile stays disabled. iOS 0.9.0 (1206) is available in internal TestFlight, with its unchanged EAS artifact verified and App Store state VALID / IN_BETA_TESTING. Android 0.9.0 (1205) is built and verified, with internal upload in progress. Track #493 and the [release receipt](mobile-release-2026-10-06.md). Do not duplicate the builds or confuse sync-disabled 0.8.0 with this beta.
 
 ## TestFlight 0.8.0, 6 October 2026
 

@@ -1,66 +1,60 @@
 # Mobile interactions and synchronization
 
-Status, 6 October 2026: **production PowerSync is live; sync-enabled beta 0.9.0 is building/submitting**.
-Track Lucidity **M13: Local-first sync**, under existing parent **#25**. The task
-service is authoritative. Notes/iCloud and Card Studio retain their own contracts.
+Status, 8 October 2026: **the production API and PowerSync are live on DigitalOcean**.
+Track Lucidity M13 under existing parent #25. The task service is authoritative.
+Notes/iCloud and Card Studio retain their own contracts.
 
 ## Current implementation checkpoint
 
-- Hosting/offline-project PR #443 is merged at `606ac722`, with history preserved.
-  Release PR #446 is merged at `96575965`, with separate beta-activation and
-  version commits. Current branch is `release/mobile-0.9.0-local-sync`; store
-  artifacts use exact source `96575965822319e09821496139d6ea99eea71c79`.
-  The offline plain-project implementation is `72d5c5a0`; hosted/native receipts
-  are `938d7695` / `ed4d47d9`. All 457 mobile unit tests, 46 real SQLite checks,
-  mobile types and branding pass. #491 and #492 are complete; release #493 is open.
-- Production API **remains on Render**, source `8d5845e5`, deployment
-  `dep-db2imtd9fdbs739ia4cg` live at 17:16 UTC. Only its two sync configuration
-  variables were added. API health/JWKS return 200; anonymous credentials return
-  401. Migrating the production API is outside #491 and remains in broader #471.
-- The tested PowerSync 1.27.0 image `lucidity-powersync:43fbef7f` and private
-  PostgreSQL storage run on the approved Singapore $12/month DigitalOcean host.
-  `Caddyfile.production` serves `https://sync.lucidity.my`; readiness returns 200.
-  Neon production logical replication is enabled, with dedicated `lucidity_sync`
-  credentials and slot `powersync_1_fe8c`. Five projection tables completed their
-  initial snapshot. This subscriber keeps production Neon compute awake.
-- Hosted native acceptance passes on iOS Simulator and Android Emulator, including
-  offline task creation/restart, account isolation, revoked edits/recovery, and
-  creating usable plain projects with tasks before reconnecting. Project/task UUIDs
-  remain stable; server-assigned IIP-1 / AIP-1 arrive automatically. These are real
-  native executables with verified fresh bundles, not new store binaries or
-  physical-device battery/background results.
-- Staging API/PowerSync/storage are stopped. Storage backup is protected at
-  `/opt/apps/backups/staging-sync-storage-20261006.sql.gz`; its volume/configuration
-  and source data remain. Only confirmed inactive staging slot `powersync_1_2d8e`
-  was dropped. Neon internal slots were untouched. Both staging hostnames return
-  503. A future staging run must use fresh sync storage and a fresh snapshot,
-  coordinated with its source slot; do not restart the old bucket volume blindly.
-- The [production read-only snapshot check](../infra/powersync/test/results/production-2026-10-06.json)
-  passes exact authorized projections for both accounts with zero SDK errors. The
-  signed-in account obtains its JWT from the real API; the other uses a short-lived
-  infrastructure-signed token because it has no active Clerk session.
-- Beta profiles now enable sync; the public production profile stays disabled.
-  iOS 0.9.0 (1206), EAS `c0cc04f0-3b13-49b0-ba14-abc2ebe83b97`, is built and its
-  original signed artifact passes verification. Its queued EAS submission was
-  canceled, then the same IPA was uploaded directly with Apple validation/upload
-  success. App Store build `5242d0d4-9986-4137-8a1a-430e5d629f09` is VALID /
-  IN_BETA_TESTING. Android 0.9.0 (1205), EAS
-  `a82a7cbe-a234-4c40-89d4-a8310c3c002d`, is queued. TestFlight 0.9.0 is available; physical installation is unverified.
-  Older TestFlight 0.8.0 (1205) disables sync; Play internal is
-  still 0.7.2 (1203). Do not request duplicate builds. Protected status, artifact
-  verification and submission helpers are under `.context/release-0.9.0/`.
-- Next: wait for EAS, verify the Android signed artifact, submit that exact build,
-  then verify the Play internal track. Finish #493 and
-  record the actual store result. Physical installation remains unverified.
-- The owner chose to test sync for a couple of days before moving the production
-  API from Render to DigitalOcean. Existing #471 is updated and reused, with no
-  duplicate task or API cutover. Assess trial behavior and host capacity before
-  the move; Neon remains the source database.
-- GitHub Actions is blocked by account billing. The owner declined payment;
-  the existing Mac mini runner task is separate. Use the retained remote image
-  and actual local/hosted acceptance evidence. No local Docker build is needed.
-  Secrets stay outside Git; protected working evidence is under
-  `.context/digitalocean-sync/`. Shared account facts stay in the hosting memory.
+- The API, sign-in and public pages now run on the existing Singapore $12/month
+  host. `api.lucidity.my`, `lucidity.my` and `www.lucidity.my` point there with
+  their previous Cloudflare proxy modes. Render service `srv-d5tgaep4tr6s73b6jdag`
+  was suspended at 16:10 UTC on 8 October and retained for rollback. Neon is
+  unchanged. See [API deployment instructions](../infra/api/README.md) and the
+  [verified cutover receipt](../infra/api/test/results/production-2026-10-08.json).
+- Runtime API source is merged `96575965822319e09821496139d6ea99eea71c79`;
+  the deployment configuration is `048a5c4c` and its receipt `23c2bf7e` on
+  branch `infra/digitalocean-api`. TypeScript builds locally; the unchanged,
+  verified Linux dependencies from `43fbef7f` are reused. All 16 saved Render
+  variables match, with explicit `JEV_CAPTURE_ALLOW_REMOTE_DATABASE=true`
+  replacing Render's implicit production opt-in. Smart Capture and reminders
+  remain enabled. No application schema migration or new mobile build is needed
+  for the hostname-preserving API move.
+- The API build, 110 unit tests and three focused worker/shutdown checks pass.
+  Live checks verify auth, identical task/project identities and signing keys,
+  exact authorized PowerSync snapshots, replay-safe uploads, editing and cleanup.
+  The existing Mac daemon reconnects automatically through the new WebSocket
+  origin. TLS renewal, container restart and an intentionally failed deployment's
+  automatic rollback pass. Thirty authenticated reads had no errors; 15 host
+  samples retain at least 1,192 MiB available RAM. This is a short observation,
+  not proof of sustained five-app capacity. A brief restart/reconnect occurred.
+- PowerSync 1.27.0 image `lucidity-powersync:43fbef7f` and private PostgreSQL
+  storage remain healthy. Production Neon logical replication and slot
+  `powersync_1_fe8c` are unchanged; the subscriber keeps Neon compute awake.
+  Temporary staging remains stopped and backed up. A future staging run needs
+  fresh sync storage and a new snapshot because its old source slot was removed.
+- Offline plain projects and task sync are merged in PR #443 (`606ac722`),
+  with release activation/version in PR #446 (`96575965`). Hosting #491 and
+  offline projects #492 are complete. The previous native acceptance verifies
+  offline creation/restart/reconnection, stable UUIDs and server numbering,
+  account isolation and recovery on iOS Simulator and Android Emulator.
+  The release checks passed 457 mobile unit tests and 46 real SQLite checks.
+- iOS 0.9.0 (1206) is available in internal TestFlight. Android 0.9.0 (1205)
+  finished on EAS from the same `96575965` source and its unchanged signed AAB
+  passes artifact verification. Its Play internal upload is in progress under
+  #493; do not request a duplicate build. Beta profiles enable task sync and
+  the public production profile stays disabled. Physical-phone installation,
+  battery and terminated-app background behavior are separate validation.
+- The phone trial has been limited. On 8 October the owner explicitly authorized
+  the API move despite that limit; the earlier two-day trial plan is superseded.
+  #471 records the completed Lucidity API cutover and stays open for other apps
+  and deployment automation. API releases use the checked-in scripts until the
+  separate Mac mini runner is available. GitHub billing remains unchanged.
+- Next: verify the Android internal track, finish #493 and its release receipt,
+  then continue real-device use. Rollback configuration is protected at
+  `~/.config/lucidity/api-production/`; working evidence is in
+  `.context/api-digitalocean/` and `.context/release-0.9.0/`. Shared account facts
+  stay in the hosting memory. No secrets belong in this document.
 
 ### Historical staging evidence, 6 October (superseded by the checkpoint above)
 

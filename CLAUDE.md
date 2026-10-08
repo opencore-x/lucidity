@@ -164,6 +164,8 @@ New captures are surfaced at session start by `.claude/hooks/voice-diag-digest.s
 
 ## Gotchas
 
+**Smart Capture can stop after a hosting move even when every saved environment variable matches.** Render supplies `RENDER=true` outside the service's saved variables. `smartCaptureConfig` uses that to allow a remote database, so the first DigitalOcean startup logged `remote_database_requires_opt_in` with the correct production key and enabled flag. Set `JEV_CAPTURE_ALLOW_REMOTE_DATABASE=true` in the production deployment and verify the effective worker configuration. Keep the local-development guard intact.
+
 **Claude structured output needs the JSON Schema dialect supported by the installed SDK.** Zod 4's `z.toJSONSchema()` defaults to draft 2020-12. The pinned Claude Agent SDK rejected that dialect before the first planning call, despite TypeScript and fixture tests passing. Generate planning schemas with `{ target: 'draft-7' }` and exercise a real provider after changing schema generation. Codex also accepts this dialect. The live check and regression are recorded in `docs/daily-planning.md` and `packages/runtime/src/prompts/dayPlanning.test.ts`.
 
 **A local phone build still uses the hosted Lucid relay.** `EXPO_PUBLIC_API_URL`
