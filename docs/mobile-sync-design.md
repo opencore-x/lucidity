@@ -13,8 +13,8 @@ Notes/iCloud and Card Studio retain their own contracts.
   unchanged. See [API deployment instructions](../infra/api/README.md) and the
   [verified cutover receipt](../infra/api/test/results/production-2026-10-08.json).
 - Runtime API source is merged `96575965822319e09821496139d6ea99eea71c79`;
-  the deployment configuration is `048a5c4c` and its receipt `23c2bf7e` on
-  branch `infra/digitalocean-api`. TypeScript builds locally; the unchanged,
+  the deployment configuration is `048a5c4c` and its receipt `23c2bf7e`, merged
+  in PR #448 (`88d77f84`). TypeScript builds locally; the unchanged,
   verified Linux dependencies from `43fbef7f` are reused. All 16 saved Render
   variables match, with explicit `JEV_CAPTURE_ALLOW_REMOTE_DATABASE=true`
   replacing Render's implicit production opt-in. Smart Capture and reminders
@@ -40,9 +40,10 @@ Notes/iCloud and Card Studio retain their own contracts.
   account isolation and recovery on iOS Simulator and Android Emulator.
   The release checks passed 457 mobile unit tests and 46 real SQLite checks.
 - iOS 0.9.0 (1206) is available in internal TestFlight. Android 0.9.0 (1205)
-  finished on EAS from the same `96575965` source and its unchanged signed AAB
-  passes artifact verification. Its Play internal upload is in progress under
-  #493; do not request a duplicate build. Beta profiles enable task sync and
+  is available in Google Play internal testing, independently verified as
+  `completed` at 16:31 UTC on 8 October. Both unchanged signed EAS artifacts
+  from `96575965` pass verification. See the [release receipt](mobile-release-2026-10-06.md)
+  and #493; do not request duplicate builds. Beta profiles enable task sync and
   the public production profile stays disabled. Physical-phone installation,
   battery and terminated-app background behavior are separate validation.
 - The phone trial has been limited. On 8 October the owner explicitly authorized
@@ -50,8 +51,8 @@ Notes/iCloud and Card Studio retain their own contracts.
   #471 records the completed Lucidity API cutover and stays open for other apps
   and deployment automation. API releases use the checked-in scripts until the
   separate Mac mini runner is available. GitHub billing remains unchanged.
-- Next: verify the Android internal track, finish #493 and its release receipt,
-  then continue real-device use. Rollback configuration is protected at
+- Next: continue real-device use of the released beta and monitor the shared
+  host. Rollback configuration is protected at
   `~/.config/lucidity/api-production/`; working evidence is in
   `.context/api-digitalocean/` and `.context/release-0.9.0/`. Shared account facts
   stay in the hosting memory. No secrets belong in this document.

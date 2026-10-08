@@ -4,6 +4,9 @@
 
 The production API and public/sign-in pages now run alongside PowerSync on the existing DigitalOcean host. Render is suspended and retained for rollback; Neon is unchanged. Auth, task uploads and replication, TLS renewal, failed-deployment rollback and the existing Mac daemon's reconnection pass. The phone trial remains limited. The [current sync checkpoint](mobile-sync-design.md) and [API runbook](../infra/api/README.md) supersede the earlier Render hosting notes. Existing #471 stays open for other apps and deployment automation.
 
+## Production sync and beta 0.9.0
+
+Plain projects can now be created and used offline. PR #443 and release PR #446 are merged; hosting #491 and offline-project #492 are complete. Beta profiles enable task sync; the public production profile stays disabled. iOS 0.9.0 (1206) is available in internal TestFlight, with its unchanged EAS artifact verified and App Store state VALID / IN_BETA_TESTING. Android 0.9.0 (1205) is available in Google Play internal testing, independently verified as completed on 8 October after uploading the unchanged verified AAB. Task #493 and the [release receipt](mobile-release-2026-10-06.md) record both releases. Physical-phone use remains limited. Do not duplicate the builds or confuse sync-disabled 0.8.0 with this beta.
 
 ## TestFlight 0.8.0, 6 October 2026
 
