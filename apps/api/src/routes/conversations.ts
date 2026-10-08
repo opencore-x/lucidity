@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import {
   conversations,
@@ -319,21 +320,18 @@ router.post('/:id/messages', async (c) => {
   const parsed = CreateMessageSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
-  const clientId =
-    typeof body?.id === 'string' && body.id.length > 0 ? body.id : null;
+  if (body?.id !== undefined && !z.uuid().safeParse(body.id).success) {
+    return c.json({ error: 'Invalid message ID' }, 400);
+  }
+  const clientId = typeof body?.id === 'string' ? body.id : null;
   if (clientId) {
-    const [existing] = await db
-      .select({ id: messages.id })
-      .from(messages)
-      .where(eq(messages.id, clientId));
-    // Idempotent replay: same id, already stored. Return it rather than erroring, so
-    // a client that retried after a lost response converges instead of duplicating.
+    const [existing] = await db.select().from(messages).where(eq(messages.id, clientId));
     if (existing) {
-      const [full] = await db
-        .select()
-        .from(messages)
-        .where(eq(messages.id, clientId));
-      return c.json(full, 200);
+      if (existing.conversationId !== conversationId || existing.senderUserId !== user.id ||
+          existing.content !== parsed.data.content) {
+        return c.json({ error: 'Message ID is already in use' }, 409);
+      }
+      return c.json(existing, 200);
     }
   }
 
