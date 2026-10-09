@@ -37,3 +37,5 @@ export * from './accountDeletions.js';
 export * from './goals.js';
 
 export * from './taskSyncProjection.js';
+
+export * from './messagingSafety.js';
