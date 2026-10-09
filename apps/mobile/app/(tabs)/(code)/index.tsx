@@ -377,7 +377,9 @@ export default function CodeScreen() {
               title={activeRepo ? shortRepo(activeRepo) : 'Code'}
               subtitle={
                 activeRepo
-                  ? `${worker?.title ?? 'Main'}${(worker?.branch ?? (!workerId ? activeRow?.branch : undefined)) ? ` · ${worker?.branch ?? activeRow?.branch}` : ''}`
+                  ? worker
+                    ? worker.title
+                    : `Main${!workerId && activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
                   : null
               }
               scheme={scheme}
