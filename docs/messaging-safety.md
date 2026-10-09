@@ -1,0 +1,98 @@
+# Direct messaging safety
+
+Implemented for task #494 on 9 October 2026. This document describes the code on
+the implementation branch; it does not assert a production deployment. Public/shared-project content still needs its own
+abuse coverage before the broader App Store safety gate can close.
+
+## User behavior
+
+The conversation header and other people's profiles open Messaging safety. A user
+can block someone there and manage their list in Settings → Blocked people. A
+block removes any connection/request and stops new DMs, reconnection, typing and
+read receipts in both directions, including previously open conversations. Only
+the blocking person can undo their block; unblocking does not reconnect them.
+Existing messages remain available to report. Shared project permissions and
+organization membership are unaffected.
+
+Touch and hold an incoming message to report it. The reporter selects a reason
+and can provide up to 2,000 characters of context. Reports are idempotent and
+limited to 20 new reports per account/day. Only a participant can report a DM
+they received. Other users and organization administrators cannot read reports.
+Submitting a report does not automatically block or punish its author.
+
+New sends pass a local English phrase filter for a limited set of explicit
+threats/slurs and a per-process rate limit (60/minute). This is a baseline, not
+comprehensive contextual or multilingual filtering. No filtering provider
+receives message content. Rejected sends keep the draft for editing/retry.
+Client-generated message IDs cannot retrieve another sender's message.
+
+Blocks, sends, connection changes and moderation writes use one Postgres advisory
+transaction lock; live delivery occurs only after commit. This deliberately
+serializes this small write surface. Monitor transaction latency as usage grows
+and replace it with correctly ordered per-user locks if required. Other API
+surfaces do not acquire this lock. Older mobile clients still receive server-side
+block/filter enforcement but need the new UI to manage safety settings.
+
+## Operator workflow and deployment
+
+1. Apply database migration **0065_messaging_safety.sql** before deploying the API.
+   It adds blocks, private report evidence and messaging restrictions. Do not drop
+   these tables during a code rollback; preserve reports and active restrictions.
+2. I review reports myself, with `dev@opencore.in` as the contact for safety help
+   and appeals (decided 9 October). The target is to check the queue daily and
+   answer ordinary reports within 24 hours, urgent threats first. There is no
+   backup reviewer yet, and nothing alerts me when a report arrives, so the daily
+   check is manual until a queue notification exists.
+3. Set `LUCIDITY_MODERATOR_USER_IDS` to the comma-separated **Lucidity user UUIDs**
+   of authorized reviewers (my own account to start with). The default is an empty allowlist: no reviewer has
+   access. Neither organization roles nor knowledge of a report ID grant access.
+   Use a dedicated operator account/token and store credentials outside Git.
+4. Deploy the API, including the report-retention worker and policy text, then
+   release the mobile code on the intended channel. The worker expires reports
+   after 90 days on startup and hourly. Account deletion cascades remove reports
+   involving either account, blocks and restrictions. A remaining restriction
+   does not expire with its originating report. Support must review appeals.
+5. Exercise the full report/review/block flow with disposable users on the actual
+   deployed candidate, verify operator access, expiry monitoring and both iOS and
+   Android clients, then record rollout evidence on #494. Do not close the release
+   gate based only on the synthetic UI preview or local database checks.
+
+The repository includes an explicit operator CLI:
+
+```sh
+# Set LUCIDITY_API_URL and LUCIDITY_API_TOKEN from private operator configuration.
+node apps/api/scripts/moderate-messages.mjs list
+node apps/api/scripts/moderate-messages.mjs list open BEFORE_REPORT_UUID
+node apps/api/scripts/moderate-messages.mjs dismiss REPORT_UUID "Reason after review"
+node apps/api/scripts/moderate-messages.mjs remove REPORT_UUID "Reason after review"
+node apps/api/scripts/moderate-messages.mjs restrict REPORT_UUID "Reason after review"
+node apps/api/scripts/moderate-messages.mjs restore USER_UUID
+```
+
+List returns up to 50 reports; pass the last ID for the next page. Review the
+reported text and context privately. Dismiss a non-actionable report, remove an
+offending message, or remove it and restrict the author's direct messaging and
+new connection requests. Review actions store the reviewer, note and timestamp.
+Removal replaces message content; report evidence remains until expiry. Existing
+clients reconcile on their next fetch, so already displayed text may remain until
+the conversation is refreshed. Restoration removes a messaging restriction; it
+does not remove personal blocks or restore removed messages. Record appeal and
+restoration reasons in the private support case (the restore endpoint does not
+yet retain an independent audit event). Do not paste report evidence into task
+comments, public issues or shared logs. Keep API tokens out of command arguments.
+
+Contact support is available in the mobile safety screen. No email is sent
+automatically, no queue alert has been scheduled, and the production allowlist
+is still empty until step 3 is done. Review response, appeals and shared-content
+coverage remain operational/release responsibilities.
+
+## Verification
+
+`apps/api/src/routes/messagingSafety.integration.test.ts` exercises the real
+migrations and routes against a disposable local Postgres: bidirectional blocks,
+pending requests, concurrent block/send, reporting permissions, moderator
+authorization, evidence retention and account deletion. The retry regression and
+filter tests cover unauthorized message IDs and a small corpus of abusive and
+innocent text. `apps/mobile/scripts/messaging-safety-preview` renders the real
+native safety screen with synthetic API responses, including a failed first
+report submission. It cannot prove production delivery or operator response.
