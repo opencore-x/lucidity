@@ -87,6 +87,7 @@ export default function CodeScreen() {
     modeFor,
     prepareMainCheckout,
     activeRepo,
+    openRepos,
     focusNonce,
     openRepo,
     needsAttention,
@@ -397,11 +398,11 @@ export default function CodeScreen() {
               getSnapshot={getSnapshot}
             />
           ),
-          // Create a sibling worktree without leaving this chat screen.
           headerRight: () => (
             <HeaderNewTabButton
               onPress={() => {
-                newWorker();
+                leaveConversation();
+                setShowWheel(true);
               }}
               scheme={scheme}
             />
@@ -504,7 +505,7 @@ export default function CodeScreen() {
                     onWorker={openWorker}
                     onNewWorker={newWorker}
                     onRestore={(id) => void fleet.restoreWorker(id)}
-                    repos={repos.map((repo) => ({ id: repo.id, label: shortRepo(repo.id) }))}
+                    repos={openRepos.map((id) => ({ id, label: shortRepo(id) }))}
                     attention={attentionList}
                     scrim={FAB_SCRIM[scheme]}
                     onRepo={switchRepo}
