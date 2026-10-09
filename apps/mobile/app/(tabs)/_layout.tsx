@@ -100,7 +100,7 @@ function TabShell() {
   const voiceMode = useEnvStore((s) => s.voiceMode);
   // Published by whichever chat screen is focused with a reply in flight; null the rest of the time.
   const stopChat = useChatStopStore((s) => s.onStop);
-  const { sessions, viewing, needsAttention } = useLucid();
+  const { sessions, viewing, needsAttention, activeRepo } = useLucid();
   // Bottom bar on a phone, leading rail on a tablet. See `useChromeMode` for why the choice is
   // width AND height, and why it is not a platform test.
   const chromeMode = useChromeMode();
@@ -180,7 +180,15 @@ function TabShell() {
                 // Both modes open the pill: Fast acts on what you say, Chat asks Lucid.
                 onLucidPress: pressAct,
                 stopAction: stopChat,
-                accessory: showAccessory ? <LucidAccessory /> : null,
+                // `viewing` only covers the Main chat: a worktree chat sets it to null so Main's
+                // replies still raise attention, which also let the accessory back in over that
+                // chat. Any conversation open on Code hides it; the repo wheel at the root has
+                // no repo and keeps it.
+                accessory:
+                  showAccessory &&
+                  !(props.state.routes[props.state.index]?.name === '(code)' && activeRepo != null)
+                    ? <LucidAccessory />
+                    : null,
               };
               return chromeMode === 'rail' ? (
                 <LucidSidebar {...chromeProps} />
