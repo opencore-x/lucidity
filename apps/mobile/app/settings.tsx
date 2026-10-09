@@ -174,6 +174,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <Section title="Account">
+          <NavRow systemImage="hand.raised" label="Blocked people" accent={accent} chevron={chevron} onPress={() => router.push('/messaging-safety')} />
           <NavRow systemImage="trash" label="Delete account" accent={accent} chevron={chevron} onPress={() => router.push('/account/delete')} />
         </Section>
 

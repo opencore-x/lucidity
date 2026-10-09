@@ -8,6 +8,8 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import { MenuView } from '@expo/ui/community/menu';
+import { useMessagingSafety } from '@/hooks/useMessagingSafety';
 import { Host } from '@expo/ui/swift-ui';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -52,15 +54,17 @@ function Bubble({
   message,
   mine,
   scheme,
+  onReport,
 }: {
   message: ThreadMessage;
   mine: boolean;
   /** Needed explicitly: an incoming bubble's colours are BOTH theme-dependent, and the
    *  wrong default here is invisible in light mode. */
   scheme: 'light' | 'dark';
+  onReport?: () => void;
 }) {
   const dark = scheme === 'dark';
-  return (
+  const bubble = (
     <View
       style={{
         alignSelf: mine ? 'flex-end' : 'flex-start',
@@ -96,6 +100,10 @@ function Bubble({
       </Text>
     </View>
   );
+  return onReport ? (
+    <MenuView shouldOpenOnLongPress actions={[{ id: 'report', title: 'Report message' }]}
+      onPressAction={() => onReport()}>{bubble}</MenuView>
+  ) : bubble;
 }
 
 export default function ThreadScreen() {
@@ -114,7 +122,8 @@ export default function ThreadScreen() {
   // body then dereferences. Same trap as the profile screen.
   const otherHandle = other?.handle ?? null;
   const headerLabel = otherHandle ? `@${otherHandle}` : (other?.name ?? 'Chat');
-  const { data, isLoading } = useMessages(id);
+  const { data, isLoading, error: messagesError, refetch: refetchMessages } = useMessages(id);
+  const safety = useMessagingSafety(other?.id);
   const send = useSendMessage(id ?? '');
   const markRead = useMarkRead(id ?? '');
   const pingTyping = useTypingPing(id);
@@ -123,15 +132,15 @@ export default function ThreadScreen() {
   // look for it (tap the name in Messages/WhatsApp). A header button rather than making
   // the title tappable: a nav-bar title isn't a reliable hit target here, and the glass
   // tray already exists for exactly this.
+  const otherId = other?.id;
   const headerRight = React.useCallback(
-    () =>
-      otherHandle ? (
-        <HeaderGlassButton
-          systemImage="person.crop.circle"
-          onPress={() => router.push(`/profile/${otherHandle}`)}
-        />
-      ) : null,
-    [otherHandle, router],
+    () => otherId ? (
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {otherHandle && <HeaderGlassButton systemImage="person.crop.circle" accessibilityLabel="View profile" onPress={() => router.push(`/profile/${otherHandle}`)} />}
+        <HeaderGlassButton systemImage="hand.raised" accessibilityLabel="Messaging safety" onPress={() => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '' } })} />
+      </View>
+    ) : null,
+    [otherHandle, otherId, router],
   );
 
   const listRef = React.useRef<FlatList<ThreadMessage>>(null);
@@ -175,10 +184,14 @@ export default function ThreadScreen() {
     };
   }, []);
 
+  const pendingMessage = React.useRef<{ id: string; content: string } | null>(null);
   const onSubmit = React.useCallback(
-    (content: string) => {
-      if (!id) return;
-      send.mutate({ content, id: newMessageId() });
+    async (content: string) => {
+      if (!id) throw new Error('Conversation is unavailable.');
+      if (!pendingMessage.current || pendingMessage.current.content !== content)
+        pendingMessage.current = { content, id: newMessageId() };
+      await send.mutateAsync(pendingMessage.current);
+      pendingMessage.current = null;
     },
     [id, send],
   );
@@ -192,9 +205,9 @@ export default function ThreadScreen() {
 
   const renderItem = React.useCallback(
     ({ item }: { item: ThreadMessage }) => (
-      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} />
+      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} onReport={!isMine(item, myUserId) && !item.pending && otherId ? () => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '', messageId: item.id } }) : undefined} />
     ),
-    [myUserId, scheme],
+    [myUserId, scheme, otherId, otherHandle, router],
   );
 
   return (
@@ -205,6 +218,9 @@ export default function ThreadScreen() {
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
+        {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
+          Could not load messages. Tap to retry.
+        </Text>}
         {isLoading ? (
           <View style={[layout.flex1, { justifyContent: 'center' }]}>
             <ActivityIndicator />
@@ -261,7 +277,7 @@ export default function ThreadScreen() {
             above the keys. Left to itself SwiftUI would apply its OWN keyboard avoidance on
             top of that and the composer would ride a whole keyboard too high. */}
         <View style={{ paddingBottom: keyboardUp ? 0 : insets.bottom }}>
-          <Host
+          {safety.data?.canMessage ? <Host
             matchContents={{ vertical: true }}
             ignoreSafeArea="keyboard"
             colorScheme={scheme}>
@@ -271,7 +287,9 @@ export default function ThreadScreen() {
               onSubmit={onSubmit}
               onChangeText={onChangeText}
             />
-          </Host>
+          </Host> : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void safety.refetch(); }}>
+            {safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Open Messaging safety to unblock.' : 'Messaging is unavailable. You may need to reconnect.'}
+          </Text>}
         </View>
       </KeyboardAvoidingView>
     </>

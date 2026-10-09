@@ -54,6 +54,7 @@ export const NOT_PLACES: Record<string, string> = {
   '/(tabs)/(code)/task-handoff': 'an explicit handoff for one task, opened from its sheet',
   '/goal': 'one goal and its creation flow, opened from a Deck card',
   '/account/delete': 'deliberate account deletion flow opened from Settings',
+  '/messaging-safety': 'blocking and reporting for one person, opened from their chat, their profile or Settings',
   '/(auth)/sign-in': 'signed out only',
   '/sso-callback': 'sign-in redirect',
   '/welcome': 'first run only',

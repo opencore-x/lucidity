@@ -380,6 +380,11 @@ export default function ProfileScreen() {
                     </Section>
                   ) : null}
 
+                  {!isSelf && person ? (
+                    <Section>
+                      <ActionRow label="Messaging safety" color={BLUE} onPress={() => router.push({ pathname: '/messaging-safety', params: { userId: person.id, handle: person.handle ?? '' } })} />
+                    </Section>
+                  ) : null}
                   {action ? (
                     <Section>
                       <ActionRow {...action} />
