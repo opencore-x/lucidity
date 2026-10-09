@@ -445,3 +445,5 @@ export type { AgentCommandOption, AgentCommandContext } from './agentCommands.js
 
 export * from './goals.js';
 export * from './goalNotes.js';
+
+export * from './messagingSafety.js';

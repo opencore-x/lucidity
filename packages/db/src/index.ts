@@ -110,3 +110,5 @@ export * from './schema/accountDeletions.js';
 export * from './schema/goals.js';
 
 export * from './schema/taskSyncProjection.js';
+
+export * from './schema/messagingSafety.js';
