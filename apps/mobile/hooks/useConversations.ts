@@ -91,9 +91,7 @@ export function useSendMessage(conversationId: string) {
     },
 
     onError: (_err, _vars, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(threadKey(conversationId), context.previous);
-      }
+      queryClient.setQueryData(threadKey(conversationId), context?.previous ?? []);
     },
   });
 }

@@ -113,6 +113,7 @@ const MAP: Record<string, LucideIcon> = {
   'person.2.fill': Lucide.Users,
   'person.badge.plus': Lucide.UserPlus,
   'person.crop.circle': Lucide.CircleUser,
+  'hand.raised': Lucide.Hand,
   'person.crop.circle.badge.plus': Lucide.UserPlus,
   'person.crop.circle.badge.minus': Lucide.UserMinus,
   'person.crop.circle.badge.exclamationmark': Lucide.UserRoundX,
