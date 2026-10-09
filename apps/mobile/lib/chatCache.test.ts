@@ -11,22 +11,50 @@ function fixture() {
     write: async (path, text) => { files.set(path,text); },
     move: async (from,to) => { files.set(to,files.get(from)!); files.delete(from); },
   };
-  const cache=(accountId:string,relayUrl='https://relay.test',name:'lucid-sessions'|'lucid-fleet'='lucid-sessions') => accountChatCache(io,{
+  const cache=(accountId:string,relayUrl='https://relay.test',name:'lucid-sessions'|'lucid-fleet'|'lucid-flight-recorder'='lucid-sessions') => accountChatCache(io,{
     directory:'/cache/', accountId,relayUrl,name,decode:(v)=>Array.isArray(v)?v:null,
   });
   return {files,io,cache};
 }
-test('legacy chat files bind once across stores and never appear under a later account', async () => {
+test('unowned legacy history is never claimed by the first account after upgrade', async () => {
   const f=fixture();
-  f.files.set('/cache/lucid-sessions.json',JSON.stringify(['private transcript']));
-  f.files.set('/cache/lucid-fleet.json',JSON.stringify(['private worker']));
-  const [history,workers]=await Promise.all([f.cache('alice').load(),f.cache('alice',undefined,'lucid-fleet').load()]);
-  assert.deepEqual(history,['private transcript']);assert.deepEqual(workers,['private worker']);
-  assert.equal(await f.cache('bob').load(),null);
-  assert.equal(await f.cache('alice','http://local-relay').load(),null);
+  const names = ['lucid-sessions', 'lucid-fleet', 'lucid-flight-recorder'] as const;
+  for (const name of names) {
+    f.files.set(`/cache/${name}.json`, JSON.stringify(['alice private history']));
+    f.files.set(`/cache/${name}.json.tmp`, JSON.stringify(['alice interrupted write']));
+  }
+  const original = new Map(f.files);
+  for (const account of ['bob', 'alice', '']) for (const name of names)
+    assert.equal(await f.cache(account, undefined, name).load(), null);
+  assert.deepEqual(f.files, original, 'quarantine must neither assign ownership nor erase history');
   await f.cache('bob').save(['bob reply']);
   assert.deepEqual(await f.cache('bob').load(),['bob reply']);
-  assert.deepEqual(await f.cache('alice').load(),['private transcript']);
+  assert.equal(await f.cache('alice').load(),null);
+  assert.equal(await f.cache('bob','http://local-relay').load(),null);
+});
+test('a first-reader owner marker is not proof of legacy ownership', async () => {
+  for (const suffix of ['', '.tmp']) {
+    const f=fixture();
+    f.files.set(`/cache/lucid-chat-owner.json${suffix}`, JSON.stringify({ scope: JSON.stringify(['bob','https://relay.test']) }));
+    f.files.set('/cache/lucid-sessions.json', JSON.stringify(['alice private transcript']));
+    assert.equal(await f.cache('bob').load(), null);
+    assert.equal(await f.cache('alice').load(), null);
+  }
+});
+test('scoped interrupted writes recover without consulting legacy history', async () => {
+  const f=fixture(); const scope=encodeURIComponent(JSON.stringify(['bob','https://relay.test']));
+  f.files.set(`/cache/lucid-sessions-${scope}.json`, 'interrupted');
+  f.files.set(`/cache/lucid-sessions-${scope}.json.tmp`, JSON.stringify(['bob draft']));
+  f.files.set('/cache/lucid-sessions.json', JSON.stringify(['alice private transcript']));
+  assert.deepEqual(await f.cache('bob').load(), ['bob draft']);
+  assert.equal(await f.cache('alice').load(), null);
+});
+test('deletion during an in-flight read cannot return cached data', async () => {
+  const f=fixture(); const account={clerkId:'deleted-during-read',userId:'deleted-reader'};
+  await f.cache(account.clerkId).save(['private']);
+  const read=f.io.read;
+  f.io.read=async path => { const value=await read(path); blockDeletedAccountWrites(account); return value; };
+  assert.equal(await f.cache(account.clerkId).load(), null);
 });
 test('a delayed old-account write cannot overwrite the newly signed-in account', async () => {
   const f=fixture();let release!:()=>void;

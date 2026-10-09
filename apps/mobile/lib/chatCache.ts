@@ -27,7 +27,6 @@ export function accountChatCache<T>(storage: ChatCacheStorage, options: {
 }) {
   const scope = JSON.stringify([options.accountId, options.relayUrl]);
   const file = `${options.directory}${options.name}-${encodeURIComponent(scope)}.json`;
-  const ownerFile = `${options.directory}lucid-chat-owner.json`;
   const write = async (path: string, value: string) => {
     if (accountWritesBlocked(scope)) return;
     await storage.write(path + '.tmp', value);
@@ -47,20 +46,11 @@ export function accountChatCache<T>(storage: ChatCacheStorage, options: {
     async load(): Promise<T | null> {
       if (!options.accountId || accountWritesBlocked(scope)) return null;
       const saved = await read(file);
-      if (saved !== null) return saved;
-      // Pre-migration files have no account metadata. Bind that legacy cache once,
-      // to the first signed-in identity after upgrade, before returning any of it.
-      const ownsLegacy = await serial(ownerFile, async () => {
-        for (const candidate of [ownerFile, ownerFile + '.tmp']) {
-          if (!await storage.exists(candidate)) continue;
-          try { return JSON.parse(await storage.read(candidate)).scope === scope; } catch { return false; }
-        }
-        if (accountWritesBlocked(scope)) return false;
-        await write(ownerFile, JSON.stringify({ scope }));
-        return !accountWritesBlocked(scope);
-      }).catch(() => false);
-      if (!ownsLegacy) return null;
-      return read(`${options.directory}${options.name}.json`);
+      // Legacy files have no verified owner. Even lucid-chat-owner.json was
+      // assigned to whoever signed in first, so it cannot establish ownership.
+      // Leave those files untouched for deliberate recovery, but never hydrate
+      // an account from them (including legacy .tmp recovery files).
+      return accountWritesBlocked(scope) ? null : saved;
     },
     save(value: T): Promise<void> {
       if (!options.accountId || accountWritesBlocked(scope)) return Promise.resolve();
