@@ -9,6 +9,8 @@ import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
 import { useMe } from '@/hooks/useMe';
 import { useUnreadCount } from '@/hooks/useNotifications';
 import { disableQuickCapture } from '@/lib/quickCapture';
+import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
+import { taskSyncLabel } from '@/lib/local-sync/task-status';
 
 const AVATAR_SIZE = 36;
 
@@ -56,12 +58,18 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   // The dashboard uses its dedicated header button instead.
   const unread = useUnreadCount().data ?? 0;
 
+  // Sync state lives here rather than as a row on the Tasks screen. The avatar dot also
+  // covers changes that failed to sync, so those are still visible from every screen.
+  const taskSync = useTaskSync();
+  const syncNeedsAttention = (taskSync?.recoveryCount ?? 0) > 0;
+
   const onToggleTheme = () => setColorScheme(dark ? 'light' : 'dark');
   const onProfile = () => {
     if (myHandle) router.push(`/profile/${myHandle}`);
   };
   const onSettings = () => router.push('/settings');
   const onActivity = () => router.push('/notifications');
+  const onTaskSync = () => router.push('/task-sync');
   const onSignOut = () => {
     disableQuickCapture();
     void disableReminderDelivery().finally(() => signOut());
@@ -90,7 +98,7 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   // question is whether there is anything at all, and a two-digit badge on a 36pt
   // avatar is unreadable anyway.
   const trigger =
-    showActivity && unread > 0 ? (
+    (showActivity && unread > 0) || syncNeedsAttention ? (
       <ZStack alignment="topTrailing">
         {avatarLabel}
         {/* Inset rather than hung off the corner: the Host sizes to its contents,
@@ -123,6 +131,15 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
               label={unread > 0 ? `Activity (${unread})` : 'Activity'}
               systemImage="bell"
               onPress={onActivity}
+            />
+          ) : null}
+          {taskSync ? (
+            <Button
+              label={taskSyncLabel(taskSync)}
+              systemImage={
+                syncNeedsAttention ? 'exclamationmark.circle' : 'arrow.triangle.2.circlepath'
+              }
+              onPress={onTaskSync}
             />
           ) : null}
           <Button

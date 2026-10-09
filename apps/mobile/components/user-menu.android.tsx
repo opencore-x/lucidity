@@ -8,11 +8,13 @@ import { RNMonogram } from '@/components/native/RNMonogram';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useUnreadCount } from '@/hooks/useNotifications';
 import { useMe } from '@/hooks/useMe';
+import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
+import { taskSyncLabel } from '@/lib/local-sync/task-status';
 
 const AVATAR_SIZE = 36;
 
 /**
- * Android twin of the account menu. Same five destinations, same order, same
+ * Android twin of the account menu. Same destinations, same order, same
  * destructive sign-out at the bottom.
  *
  * Uses `@expo/ui/community/menu`, which really is cross-platform: SwiftUI `Menu` on iOS
@@ -40,6 +42,9 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   const displayName = user?.fullName || email || 'Account';
   const myHandle = useMe().data?.handle ?? null;
   const unread = useUnreadCount().data ?? 0;
+  const taskSync = useTaskSync();
+  const syncLabel = taskSync ? taskSyncLabel(taskSync) : null;
+  const syncNeedsAttention = (taskSync?.recoveryCount ?? 0) > 0;
 
   const actions = React.useMemo<MenuAction[]>(() => {
     const items: MenuAction[] = [];
@@ -47,11 +52,12 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
     if (showActivity) {
       items.push({ id: 'activity', title: unread > 0 ? `Activity (${unread})` : 'Activity' });
     }
+    if (syncLabel) items.push({ id: 'sync', title: syncLabel });
     items.push({ id: 'theme', title: dark ? 'Light Mode' : 'Dark Mode' });
     items.push({ id: 'settings', title: 'Settings' });
     items.push({ id: 'signout', title: 'Sign Out', attributes: { destructive: true } });
     return items;
-  }, [myHandle, showActivity, unread, dark]);
+  }, [myHandle, showActivity, unread, syncLabel, dark]);
 
   const onPressAction = React.useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
@@ -61,6 +67,9 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
           return;
         case 'activity':
           router.push('/notifications');
+          return;
+        case 'sync':
+          router.push('/task-sync');
           return;
         case 'theme':
           setColorScheme(dark ? 'light' : 'dark');
@@ -85,7 +94,7 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
           avatarUrl={user?.imageUrl}
           size={AVATAR_SIZE}
         />
-        {showActivity && unread > 0 ? <View style={styles.dot} /> : null}
+        {(showActivity && unread > 0) || syncNeedsAttention ? <View style={styles.dot} /> : null}
       </Pressable>
     </MenuView>
   );
