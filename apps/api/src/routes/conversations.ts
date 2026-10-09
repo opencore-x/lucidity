@@ -23,9 +23,13 @@ import {
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
+import { socialMutation, assertSocialContact, notifySocialUser, afterSocialCommit, messagingState } from '../lib/messagingSafety.js';
 import { notifyUser } from '../room/index.js';
+import { isObjectionableMessage } from '../lib/messageFilter.js';
+import { consumeRateLimit } from '../lib/rateLimit.js';
 
 const router = new Hono();
+router.use('*', socialMutation);
 
 /**
  * DM conversations.
@@ -66,8 +70,10 @@ async function isParticipant(
   const [row] = await db
     .select({ id: conversationParticipants.id })
     .from(conversationParticipants)
+    .innerJoin(conversations, eq(conversations.id, conversationParticipants.conversationId))
     .where(
       and(
+        eq(conversations.kind, 'dm'),
         eq(conversationParticipants.conversationId, conversationId),
         eq(conversationParticipants.userId, userId),
       ),
@@ -90,6 +96,12 @@ async function areConnected(a: string, b: string): Promise<boolean> {
       ),
     );
   return Boolean(row);
+}
+
+async function otherParticipant(conversationId: string, userId: string) {
+  const [other] = await db.select({ id: conversationParticipants.userId }).from(conversationParticipants)
+    .where(and(eq(conversationParticipants.conversationId, conversationId), sql`${conversationParticipants.userId} <> ${userId}`));
+  return other?.id;
 }
 
 // POST /api/conversations { handle } — find-or-create a DM.
@@ -117,6 +129,7 @@ router.post('/', async (c) => {
   if (target.id === user.id) {
     return c.json({ error: 'You cannot message yourself' }, 400);
   }
+  await assertSocialContact(user.id, target.id);
   if (!(await areConnected(user.id, target.id))) {
     return c.json({ error: 'You are not connected to that user' }, 403);
   }
@@ -315,6 +328,9 @@ router.post('/:id/messages', async (c) => {
   if (!(await isParticipant(conversationId, user.id))) {
     return c.json({ error: 'Conversation not found' }, 404);
   }
+  const peer = await otherParticipant(conversationId, user.id);
+  if (!peer) return c.json({ error: 'Conversation not found' }, 404);
+  await assertSocialContact(user.id, peer, true);
 
   const body = await c.req.json().catch(() => null);
   const parsed = CreateMessageSchema.safeParse(body);
@@ -333,6 +349,13 @@ router.post('/:id/messages', async (c) => {
       }
       return c.json(existing, 200);
     }
+  }
+
+  if (isObjectionableMessage(parsed.data.content)) {
+    return c.json({ error: 'This message contains abusive content. Edit it before sending.', code: 'MESSAGE_FILTERED' }, 422);
+  }
+  if (!consumeRateLimit(`dm-send:${user.id}`, 60, 60_000)) {
+    return c.json({ error: 'Too many messages. Please wait a minute.' }, 429);
   }
 
   const messageId = clientId ?? uuidv7();
@@ -378,25 +401,28 @@ router.post('/:id/messages', async (c) => {
   // content (this is not an E2E path, unlike the daemon relay) there's nothing gained
   // by withholding it. The database is still authoritative — a client reconciles on
   // its next fetch and drops duplicates by id.
-  const undelivered: string[] = [];
-  for (const r of recipients) {
-    const ok = notifyUser(r.userId, {
-      type: 'message',
-      conversationId,
-      message: {
-        ...created,
-        authorHandle: user.handle,
-        authorName: user.name,
-        authorAvatarUrl: user.avatarUrl,
-      },
-    });
-    if (!ok) undelivered.push(r.userId);
-  }
+  afterSocialCommit(() => {
+    const undelivered: string[] = [];
+    for (const r of recipients) {
+      const ok = notifyUser(r.userId, {
+        type: 'message',
+        conversationId,
+        message: {
+          ...created,
+          authorHandle: user.handle,
+          authorName: user.name,
+          authorAvatarUrl: user.avatarUrl,
+        },
+      });
+      if (!ok) undelivered.push(r.userId);
+    }
 
-  // Where #363 hooks in: these recipients had no phone attached, so they need a push
-  // notification instead. Returned rather than logged so the caller (and a test) can
-  // see the socket-or-push decision that was actually made.
-  return c.json({ ...created, undelivered }, 201);
+    // Where #363 hooks in: these recipients had no phone attached, so they need a push
+    // notification instead. Returned rather than logged so the caller (and a test) can
+    // see the socket-or-push decision that was actually made.
+    c.res = c.json({ ...created, undelivered }, 201);
+  });
+  return c.json(created, 201);
 });
 
 // POST /api/conversations/:id/typing — ephemeral, fans out to the other participants
@@ -410,6 +436,9 @@ router.post('/:id/typing', async (c) => {
   if (!(await isParticipant(conversationId, user.id))) {
     return c.json({ error: 'Conversation not found' }, 404);
   }
+  const peer = await otherParticipant(conversationId, user.id);
+  if (!peer) return c.json({ error: 'Conversation not found' }, 404);
+  await assertSocialContact(user.id, peer, true);
 
   const others = await db
     .select({ userId: conversationParticipants.userId })
@@ -421,21 +450,16 @@ router.post('/:id/typing', async (c) => {
       ),
     );
 
-  let notified = 0;
-  for (const o of others) {
-    if (
-      notifyUser(o.userId, {
-        type: 'typing',
-        conversationId,
-        userId: user.id,
-        handle: user.handle,
-      })
-    ) {
-      notified += 1;
+  afterSocialCommit(() => {
+    let notified = 0;
+    for (const o of others) {
+      if (notifyUser(o.userId, {
+        type: 'typing', conversationId, userId: user.id, handle: user.handle,
+      })) notified += 1;
     }
-  }
-
-  return c.json({ notified });
+    c.res = c.json({ notified });
+  });
+  return c.json({ notified: 0 });
 });
 
 // POST /api/conversations/:id/read — mark everything up to `upTo` (or all) as read.
@@ -448,6 +472,8 @@ router.post('/:id/read', async (c) => {
   if (!(await isParticipant(conversationId, user.id))) {
     return c.json({ error: 'Conversation not found' }, 404);
   }
+  const peer = await otherParticipant(conversationId, user.id);
+  if (!peer || !(await messagingState(user.id, peer)).canMessage) return c.json({ read: 0 });
 
   const body = await c.req.json().catch(() => null);
   const upTo = typeof body?.upTo === 'string' ? body.upTo : null;
@@ -494,7 +520,7 @@ router.post('/:id/read', async (c) => {
         ),
       );
     for (const o of others) {
-      notifyUser(o.userId, {
+      notifySocialUser(o.userId, {
         type: 'read',
         conversationId,
         byUserId: user.id,
@@ -517,6 +543,8 @@ router.get('/:id/receipts', async (c) => {
   if (!(await isParticipant(conversationId, user.id))) {
     return c.json({ error: 'Conversation not found' }, 404);
   }
+  const peer = await otherParticipant(conversationId, user.id);
+  if (!peer || !(await messagingState(user.id, peer)).canMessage) return c.json([]);
 
   const rows = await db
     .select({

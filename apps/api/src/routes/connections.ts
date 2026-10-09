@@ -14,7 +14,10 @@ import { CreateConnectionSchema } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 
+import { socialMutation, assertSocialContact } from '../lib/messagingSafety.js';
+
 const router = new Hono();
+router.use('*', socialMutation);
 
 /**
  * Connection requests.
@@ -66,6 +69,8 @@ router.post('/', async (c) => {
   if (target.id === user.id) {
     return c.json({ error: 'You cannot connect to yourself' }, 400);
   }
+
+  await assertSocialContact(user.id, target.id);
 
   // The reverse-duplicate check the unique constraint cannot express. Without it,
   // two people who request each other end up with two rows for one relationship and
@@ -200,6 +205,12 @@ router.post('/:id/accept', async (c) => {
   // Only the addressee may accept, and only while pending. Scoping the UPDATE itself
   // rather than checking first means there's no window between the check and the
   // write — and a requester trying to accept their own request just finds no row.
+  const [request] = await db.select().from(connections).where(and(
+    eq(connections.id, id), eq(connections.addresseeId, user.id), eq(connections.status, 'pending'),
+  ));
+  if (!request) return c.json({ error: 'No pending request to accept' }, 404);
+  await assertSocialContact(user.id, request.requesterId);
+
   const [updated] = await db
     .update(connections)
     .set({ status: 'accepted' })

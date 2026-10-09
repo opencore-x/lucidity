@@ -32,6 +32,7 @@ import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
 import publicRouter from './routes/public.js';
 import inviteLandingRouter from './routes/inviteLanding.js';
+import messagingSafetyRouter from './routes/messagingSafety.js';
 import connectionRouter from './routes/connections.js';
 import conversationRouter from './routes/conversations.js';
 import journalRouter from './routes/journal.js';
@@ -122,6 +123,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/reminder-devices', reminderDeviceRouter);
   app.route('/api/users', userRouter);
   app.route('/api/account', accountRouter);
+  app.route('/api/messaging-safety', messagingSafetyRouter);
   app.route('/api/connections', connectionRouter);
   app.route('/api/conversations', conversationRouter);
   app.route('/api/journal', journalRouter);
