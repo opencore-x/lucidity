@@ -1,6 +1,6 @@
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { interruptTurn } from './chat-transcript';
-import type { WorkerLane } from '@/hooks/useFleet';
+import type { WorkerLane } from '@/hooks/useWorktrees';
 
 /**
  * Reconcile persisted worker lanes on hydrate (#302).

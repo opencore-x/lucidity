@@ -1088,7 +1088,7 @@ export function ChatSurface({
   fab?: React.ReactNode;
   /** SwiftUI @expo/ui content ONLY (renders inside this surface's Host, like `fab` and the
    *  suggestion pills — no RN nodes, no inner Host). When set it REPLACES the messages/suggestions
-   *  block; the composer, fabs, keyboard, and bottom reserve are untouched. The Fleet board rides
+   *  block; the composer, fabs, keyboard, and bottom reserve are untouched. A replacement view rides
    *  in here so the worktree screen keeps the Code chrome. */
   transcriptOverride?: React.ReactNode;
   /** Height of the transparent blur header the scroll extends *under*. Applied as top padding
@@ -1338,7 +1338,7 @@ export function ChatSurface({
         <ScrollView
           modifiers={[
             frame({ maxWidth: Infinity, maxHeight: Infinity }),
-            // Chat reads bottom-up (newest by the composer); the Fleet board reads top-down (status
+            // Chat reads bottom-up (newest by the composer); a replacement view reads top-down (status
             // groups from the top), so a short/empty board sits up top instead of floating low.
             defaultScrollAnchor(transcriptOverride ? 'top' : 'bottom'),
             scrollDismissesKeyboard('interactively'),

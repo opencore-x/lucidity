@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { WorkerLane } from '@/hooks/useFleet';
+import type { WorkerLane } from '@/hooks/useWorktrees';
 import { workerNeedsAttention, workerReceipt } from './workerAttention';
 
 const lane = (): WorkerLane => ({workerId:'worker', repoId:'repo', title:'Delhi', brief:'', status:'review', messages:[]});
-test('new and read workers do not advertise a completed fleet', () => {
+test('new and read workers do not advertise completed work', () => {
   const worker = lane();
   assert.equal(workerNeedsAttention(worker), false);
   worker.messages.push({id:'local',requestId:'run',role:'lucid',text:'Done',state:'done'});

@@ -4,5 +4,5 @@ export {
   useRouter,
   useFocusEffect,
 } from '../goals-preview/router';
-export const useFleetState = () => ({ loadWorker: async () => {} });
+export const useWorktreesState = () => ({ loadWorker: async () => {} });
 export const useLucid = () => ({ prepareMainCheckout: async () => {} });

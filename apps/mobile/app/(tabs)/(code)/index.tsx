@@ -35,8 +35,8 @@ import {
 } from '@/components/native/SessionActionsMenu';
 import { PrListSheet } from '@/components/native/PrIndicator';
 import { useRegisterChatStop } from '@/stores/chatStopStore';
-import { useFleetState } from '@/hooks/useFleetContext';
-import type { WorkerLane } from '@/hooks/useFleet';
+import { useWorktreesState } from '@/hooks/useWorktreesContext';
+import type { WorkerLane } from '@/hooks/useWorktrees';
 import {
   useGitHubMarkUri,
   usePullRequestMarkUri,
@@ -54,7 +54,7 @@ import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
 
 const NEW_REPO = '__new__';
-// Stable empty roster so the board doesn't re-render on every fleet change when no repo is open.
+// Stable empty roster so the board doesn't re-render whenever a worktree changes while no repo is open.
 const EMPTY_WORKERS: Record<string, WorkerLane> = {};
 
 export default function CodeScreen() {
@@ -107,39 +107,39 @@ export default function CodeScreen() {
     getLedger,
     sendIncident,
   } = useLucid();
-  const fleet = useFleetState();
-  const workerId = activeRepo ? fleet.selectedWorker(activeRepo) : null;
-  const worker = workerId ? fleet.state.workers[workerId] : undefined;
+  const worktrees = useWorktreesState();
+  const workerId = activeRepo ? worktrees.selectedWorker(activeRepo) : null;
+  const worker = workerId ? worktrees.state.workers[workerId] : undefined;
   const draftKey = workerId ? `worker:${workerId}` : `code:${activeRepo ?? 'none'}`;
   const messages = worker ? worker.messages :
     activeRepo != null && (!computerId || !checkoutContexts[activeRepo] || checkoutContexts[activeRepo].computerId === computerId)
       ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages) || !!worker?.sending;
   React.useEffect(() => {
-    if (!params.worker || !fleet.hydrated) return;
-    const target = fleet.state.workers[params.worker];
+    if (!params.worker || !worktrees.hydrated) return;
+    const target = worktrees.state.workers[params.worker];
     if (target && !target.archived) {
       openRepo(target.repoId);
-      fleet.selectWorktree(target.repoId, target.workerId);
+      worktrees.selectWorktree(target.repoId, target.workerId);
     }
     router.setParams({ worker: undefined });
-  }, [params.worker, fleet.hydrated, fleet.state.workers, fleet.selectWorktree, openRepo, router]);
+  }, [params.worker, worktrees.hydrated, worktrees.state.workers, worktrees.selectWorktree, openRepo, router]);
   const connState = useStableConnState(
     connStateOf(status, daemonConnected, closeCode, yielded),
   );
   const [diagOpen, setDiagOpen] = React.useState(false);
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
-  // The fleet holds every repo's lanes in one map; the board on screen is only this repo's. Filter
+  // One map holds the worktrees of every repo; the board on screen is only this repo's. Filter
   // by repoId so one repo's workers never render on another's board (or count toward its badge).
   const boardWorkers = React.useMemo(() => {
     if (!activeRepo) return EMPTY_WORKERS;
     const scoped: Record<string, WorkerLane> = {};
-    for (const [id, w] of Object.entries(fleet.state.workers)) {
+    for (const [id, w] of Object.entries(worktrees.state.workers)) {
       if (w.repoId === activeRepo) scoped[id] = w;
     }
     return scoped;
-  }, [fleet.state.workers, activeRepo]);
+  }, [worktrees.state.workers, activeRepo]);
 
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
@@ -246,7 +246,7 @@ export default function CodeScreen() {
         if (alive) {
           setPreparedMain({ repoId: activeRepo, computerId });
           setMainError(undefined);
-          void fleet.refreshWorkers();
+          void worktrees.refreshWorkers();
         }
       },
       (error) => {
@@ -256,15 +256,15 @@ export default function CodeScreen() {
     return () => {
       alive = false;
     };
-  }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, fleet.refreshWorkers]);
+  }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, worktrees.refreshWorkers]);
   const emptyNote: EmptyNote = worker ? {
     title: worker.title,
     body: worker.setupState === 'creating' ? 'Preparing your worktree. You can write your first message now.'
       : worker.setup === 'running' ? 'Running this repository\'s setup command. Your first message waits until it finishes.'
       : worker.setup === 'failed' ? `The setup command did not finish.\n\n${worker.detail ?? ''}`.trim()
       : worker.detail ?? 'Tell Lucid what you want to work on.',
-    ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => fleet.retrySetup(worker.workerId) } }
-      : worker.setup === 'failed' ? { action: { label: 'Run setup again', onPress: () => void fleet.runSetup(worker.workerId) } } : {}),
+    ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => worktrees.retrySetup(worker.workerId) } }
+      : worker.setup === 'failed' ? { action: { label: 'Run setup again', onPress: () => void worktrees.runSetup(worker.workerId) } } : {}),
   } : {
     title: 'Main',
     body:
@@ -278,7 +278,7 @@ export default function CodeScreen() {
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[]) => {
       if (!activeRepo) return;
-      if (workerId) { fleet.sendToWorker(activeRepo, workerId, prompt, undefined, images); return; }
+      if (workerId) { worktrees.sendToWorker(activeRepo, workerId, prompt, undefined, images); return; }
       if (!mainReady || inPlace === 'denied') {
         restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images });
         Alert.alert(
@@ -290,7 +290,7 @@ export default function CodeScreen() {
       }
       code(activeRepo, prompt, activeRow?.branch, images);
     },
-    [activeRepo, workerId, fleet.sendToWorker, mainReady, inPlace, mainError, code, activeRow],
+    [activeRepo, workerId, worktrees.sendToWorker, mainReady, inPlace, mainError, code, activeRow],
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
@@ -331,7 +331,7 @@ export default function CodeScreen() {
   const openWorker = (id: string | null) => {
     if (!activeRepo) return;
     leaveConversation();
-    fleet.selectWorktree(activeRepo, id);
+    worktrees.selectWorktree(activeRepo, id);
   };
   const switchRepo = (repoId: string) => {
     leaveConversation();
@@ -340,7 +340,7 @@ export default function CodeScreen() {
   const newWorker = () => {
     if (!activeRepo) return;
     leaveConversation();
-    fleet.createWorker(activeRepo);
+    worktrees.createWorker(activeRepo);
   };
 
   // While focused with a repo open the user is viewing it — clears its attention dot;
@@ -352,14 +352,14 @@ export default function CodeScreen() {
   useFocusEffect(
     React.useCallback(() => {
       setViewing(workerId ? null : activeRepo);
-      fleet.setViewingWorker(workerId);
-      return () => { setViewing(null); fleet.setViewingWorker(null); };
-    }, [setViewing, activeRepo, workerId, fleet.setViewingWorker]),
+      worktrees.setViewingWorker(workerId);
+      return () => { setViewing(null); worktrees.setViewingWorker(null); };
+    }, [setViewing, activeRepo, workerId, worktrees.setViewingWorker]),
   );
 
   // The selected conversation owns the tab bar Stop action.
   useRegisterChatStop(sending && focused, () => {
-    if (workerId) fleet.stopWorker(workerId);
+    if (workerId) worktrees.stopWorker(workerId);
     else if (activeRepo) stop(activeRepo);
   });
 
@@ -435,7 +435,7 @@ export default function CodeScreen() {
             feature="code"
             provider={worker ? sessionProvider(worker.resume) ?? pendingSwitch(messages)?.to : activeRepo ? providerOf(activeRepo) : undefined}
             onContinueWith={
-              workerId ? (to) => fleet.continueWith(workerId, to) : activeRepo ? (to) => continueWith(activeRepo, to) : undefined
+              workerId ? (to) => worktrees.continueWith(workerId, to) : activeRepo ? (to) => continueWith(activeRepo, to) : undefined
             }
             composerRole="code"
             messages={messages}
@@ -450,18 +450,18 @@ export default function CodeScreen() {
             }
             onSubmit={submit}
             onSteerQueued={
-              workerId ? (id) => fleet.steerQueued(workerId, id) : activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
+              workerId ? (id) => worktrees.steerQueued(workerId, id) : activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
             }
             onStop={() => {
-              if (workerId) fleet.stopWorker(workerId);
+              if (workerId) worktrees.stopWorker(workerId);
               else if (activeRepo) stop(activeRepo);
             }}
             onReview={(id) => { if (activeRepo) router.push({ pathname: '/code-recovery/[id]', params: { id, repoId: activeRepo, ...(workerId ? { workerId } : {}) } }); }}
             onResend={workerId && activeRepo ? (id) => {
-              fleet.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);
+              worktrees.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);
             } : activeRepo ? (id) => resend(activeRepo, id) : undefined}
             onDropQueued={
-              workerId ? (id) => fleet.dropQueued(workerId, id) : activeRepo ? (id) => dropQueued(activeRepo, id) : undefined
+              workerId ? (id) => worktrees.dropQueued(workerId, id) : activeRepo ? (id) => dropQueued(activeRepo, id) : undefined
             }
             sending={sending}
             composerRef={composerRef}
@@ -509,7 +509,7 @@ export default function CodeScreen() {
                     onMain={() => openWorker(null)}
                     onWorker={openWorker}
                     onNewWorker={newWorker}
-                    onRestore={(id) => void fleet.restoreWorker(id)}
+                    onRestore={(id) => void worktrees.restoreWorker(id)}
                     repos={openRepos.map((id) => ({ id, label: shortRepo(id) }))}
                     attention={attentionList}
                     scrim={FAB_SCRIM[scheme]}
@@ -543,7 +543,7 @@ export default function CodeScreen() {
                     }}
                     onClose={() => {
                       leaveConversation();
-                      if (workerId) void fleet.removeWorker(workerId);
+                      if (workerId) void worktrees.removeWorker(workerId);
                       else closeSession(activeRepo);
                     }}
                   />

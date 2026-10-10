@@ -1,5 +1,5 @@
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import type { WorkerLane } from '@/hooks/useFleet';
+import type { WorkerLane } from '@/hooks/useWorktrees';
 
 /** Use the durable request identity so rebuilding history does not create new unread replies. */
 export function workerReceipt(message: AskMessage | undefined): string | undefined {

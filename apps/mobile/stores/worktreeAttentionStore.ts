@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export interface FleetLane {
+export interface AttentionLane {
   workerId: string;
   repoId: string;
   title: string;
@@ -8,16 +8,16 @@ export interface FleetLane {
 }
 
 /** Unread worker results and permissions, mirrored for navigation outside Code. */
-interface FleetAttentionState {
-  lanes: FleetLane[];
-  setLanes: (lanes: FleetLane[]) => void;
+interface WorktreeAttentionState {
+  lanes: AttentionLane[];
+  setLanes: (lanes: AttentionLane[]) => void;
 }
-export const useFleetAttentionStore = create<FleetAttentionState>((set) => ({
+export const useWorktreeAttentionStore = create<WorktreeAttentionState>((set) => ({
   lanes: [],
   setLanes: (lanes) => set({ lanes }),
 }));
-export const fleetHasNews = (state: FleetAttentionState) => state.lanes.length > 0;
-export function fleetNewsSummary(lanes: FleetLane[]): string {
+export const worktreesHaveNews = (state: WorktreeAttentionState) => state.lanes.length > 0;
+export function worktreeNewsSummary(lanes: AttentionLane[]): string {
   const blocked = lanes.filter((lane) => lane.blocked).length;
   const ready = lanes.length - blocked;
   return [ready ? `${ready} ready` : '', blocked ? `${blocked} need input` : ''].filter(Boolean).join(' · ');

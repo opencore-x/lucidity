@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setupWorktree, workspaceLane } from './worktree-setup';
-import { healLanes } from './fleetHeal';
-import type { WorkerLane } from '../hooks/useFleet';
+import { healLanes } from './worktreeHeal';
+import type { WorkerLane } from '../hooks/useWorktrees';
 import type { WorkspaceSnapshot, WorkerWorkspace } from '@lucidity/shared';
 
 const input = { repoId: 'jaquar', workerId: 'w1', computerId: 'mac' };

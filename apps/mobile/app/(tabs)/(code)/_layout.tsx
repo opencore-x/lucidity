@@ -1,12 +1,12 @@
 import { Stack } from 'expo-router';
 
 import { NATIVE_FONTS } from '@/lib/fonts';
-import { FleetProvider } from '@/hooks/useFleetContext';
+import { WorktreesProvider } from '@/hooks/useWorktreesContext';
 
 // One chat screen selects Main and sibling worktrees without pushing a route.
 export default function CodeLayout() {
   return (
-    <FleetProvider>
+    <WorktreesProvider>
       <Stack
         screenOptions={{
           headerLargeTitle: false,
@@ -14,6 +14,6 @@ export default function CodeLayout() {
           headerTitleStyle: { fontFamily: NATIVE_FONTS.bold, fontSize: 19 },
         }}
       />
-    </FleetProvider>
+    </WorktreesProvider>
   );
 }

@@ -1,4 +1,4 @@
-import type { WorkerLane } from '../hooks/useFleet';
+import type { WorkerLane } from '../hooks/useWorktrees';
 import { workerNeedsAttention } from './workerAttention';
 
 export interface WorkspaceMenuProps {
