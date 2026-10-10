@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { healLanes, queuedWorkerMessages, CUT_OFF_NOTE, LOST_DETAIL } from './fleetHeal.js';
+import { healLanes, queuedWorkerMessages, CUT_OFF_NOTE, LOST_DETAIL } from './worktreeHeal.js';
 import { transcriptMessages } from './chat-transcript.js';
-import type { WorkerLane } from '@/hooks/useFleet';
+import type { WorkerLane } from '@/hooks/useWorktrees';
 
 // What a relaunch does to the board. The daemon outlives the app, so these lanes describe work
 // that may well still be happening on the Mac while the phone holds a saved snapshot of it and
@@ -143,7 +143,7 @@ test('what the worker is, and what it produced, survives', () => {
     'w-1': lane({
       status: 'review',
       resume: 'sess-abc',
-      branch: 'fleet/repo-1/w-1',
+      branch: 'wt/repo-1/w-1',
       diff: 'diff --git a b',
       diffStat: { added: 12, removed: 3, files: 2 },
       prUrl: 'https://github.com/o/r/pull/1',
@@ -153,7 +153,7 @@ test('what the worker is, and what it produced, survives', () => {
   // `resume` above all: losing it is the sibling bug, where the first thing you say to a
   // restored worker gets answered by a session that never saw its brief.
   assert.equal(healed.resume, 'sess-abc');
-  assert.equal(healed.branch, 'fleet/repo-1/w-1');
+  assert.equal(healed.branch, 'wt/repo-1/w-1');
   assert.equal(healed.diff, 'diff --git a b');
   assert.deepEqual(healed.diffStat, { added: 12, removed: 3, files: 2 });
   assert.equal(healed.prUrl, 'https://github.com/o/r/pull/1');

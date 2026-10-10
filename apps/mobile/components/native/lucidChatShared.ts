@@ -52,7 +52,7 @@ export const TRANSCRIPT_INSET = 16;
  * wider than anything laid out inside it. Centring on the window put the column off-centre by half
  * the rail and left it that much narrower than CODE_CONTENT_WIDTH.
  *
- * `content` is for a child that has to draw a real number instead of flexing: the Fleet pile is an
+ * `content` is for a child that has to draw a real number instead of flexing: the old worker pile was an
  * SVG silhouette, and on iOS it hangs inside an `RNHostView matchContents` whose width follows its
  * own content, so measuring the column is not available to it. `width - 32` was that number before
  * this, and it was the window's width — on an iPad it drew the cards several hundred points wider

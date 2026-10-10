@@ -1,4 +1,4 @@
-import type { WorkerLane } from '../hooks/useFleet';
+import type { WorkerLane } from '../hooks/useWorktrees';
 
 export const selectionKey = (computerId: string | undefined, repoId: string) =>
   JSON.stringify([computerId ?? '', repoId]);

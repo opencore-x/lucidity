@@ -34,7 +34,7 @@ import {
   useThinkingWord,
 } from '@/components/native/lucidChat';
 import { useLucid, type AskMessage } from '@/hooks/useLucidAsk';
-import { useFleetAttentionStore, fleetNewsSummary } from '@/stores/fleetAttentionStore';
+import { useWorktreeAttentionStore, worktreeNewsSummary } from '@/stores/worktreeAttentionStore';
 
 const ATTENTION_RED = '#FF3B30';
 const DONE_GREEN = '#34C759';
@@ -94,7 +94,7 @@ export function LucidAccessory() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const router = useRouter();
   const { sessions, openRepo, needsAttention } = useLucid();
-  const workerNews = useFleetAttentionStore((s) => s.lanes);
+  const workerNews = useWorktreeAttentionStore((s) => s.lanes);
 
   // Streaming sessions, most-recent turn first. The general chat ('') is excluded throughout:
   // it has no screen to jump to any more (#326), and its replies come back spoken, so a
@@ -141,7 +141,7 @@ export function LucidAccessory() {
             <HStack spacing={9} alignment="center" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 14, vertical: 8 })]}>
               <Image systemName="arrow.triangle.branch" size={16} color={workerNews.some((lane) => lane.blocked) ? ATTENTION_RED : DONE_GREEN} />
               <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-                {`Worktrees · ${fleetNewsSummary(workerNews)}`}
+                {`Worktrees · ${worktreeNewsSummary(workerNews)}`}
               </UIText>
               <Image systemName="chevron.up" size={12} color={MUTED} />
             </HStack>

@@ -4,7 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
-import { useFleetState } from '@/hooks/useFleetContext';
+import { useWorktreesState } from '@/hooks/useWorktreesContext';
 import { useLucid } from '@/hooks/useLucidAsk';
 
 export function useRunReview() {
@@ -28,7 +28,7 @@ export function useRunReview() {
   const setDraft = (text: string) => {
     if (sameScope()) useComputerDraftStore.getState().put(key, { text });
   };
-  const fleet = useFleetState();
+  const worktrees = useWorktreesState();
   const { prepareMainCheckout } = useLucid();
   const cache = useQueryClient();
   const queryKey = ['run-review', account, computerId, id, repoId, workerId];
@@ -85,7 +85,7 @@ export function useRunReview() {
       if (!sameScope()) return;
       cache.setQueryData(queryKey, result.review);
       if (useComputerDraftStore.getState().account === account) setDraft('');
-      if (workerId) await fleet.loadWorker(workerId);
+      if (workerId) await worktrees.loadWorker(workerId);
       else await prepareMainCheckout(repoId);
     } catch (error) {
       if (sameScope())

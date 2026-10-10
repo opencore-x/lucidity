@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { tasksApi } from '@/api/tasks';
 import { projectsApi } from '@/api/projects';
 import { useLucid } from '@/hooks/useLucidAsk';
-import { useFleetState } from '@/hooks/useFleetContext';
+import { useWorktreesState } from '@/hooks/useWorktreesContext';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
 import { API_URL } from '@/stores/envStore';
@@ -24,7 +24,7 @@ export function TaskHandoffScreen({ taskId }: { taskId: string }) {
   const router = useRouter();
   const lucid = useLucid();
   const { refreshRepos } = lucid;
-  const fleet = useFleetState();
+  const worktrees = useWorktreesState();
   const chat = useComputerAvailability('ask', lucid.providerOf(''));
   const code = useComputerAvailability('code');
   const workspaces = useComputerAvailability('workspaces');
@@ -69,8 +69,8 @@ export function TaskHandoffScreen({ taskId }: { taskId: string }) {
             throw new Error('The account or computer changed. Open the task and try again.');
         },
         ask: lucid.ask,
-        createWorker: fleet.createWorker,
-        sendToWorker: fleet.sendToWorker,
+        createWorker: worktrees.createWorker,
+        sendToWorker: worktrees.sendToWorker,
         saveWorkerDraft: (workerId, text) =>
           useComputerDraftStore.getState().put(`worker:${workerId}`, { text }),
       });
@@ -105,7 +105,7 @@ export function TaskHandoffScreen({ taskId }: { taskId: string }) {
         readOnly={!!readOnly}
         ready={!!task.data && !task.isError && !readOnly}
         working={working}
-        workerReady={fleet.hydrated}
+        workerReady={worktrees.hydrated}
         chatIssue={chat.canSend ? undefined : chat.detail}
         workerIssue={workerIssue}
         repos={lucid.repos}

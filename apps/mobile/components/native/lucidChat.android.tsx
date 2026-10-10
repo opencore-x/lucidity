@@ -1058,7 +1058,7 @@ export function ChatSurface({
    *  up with the keyboard. Several stack into a column, last one nearest the composer. */
   fab?: React.ReactNode;
   /** When set it REPLACES the messages/suggestions block; the composer, fabs, keyboard, and
-   *  bottom reserve are untouched. The Fleet board rides in here so the worktree screen keeps the
+   *  bottom reserve are untouched. A replacement view rides in here so the worktree screen keeps the
    *  Code chrome. */
   transcriptOverride?: React.ReactNode;
   /** Height of the header the scroll extends *under*. Applied as top padding on the scroll

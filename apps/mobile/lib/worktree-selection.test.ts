@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { selectedWorktree, selectionKey } from './worktree-selection';
-import type { WorkerLane } from '../hooks/useFleet';
+import type { WorkerLane } from '../hooks/useWorktrees';
 const lane = (workerId: string, repoId: string): WorkerLane => ({
   workerId,
   repoId,

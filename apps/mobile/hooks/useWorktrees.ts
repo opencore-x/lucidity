@@ -1,7 +1,7 @@
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
-import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
+import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
 import { canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
@@ -21,12 +21,12 @@ import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { workerHistory } from '@/lib/workerHistory';
 import { loadWorkspaceHistory } from '@/lib/checkoutHistory';
-import { healLanes } from '@/lib/fleetHeal';
+import { healLanes } from '@/lib/worktreeHeal';
 import { workingLogText } from '@/lib/workingLog';
-import { loadFleet, saveFleet } from '@/lib/fleetStore';
+import { loadWorktrees, saveWorktrees } from '@/lib/worktreeStore';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
-export type FleetPhase = 'idle' | 'running' | 'done' | 'error';
+export type WorktreesPhase = 'idle' | 'running' | 'done' | 'error';
 
 export interface WorkerLane {
   workerId: string;
@@ -36,7 +36,7 @@ export interface WorkerLane {
   /** The repository's setup command on a ready worktree: still running, or it failed (output in `detail`). */
   setup?: import('@lucidity/shared').WorkerWorkspace['setup'];
   computerId?: string;
-  /** The repo this worker runs on. Lanes for every repo share one fleet state, so the board and
+  /** The repo this worker runs on. Lanes for every repo share one state, so the board and
    *  attention counts filter on this — without it a repo's cards leak onto every other repo. */
   repoId: string;
   title: string;
@@ -64,8 +64,8 @@ export interface WorkerLane {
   prError?: string;
 }
 
-export interface FleetState {
-  phase: FleetPhase;
+export interface WorktreesState {
+  phase: WorktreesPhase;
   selectedWorktrees?: Record<string, string | null>;
   repoId?: string;
   workers: Record<string, WorkerLane>;
@@ -73,16 +73,16 @@ export interface FleetState {
   error?: string;
 }
 
-const INITIAL: FleetState = {
+const INITIAL: WorktreesState = {
   phase: 'idle',
   workers: {},
 };
 
-export function useFleet() {
+export function useWorktrees() {
   const { userId: accountId } = useAuth();
   const computerPresence = useComputerStore((s) => s.presence);
   const roomStatus = useComputerStore((s) => s.status);
-  const [state, setState] = React.useState<FleetState>(INITIAL);
+  const [state, setState] = React.useState<WorktreesState>(INITIAL);
   const submittedRef = React.useRef<
     Record<string, { requestId: string; messageId: string }>
   >({});
@@ -97,7 +97,7 @@ export function useFleet() {
   // LucidProvider is keyed by account, so hydration captures one signed-in identity.
   React.useEffect(() => {
     let alive = true;
-    void loadFleet(accountId ?? '')
+    void loadWorktrees(accountId ?? '')
       .then((data) => {
         if (!alive || !data) return;
         const healed = healLanes(data.workers);
@@ -123,7 +123,7 @@ export function useFleet() {
   // empty initial state overwriting the file in the window before the read lands.
   React.useEffect(() => {
     if (!hydratedRef.current) return;
-    const t = setTimeout(() => void saveFleet({ workers: state.workers, selectedWorktrees: state.selectedWorktrees }, accountId ?? ''), 100);
+    const t = setTimeout(() => void saveWorktrees({ workers: state.workers, selectedWorktrees: state.selectedWorktrees }, accountId ?? ''), 100);
     return () => clearTimeout(t);
   }, [state.workers, state.selectedWorktrees, accountId]);
 
@@ -136,7 +136,7 @@ export function useFleet() {
     .join('|');
   React.useEffect(() => {
     if (hydratedRef.current)
-      void saveFleet({ workers: stateRef.current.workers, selectedWorktrees: stateRef.current.selectedWorktrees }, accountId ?? '');
+      void saveWorktrees({ workers: stateRef.current.workers, selectedWorktrees: stateRef.current.selectedWorktrees }, accountId ?? '');
   }, [receiptKey, accountId]);
 
   const patchWorker = React.useCallback(
@@ -335,7 +335,7 @@ export function useFleet() {
     const subscription = AppState.addEventListener('change', (status) => {
       if (status === 'active') recoverWorkerTurns();
       if (status === 'background' && hydratedRef.current)
-        void saveFleet({ workers: stateRef.current.workers, selectedWorktrees: stateRef.current.selectedWorktrees }, accountId ?? '');
+        void saveWorktrees({ workers: stateRef.current.workers, selectedWorktrees: stateRef.current.selectedWorktrees }, accountId ?? '');
     });
     return () => subscription.remove();
   }, [recoverWorkerTurns, accountId]);
@@ -725,12 +725,12 @@ export function useFleet() {
     if (lane && receipt && lane.readThrough !== receipt) patchWorker(lane.workerId, { readThrough: receipt });
   }, [state.workers, viewingWorker, patchWorker]);
   React.useEffect(() => {
-    useFleetAttentionStore.getState().setLanes(Object.values(state.workers)
+    useWorktreeAttentionStore.getState().setLanes(Object.values(state.workers)
       .filter((lane) => (!lane.computerId || lane.computerId === computerId) && workerNeedsAttention(lane, viewingWorker))
       .map((lane) => ({ workerId: lane.workerId, repoId: lane.repoId, title: lane.title,
         blocked: lane.messages.findLast((message) => message.role === 'lucid')?.state !== 'done' })));
   }, [state.workers, computerId, viewingWorker]);
-  React.useEffect(() => () => useFleetAttentionStore.getState().setLanes([]), []);
+  React.useEffect(() => () => useWorktreeAttentionStore.getState().setLanes([]), []);
   return {
     state: { ...state, workers: visible },
     hydrated,

@@ -13,7 +13,7 @@ const lucid = {
   },
 };
 export const useLucid = () => lucid;
-const fleet = {
+const worktrees = {
   hydrated: true,
   createWorker: async () => {
     const creates = useFixtureComputer.getState().creates + 1;
@@ -25,7 +25,7 @@ const fleet = {
     return 'preview-code-request';
   },
 };
-export const useFleetState = () => fleet;
+export const useWorktreesState = () => worktrees;
 export function useComputerAvailability() {
   const offline = useFixtureComputer((state) => state.offline);
   return { canSend: !offline, title: 'Computer offline', detail: 'Reconnect your computer to start this task.' };

@@ -6,7 +6,7 @@ import { create } from 'zustand';
  * A store rather than component state because the frame arrives on the room socket
  * (owned by LucidProvider) while the indicator renders in the Chat list and the thread
  * — neither of which is guaranteed to be mounted when it lands. Same reason the
- * attention board and fleet attention live in stores.
+ * attention board and worktree attention live in stores.
  *
  * Values are the timestamp of the last ping, not a boolean: the sender re-pings on a
  * throttle and the indicator expires on age. There is deliberately no "stopped typing"

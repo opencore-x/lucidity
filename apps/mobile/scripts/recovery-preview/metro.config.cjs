@@ -43,7 +43,7 @@ config.server.rewriteRequestUrl = (url) => {
 const resolve = config.resolver.resolveRequest;
 const mocks = {
   'expo-router': 'mocks.ts',
-  '@/hooks/useFleetContext': 'mocks.ts',
+  '@/hooks/useWorktreesContext': 'mocks.ts',
   '@/hooks/useLucidAsk': 'mocks.ts',
 };
 config.resolver.resolveRequest = (context, name, platform) => {
