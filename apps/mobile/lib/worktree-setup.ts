@@ -25,6 +25,7 @@ export function workspaceLane(
     archived: worker.state === 'archived',
     registered: true,
     setupState: worker.state,
+    setup: worker.setup,
     status:
       worker.state === 'setup_failed'
         ? 'failed'

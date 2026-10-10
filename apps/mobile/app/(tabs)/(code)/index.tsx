@@ -260,8 +260,11 @@ export default function CodeScreen() {
   const emptyNote: EmptyNote = worker ? {
     title: worker.title,
     body: worker.setupState === 'creating' ? 'Preparing your worktree. You can write your first message now.'
+      : worker.setup === 'running' ? 'Running this repository\'s setup command. Your first message waits until it finishes.'
+      : worker.setup === 'failed' ? `The setup command did not finish.\n\n${worker.detail ?? ''}`.trim()
       : worker.detail ?? 'Tell Lucid what you want to work on.',
-    ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => fleet.retrySetup(worker.workerId) } } : {}),
+    ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => fleet.retrySetup(worker.workerId) } }
+      : worker.setup === 'failed' ? { action: { label: 'Run setup again', onPress: () => void fleet.runSetup(worker.workerId) } } : {}),
   } : {
     title: 'Main',
     body:

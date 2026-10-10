@@ -33,6 +33,8 @@ export interface WorkerLane {
   archived?: boolean;
   registered?: boolean;
   setupState?: import('@lucidity/shared').WorkerWorkspace['state'];
+  /** The repository's setup command on a ready worktree: still running, or it failed (output in `detail`). */
+  setup?: import('@lucidity/shared').WorkerWorkspace['setup'];
   computerId?: string;
   /** The repo this worker runs on. Lanes for every repo share one fleet state, so the board and
    *  attention counts filter on this — without it a repo's cards leak onto every other repo. */
@@ -562,6 +564,18 @@ export function useFleet() {
     creating.current.set(workerId, pending);
     void pending.finally(() => creating.current.delete(workerId));
   }, []);
+  const runSetup = React.useCallback(async (workerId: string) => {
+    const lane = stateRef.current.workers[workerId];
+    const client = getSharedRoomClient();
+    if (!lane || !client || lane.setup === 'running') return;
+    try {
+      const snapshot = await client.workspaces({ action: 'setup', repoId: lane.repoId, workerId });
+      const worker = snapshot.workers.find((row) => row.workerId === workerId);
+      if (worker) patchWorker(workerId, workspaceLane(worker, stateRef.current.workers[workerId]));
+    } catch (error) {
+      Alert.alert('Could not run setup', (error as Error).message);
+    }
+  }, [patchWorker]);
   const selectWorktree = React.useCallback((repoId: string, workerId: string | null) => {
     const computerId = useComputerStore.getState().presence?.computer?.id;
     const key = selectionKey(computerId, repoId);
@@ -645,7 +659,7 @@ export function useFleet() {
     void refreshWorkers();
   }, [computerPresence, roomStatus, hydrated, refreshWorkers]);
 
-  const preparing = Object.values(state.workers).some((lane) => lane.setupState === 'creating' && !lane.archived);
+  const preparing = Object.values(state.workers).some((lane) => (lane.setupState === 'creating' || lane.setup === 'running') && !lane.archived);
   React.useEffect(() => {
     if (!preparing || roomStatus !== 'open') return;
     let busy = false;
@@ -740,6 +754,7 @@ export function useFleet() {
     hydrated,
     setViewingWorker,
     refreshWorkers,
+    runSetup,
     createWorker,
     retrySetup,
     selectWorktree,
