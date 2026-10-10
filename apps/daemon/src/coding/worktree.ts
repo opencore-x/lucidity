@@ -33,35 +33,29 @@ function slug(repoId: string): string {
   return repoId.replace(/[^A-Za-z0-9._-]/g, '-');
 }
 
-/** The stable branch name for a coding session. A bare repo session is `lucid/<repo>`;
- *  a conductor's worker gets `fleet/<repo>/<workerId>` (the workerId is the fleet
- *  subtask's id), so N workers on one repo hold N isolated branches.
+/** The stable branch name for a coding session. The repository's main session is
+ *  `lucid/<repo>`; a worktree gets `wt/<repo>/<workerId>`.
  *
- *  Workers deliberately live under a SEPARATE `fleet/` namespace rather than nested
- *  under `lucid/<repo>/…`: a git ref can't be both a leaf and a directory, so a
- *  branch `lucid/<repo>` and a branch `lucid/<repo>/<workerId>` are mutually
- *  exclusive (the D/F conflict). Keeping workers under `fleet/` leaves the bare
- *  `lucid/<repo>` — the classic single session AND the fleet's integration target,
- *  the one branch a fleet PR opens from — untouched. `workerId` absent → the classic
- *  branch, byte-for-byte as before. */
+ *  Worktrees live under their own `wt/` namespace instead of `lucid/<repo>/…` because a git
+ *  ref can't be both a leaf and a directory, so `lucid/<repo>` and `lucid/<repo>/<workerId>`
+ *  cannot both exist. */
 export function sessionBranch(repoId: string, workerId?: string): string {
   return workerId
-    ? `fleet/${slug(repoId)}/${slug(workerId)}`
+    ? `wt/${slug(repoId)}/${slug(workerId)}`
     : `lucid/${slug(repoId)}`;
 }
 
-/** The stable worktree path for a coding session (constant across turns, so `--resume`
- *  resolves). A bare session lives at `<base>/<repo>`; a worker at
- *  `<base>/fleet/<repo>/<workerId>` — a sibling of the bare worktree, never nested
- *  inside it (which would put a checkout within a checkout). `baseDir` overrides the
- *  default root (tests point it at a temp dir); `workerId` absent → the classic path. */
+/** The stable folder for a coding session (constant across turns, so `--resume` resolves).
+ *  The main session lives at `<base>/<repo>`; a worktree at `<base>/wt/<repo>/<workerId>`, a
+ *  sibling of it and never nested inside it (which would put a checkout within a checkout).
+ *  `baseDir` overrides the default root (tests point it at a temp dir). */
 export function sessionWorktreePath(
   repoId: string,
   baseDir: string = WORKTREE_BASE,
   workerId?: string,
 ): string {
   return workerId
-    ? join(baseDir, 'fleet', slug(repoId), slug(workerId))
+    ? join(baseDir, 'wt', slug(repoId), slug(workerId))
     : join(baseDir, slug(repoId));
 }
 
@@ -172,9 +166,7 @@ export async function ensureWorkspace(
     fresh?: boolean;
     startPoint?: string;
     baseDir?: string;
-    /** Conductor worker id (the fleet subtask's id). Present → an isolated per-worker
-     *  worktree/branch so N workers run in parallel on one repo. Absent → the classic
-     *  single session, unchanged. */
+    /** Present → that worktree's own folder and branch. Absent → the main session. */
     workerId?: string;
   } = {},
 ): Promise<Workspace> {

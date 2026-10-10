@@ -122,7 +122,7 @@ test(
     const result = store.run(started.runId!);
     assert.equal(result.status, 'failed');
     assert.match(result.error!, /Tool-call budget/);
-    assert.match(result.branch!, /^fleet\/repo\//);
+    assert.match(result.branch!, /^wt\/repo\//);
     assert.equal(git('branch', '--show-current').toString().trim(), 'main');
   },
 );
