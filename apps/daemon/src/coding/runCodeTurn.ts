@@ -54,10 +54,8 @@ export interface CodeTurnRequest {
   provider?: AgentProvider;
   /** The conversation moving over from the other provider. Keeps the workspace as it is. */
   handoff?: ProviderHandoff;
-  /** Conductor worker id (the fleet subtask's id). Present → this turn runs in the
-   *  worker's isolated `fleet/<repo>/<workerId>` worktree instead of the bare repo
-   *  session, so N workers code the same repo in parallel. Absent → the classic
-   *  single-session turn, unchanged. */
+  /** The worktree this turn belongs to. Present → it runs in that worktree's own folder and
+   *  branch instead of the main session, so several can code the same repo in parallel. */
   workerId?: string;
   /** Where to work (#121). Absent → `worktree`. */
   mode?: WorkspaceMode;
@@ -292,7 +290,7 @@ export async function runCodeTurn(
     // "The operation was aborted". Never forward that to the phone — the turn already
     // streamed what it produced; end it quietly rather than as a scary error.
     if (isAbortError(err)) {
-      // A conductor worker streams under `requestId === workerId`, and the phone registers that
+      // A worktree turn can stream under `requestId === workerId`, and the phone registers that
       // lane with NO first-token timeout — it relies on a terminal frame to settle. A silent
       // return would leave the lane spinning forever, so emit a `cancelled` for a worker turn.
       // A normal (bare) code turn stays silent: its grace window / pull recovery owns an abort.

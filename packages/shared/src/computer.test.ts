@@ -78,7 +78,7 @@ test('features gate independently, including permissions and old protocol', () =
   assert.equal(computerAvailability(ready, 'online', 'ask').canSend, true);
   assert.match(computerAvailability(ready, 'online', 'ask').detail, /unknown/);
   assert.equal(
-    computerAvailability(ready, 'online', 'conduct').state,
+    computerAvailability(ready, 'online', 'clone').state,
     'update',
   );
   assert.equal(

@@ -17,7 +17,6 @@ import type {
   WorkspaceMode,
   PrInfo,
   HarnessImage,
-  FleetPlan,
   DaemonConfigView,
   DaemonConfigPatch,
 } from '@lucidity/shared';
@@ -76,13 +75,6 @@ const STREAM_EVENT_TYPES = new Set([
   'clone_result',
   'error',
   'cancelled',
-  // Conductor fleet events — logged + seq-stamped like any turn frame so a mid-fleet `pull`
-  // replays the plan and the workers' progress instead of settling the turn as cut off.
-  'fleet_plan',
-  'worker_status',
-  'fleet_conflict',
-  'worker_pr',
-  'fleet_done',
 ]);
 
 /**
@@ -117,21 +109,6 @@ export type CodeHandler = (
 export type CloneHandler = (
   req: { id: string; url: string },
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
-) => Promise<void>;
-
-export type ConductHandler = (
-  req: {
-    id: string;
-    repoId: string;
-    phase: 'plan' | 'run' | 'setup' | 'integrate';
-    prompt: string;
-    images?: HarnessImage[];
-    plan?: FleetPlan;
-    resume?: string;
-    /** A quick incremental spawn: skip the dogfood task graph (no parent task, no subtask). */
-    ephemeral?: boolean;
-  },
-  ctx: { send: (obj: unknown) => void; signal?: AbortSignal; runWorker: NonNullable<import('../coding/conduct.js').RunConductTurnDeps['runWorker']> },
 ) => Promise<void>;
 
 /** One row of the phone's repo picker: which repo, what branch it sits on right now,
@@ -171,8 +148,6 @@ export interface DispatchDeps {
   signal?: AbortSignal;
   /** Handle a `code` turn (M7). Absent → coding stays disabled. */
   codeHandler?: CodeHandler;
-  /** Handle a `conduct` turn (the fleet conductor). Absent → the conductor stays disabled. */
-  conductHandler?: ConductHandler;
   /** Handle a `clone` turn (#78). Absent → phone cloning stays disabled. */
   cloneHandler?: CloneHandler;
   /** The phone's repo picker (`repos` request). A callback, not a value: resolving each
@@ -556,7 +531,7 @@ export async function dispatchRequest(
 
   if (
     deps.recordAcceptance &&
-    ['ask', 'code', 'conduct', 'briefing', 'attention', 'clone'].includes(
+    ['ask', 'code', 'briefing', 'attention', 'clone'].includes(
       req.kind,
     )
   ) {
@@ -811,29 +786,9 @@ export async function dispatchRequest(
         });
         if (r.restarting) deps.requestRestart?.();
       }
-    } else if (req.kind === 'conduct') {
-      if (deps.conductHandler) {
-        await deps.conductHandler(
-          { id: req.id, repoId: req.repoId, phase: req.phase, prompt: req.prompt,
-            images: req.images, plan: req.plan, resume: req.resume, ephemeral: req.ephemeral },
-          {
-            send, signal,
-            runWorker: (worker, workerDeps) => dispatchRequest(
-              JSON.stringify({ ...worker, kind: 'code', stream: true, mode: 'worktree' }),
-              { ...deps, signal, send: workerDeps.send, recordAcceptance: true },
-            ),
-          },
-        );
-      } else {
-        send({
-          type: 'error',
-          requestId: req.id,
-          message: 'The conductor is not enabled on this daemon.',
-        });
-      }
     } else if (deps.codeHandler) {
       // Per-worktree lane: two turns sharing a worktree/cwd must serialize, but genuinely
-      // independent work runs in parallel. The bare repo session and each conductor worker
+      // independent work runs in parallel. The bare repo session and each worktree
       // (`workerId`) own separate worktrees, so each gets its own lane — a phone turn drilled
       // into worker A can't collide with worker B, and a bare turn keeps today's exact key.
       const lane = req.workerId
@@ -901,8 +856,6 @@ export interface RoomClientOptions {
   logger?: (msg: string) => void;
   /** Handle `code` turns (M7). Absent → coding disabled. */
   codeHandler?: CodeHandler;
-  /** Handle `conduct` turns (the fleet conductor). Absent → the conductor disabled. */
-  conductHandler?: ConductHandler;
   /** Serialises room turns per lane — see `DispatchDeps.queue`. Share the daemon's one instance
    *  so room turns also serialise against scheduled briefings and the local chat server. */
   queue?: LaneQueue;
@@ -1051,7 +1004,6 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     vault,
     signal,
     codeHandler,
-    conductHandler,
     cloneHandler,
     queue,
     getConfig,
@@ -1199,8 +1151,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       workspaces: opts.workspaces,
       signal,
       codeHandler,
-      conductHandler,
-      cloneHandler,
+        cloneHandler,
       queue: executionLanes,
       inFlight,
       attention: opts.attention,

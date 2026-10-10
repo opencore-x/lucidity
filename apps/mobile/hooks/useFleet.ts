@@ -59,9 +59,6 @@ export interface WorkerLane {
   sending?: boolean;
   /** The in-flight chat turn's request id, so it can be stopped. */
   turnId?: string;
-  /** The conduct turn that runs this worker's spawn. A spawned worker has no `turnId` — that's
-   *  only a steer — so this is the id the daemon can actually abort when the worker is removed. */
-  conductId?: string;
   /** This worker's own PR once delivered (per-feature delivery); `prError` if it couldn't open. */
   prUrl?: string;
   prError?: string;
@@ -70,8 +67,6 @@ export interface WorkerLane {
 export interface FleetState {
   phase: FleetPhase;
   selectedWorktrees?: Record<string, string | null>;
-  /** The conduct turn's request id, so the whole fleet can be stopped. */
-  conductTurnId?: string;
   repoId?: string;
   workers: Record<string, WorkerLane>;
   result?: { delivered: number; total: number };
@@ -501,19 +496,6 @@ export function useFleet() {
     if (requestId) client.stop(requestId);
   }, []);
 
-  /** Stop the whole fleet (auto run / integrate) — cancels the conduct turn, which makes the
-   *  daemon bail before integration. */
-  const stopFleet = React.useCallback(() => {
-    const client = getSharedRoomClient();
-    const id = stateRef.current.conductTurnId;
-    if (!client || !id) return;
-    client.stop(id);
-    setState((s) => ({
-      ...s,
-      phase: s.phase === 'running' ? 'done' : s.phase,
-    }));
-  }, []);
-
   const steerQueued = React.useCallback(
     async (workerId: string, id: string) => {
       if (steeringRef.current.has(workerId)) return;
@@ -767,7 +749,6 @@ export function useFleet() {
     steerQueued,
     removeWorker,
     stopWorker,
-    stopFleet,
     reset,
   };
 }

@@ -130,9 +130,6 @@ import {
   BriefingRequestSchema,
   JournalRequestSchema,
   CodeRequestSchema,
-  ConductRequestSchema,
-  FleetPlanSchema,
-  FleetWorkerSchema,
   RepoListRequestSchema,
   ListPrsRequestSchema,
   GetConfigRequestSchema,
@@ -276,9 +273,6 @@ export type AskRequest = z.input<typeof AskRequestSchema>;
 export type BriefingRequest = z.input<typeof BriefingRequestSchema>;
 export type JournalRequest = z.input<typeof JournalRequestSchema>;
 export type CodeRequest = z.input<typeof CodeRequestSchema>;
-export type ConductRequest = z.input<typeof ConductRequestSchema>;
-export type FleetPlan = z.infer<typeof FleetPlanSchema>;
-export type FleetWorker = z.infer<typeof FleetWorkerSchema>;
 export type RepoListRequest = z.input<typeof RepoListRequestSchema>;
 export type RepoListResponse = z.infer<typeof RepoListResponseSchema>;
 export type ListPrsRequest = z.input<typeof ListPrsRequestSchema>;
