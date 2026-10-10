@@ -113,21 +113,30 @@ test('new workers fetch the remote base without changing a dirty feature checkou
   } finally { f.close(); }
 });
 
-test('archive and restart preserve worker files, history, and restoration', async () => {
+test('archive frees the folder and restore brings back committed and uncommitted work', async () => {
   const f = fixture();
   try {
     const id = uuidv7();
     await f.registry.create('repo', id);
     const path = sessionWorktreePath('repo', f.base, id);
+    writeFileSync(join(path, 'committed'), 'done');
+    git(path, 'add', 'committed'); git(path, '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'work');
     writeFileSync(join(path, 'draft'), 'unfinished');
+    writeFileSync(join(path, 'README'), 'edited');
+    rmSync(join(path, 'committed'));
     await f.registry.command({ action: 'archive', repoId: 'repo', workerId: id });
     const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
     assert.equal(restarted.list()[0]?.state, 'archived');
-    assert.equal(readFileSync(join(path, 'draft'), 'utf8'), 'unfinished');
+    assert.equal(existsSync(path), false);
+    assert.match(git(f.repo, 'for-each-ref', 'refs/lucid/archived'), new RegExp(id));
     await assert.rejects(restarted.prepare({ id: uuidv7(), repoId: 'repo', workerId: id, prompt: 'work' }), /Restore/);
     await restarted.command({ action: 'restore', repoId: 'repo', workerId: id });
     assert.equal(restarted.list()[0]?.state, 'ready');
     assert.equal(readFileSync(join(path, 'draft'), 'utf8'), 'unfinished');
+    assert.equal(readFileSync(join(path, 'README'), 'utf8'), 'edited');
+    assert.equal(existsSync(join(path, 'committed')), false);
+    assert.equal(git(path, 'log', '-1', '--format=%s'), 'work');
+    assert.equal(git(f.repo, 'for-each-ref', 'refs/lucid/archived'), '');
   } finally { f.close(); }
 });
 

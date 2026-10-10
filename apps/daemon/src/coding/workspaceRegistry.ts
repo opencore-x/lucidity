@@ -6,7 +6,7 @@ import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import { resolveRepo } from './repos.js';
-import { ensureWorkspace, sessionWorktreePath, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
+import { archiveWorktree, ensureWorkspace, restoreArchivedFiles, sessionBranch, sessionWorktreePath, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
 import type { CodeTurnRequest } from './runCodeTurn.js';
 import { inspectRun, continuationRequest } from './runReview.js';
 
@@ -82,6 +82,7 @@ export class WorkspaceRegistry {
           : await workspaceBase(repo.root, this.repos().find((r) => r.id === repoId)?.baseRef);
         if (base) this.save({ ...worker, state: 'creating', baseRef: base.ref, baseSha: base.sha });
         const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: base?.sha });
+        if (gitWorkerId) await restoreArchivedFiles(repo.root, workspace, workerId);
         const ready: SavedWorker = { ...worker, state: 'ready', error: undefined, path: await realpath(workspace.path),
           branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
         this.save(ready);
@@ -212,6 +213,10 @@ export class WorkspaceRegistry {
         if (worker.state === 'creating') throw new Error('Wait for workspace setup to finish before archiving.');
         if (this.store.unfinished(worker.conversationId))
           throw new Error('Stop this worker and its queued messages before archiving it.');
+        // The session checkout is shared with the classic single session, so its folder stays.
+        if (!worker.sessionCheckout)
+          await archiveWorktree(this.repo(repoId).root, { path: sessionWorktreePath(repoId, this.baseDir, workerId),
+            branch: worker.branch ?? sessionBranch(repoId, workerId), mode: 'worktree' }, workerId);
         this.save({ ...worker, state: 'archived' });
       } else if (action === 'restore') {
         this.save({ ...worker, state: 'creating' });

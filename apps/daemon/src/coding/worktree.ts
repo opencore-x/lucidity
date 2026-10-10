@@ -321,6 +321,42 @@ export async function removeWorktree(
   }
 }
 
+/** Where an archived worker's files are parked. Under `refs/lucid/`, so no branch or push sees it. */
+export function archivedWorktreeRef(workerId: string): string {
+  return `refs/lucid/archived/${slug(workerId)}`;
+}
+
+/**
+ * Free an archived worker's folder. Its full working state (tracked, staged and untracked,
+ * gitignored files excluded) is parked first as a commit on top of the worktree's HEAD, so
+ * uncommitted work survives. The branch stays. Throws before removing anything if the
+ * snapshot cannot be written.
+ */
+export async function archiveWorktree(repoRoot: string, ws: Workspace, workerId: string): Promise<void> {
+  if (ws.mode === 'in-place' || resolve(ws.path) === resolve(repoRoot)) {
+    throw new Error(`refusing to remove the repo checkout itself: ${ws.path}`);
+  }
+  if (!existsSync(ws.path)) return;
+  const tree = await snapshotTree(ws);
+  const head = (await git(ws.path, ['rev-parse', 'HEAD'])).trim();
+  const sha = (await git(ws.path, ['commit-tree', tree, '-p', head, '-m', 'Archived worktree'])).trim();
+  await git(repoRoot, ['update-ref', archivedWorktreeRef(workerId), sha]);
+  await git(repoRoot, ['worktree', 'remove', '--force', ws.path]);
+}
+
+/**
+ * Put an archived worker's uncommitted files back into its re-created worktree. They return
+ * unstaged. If the branch moved while the worker was archived the snapshot no longer fits, so
+ * it is left under its ref for a manual `git restore --source` and nothing is overwritten.
+ */
+export async function restoreArchivedFiles(repoRoot: string, ws: Workspace, workerId: string): Promise<void> {
+  const ref = archivedWorktreeRef(workerId);
+  const parent = await git(repoRoot, ['rev-parse', '--verify', '--quiet', `${ref}^`]).then((s) => s.trim(), () => '');
+  if (!parent) return;
+  if (parent !== (await git(ws.path, ['rev-parse', 'HEAD'])).trim()) return;
+  await git(ws.path, ['restore', `--source=${ref}`, '--worktree', '--', '.']);
+  await git(repoRoot, ['update-ref', '-d', ref]);
+}
 
 /** A review can inspect tracked changes without staging or reading unrelated untracked files. */
 export async function reviewDiff(ws: Workspace): Promise<string> {
