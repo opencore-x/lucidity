@@ -63,6 +63,7 @@ export const NOT_PLACES: Record<string, string> = {
   '/(tabs)/(dashboard)/due-today': 'due-date task list opened from Today planning',
   '/(tabs)/(search)/due-today': 'copy of the due-date task list for the Tasks tab',
   '/automation-create': 'a form for a new automation, not somewhere to go',
+  '/repo-settings': 'worktree setup for one repository, opened from that repository\'s chat',
   '/card-info': 'about one card, opened from that card',
   '/github-connect': 'a step of connecting GitHub',
   '/team-organizations': 'a picker for switching organization',

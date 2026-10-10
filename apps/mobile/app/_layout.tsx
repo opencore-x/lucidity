@@ -155,6 +155,7 @@ function Routes() {
           <Stack.Screen name="ask-lucid" options={{ title: 'Ask Lucid' }} />
           <Stack.Screen name="welcome" options={{ headerShown: false }} />
           <Stack.Screen name="code-recovery/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="repo-settings" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="project/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="milestone/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           {/* A chat thread pushes over the tab bar like project/milestone detail rather

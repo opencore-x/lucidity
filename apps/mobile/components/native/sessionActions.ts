@@ -49,6 +49,8 @@ export interface SessionActionsProps {
   prMarkUri: string | null;
   /** The PR this chat's branch produced, if any — tints the fab yellow and names the number. */
   pr?: PrTarget;
+  /** Opens how this repository's worktrees are set up. Absent → no row. */
+  onSettings?: () => void;
   onShare: () => void;
   /** Present only where there's a thread to wipe — a worker's transcript is its run. */
   onClear?: () => void;
