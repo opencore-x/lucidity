@@ -4,6 +4,17 @@ export const SavedChatMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'lucid', 'notice']), text: z.string(),
 }).passthrough();
 
+/** How one repository's worktrees are prepared. Stored on the computer and edited from the phone. */
+export const RepoSettingsSchema = z.object({
+  /** Gitignored files copied from the main checkout into a new worktree. Wildcards in the file name only. */
+  copy: z.array(z.string().trim().min(1).max(300)).max(50).default([]),
+  /** Shell command run in a new worktree once those files are in place. */
+  setup: z.string().trim().max(2000).optional(),
+  /** Remote branch new worktrees start from, e.g. `origin/main`. Unset uses the remote default. */
+  baseRef: z.string().trim().max(200).optional(),
+});
+export type RepoSettings = z.infer<typeof RepoSettingsSchema>;
+
 export const WorkerWorkspaceSchema = z.object({
   workerId: z.uuidv7(), repoId: z.string().min(1), title: z.string().min(1).max(200),
   brief: z.string().max(8000).default(''),
@@ -11,18 +22,22 @@ export const WorkerWorkspaceSchema = z.object({
   state: z.enum(['creating', 'ready', 'setup_failed', 'archived']),
   branch: z.string().optional(), baseRef: z.string().optional(), baseSha: z.string().optional(),
   resume: z.string().optional(), error: z.string().optional(),
+  /** The setup command's progress on a ready worktree. A failure's output is in `error`. */
+  setup: z.enum(['running', 'failed']).optional(),
   createdAt: z.string(), updatedAt: z.string(),
 });
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
-  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run']),
+  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
+    'settings', 'save-settings', 'setup']),
   requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
   instruction: z.string().trim().min(1).max(8000).optional(),
   repoId: z.string().min(1).optional(), workerId: z.uuidv7().optional(),
   checkout: z.boolean().optional(), revision: z.string().optional(),
   title: z.string().trim().min(1).max(200).optional(),
   brief: z.string().max(8000).optional(), before: z.string().optional(),
+  settings: RepoSettingsSchema.optional(),
   legacy: z.object({
     messages: z.array(SavedChatMessageSchema).max(10_000), resume: z.string().optional(),
     sessionCheckout: z.boolean().optional(),
@@ -57,5 +72,6 @@ export const WorkspaceSnapshotSchema = z.object({
   runs: z.array(WorkspaceRunSchema).optional(),
   legacyMessages: z.array(SavedChatMessageSchema).optional(),
   nextBefore: z.string().optional(),
+  settings: RepoSettingsSchema.optional(),
 });
 export type WorkspaceSnapshot = z.infer<typeof WorkspaceSnapshotSchema>;
