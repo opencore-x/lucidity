@@ -53,6 +53,7 @@ export function SessionActionsMenu({
   pr,
   onShare,
   onClear,
+  onSettings,
   onClose,
   closeLabel = 'Close',
 }: SessionActionsProps) {
@@ -80,6 +81,7 @@ export function SessionActionsMenu({
     }
     github.push({ id: 'issues', title: 'Issues', attributes: { disabled: !githubBase } });
     items.push({ id: 'github', title: 'GitHub', displayInline: true, subactions: github });
+    if (onSettings) items.push({ id: 'settings', title: 'Repository settings' });
 
     const trailing: MenuAction[] = [];
     if (onClear) trailing.push({ id: 'clear', title: 'Clear' });
@@ -88,7 +90,7 @@ export function SessionActionsMenu({
     items.push({ id: 'session', title: 'Session', displayInline: true, subactions: trailing });
 
     return items;
-  }, [githubBase, pr, prOpen, prNumber, onClear, closeLabel]);
+  }, [githubBase, pr, prOpen, prNumber, onClear, onSettings, closeLabel]);
 
   const onPressAction = React.useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
@@ -102,6 +104,9 @@ export function SessionActionsMenu({
         case 'issues':
           if (githubBase) void Linking.openURL(`${githubBase}/issues`);
           return;
+        case 'settings':
+          onSettings?.();
+          return;
         case 'clear':
           onClear?.();
           return;
@@ -113,7 +118,7 @@ export function SessionActionsMenu({
           return;
       }
     },
-    [githubBase, pr, onClear, onShare, onClose]
+    [githubBase, pr, onClear, onSettings, onShare, onClose]
   );
 
   return (

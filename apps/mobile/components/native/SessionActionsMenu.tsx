@@ -46,6 +46,7 @@ export function SessionActionsMenu({
   githubMarkUri,
   prMarkUri,
   pr,
+  onSettings,
   onShare,
   onClear,
   onClose,
@@ -141,6 +142,9 @@ export function SessionActionsMenu({
           onPress={() => githubBase && void Linking.openURL(`${githubBase}/issues`)}
         />
       </Section>
+      {onSettings ? (
+        <Button label="Repository settings" systemImage="gearshape" onPress={onSettings} />
+      ) : null}
       {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item would spill to its own
           full-width row. A session's Close · Clear · Share is exactly the budget; a worker drops
           Clear and rides on two. */}

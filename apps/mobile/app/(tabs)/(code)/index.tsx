@@ -527,6 +527,10 @@ export default function CodeScreen() {
                       number: activeBranchPr?.number,
                       onPress: () => setPrSheetOpen(true),
                     }}
+                    onSettings={() => {
+                      leaveConversation();
+                      router.push({ pathname: '/repo-settings', params: { repoId: activeRepo } });
+                    }}
                     onShare={() =>
                       void shareConversation(messages, `${shortRepo(activeRepo)} - ${worker?.title ?? 'Main'}`)
                     }
