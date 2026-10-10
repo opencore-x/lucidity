@@ -51,6 +51,7 @@ export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =
   | 'checkout-history'
   | 'workspaces'
+  | 'repo-settings'
   | 'turn-queue'
   | 'provider-handoff'
   | 'queue-control'

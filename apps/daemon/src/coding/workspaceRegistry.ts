@@ -1,13 +1,14 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { sessionProvider, type RunReview, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { RepoSettingsSchema, sessionProvider, type RepoSettings, type RunReview, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import { resolveRepo } from './repos.js';
 import { archiveWorktree, ensureWorkspace, restoreArchivedFiles, sessionBranch, sessionWorktreePath, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
 import type { CodeTurnRequest } from './runCodeTurn.js';
+import { copyIncludedFiles, runSetupScript } from './worktreeSetup.js';
 import { inspectRun, continuationRequest } from './runReview.js';
 
 /** "Worktree 3": the next number this repository has not used. */
@@ -21,6 +22,7 @@ type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
   private lanes = new LaneQueue();
+  private setups = new Map<string, Promise<void>>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string) {}
 
   private repo(id: string) {
@@ -30,12 +32,17 @@ export class WorkspaceRegistry {
   }
   private public(worker: SavedWorker): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, ...row } = worker;
-    return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume };
+    return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
+      ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
   }
   list(repoId?: string): WorkerWorkspace[] {
     return this.store.list<SavedWorker>('workers')
       .filter((w) => (!repoId || w.repoId === repoId) && this.repos().some((r) => r.id === w.repoId))
       .map((w) => this.public(w));
+  }
+  /** How this repository's worktrees are prepared. Nothing is copied or run until the owner sets it. */
+  settings(repoId: string): RepoSettings {
+    return this.store.get<RepoSettings>('repo-settings', repoId) ?? { copy: [] };
   }
   private save(worker: SavedWorker): void {
     this.store.set('workers', worker.workerId, { ...worker, updatedAt: new Date().toISOString() });
@@ -79,13 +86,15 @@ export class WorkspaceRegistry {
         // A known legacy directory is adopted without fetching or resetting it.
         const base = existsSync(path) || branchExists || previous?.baseSha
           ? previous?.baseSha ? { ref: previous.baseRef!, sha: previous.baseSha } : undefined
-          : await workspaceBase(repo.root, this.repos().find((r) => r.id === repoId)?.baseRef);
+          : await workspaceBase(repo.root, this.settings(repoId).baseRef || this.repos().find((r) => r.id === repoId)?.baseRef);
         if (base) this.save({ ...worker, state: 'creating', baseRef: base.ref, baseSha: base.sha });
+        const fresh = !existsSync(path);
         const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: base?.sha });
         if (gitWorkerId) await restoreArchivedFiles(repo.root, workspace, workerId);
         const ready: SavedWorker = { ...worker, state: 'ready', error: undefined, path: await realpath(workspace.path),
           branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
         this.save(ready);
+        if (fresh && gitWorkerId) this.setUp(repo.root, ready);
         return this.public(ready);
       } catch (error) {
         const reserved = this.store.get<SavedWorker>('workers', workerId) ?? worker;
@@ -95,12 +104,32 @@ export class WorkspaceRegistry {
     });
   }
 
+  /** Fill in a worktree: the repository's listed files, then its setup command. This runs after the
+   *  worktree is reported ready so the phone is not kept waiting; a turn waits for it in prepare().
+   *  A failure is noted on the worker and never fails the worktree. */
+  private setUp(repoRoot: string, worker: SavedWorker): void {
+    const settings = this.settings(worker.repoId);
+    if (!settings.copy.length && !settings.setup) return;
+    this.save({ ...worker, setup: undefined, error: undefined });
+    const run = (async () => {
+      copyIncludedFiles(repoRoot, worker.path!, settings.copy);
+      if (settings.setup) await runSetupScript(repoRoot, worker.path!, worker.title, settings.setup);
+    })().catch((error) => {
+      const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
+      console.error(`[workspaces] setup failed for ${worker.workerId}: ${detail}`);
+      const current = this.store.get<SavedWorker>('workers', worker.workerId);
+      if (current?.state === 'ready') this.save({ ...current, setup: 'failed', error: detail });
+    }).finally(() => this.setups.delete(worker.workerId));
+    this.setups.set(worker.workerId, run);
+  }
+
   async prepare(request: CodeTurnRequest): Promise<Workspace> {
     this.checkRecoveryWorkspace(request);
     const repo = this.repo(request.repoId);
     let gitWorkerId = request.workerId;
     if (request.workerId) {
       await this.create(request.repoId, request.workerId, undefined, request.prompt);
+      await this.setups.get(request.workerId);
       const worker = this.store.get<SavedWorker>('workers', request.workerId)!;
       if (worker.sessionCheckout) gitWorkerId = undefined;
       if (!worker.path || !existsSync(worker.path)) {
@@ -178,6 +207,12 @@ export class WorkspaceRegistry {
     const { action, repoId } = command;
     let workerId = command.workerId;
     if (action === 'list') return { workers: this.list(repoId) };
+    if (action === 'settings' || action === 'save-settings') {
+      if (!repoId) throw new Error('Select a repository.');
+      this.repo(repoId);
+      if (action === 'save-settings') this.store.set('repo-settings', repoId, RepoSettingsSchema.parse(command.settings ?? {}));
+      return { workers: this.list(repoId), settings: this.settings(repoId) };
+    }
     if (action === 'import' && repoId && command.legacy?.sessionCheckout) {
       const key = createHash('sha256').update(this.repo(repoId).root).digest('hex');
       workerId = `${key.slice(0, 8)}-${key.slice(8, 12)}-7${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
@@ -210,7 +245,7 @@ export class WorkspaceRegistry {
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {
-        if (worker.state === 'creating') throw new Error('Wait for workspace setup to finish before archiving.');
+        if (worker.state === 'creating' || this.setups.has(workerId)) throw new Error('Wait for workspace setup to finish before archiving.');
         if (this.store.unfinished(worker.conversationId))
           throw new Error('Stop this worker and its queued messages before archiving it.');
         // The session checkout is shared with the classic single session, so its folder stays.
@@ -218,6 +253,9 @@ export class WorkspaceRegistry {
           await archiveWorktree(this.repo(repoId).root, { path: sessionWorktreePath(repoId, this.baseDir, workerId),
             branch: worker.branch ?? sessionBranch(repoId, workerId), mode: 'worktree' }, workerId);
         this.save({ ...worker, state: 'archived' });
+      } else if (action === 'setup') {
+        if (worker.state !== 'ready' || worker.sessionCheckout || !worker.path) throw new Error('This worktree is not ready for setup.');
+        if (!this.setups.has(workerId)) this.setUp(this.repo(repoId).root, worker);
       } else if (action === 'restore') {
         this.save({ ...worker, state: 'creating' });
         await this.create(repoId, workerId);
