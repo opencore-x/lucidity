@@ -10,7 +10,11 @@ import { ensureWorkspace, sessionWorktreePath, workspaceBase, workspaceBranchExi
 import type { CodeTurnRequest } from './runCodeTurn.js';
 import { inspectRun, continuationRequest } from './runReview.js';
 
-const cities = ['Delhi', 'Chicago', 'San Diego', 'Lisbon', 'Kyoto', 'Oslo', 'Lima', 'Perth'];
+/** "Worktree 3": the next number this repository has not used. */
+export function nextWorkerTitle(titles: string[]): string {
+  const used = titles.map((title) => (title.startsWith('Worktree ') ? Number(title.slice(9)) : 0));
+  return `Worktree ${Math.max(0, ...used.filter(Number.isInteger)) + 1}`;
+}
 type SavedWorker = WorkerWorkspace & { path?: string; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages?: WorkspaceSnapshot['legacyMessages']; resume?: string };
 
@@ -61,7 +65,7 @@ export class WorkspaceRegistry {
       if (previous?.state === 'ready') return this.public(previous);
       const now = new Date().toISOString();
       const worker: SavedWorker = previous ?? {
-        workerId, repoId, title: title || cities[this.store.list('workers').length % cities.length]!, brief,
+        workerId, repoId, title: title || nextWorkerTitle(this.store.list<SavedWorker>('workers').filter((w) => w.repoId === repoId).map((w) => w.title)), brief,
         workspaceId: workerId, conversationId: conversationKey({ kind: 'code', repoId, workerId }),
         state: 'creating', createdAt: now, updatedAt: now,
       };

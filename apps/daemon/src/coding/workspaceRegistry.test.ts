@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { RuntimeStore } from '../runtimeStore.js';
-import { WorkspaceRegistry } from './workspaceRegistry.js';
+import { WorkspaceRegistry, nextWorkerTitle } from './workspaceRegistry.js';
 import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -100,7 +100,7 @@ test('new workers fetch the remote base without changing a dirty feature checkou
     writeFileSync(join(f.remote, 'new.txt'), 'remote update');
     git(f.remote, 'add', '.'); git(f.remote, 'commit', '-qm', 'remote update');
     const id = uuidv7();
-    const worker = await f.registry.create('repo', id, 'Delhi');
+    const worker = await f.registry.create('repo', id, 'Existing feature');
     assert.equal(worker.baseRef, 'origin/main');
     assert.equal(worker.baseSha, git(f.remote, 'rev-parse', 'HEAD'));
     assert.equal(git(f.repo, 'branch', '--show-current'), 'local-feature');
@@ -196,4 +196,16 @@ test('retrying failed setup retains its fetched base even when the remote advanc
     assert.equal(worker.baseSha, pinned);
     assert.equal(existsSync(join(sessionWorktreePath('repo', f.base, id), 'later')), false);
   } finally { chmodSync(f.base, 0o700); f.close(); }
+});
+
+test('unnamed workers are numbered within their repository', async () => {
+  const f = fixture();
+  try {
+    assert.equal((await f.registry.create('repo', uuidv7())).title, 'Worktree 1');
+    const second = await f.registry.create('repo', uuidv7());
+    assert.equal(second.title, 'Worktree 2');
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: second.workerId });
+    assert.equal((await f.registry.create('repo', uuidv7())).title, 'Worktree 3');
+    assert.equal(nextWorkerTitle(['Delhi', 'Worktree 4', 'Worktree draft']), 'Worktree 5');
+  } finally { f.close(); }
 });
