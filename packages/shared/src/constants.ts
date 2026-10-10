@@ -395,10 +395,6 @@ export const HARNESS_REQUEST_KINDS = [
   'getConfig',
   'setConfig',
   'incident',
-  // Conductor (fleet of coding agents): `plan` decomposes a goal into workers (returns a
-  // fan-out plan, runs no code); `run` executes an approved plan — one isolated worker
-  // worktree per subtask, dispatched in merge order, integrated back onto lucid/<repo>.
-  'conduct',
   // Phone asks for the Dashboard's attention board (#320) — returns the cached one when it's
   // still fresh, otherwise composes a new one.
   'attention',
@@ -471,12 +467,9 @@ export const DELIVERY_CHANNELS = ['macos', 'stdout'] as const;
 export const AGENT_MODES = ['off', 'auto', 'danger'] as const;
 export type AgentMode = (typeof AGENT_MODES)[number];
 
-// The lifecycle of one conductor worker (a fan-out lane), as the Fleet board renders it.
-// `queued` = created, waiting on a merge-order dependency or a parallel-cap slot; `working` =
-// its code turn is streaming; `review` = done, its diff is waiting for the user; `merged` =
-// integrated onto the fleet branch; `blocked` = paused for an approval or a merge conflict;
-// `failed` = its turn errored. Mapped to Lucidity task status by the dogfood helper
-// (pending/in_progress/blocked/completed), since a worker IS a subtask.
+// What a worktree's chat is doing, as the phone shows it. `queued` = being created; `working` =
+// its turn is streaming; `review` = idle and waiting for you; `failed` = its turn or setup errored.
+// `merged` and `blocked` are kept for lanes saved by older builds.
 export const WORKER_STATUSES = [
   'queued',
   'working',

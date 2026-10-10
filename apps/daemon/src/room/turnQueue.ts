@@ -191,13 +191,10 @@ export class DurableTurnQueue {
         scope &&
         (request.kind === 'ask'
           ? scope.kind === 'ask'
-          : (scope.kind === 'code' &&
-              scope.repoId === request.repoId &&
-              scope.workerId === request.workerId &&
-              (scope.mode ?? 'worktree') === (request.mode ?? 'worktree')) ||
-            (scope.kind === 'conduct' &&
-              scope.repoId === request.repoId &&
-              !!request.workerId));
+          : scope.kind === 'code' &&
+            scope.repoId === request.repoId &&
+            scope.workerId === request.workerId &&
+            (scope.mode ?? 'worktree') === (request.mode ?? 'worktree'));
       if (!same)
         throw new Error(
           'The preceding turn does not belong to this conversation. Refresh it before sending again.',
@@ -238,19 +235,7 @@ export class DurableTurnQueue {
       throw new Error(
         'The previous turn did not finish. Review it before resending this message.',
       );
-    const receipt = this.deps.logs
-      .read(id)
-      .frames.find((frame) => frame.type === 'accepted');
-    const scope = receipt?.scope as Record<string, unknown> | undefined;
-    const source =
-      scope?.kind === 'conduct' && entry.request.kind === 'code'
-        ? entry.request.workerId!
-        : id;
-    if (source !== id && this.terminal(source)?.type !== 'done')
-      throw new Error(
-        'The worker did not finish. Review it before resending this message.',
-      );
-    const resume = this.session(source);
+    const resume = this.session(id);
     if (!resume)
       throw new Error(
         'The previous turn has no session to continue. Start a new conversation.',
@@ -342,7 +327,6 @@ export class DurableTurnQueue {
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');
       const active = this.entries.get(activeId);
-      // For a spawned fleet worker, the active request uses the worker's own ID.
       if (
         active
           ? turnLane(active.request) !== turnLane(entry.request) ||

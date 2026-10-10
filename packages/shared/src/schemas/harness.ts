@@ -22,7 +22,6 @@ import {
   HARNESS_REQUEST_KINDS,
   APPROVAL_DECISIONS,
   WORKSPACE_MODES,
-  WORKER_STATUSES,
   EFFORT_LEVELS,
   DELIVERY_CHANNELS,
   AGENT_MODES,
@@ -128,10 +127,8 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   handoff: ProviderHandoffSchema.optional(),
   queue: z.boolean().optional(),
   afterRequestId: z.uuidv7().optional(),
-  /** Conductor worker id (a fleet subtask's id). Present when the phone drills into one
-   *  worker of a fan-out and sends it a follow-up turn: the daemon runs it in that worker's
-   *  isolated `fleet/<repoId>/<workerId>` worktree, on its own lane. Absent → the bare repo
-   *  session, exactly as before. */
+  /** The worktree this turn belongs to. The daemon runs it in that worktree's own folder and
+   *  branch, on its own lane. Absent → the repository's main session. */
   workerId: z.uuidv7().optional(),
   /** Where to do the work (#121). Absent → 'worktree', so a daemon on this schema
    *  still understands a phone that predates the mode picker. The daemon rejects
@@ -163,72 +160,6 @@ export const ListPrsRequestSchema = HarnessRequestBase.extend({
 export const CloneRepoRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('clone'),
   url: z.string().min(1).max(2000),
-});
-
-// ---- Conductor (a fleet of coding agents) ---------------------------------
-
-// One worker in a fan-out plan — a single coding lane. Its `workerId` is the fleet
-// subtask's uuid AND the stream id its code frames arrive under (both uuidv7), so a
-// worker reuses the whole existing code-turn pipeline: the phone routes any frame whose
-// `requestId` equals a known `workerId` into that worker's lane. `ownedPaths` is the
-// files/globs this worker may touch (the ownership map that prevents two lanes colliding);
-// `mergeOrder` (lower first) mirrors the subtask's priority and decides integration order.
-export const FleetWorkerSchema = z.object({
-  workerId: z.uuidv7(),
-  title: z.string().min(1).max(200),
-  brief: z.string().min(1).max(8000),
-  ownedPaths: z.array(z.string().max(400)).max(200),
-  mergeOrder: z.number().int(),
-});
-
-// The lead's decomposition of a goal — what the phone renders as the Fan-out card, and
-// what it sends back (possibly edited) to execute. `overlaps` are the ⚠ pairs whose owned
-// paths intersect, so the card can warn and the runner can force those two to serialize.
-export const FleetPlanSchema = z.object({
-  goal: z.string().min(1).max(500),
-  /** The parent Lucidity task (the goal); each worker is a subtask of it. Set once the
-   *  daemon has created the task graph (dogfood); absent on a freshly-proposed plan. */
-  parentTaskId: z.uuidv7().optional(),
-  workers: z.array(FleetWorkerSchema).min(1).max(16),
-  overlaps: z
-    .array(
-      z.object({
-        a: z.uuidv7(),
-        b: z.uuidv7(),
-        paths: z.array(z.string().max(400)).max(200),
-      }),
-    )
-    .max(120) // at most C(16,2) pairs for the 16-worker ceiling
-    .optional(),
-  /** How many workers may run at once (quota guard). Absent → the daemon's default cap. */
-  maxParallel: z.number().int().positive().max(16).optional(),
-});
-
-// Phone → daemon. Four phases over one request kind:
-//  - `plan`: decompose `prompt` (the goal) → one `fleet_plan` event. Nothing runs or is created,
-//    so the user edits or discards freely.
-//  - `setup`: materialize an approved plan for the DESIGN-FIRST flow — create the task graph and
-//    announce the workers (`worker_status: queued`), but write NO code. The user then chats each
-//    worker via a `code` turn carrying its `workerId`, and merges with `integrate` when ready.
-//  - `run`: the AUTO flow — create the graph, dispatch every worker to code in merge order, then
-//    integrate. One-tap "fan out & run".
-//  - `integrate`: merge the plan's worker branches onto lucid/<repo> in order → `worker_status`
-//    (merged) / `fleet_conflict` / `fleet_done`. Used by the design-first flow's "Merge fleet".
-// Splitting plan from the rest keeps fan-out a one-tap opt-in: no worker spawns until the phone
-// sends `setup`/`run` with a plan the user accepted.
-export const ConductRequestSchema = HarnessRequestBase.extend({
-  kind: z.literal('conduct'),
-  repoId: z.string().min(1),
-  phase: z.enum(['plan', 'run', 'setup', 'integrate']),
-  prompt: z.string().min(1).max(8000),
-  images: harnessImagesField,
-  /** The approved plan to execute — required on `run`, ignored on `plan`. */
-  plan: FleetPlanSchema.optional(),
-  /** Conductor (lead) session id to continue its planning conversation across turns. */
-  resume: z.string().optional(),
-  /** Skip the dogfood task graph (no parent/subtask on the board). Set for quick incremental
-   *  spawns so the board isn't spammed with a parent per task; the fleet UI tracks them anyway. */
-  ephemeral: z.boolean().optional(),
 });
 
 // Stop an in-flight request (the phone's stop button). `targetId` is the original
@@ -545,7 +476,6 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   BriefingRequestSchema,
   JournalRequestSchema,
   CodeRequestSchema,
-  ConductRequestSchema,
   RepoListRequestSchema,
   ListPrsRequestSchema,
   CloneRepoRequestSchema,
@@ -914,64 +844,6 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('clone_result'),
     requestId: z.uuidv7(),
     repoId: z.string(),
-  }),
-  // ---- Conductor fleet events (stream under the CONDUCT turn's requestId) ----
-  z.object({
-    // The lead's decomposition, produced by a `conduct` `plan` turn — the phone renders it
-    // as the Fan-out card. Nothing has run or been created yet; the user edits/accepts, then
-    // sends `conduct` `run` with this (possibly edited) plan.
-    type: z.literal('fleet_plan'),
-    requestId: z.uuidv7(),
-    plan: FleetPlanSchema,
-  }),
-  z.object({
-    // A worker crossed into a new lifecycle state. The phone updates that lane's card on the
-    // Fleet board. The worker's own delta/tool_call/code_result/done frames arrive separately,
-    // UNDER `requestId === workerId`, so they flow through the existing code-turn rendering.
-    type: z.literal('worker_status'),
-    requestId: z.uuidv7(),
-    workerId: z.uuidv7(),
-    status: z.enum(WORKER_STATUSES),
-    /** A short live line for the card ("editing serialTts.ts"). Optional. */
-    detail: z.string().optional(),
-    /** This worker's diff size once it has one, for the card's "+N −M". Optional. */
-    diffStat: z
-      .object({
-        added: z.number().int(),
-        removed: z.number().int(),
-        files: z.number().int(),
-      })
-      .optional(),
-  }),
-  z.object({
-    // Integration hit a conflict merging a worker onto the fleet branch. Surfaced in the
-    // conductor feed (never silently) so the user can hand it back to a worker as a fresh turn.
-    // (Legacy combined-integrate path; per-feature delivery opens independent PRs and never
-    // merges workers together, so this doesn't fire there.)
-    type: z.literal('fleet_conflict'),
-    requestId: z.uuidv7(),
-    workerId: z.uuidv7(),
-    paths: z.array(z.string()),
-    message: z.string(),
-  }),
-  z.object({
-    // One worker was delivered as its OWN pull request (per-feature delivery): its branch was
-    // pushed and a PR opened against the base. `url` is that worker's PR; `error` a short reason
-    // it couldn't open (no remote / no gh / no auth) — the worker's commits still exist on its
-    // branch. One of these fires per delivered worker.
-    type: z.literal('worker_pr'),
-    requestId: z.uuidv7(),
-    workerId: z.uuidv7(),
-    url: z.string().optional(),
-    error: z.string().optional(),
-  }),
-  z.object({
-    // The fan-out finished. Per-feature delivery: `delivered`/`total` count how many workers got
-    // their own PR (each worker's URL arrives in its `worker_pr`). No single integration branch.
-    type: z.literal('fleet_done'),
-    requestId: z.uuidv7(),
-    delivered: z.number().int(),
-    total: z.number().int(),
   }),
   z.object({
     type: z.literal('error'),

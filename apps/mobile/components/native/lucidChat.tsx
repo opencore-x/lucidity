@@ -1039,7 +1039,7 @@ export function ChatSurface({
   composerRole = 'chat',
 }: {
   supportsImages?: boolean;
-  feature?: 'ask' | 'code' | 'conduct';
+  feature?: 'ask' | 'code';
   provider?: 'claude' | 'codex';
   /** Move this conversation to the other provider when its own can't take the turn. */
   onContinueWith?: (provider: 'claude' | 'codex') => void;

@@ -58,7 +58,6 @@ import { DaemonLease } from './daemonLease.js';
 import { RecoveryExecutor, recoverProviderRuns } from './providerRecovery.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
-import { runConductTurn } from './coding/conduct.js';
 import { cloneRepo } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
@@ -490,31 +489,6 @@ async function main(): Promise<void> {
               model: config.codeModel,
               effort: config.codeEffort,
               allowInPlace: config.allowInPlace,
-            })
-        : undefined,
-    // The fleet conductor (multi-worktree fan-out). Enabled wherever coding is; each fan-out's
-    // workers become Lucidity subtasks via the same API key the daemon already holds, so the
-    // task graph is the fleet's org chart. Tasks land in the Inbox for now (projectId null).
-    conductHandler:
-      config.repos.length || config.repoRoots.length
-        ? (req, ctx) =>
-            runConductTurn(req, {
-              runWorker: ctx.runWorker,
-              onWorkerApproval: (requestId, approval) =>
-                controls.request(requestId, approval, ctx.signal, ctx.send),
-              onEnd: (requestId) => controls.end(requestId),
-              repos: listAllowlist(config),
-              executor,
-              send: ctx.send,
-              signal: ctx.signal,
-              model: config.codeModel,
-              effort: config.codeEffort,
-              api: config.apiKey
-                ? createApiClient({
-                    apiUrl: config.apiUrl,
-                    apiKey: config.apiKey,
-                  })
-                : undefined,
             })
         : undefined,
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.

@@ -237,7 +237,7 @@ export type ComposerVoice = {
 export const LucidComposer = React.forwardRef<
   LucidComposerHandle,
   {
-    feature?: 'ask' | 'code' | 'conduct';
+    feature?: 'ask' | 'code';
     provider?: 'claude' | 'codex';
     supportsImages?: boolean;
     draftKey?: string;
@@ -303,10 +303,10 @@ export const LucidComposer = React.forwardRef<
   const alternativeReady = useComputerAvailability(feature, alternative).canSend;
   const canHandOff = useComputerAvailability('provider-handoff').canSend;
   const offerSwitch =
-    !!onContinueWith && feature !== 'conduct' && availability.state === 'provider' && alternativeReady && canHandOff;
+    !!onContinueWith && availability.state === 'provider' && alternativeReady && canHandOff;
   const commandCatalog = useAgentCommands(
     commandProvider,
-    feature !== 'conduct' && (!!commandSessionId || !!commandContext),
+    !!commandSessionId || !!commandContext,
     commandContext
   );
   const openModelSheet = useModelSheetStore((s) => s.open);
@@ -460,7 +460,7 @@ export const LucidComposer = React.forwardRef<
     void fieldRef.current?.focus();
   };
   const hints =
-    feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
+    !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
   const hintsMessage = !commandSessionId && !commandContext
     ? 'Start a conversation to use commands.'
     : (commandCatalog.error ??
@@ -473,7 +473,7 @@ export const LucidComposer = React.forwardRef<
   const submit = (confirmedClear = false) => {
     const v = valueRef.current.trim();
     const problem = commandDraftProblem(v, {
-      enabled: feature !== 'conduct',
+      enabled: true,
       sessionId: commandSessionId,
       busy: canStop,
       images: images.length,

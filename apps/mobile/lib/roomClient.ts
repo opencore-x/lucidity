@@ -23,7 +23,6 @@ import type {
   WorkspaceMode,
   PrInfo,
   HarnessImage,
-  FleetPlan,
   WorkerStatus,
   DaemonConfigView,
   DaemonConfigPatch,
@@ -257,24 +256,6 @@ export interface AskCallbacks {
   /** Reply to an `attention` pull (#320). Null when the daemon has nothing and couldn't
    *  compose — keep whatever is cached rather than clearing the Deck. */
   onAttention?: (reply: { boards: AttentionBoardEntry[]; writtenAt: string } | null) => void;
-  /** The conductor produced (or, on a `run`, re-emitted with a parentTaskId) a fan-out plan.
-   *  Subscribe each worker's stream here via {@link RoomClient.subscribeWorker}. */
-  onFleetPlan?: (plan: FleetPlan) => void;
-  /** A fleet worker crossed into a new lifecycle state — update its Fleet-board card. */
-  onWorkerStatus?: (
-    workerId: string,
-    status: WorkerStatus,
-    meta: { detail?: string; diffStat?: { added: number; removed: number; files: number } }
-  ) => void;
-  /** Integration couldn't merge a worker cleanly — surface it in the conductor feed. (Legacy
-   *  combined-integrate path; per-feature delivery doesn't merge workers, so this won't fire.) */
-  onFleetConflict?: (workerId: string, paths: string[], message: string) => void;
-  /** One worker was delivered as its OWN PR (per-feature delivery). `url` is that worker's PR;
-   *  `error` a short reason it couldn't open. One per delivered worker. */
-  onWorkerPr?: (workerId: string, meta: { url?: string; error?: string }) => void;
-  /** The fan-out finished. `delivered`/`total` count how many workers got their own PR (each
-   *  worker's URL arrives via {@link onWorkerPr}). */
-  onFleetDone?: (meta: { delivered: number; total: number }) => void;
 }
 
 /**
@@ -370,12 +351,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'tool_call' ||
       t === 'code_result' ||
       t === 'clone_result' ||
-      t === 'cancelled' ||
-      t === 'fleet_plan' ||
-      t === 'worker_status' ||
-      t === 'fleet_conflict' ||
-      t === 'worker_pr' ||
-      t === 'fleet_done')
+      t === 'cancelled')
   ) {
     return m as unknown as HarnessStreamEvent;
   }
@@ -1074,8 +1050,7 @@ export class LucidRoomClient {
     mode?: WorkspaceMode,
     expectedBranch?: string,
     images?: HarnessImage[],
-    /** Conductor worker id — routes this turn into that worker's isolated fleet worktree, so the
-     *  phone can chat with one fleet worker (design-first flow). Absent → the bare repo session. */
+    /** The worktree this turn belongs to. Absent → the repository's main session. */
     workerId?: string,
     afterRequestId?: string,
     switchTo?: ProviderSwitchFields
@@ -1103,45 +1078,6 @@ export class LucidRoomClient {
    *  fires with the new repo id, then `onDone`. Slower, so a longer first-token timeout. */
   clone(url: string, cb: AskCallbacks): string {
     return this.enqueue({ kind: 'clone', url }, cb, CODE_FIRST_TOKEN_TIMEOUT);
-  }
-
-  /** Run the fleet conductor. `phase: 'plan'` streams back a fan-out plan (`onFleetPlan`) and
-   *  runs nothing; `phase: 'run'` executes an approved `plan`, streaming `onWorkerStatus` /
-   *  `onFleetConflict` / `onFleetDone`. Each worker's OWN code frames arrive under a separate
-   *  request id equal to its workerId — call {@link subscribeWorker} (from `onFleetPlan`) to
-   *  route them to that worker's lane. Returns the conduct turn's request id. */
-  conduct(
-    repoId: string,
-    phase: 'plan' | 'run' | 'setup' | 'integrate',
-    prompt: string,
-    cb: AskCallbacks,
-    plan?: FleetPlan,
-    resume?: string,
-    ephemeral?: boolean
-  ): string {
-    return this.enqueue(
-      { kind: 'conduct', repoId, phase, prompt, plan, resume, ephemeral },
-      cb,
-      CODE_FIRST_TOKEN_TIMEOUT
-    );
-  }
-
-  /** Register callbacks for one fleet worker's stream. A worker's delta/tool_call/code_result/
-   *  done frames arrive under `requestId === workerId`; call this the moment a plan arrives so
-   *  those frames route to the worker's lane. No first-token timeout — a worker's life is driven
-   *  by the conductor turn, not a deadline — and it sends nothing, so it isn't retried or pulled.
-   *  Idempotent; the worker's terminal `done`/`error` frame cleans it up. */
-  subscribeWorker(workerId: string, cb: AskCallbacks): void {
-    if (this.pending.has(workerId)) return;
-    this.pending.set(workerId, cb);
-    this.buffers.set(workerId, '');
-  }
-
-  /** Forget a worker's stream. The subscription above is normally cleaned up by the worker's own
-   *  terminal frame, which never arrives for a worker whose run was aborted — so a worker deleted
-   *  from the board would leak its callbacks and buffer for the life of the socket. */
-  unsubscribeWorker(workerId: string): void {
-    this.finish(workerId);
   }
 
   /** Fetch the daemon's allowlisted repos, for the repo picker. */
@@ -1624,21 +1560,6 @@ export class LucidRoomClient {
     } else if (ev.type === 'clone_result') {
       this.clearTimeout(ev.requestId);
       cb.onCloneResult?.(ev.repoId);
-    } else if (ev.type === 'fleet_plan') {
-      this.clearTimeout(ev.requestId);
-      cb.onFleetPlan?.(ev.plan);
-    } else if (ev.type === 'worker_status') {
-      this.clearTimeout(ev.requestId);
-      cb.onWorkerStatus?.(ev.workerId, ev.status, {
-        detail: ev.detail,
-        diffStat: ev.diffStat,
-      });
-    } else if (ev.type === 'fleet_conflict') {
-      cb.onFleetConflict?.(ev.workerId, ev.paths, ev.message);
-    } else if (ev.type === 'worker_pr') {
-      cb.onWorkerPr?.(ev.workerId, { url: ev.url, error: ev.error });
-    } else if (ev.type === 'fleet_done') {
-      cb.onFleetDone?.({ delivered: ev.delivered, total: ev.total });
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       const freshStart = ev.freshStart === true;

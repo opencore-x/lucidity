@@ -58,7 +58,6 @@ export type ComputerFeature =
   | 'day-plan'
   | 'ask'
   | 'code'
-  | 'conduct'
   | 'briefing'
   | 'attention'
   | 'models'
@@ -99,7 +98,6 @@ export const INFERENCE_FEATURES = new Set<string>([
   'ask',
   'day-plan',
   'code',
-  'conduct',
   'briefing',
   'attention',
 ]);
@@ -175,7 +173,7 @@ export function computerAvailability(
       `Update Lucidity on ${presence.computer?.name ?? presence.machine ?? 'your computer'} to use this feature. Other compatible features remain available.`,
     );
   if (
-    ['code', 'conduct', 'repos', 'prs'].includes(feature) &&
+    ['code', 'repos', 'prs'].includes(feature) &&
     !runtime.permissions.includes('coding')
   )
     return blocked(

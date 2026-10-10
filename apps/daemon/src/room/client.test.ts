@@ -60,12 +60,7 @@ test('legacy worker starts share ownership with pulls and follow-ups until teard
     ctx.send({ type: 'done', requestId: req.id, text: 'finished', sessionId: 'session' });
     if (req.id === worker) await teardown;
   };
-  deps.conductHandler = async (req, ctx) => {
-    await ctx.runWorker({ id: worker, repoId: req.repoId, workerId: worker, prompt: req.prompt },
-      { send: ctx.send } as never);
-    ctx.send({ type: 'done', requestId: req.id, text: 'ready' });
-  };
-  const first = dispatchRequest(JSON.stringify({ id: rid(981), kind: 'conduct', repoId: 'repo', phase: 'run', prompt: 'review' }), deps);
+  const first = dispatchRequest(JSON.stringify({ id: worker, kind: 'code', repoId: 'repo', workerId: worker, prompt: 'review', stream: true }), deps);
   await firstStarted;
   await dispatchRequest(JSON.stringify({ id: rid(982), kind: 'pull', targetId: worker, sinceSeq: 0 }), deps);
   assert.equal(store.read(worker).terminated, false, 'pull cannot end the live worker');
@@ -779,73 +774,6 @@ test('code → attached photos reach the handler as vision inputs', async () => 
   assert.deepEqual(seen[0]?.images, images);
 });
 
-test('conduct → routes to the conductHandler with phase, prompt, and plan', async () => {
-  const { deps, sent } = harness();
-  const seen: unknown[] = [];
-  deps.conductHandler = async (req) => void seen.push(req);
-  await dispatchRequest(
-    JSON.stringify({
-      id: rid(21),
-      kind: 'conduct',
-      repoId: 'r',
-      phase: 'plan',
-      prompt: 'ship it',
-    }),
-    deps,
-  );
-  assert.deepEqual(seen, [
-    {
-      id: rid(21),
-      repoId: 'r',
-      phase: 'plan',
-      prompt: 'ship it',
-      images: undefined,
-      plan: undefined,
-      resume: undefined,
-      ephemeral: undefined,
-    },
-  ]);
-  assert.equal(sent.length, 0, 'the handler replies, not the dispatcher');
-});
-
-// This hop used to copy the conduct fields by hand and forget `ephemeral`, so every quick spawn
-// minted a parent task + subtask no matter what the phone asked for. conduct.ts honours the flag,
-// so testing it there passed while the wire path silently dropped it — assert it HERE.
-test('conduct → forwards the ephemeral flag to the conductHandler', async () => {
-  const { deps } = harness();
-  const seen: { ephemeral?: boolean }[] = [];
-  deps.conductHandler = async (req) => void seen.push(req);
-  await dispatchRequest(
-    JSON.stringify({
-      id: rid(23),
-      kind: 'conduct',
-      repoId: 'r',
-      phase: 'run',
-      prompt: 'quick spawn',
-      ephemeral: true,
-    }),
-    deps,
-  );
-  assert.equal(seen[0]?.ephemeral, true);
-});
-
-test('conduct → errors cleanly when the conductor is not enabled', async () => {
-  const { deps, sent } = harness();
-  deps.conductHandler = undefined;
-  await dispatchRequest(
-    JSON.stringify({
-      id: rid(22),
-      kind: 'conduct',
-      repoId: 'r',
-      phase: 'plan',
-      prompt: 'x',
-    }),
-    deps,
-  );
-  assert.equal(sent.length, 1);
-  assert.match((sent[0] as { message: string }).message, /not enabled/);
-});
-
 // A redacted config view the daemon's getConfig/setConfig deps would return.
 function sampleView(over: Record<string, unknown> = {}) {
   return {
@@ -1189,7 +1117,7 @@ test('needsRedial → never double-dials or fights a stopped client', () => {
   );
 });
 
-test('cancel reaches a provider-owned worker without queuing behind its conductor', async () => {
+test('cancel reaches a provider-owned worker without queuing behind another turn', async () => {
   const { AgentControls } = await import('../agentControls.js');
   const { deps } = harness();
   const cancelled: string[] = [];
