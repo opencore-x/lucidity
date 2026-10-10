@@ -329,7 +329,7 @@ test('recordTurnSnapshot: the first turn has no parent', async () => {
   }
 });
 
-// ---- composite worker key (conductor fleet) --------------------------------
+// ---- per-worktree branch and folder --------------------------------
 
 test('the degenerate (no workerId) key is byte-for-byte the classic single session', () => {
   // The no-regression gate: a bare repo session must produce EXACTLY today's branch/path.
@@ -339,13 +339,13 @@ test('the degenerate (no workerId) key is byte-for-byte the classic single sessi
   assert.equal(sessionWorktreePath('osm', '/base', undefined), '/base/osm');
 });
 
-test('a workerId puts the branch and path under a sibling fleet/ namespace', () => {
-  assert.equal(sessionBranch('osm', 'w1'), 'fleet/osm/w1');
-  assert.equal(sessionWorktreePath('osm', '/base', 'w1'), '/base/fleet/osm/w1');
+test('a workerId puts the branch and path under a sibling wt/ namespace', () => {
+  assert.equal(sessionBranch('osm', 'w1'), 'wt/osm/w1');
+  assert.equal(sessionWorktreePath('osm', '/base', 'w1'), '/base/wt/osm/w1');
   // A uuidv7 worker id (the real shape) is already git-safe and passes through.
   assert.equal(
     sessionBranch('osm', '019f861a-91af-7fa8-97bd-a23dafd6513f'),
-    'fleet/osm/019f861a-91af-7fa8-97bd-a23dafd6513f',
+    'wt/osm/019f861a-91af-7fa8-97bd-a23dafd6513f',
   );
 });
 
@@ -358,7 +358,7 @@ test('the bare session branch and a worker branch can coexist (no D/F ref confli
     const bare = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir });
     const worker = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: 'a' });
     assert.equal(bare.branch, 'lucid/osm');
-    assert.equal(worker.branch, 'fleet/osm/a');
+    assert.equal(worker.branch, 'wt/osm/a');
     assert.ok(existsSync(bare.path) && existsSync(worker.path), 'both worktrees created');
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -374,8 +374,8 @@ test('two workers on one repo get isolated worktrees, distinct from each other a
     const b = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: 'b' });
     const bare = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir });
 
-    assert.equal(a.branch, 'fleet/osm/a');
-    assert.equal(b.branch, 'fleet/osm/b');
+    assert.equal(a.branch, 'wt/osm/a');
+    assert.equal(b.branch, 'wt/osm/b');
     assert.equal(bare.branch, 'lucid/osm');
     assert.notEqual(a.path, b.path);
     assert.notEqual(a.path, bare.path);
