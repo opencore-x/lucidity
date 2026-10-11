@@ -99,6 +99,7 @@ const MAP: Record<string, LucideIcon> = {
   'doc.text': Lucide.FileText,
   'lock.shield': Lucide.ShieldCheck,
   envelope: Lucide.Mail,
+  at: Lucide.AtSign,
   'list.bullet': Lucide.List,
   'text.alignleft': Lucide.AlignLeft,
   'square.stack': Lucide.Layers,
