@@ -1,7 +1,8 @@
 # Direct messaging safety
 
 Implemented for task #494 on 9 October 2026. This document describes the code on
-the implementation branch; it does not assert a production deployment. Public/shared-project content still needs its own
+the implementation branch. The API side went to production on 11 October (see
+Deployment record below); the mobile screens have not shipped in a build yet. Public/shared-project content still needs its own
 abuse coverage before the broader App Store safety gate can close.
 
 ## User behavior
@@ -83,8 +84,24 @@ comments, public issues or shared logs. Keep API tokens out of command arguments
 
 Contact support is available in the mobile safety screen. No email is sent
 automatically, no queue alert has been scheduled, and the production allowlist
-is still empty until step 3 is done. Review response, appeals and shared-content
+holds only my account. Review response, appeals and shared-content
 coverage remain operational/release responsibilities.
+
+## Deployment record
+
+11 October 2026: migration 0065 applied to production Neon (journal 66 to 67 rows,
+13 messages and 2 connections unchanged). `LUCIDITY_MODERATOR_USER_IDS` set to my
+account, with the previous `api.env` kept beside it on the host. API release
+`c3b1e6dc8b468c9864cfac43e4f3bc7d72b87801` built from this branch before the merge
+and deployed with `infra/api/deploy.sh`: TypeScript built locally, Linux
+dependencies hard-linked from release `96575965` since no lockfile or manifest
+changed. The previous release stays on the host for rollback.
+
+Checked live afterwards: the new routes answer 401 without a token, the privacy
+and terms pages carry the new text, the review queue reads as my account and is
+empty, and blocking then unblocking a test account round-trips through the
+transaction path. No report has been filed or reviewed in production, and no
+mobile build with the safety screen has been installed.
 
 ## Verification
 
