@@ -208,6 +208,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     private readonly options: {
       oauthToken?: string;
       query?: typeof query;
+      /** How long to wait for a closing loop after the last background task ends. */
+      backgroundGraceMs?: number;
     } = {},
   ) {}
 
@@ -321,6 +323,12 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     let ended = false;
     let ready = false;
     const pending = new Set<string>();
+    // Sub-agents and background commands outlive the loop that started them. The turn stays
+    // open while any are live, and `carried` holds what Claude said before they reported back.
+    let background = 0;
+    const carried: string[] = [];
+    let carriedSession = '';
+    let grace: ReturnType<typeof setTimeout> | undefined;
     const owner = this.turns.open(input, async (text) => {
       if (command)
         throw new Error(
@@ -373,6 +381,15 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       ready = true;
       for await (const event of active) {
         owner.check();
+        if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
+          background = event.tasks.filter((task) => !task.ambient).length;
+          // Finished work normally starts another loop. If none follows (a task was stopped,
+          // say), close the input so the query ends and the turn settles with what it has.
+          if (!background && carried.length && !grace)
+            grace = setTimeout(() => incoming.end(), this.options.backgroundGraceMs ?? 90_000);
+          continue;
+        }
+        if (grace) { clearTimeout(grace); grace = undefined; }
         if (event.type === 'system' && event.subtype === 'init') {
           input.onRecovery?.({ sessionId: event.session_id });
           yield { type: 'session', sessionId: event.session_id };
@@ -433,6 +450,13 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           // A late priority message may become a subsequent loop in this same SDK
           // query. Keep consuming until its echoed user message and result arrive.
           if (pending.size) continue;
+          // Closing the query now would kill the work still running, and its report would
+          // never reach the phone. Claude continues in a later loop of this same query.
+          if (background > 0 && !input.outputSchema && !command) {
+            if (event.result.trim()) carried.push(event.result.trim());
+            carriedSession = event.session_id;
+            continue;
+          }
           if (input.outputSchema && event.structured_output === undefined)
             throw new Error('Claude did not return the requested structured result.');
           ended = true;
@@ -442,7 +466,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             type: 'done',
             text:
               (input.outputSchema ? JSON.stringify(event.structured_output) : '') ||
-              event.result.trim() ||
+              [...carried, event.result.trim()].filter(Boolean).join('\n\n') ||
               commandOutput.trim() ||
               (compacted
                 ? 'Conversation compacted. You can continue here.'
@@ -458,6 +482,11 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         }
       }
       owner.check();
+      if (carried.length) {
+        ended = true;
+        yield { type: 'done', text: carried.join('\n\n'), sessionId: carriedSession };
+        return;
+      }
       throw new Error('Claude disconnected before completing the turn.');
     } catch (error) {
       // The SDK can reject with a plain process error when our controller aborts.
@@ -466,6 +495,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       throw error;
     } finally {
       ended = true;
+      clearTimeout(grace);
       incoming.end();
       try {
         active?.close();

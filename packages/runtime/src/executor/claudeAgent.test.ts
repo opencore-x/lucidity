@@ -123,6 +123,54 @@ test('Claude live input stays open and a late correction is drained before compl
   }
 });
 
+test('Claude keeps the turn open while sub-agents run and reports what they bring back', async () => {
+  const account = { apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' };
+  const result = (text: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 's', total_cost_usd: 0 }) as SDKMessage;
+  const tasks = (...ids: string[]) => ({ type: 'system', subtype: 'background_tasks_changed', session_id: 's',
+    tasks: ids.map((id) => ({ task_id: id, task_type: 'agent', description: id, ...(id === 'watcher' ? { ambient: true } : {}) })) }) as unknown as SDKMessage;
+  for (const reportsBack of [true, false]) {
+    let closed = false;
+    let inputEnded = false;
+    const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+      const generator = (async function* (): AsyncGenerator<SDKMessage> {
+        const iterator = (args.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+        await iterator.next();
+        yield tasks('research', 'watcher');
+        yield result('Started the research.');
+        assert.equal(closed, false, 'the query stays open while a sub-agent is live');
+        yield tasks('watcher');
+        if (reportsBack) { yield result('Here is what it found.'); return; }
+        inputEnded = (await iterator.next()).done === true;
+      })();
+      return Object.assign(generator, { close() { closed = true; }, async accountInfo() { return account; } });
+    }) as typeof query;
+    const executor = new ClaudeAgentExecutor({ query: fakeQuery, backgroundGraceMs: 10 });
+    const done = [];
+    for await (const event of executor.runStream({ userPrompt: 'research this', requestId: 'turn' }))
+      if (event.type === 'done') done.push(event.text);
+    assert.deepEqual(done, [reportsBack ? 'Started the research.\n\nHere is what it found.' : 'Started the research.']);
+    assert.equal(inputEnded, !reportsBack);
+    assert.equal(closed, true);
+  }
+});
+
+test('a task that is only ambient does not hold a Claude turn open', async () => {
+  const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+    const generator = (async function* (): AsyncGenerator<SDKMessage> {
+      await (args.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next();
+      yield { type: 'system', subtype: 'background_tasks_changed', session_id: 's',
+        tasks: [{ task_id: 'w', task_type: 'monitor', description: 'w', ambient: true }] } as unknown as SDKMessage;
+      yield { type: 'result', subtype: 'success', is_error: false, result: 'answer', session_id: 's', total_cost_usd: 0 } as SDKMessage;
+      throw new Error('the turn should have ended at the result');
+    })();
+    return Object.assign(generator, { close() {}, async accountInfo() { return { apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }; } });
+  }) as typeof query;
+  const done = [];
+  for await (const event of new ClaudeAgentExecutor({ query: fakeQuery }).runStream({ userPrompt: 'hi', requestId: 'turn' }))
+    if (event.type === 'done') done.push(event.text);
+  assert.deepEqual(done, ['answer']);
+});
+
 test('Claude validates the resolved account and rejects keys, missing login, and third-party backends', () => {
   requireClaudeSubscription({
     apiProvider: 'firstParty',
