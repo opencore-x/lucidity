@@ -579,7 +579,7 @@ function LucidDaemonScreen() {
                   key={`machine-${config.machineName}`}
                   value={draft.machineName}
                   onCommit={(t) => patchDraft({ machineName: t })}
-                  placeholder="Mac Mini"
+                  placeholder="Computer name"
                 />
               </HStack>
               <HStack>
