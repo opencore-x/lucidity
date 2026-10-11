@@ -1,11 +1,14 @@
 import * as React from 'react';
+import { Switch, View } from 'react-native';
 import { Action, Copy, Field, Panel } from '@/components/automations/controls';
 import { ListScreen } from '@/components/native/ListScreen';
 import { shortRepo } from '@/components/native/lucidChatShared';
-import { settingsOf, useRepoSettings, type RepoSettingsDraft } from './use-repo-settings';
-
-const same = (a: RepoSettingsDraft, b: RepoSettingsDraft) =>
-  JSON.stringify(settingsOf(a)) === JSON.stringify(settingsOf(b));
+import {
+  copyMatchNote,
+  sameSettings,
+  useRepoSettings,
+  type RepoSettingsDraft,
+} from './use-repo-settings';
 
 function Form({
   initial,
@@ -16,8 +19,8 @@ function Form({
 }) {
   const [draft, setDraft] = React.useState(initial);
   const [stored, setStored] = React.useState(initial);
-  const canSave = state.connected && !state.saving && !same(draft, stored);
-  const field = (key: keyof RepoSettingsDraft) => ({
+  const canSave = state.connected && !state.saving && !sameSettings(draft, stored);
+  const field = (key: 'copy' | 'setup' | 'baseRef' | 'archiveScript') => ({
     value: draft[key],
     onChangeText: (text: string) => setDraft((all) => ({ ...all, [key]: text })),
     editable: !state.saving,
@@ -36,12 +39,20 @@ function Form({
       <Panel>
         <Copy muted>Repository</Copy>
         <Copy>{shortRepo(state.repoId)}</Copy>
+        {state.places ? (
+          <Copy muted>{`${state.places.root}\nWorktrees in ${state.places.worktrees}`}</Copy>
+        ) : null}
+      </Panel>
+      <Panel>
+        <Field label="Base branch" placeholder="origin/main" {...field('baseRef')} />
+        <Copy muted>
+          New worktrees start from this branch. Leave it empty to use the repository’s default.
+        </Copy>
       </Panel>
       <Panel>
         <Field label="Files to copy" multiline placeholder=".env" {...field('copy')} />
         <Copy muted>
-          Files Git ignores, such as .env, copied from the main checkout into each new worktree.
-          One per line.
+          {`Files Git ignores, such as .env, copied from the main checkout into each new worktree. One per line.${copyMatchNote(state.places, stored)}`}
         </Copy>
       </Panel>
       <Panel>
@@ -52,9 +63,42 @@ function Form({
         </Copy>
       </Panel>
       <Panel>
-        <Field label="Base branch" placeholder="origin/main" {...field('baseRef')} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <Switch
+            accessibilityLabel="Archive when its pull request merges"
+            value={draft.archiveOnMerge}
+            disabled={state.saving}
+            onValueChange={(on) => setDraft((all) => ({ ...all, archiveOnMerge: on }))}
+          />
+          <View style={{ flex: 1 }}>
+            <Copy>Archive when its pull request merges</Copy>
+          </View>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <Switch
+            accessibilityLabel="Delete the branch on archive"
+            value={draft.deleteBranchOnArchive}
+            disabled={state.saving}
+            onValueChange={(on) => setDraft((all) => ({ ...all, deleteBranchOnArchive: on }))}
+          />
+          <View style={{ flex: 1 }}>
+            <Copy>Delete the branch on archive</Copy>
+          </View>
+        </View>
         <Copy muted>
-          New worktrees start from this branch. Leave it empty to use the repository’s default.
+          Archiving frees a worktree’s folder and keeps its work. A deleted branch comes back when
+          the worktree is restored.
+        </Copy>
+      </Panel>
+      <Panel>
+        <Field
+          label="Archive command"
+          multiline
+          placeholder="docker compose down"
+          {...field('archiveScript')}
+        />
+        <Copy muted>
+          Runs in a worktree just before it is archived. If it fails, the worktree is kept.
         </Copy>
       </Panel>
       <Action

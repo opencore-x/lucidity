@@ -6,6 +6,7 @@ import {
   Spacer,
   Text,
   TextField,
+  Toggle,
   useNativeState,
 } from '@expo/ui/swift-ui';
 import {
@@ -16,6 +17,7 @@ import {
   font,
   foregroundStyle,
   frame,
+  labelsHidden,
   lineLimit,
   padding,
   shapes,
@@ -27,10 +29,12 @@ import { ListScreen, underTitle } from '@/components/native/ListScreen';
 import { useNativePalette } from '@/components/automations/nativeRows';
 import { shortRepo } from '@/components/native/lucidChatShared';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
-import { settingsOf, useRepoSettings, type RepoSettingsDraft } from './use-repo-settings';
-
-const same = (a: RepoSettingsDraft, b: RepoSettingsDraft) =>
-  JSON.stringify(settingsOf(a)) === JSON.stringify(settingsOf(b));
+import {
+  copyMatchNote,
+  sameSettings,
+  useRepoSettings,
+  type RepoSettingsDraft,
+} from './use-repo-settings';
 
 // Paths, commands and branch names: never capitalised or corrected.
 const literal = [
@@ -51,6 +55,7 @@ function Form({
   const copy = useNativeState(initial.copy);
   const setup = useNativeState(initial.setup);
   const baseRef = useNativeState(initial.baseRef);
+  const archiveScript = useNativeState(initial.archiveScript);
   // The mirror only decides whether Save is live. Saving reads the native values, because a
   // SwiftUI field can show text newer than its last change callback.
   const [draft, setDraft] = React.useState(initial);
@@ -58,9 +63,16 @@ function Form({
   useNativeTextChange(copy, (text) => setDraft((all) => ({ ...all, copy: text })));
   useNativeTextChange(setup, (text) => setDraft((all) => ({ ...all, setup: text })));
   useNativeTextChange(baseRef, (text) => setDraft((all) => ({ ...all, baseRef: text })));
-  const canSave = state.connected && !state.saving && !same(draft, stored);
+  useNativeTextChange(archiveScript, (text) => setDraft((all) => ({ ...all, archiveScript: text })));
+  const canSave = state.connected && !state.saving && !sameSettings(draft, stored);
   const save = async () => {
-    const next = await state.save({ copy: copy.get(), setup: setup.get(), baseRef: baseRef.get() });
+    const next = await state.save({
+      ...draft,
+      copy: copy.get(),
+      setup: setup.get(),
+      baseRef: baseRef.get(),
+      archiveScript: archiveScript.get(),
+    });
     if (next) {
       setStored(next);
       setDraft(next);
@@ -68,7 +80,16 @@ function Form({
   };
   return (
     <>
-      <Section modifiers={[underTitle()]}>
+      <Section
+        modifiers={[underTitle()]}
+        footer={
+          state.places ? (
+            <Text modifiers={[textSelection(true)]}>
+              {`${state.places.root}\nWorktrees in ${state.places.worktrees}`}
+            </Text>
+          ) : undefined
+        }
+      >
         <HStack spacing={12}>
           <Text>Repository</Text>
           <Spacer />
@@ -78,11 +99,25 @@ function Form({
         </HStack>
       </Section>
       <Section
+        title="Base branch"
+        footer={
+          <Text>
+            New worktrees start from this branch. Leave it empty to use the repository’s
+            default.
+          </Text>
+        }
+      >
+        <TextField
+          text={baseRef}
+          placeholder="origin/main"
+          modifiers={[...literal, disabled(state.saving)]}
+        />
+      </Section>
+      <Section
         title="Files to copy"
         footer={
           <Text>
-            Files Git ignores, such as .env, copied from the main checkout into each new
-            worktree. One per line.
+            {`Files Git ignores, such as .env, copied from the main checkout into each new worktree. One per line.${copyMatchNote(state.places, stored)}`}
           </Text>
         }
       >
@@ -110,17 +145,45 @@ function Form({
         />
       </Section>
       <Section
-        title="Base branch"
+        title="Archiving"
         footer={
           <Text>
-            New worktrees start from this branch. Leave it empty to use the repository’s
-            default.
+            Archiving frees a worktree’s folder and keeps its work. A deleted branch comes back
+            when the worktree is restored.
+          </Text>
+        }
+      >
+        <HStack>
+          <Text>Archive when its pull request merges</Text>
+          <Spacer />
+          <Toggle
+            isOn={draft.archiveOnMerge}
+            onIsOnChange={(on) => setDraft((all) => ({ ...all, archiveOnMerge: on }))}
+            modifiers={[labelsHidden(), disabled(state.saving)]}
+          />
+        </HStack>
+        <HStack>
+          <Text>Delete the branch on archive</Text>
+          <Spacer />
+          <Toggle
+            isOn={draft.deleteBranchOnArchive}
+            onIsOnChange={(on) => setDraft((all) => ({ ...all, deleteBranchOnArchive: on }))}
+            modifiers={[labelsHidden(), disabled(state.saving)]}
+          />
+        </HStack>
+      </Section>
+      <Section
+        title="Archive command"
+        footer={
+          <Text>
+            Runs in a worktree just before it is archived. If it fails, the worktree is kept.
           </Text>
         }
       >
         <TextField
-          text={baseRef}
-          placeholder="origin/main"
+          text={archiveScript}
+          placeholder="docker compose down"
+          axis="vertical"
           modifiers={[...literal, disabled(state.saving)]}
         />
       </Section>
