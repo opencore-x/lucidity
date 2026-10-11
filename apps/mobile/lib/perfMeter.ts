@@ -1,0 +1,149 @@
+/**
+ * A meter for "the app stutters when a chat gets long" (#504). It answers three things from the
+ * phone itself: how long JS frames take, how often the chat redraws, and how much time goes to
+ * the two pieces of work that grow with history. Readings are shown in the Room health sheet and
+ * travel with a diagnostics report, so one taken on a phone can be read on the Mac.
+ *
+ * Everything is cumulative since the last `reset()`, apart from the frame samples, which are the
+ * most recent {@link FRAME_SAMPLES}. Recording costs a couple of array writes.
+ */
+export interface PerfTimer { count: number; totalMs: number; maxMs: number }
+export interface PerfReading {
+  /** How long this reading has been accumulating. */
+  windowMs: number;
+  frames: { samples: number; p50: number; p95: number; max: number; over50: number; over100: number };
+  timers: Record<string, PerfTimer>;
+  counts: Record<string, number>;
+  context: Record<string, number>;
+}
+
+const FRAME_SAMPLES = 1800; // about 30s at 60fps
+
+export function createPerfMeter(now: () => number = () => performance.now()) {
+  let since = now();
+  let frames: number[] = [];
+  let over50 = 0;
+  let over100 = 0;
+  let timers: Record<string, PerfTimer> = {};
+  let counts: Record<string, number> = {};
+  let context: Record<string, number> = {};
+  const at = (sorted: number[], q: number) =>
+    sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))]! : 0;
+  const round = (ms: number) => Math.round(ms * 10) / 10;
+  return {
+    /** One JS frame took `ms` since the previous one. */
+    frame(ms: number): void {
+      frames.push(ms);
+      if (frames.length > FRAME_SAMPLES) frames.shift();
+      if (ms > 50) over50 += 1;
+      if (ms > 100) over100 += 1;
+    },
+    /** Run `work` and charge its duration to `name`. */
+    time<T>(name: string, work: () => T): T {
+      const start = now();
+      try {
+        return work();
+      } finally {
+        const ms = now() - start;
+        const timer = (timers[name] ??= { count: 0, totalMs: 0, maxMs: 0 });
+        timer.count += 1;
+        timer.totalMs += ms;
+        if (ms > timer.maxMs) timer.maxMs = ms;
+      }
+    },
+    count(name: string, by = 1): void {
+      counts[name] = (counts[name] ?? 0) + by;
+    },
+    /** A fact about what is being measured, such as how many messages the chat holds. */
+    set(name: string, value: number): void {
+      context[name] = value;
+    },
+    read(): PerfReading {
+      const sorted = [...frames].sort((a, b) => a - b);
+      return {
+        windowMs: Math.round(now() - since),
+        frames: {
+          samples: sorted.length,
+          p50: round(at(sorted, 0.5)),
+          p95: round(at(sorted, 0.95)),
+          max: round(sorted.at(-1) ?? 0),
+          over50,
+          over100,
+        },
+        timers: Object.fromEntries(
+          Object.entries(timers).map(([name, t]) => [
+            name,
+            { count: t.count, totalMs: round(t.totalMs), maxMs: round(t.maxMs) },
+          ]),
+        ),
+        counts: { ...counts },
+        context: { ...context },
+      };
+    },
+    reset(): void {
+      since = now();
+      frames = [];
+      over50 = 0;
+      over100 = 0;
+      timers = {};
+      counts = {};
+    },
+  };
+}
+
+export const perf = createPerfMeter();
+
+let watchers = 0;
+let handle: number | undefined;
+/** Sample JS frame time while a chat is on screen. Returns the function that stops it. */
+export function watchFrames(): () => void {
+  watchers += 1;
+  if (watchers === 1) {
+    let last = performance.now();
+    const tick = () => {
+      const next = performance.now();
+      perf.frame(next - last);
+      last = next;
+      handle = requestAnimationFrame(tick);
+    };
+    handle = requestAnimationFrame(tick);
+  }
+  return () => {
+    watchers -= 1;
+    if (watchers === 0 && handle !== undefined) cancelAnimationFrame(handle);
+  };
+}
+
+let lastKeyAt = -Infinity;
+/** A key was typed in the composer. */
+export function noteKeystroke(): void {
+  perf.count('composer.keystroke');
+  lastKeyAt = performance.now();
+}
+/** The chat surface redrew. One that lands right after a keystroke was caused by typing. */
+export function noteChatRender(): void {
+  perf.count('chat.render');
+  if (performance.now() - lastKeyAt < 300) perf.count('chat.render.typing');
+}
+
+const per = (timer: PerfTimer | undefined) =>
+  timer?.count ? `${(timer.totalMs / timer.count).toFixed(1)} avg, ${timer.maxMs} max, ${timer.count}x` : 'none yet';
+
+/** The reading as labelled lines, for the Room health sheet and the copied dump. */
+export function perfLines(reading: PerfReading): [label: string, value: string][] {
+  const seconds = Math.max(1, reading.windowMs / 1000);
+  const keys = reading.counts['composer.keystroke'] ?? 0;
+  return [
+    ['measured for', `${Math.round(seconds)}s`],
+    ['chat size', `${reading.context['chat.messages'] ?? 0} msgs, ${reading.context['chat.chars'] ?? 0} chars`],
+    ['frame ms (p50 / p95 / max)', `${reading.frames.p50} / ${reading.frames.p95} / ${reading.frames.max}`],
+    ['stalls over 50ms / 100ms', `${reading.frames.over50} / ${reading.frames.over100}`],
+    ['chat redraws', `${reading.counts['chat.render'] ?? 0} (${((reading.counts['chat.render'] ?? 0) / seconds).toFixed(1)}/s)`],
+    ['redraws per keystroke', keys ? `${((reading.counts['chat.render.typing'] ?? 0) / keys).toFixed(1)} over ${keys} keys` : 'type to measure'],
+    ['receipt scan ms', per(reading.timers['receiptKey'])],
+    ['transcript build ms', per(reading.timers['transcript.build'])],
+    ['draft save ms (per key)', per(reading.timers['draft.put'])],
+    ['history save ms', per(reading.timers['save.serialize'])],
+    ['history size', `${Math.round((reading.context['save.bytes'] ?? 0) / 1024)} KB`],
+  ];
+}
