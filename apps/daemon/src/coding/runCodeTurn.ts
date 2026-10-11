@@ -11,6 +11,9 @@ import {
   ensureWorkspace,
   reviewDiff,
   type Workspace,
+  headSha,
+  numstatSince,
+  turnChangeCounts,
 } from './worktree.js';
 import {
   consumeResumed,
@@ -172,6 +175,15 @@ export async function runCodeTurn(
       ? req.expectedBranch
       : undefined;
 
+  // For the phone's "+N -M" line. Counted against the commit the turn started on, less what was
+  // already uncommitted then. Two `git diff --numstat` calls; a failure only loses the line.
+  const startHead = await headSha(ws.path).catch(() => undefined);
+  const dirtyAtStart = startHead ? await numstatSince(ws.path, startHead).catch(() => undefined) : undefined;
+  const turnChanges = async () => {
+    if (!startHead || !dirtyAtStart) return undefined;
+    return turnChangeCounts(dirtyAtStart, await numstatSince(ws.path, startHead));
+  };
+
   const execute = async () => {
   // A resumed handle whose Claude Code session is present on disk is LIVE — a slow first
   // token is it planning, not a dead handle hanging — so give it a generous budget before
@@ -203,12 +215,14 @@ export async function runCodeTurn(
         send({ ...ev, requestId: req.id });
         return;
       }
+      const changes = await turnChanges().catch(() => undefined);
       send({
         type: 'code_result',
         requestId: req.id,
         branch: ws.branch,
         // Kept for older clients; an empty value carries no per-turn attribution.
         diff: '',
+        ...(changes ? { changes } : {}),
         summary: ev.text,
         mode: ws.mode,
         ...(movedFrom ? { movedFrom } : {}),

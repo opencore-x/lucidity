@@ -343,6 +343,38 @@ export async function archivedHead(repoRoot: string, workerId: string): Promise<
   return git(repoRoot, ['rev-parse', '--verify', '--quiet', `${archivedWorktreeRef(workerId)}^`]).then((s) => s.trim() || undefined, () => undefined);
 }
 
+/** Per-file added and removed line counts for everything in a folder that differs from `base`,
+ *  committed or not. Tracked files only; a binary file counts as zero lines. */
+export async function numstatSince(path: string, base: string): Promise<Map<string, [added: number, removed: number]>> {
+  const out = await git(path, ['diff', '--numstat', '-z', base]);
+  const stats = new Map<string, [number, number]>();
+  for (const row of out.split('\0')) {
+    const [added, removed, file] = row.split('\t');
+    if (file) stats.set(file, [Number(added) || 0, Number(removed) || 0]);
+  }
+  return stats;
+}
+
+/** What changed between two readings of {@link numstatSince} taken against the same base: the
+ *  turn's own work, with whatever was already uncommitted when it started taken out. */
+export function turnChangeCounts(
+  before: Map<string, [number, number]>,
+  after: Map<string, [number, number]>,
+): { added: number; removed: number; files: string[] } | undefined {
+  let added = 0;
+  let removed = 0;
+  const files: string[] = [];
+  for (const file of new Set([...before.keys(), ...after.keys()])) {
+    const [a0, r0] = before.get(file) ?? [0, 0];
+    const [a1, r1] = after.get(file) ?? [0, 0];
+    if (a0 === a1 && r0 === r1) continue;
+    added += Math.max(0, a1 - a0);
+    removed += Math.max(0, r1 - r0);
+    if (files.length < 40) files.push(file);
+  }
+  return files.length ? { added, removed, files } : undefined;
+}
+
 /** The commit checked out in a folder. */
 export async function headSha(path: string): Promise<string> {
   return (await git(path, ['rev-parse', 'HEAD'])).trim();

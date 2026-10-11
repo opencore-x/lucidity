@@ -15,6 +15,7 @@ import {
   currentBranch,
   sessionBranch,
   sessionWorktreePath,
+  turnChangeCounts,
   githubWebUrlFromRemote,
   repoWebUrl,
   type Workspace,
@@ -440,4 +441,11 @@ test('a removed legacy worktree reopens its surviving branch without resetting c
     assert.equal(git(restored.path, ['rev-parse', 'HEAD']), head);
     assert.equal(readFileSync(join(restored.path, 'keep.txt'), 'utf8'), 'saved');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('a turn\'s change counts leave out what was already uncommitted when it started', () => {
+  const before = new Map<string, [number, number]>([['dirty.ts', [3, 1]], ['same.ts', [2, 2]]]);
+  const after = new Map<string, [number, number]>([['dirty.ts', [5, 1]], ['same.ts', [2, 2]], ['new.ts', [10, 0]]]);
+  assert.deepEqual(turnChangeCounts(before, after), { added: 12, removed: 0, files: ['dirty.ts', 'new.ts'] });
+  assert.equal(turnChangeCounts(before, before), undefined);
 });

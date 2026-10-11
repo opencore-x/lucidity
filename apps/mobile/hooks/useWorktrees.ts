@@ -241,11 +241,12 @@ export function useWorktrees() {
               tools: [...(m.tools ?? []), { name, afterChars: m.text.length }],
             }));
         },
-        onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning) => {
+        onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning, changes) => {
           patchWorker(workerId, { diff: '', branch });
           patch((m) => compactDiff({
             ...m,
             diff,
+            ...(changes ? { changes } : {}),
             branch,
             mode,
             movedFrom,
