@@ -492,9 +492,13 @@ export function useWorktrees() {
     const client = getSharedRoomClient();
     const lane = stateRef.current.workers[workerId];
     if (!client || !lane) return;
-    const requestId = stoppableTurn(lane.messages)?.requestId ?? lane.turnId;
-    if (requestId) client.stop(requestId);
-  }, []);
+    const running = stoppableTurn(lane.messages);
+    const requestId = running?.requestId ?? lane.turnId;
+    if (!requestId) return;
+    client.stop(requestId, running
+      ? { sinceSeq: running.lastSeq ?? 0, cb: workerTurnCallbacks(workerId, running.id) }
+      : undefined);
+  }, [workerTurnCallbacks]);
 
   const steerQueued = React.useCallback(
     async (workerId: string, id: string) => {

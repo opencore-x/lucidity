@@ -561,6 +561,24 @@ test('a retryable pull-deferred error keeps the grace timer, so the turn still s
   client.close();
 });
 
+test('Stop on a turn nothing is listening for asks for its outcome instead of doing nothing', async () => {
+  const { client, socket } = await makeClient({ lostGraceMs: 10_000 });
+  socket().open();
+  const id = '0190bd5e-6c3f-7abc-8def-000000000777';
+  const sentKinds = () => socket().sent.map((raw: string) => JSON.parse(raw).kind);
+  client.stop(id); // no callbacks to settle with: still nothing to do
+  assert.deepEqual(sentKinds().filter((kind: string) => kind === 'pull' || kind === 'cancel'), []);
+  let done = '';
+  client.stop(id, { sinceSeq: 0, cb: { ...NOOP, onDone: (text: string) => { done = text; } } });
+  assert.deepEqual(sentKinds().filter((kind: string) => kind === 'pull' || kind === 'cancel'), ['pull', 'cancel']);
+  assert.equal(client.hasSubscription(id), true);
+  // The computer had already finished the turn, so it replays the outcome.
+  socket().message({ type: 'done', requestId: id, text: 'finished earlier', seq: 1 });
+  assert.equal(done, 'finished earlier');
+  assert.equal(client.hasSubscription(id), false);
+  client.close();
+});
+
 // ── Background-freeze stranding (the "no reply after unlocking" gap) ──
 
 test('resumeForeground strands an in-flight turn the reconnect left dangling', async () => {

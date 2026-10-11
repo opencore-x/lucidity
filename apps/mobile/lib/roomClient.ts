@@ -1268,17 +1268,27 @@ export class LucidRoomClient {
     if (this.ws && this.status === 'open') this.ws.send(payload);
   }
 
-  /** The composer's stop button. Tells the daemon to abort AND settles the turn locally the
-   *  same instant, rather than waiting on the daemon's `cancelled` echo — that echo never
-   *  arrives when the run is wedged (e.g. a `Bash` tool hung for minutes), which used to pin
-   *  the turn as 'streaming' forever: a stop button that did nothing and a composer stuck
-   *  disabled, with no way to ask again. Forgetting the request (`finish`) also drops any
-   *  late daemon event for it, so a stopped turn stays stopped even if the daemon frees up
-   *  and replies minutes later. */
-  stop(requestId: string): void {
-    if (!this.pending.has(requestId)) return;
-    // The provider still owns its writer until the daemon acknowledges cancellation.
-    // Keep replay subscribed so disconnecting during Stop cannot lose the outcome.
+  /**
+   * The composer's stop button. Asks the daemon to abort; the provider still owns its writer
+   * until the daemon acknowledges, so the subscription stays for the `cancelled` (or, if the
+   * run had already finished, the replayed outcome).
+   *
+   * `orphan` covers a turn whose bubble still shows running while nothing here is listening
+   * for it: its subscription was dropped, or a recovery pull went out and was never answered.
+   * Stop used to return silently on those, a red button that did nothing. It now re-subscribes
+   * with a fresh pull first, so the daemon's replay settles the turn, or the grace timer does
+   * if the computer never answers.
+   */
+  stop(requestId: string, orphan?: { sinceSeq: number; cb: AskCallbacks }): void {
+    if (!this.pending.has(requestId)) {
+      if (!orphan) return;
+      this.pulling.delete(requestId);
+      this.lost.delete(requestId);
+      const timer = this.lostTimers.get(requestId);
+      if (timer) clearTimeout(timer);
+      this.lostTimers.delete(requestId);
+      this.pull(requestId, orphan.sinceSeq, orphan.cb);
+    }
     this.cancel(requestId);
   }
 
