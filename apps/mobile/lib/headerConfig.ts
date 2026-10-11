@@ -20,8 +20,9 @@ export const LARGE_TITLE_SCREEN_OPTIONS = {
  *
  * iOS leaves about 4pt, which is right when the title sits directly on a plain table. Our
  * screens are `insetGrouped`, so the first thing under the title is a rounded card with its
- * own edge — at 4pt the card crowds the title's baseline. This is applied as `padding` on
- * the List (the title is drawn by the nav bar, not by the list), so it spaces the content
- * without touching the title itself.
+ * own edge — at 4pt the card crowds the title's baseline. Apply it to the FIRST `Section`
+ * with `listSectionMargins({ length, edges: 'top' })`, which `underTitle()` in
+ * `components/native/ListScreen` does. Never as `padding` on the List: that resizes the
+ * list, leaves a band of bare screen behind the title, and the title stops collapsing.
  */
 export const LARGE_TITLE_CONTENT_GAP = 10;
