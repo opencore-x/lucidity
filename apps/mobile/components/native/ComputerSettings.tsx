@@ -589,7 +589,7 @@ function LucidDaemonScreen() {
                   key={`tz-${config.timezone ?? ''}`}
                   value={draft.timezone}
                   onCommit={(t) => patchDraft({ timezone: t })}
-                  placeholder="Asia/Kolkata"
+                  placeholder="America/New_York"
                 />
               </HStack>
             </Section>
