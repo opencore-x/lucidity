@@ -1,3 +1,4 @@
+import { noteChatRender, perf, watchFrames } from '@/lib/perfMeter';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { canResendTurn, isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
@@ -1207,7 +1208,17 @@ export function ChatSurface({
     setEndInView(true);
   }
 
-  const transcript = React.useMemo(() => transcriptMessages(messages), [messages]);
+  const transcript = React.useMemo(
+    () => perf.time('transcript.build', () => transcriptMessages(messages)),
+    [messages]
+  );
+  // The stutter meter (#504), as on iOS.
+  React.useEffect(() => {
+    perf.set('chat.messages', messages.length);
+    perf.set('chat.chars', messages.reduce((total, message) => total + message.text.length, 0));
+  }, [messages]);
+  React.useEffect(noteChatRender);
+  React.useEffect(() => watchFrames(), []);
   const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
 
   const scrollRef = React.useRef<ScrollView>(null);

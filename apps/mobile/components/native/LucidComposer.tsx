@@ -1,3 +1,4 @@
+import { noteKeystroke, perf } from '@/lib/perfMeter';
 import { useAgentCommands } from '@/hooks/useAgentCommands';
 import { useAgentModels } from '@/hooks/useAgentModels';
 import { agentModelLabel, composerModelPreferences } from '@/lib/agentModels';
@@ -341,8 +342,9 @@ export const LucidComposer = React.forwardRef<
   // Held in a ref so the imperative handle's stable closures always call the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
   onChangeTextRef.current = (text) => {
+    noteKeystroke();
     const store = useComputerDraftStore.getState();
-    store.put(draftKey, { ...store.drafts[draftKey], text, images });
+    perf.time('draft.put', () => store.put(draftKey, { ...store.drafts[draftKey], text, images }));
     onChangeText?.(text);
   };
   useNativeTextChange(textState, (text) => {
