@@ -1,3 +1,4 @@
+import { compactDiff, compactDiffs, type DiffChanges } from '@/lib/diffChanges';
 import { perf } from '@/lib/perfMeter';
 import { observeTurn } from '@/lib/observedTurn';
 import { appendTurnDeltas, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
@@ -97,7 +98,10 @@ export interface AskMessage {
    *  order they actually happened (like the Claude Code CLI), plus the resulting
    *  diff/branch. */
   tools?: { name: string; afterChars: number }[];
+  /** Empty on a coding turn; its presence marks one. The diff's text is never kept (see `changes`). */
   diff?: string;
+  /** What a coding turn changed: line counts and file names, in place of the diff. */
+  changes?: DiffChanges;
   branch?: string;
   /** Where the turn ran. Decides whether `diff` is committed on `branch` (worktree) or sitting
    *  uncommitted in the user's checkout (in-place, #128) — the bubble must not claim otherwise. */
@@ -460,7 +464,10 @@ function useLucidAskState() {
     let alive = true;
     void loadSessions(accountId ?? '').then((data) => {
       if (alive && data) {
-        const healed = healOrphanedTurns(data.sessions);
+        // Saved chats from before diffs were dropped still carry them; shed that weight on load.
+        const healed = healOrphanedTurns(
+          Object.fromEntries(Object.entries(data.sessions).map(([id, messages]) => [id, compactDiffs(messages)]))
+        );
         setSessions(healed);
         setSessionIds(data.sessionIds);
         setActiveRepo(data.activeRepo ?? null);
@@ -648,7 +655,7 @@ function useLucidAskState() {
         },
         onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning) => {
           flush();
-          patch((m) => ({
+          patch((m) => compactDiff({
             ...prep(m),
             diff,
             branch,

@@ -1,3 +1,4 @@
+import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
@@ -100,7 +101,8 @@ export function useWorktrees() {
     void loadWorktrees(accountId ?? '')
       .then((data) => {
         if (!alive || !data) return;
-        const healed = healLanes(data.workers);
+        const healed = healLanes(Object.fromEntries(Object.entries(data.workers).map(([id, lane]) =>
+          [id, { ...lane, diff: lane.diff ? '' : lane.diff, messages: compactDiffs(lane.messages) }])));
         // A spawn can land while this read is still in flight, so restored lanes go UNDER
         // whatever is already live rather than over it.
         if (Object.keys(healed).length || data.selectedWorktrees) {
@@ -240,8 +242,8 @@ export function useWorktrees() {
             }));
         },
         onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning) => {
-          patchWorker(workerId, { diff, branch });
-          patch((m) => ({
+          patchWorker(workerId, { diff: '', branch });
+          patch((m) => compactDiff({
             ...m,
             diff,
             branch,

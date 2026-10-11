@@ -59,9 +59,10 @@ export function handoffTranscript(messages: AskMessage[], max = MAX_TRANSCRIPT):
     const lines: string[] = [];
     if (m.text.trim()) lines.push(m.text.trim());
     if (m.tools?.length) lines.push(`(Tools used: ${toolSummary(m.tools)})`);
-    if (m.diff?.trim()) {
+    const changed = m.changes?.files ?? (m.diff?.trim() ? changedFiles(m.diff) : []);
+    if (changed.length) {
       const where = m.mode === 'in-place' ? 'in the checkout' : `on ${m.branch ?? 'its branch'}`;
-      lines.push(`(Changed, ${where}: ${changedFiles(m.diff).join(', ')})`);
+      lines.push(`(Changed, ${where}: ${changed.join(', ')})`);
     }
     if (m.state === 'error') lines.push(`(This turn failed${m.note ? `: ${m.note}` : ''})`);
     else if (m.state === 'interrupted' || m.state === 'incomplete' || m.state === 'cancelled')
