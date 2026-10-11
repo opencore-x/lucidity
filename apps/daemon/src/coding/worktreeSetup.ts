@@ -20,10 +20,15 @@ function matches(repoRoot: string, pattern: string): string[] {
     .map((entry) => posix.join(dir, entry));
 }
 
+/** The files the copy list matches in the repository right now. */
+export function matchedFiles(repoRoot: string, include: string[]): string[] {
+  return [...new Set(include.flatMap((pattern) => matches(repoRoot, pattern)))];
+}
+
 /** Copy the repository's listed files into the worktree. A file already there is never overwritten. */
 export function copyIncludedFiles(repoRoot: string, worktree: string, include: string[]): string[] {
   const copied: string[] = [];
-  for (const file of new Set(include.flatMap((pattern) => matches(repoRoot, pattern)))) {
+  for (const file of matchedFiles(repoRoot, include)) {
     const to = join(worktree, file);
     if (existsSync(to)) continue;
     mkdirSync(dirname(to), { recursive: true });
@@ -33,7 +38,7 @@ export function copyIncludedFiles(repoRoot: string, worktree: string, include: s
   return copied;
 }
 
-/** Run the repository's setup command in the worktree. */
+/** Run one of the repository's commands (setup or archive) in the worktree. */
 export async function runSetupScript(repoRoot: string, worktree: string, name: string, setup: string): Promise<void> {
   await exec('/bin/sh', ['-c', setup], {
     cwd: worktree,

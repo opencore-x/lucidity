@@ -62,6 +62,7 @@ import { cloneRepo } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
+import { mergedPrHead } from './coding/listPrs.js';
 import { sweepStaleRequests } from './sweepStale.js';
 import { runSetup } from './setup/server.js';
 import { runClientSetup } from './mcp/clients.js';
@@ -547,6 +548,13 @@ async function main(): Promise<void> {
         })
       : null;
 
+  // Archive-on-merge has no event to hang on (the merge happens on GitHub), so look every few
+  // minutes. It asks gh only for worktrees in repositories that turned the setting on.
+  const mergedSweep = setInterval(() => {
+    void workspaces.archiveMerged(mergedPrHead).catch(() => {});
+  }, 5 * 60_000);
+  mergedSweep.unref();
+
   const tz = config.timezone ? ` ${config.timezone}` : '';
   const next = automationStore
     .jobs()
@@ -580,6 +588,7 @@ async function main(): Promise<void> {
     const stoppedAutomations = automations.stop();
     chatServer.close();
     branchWatcher?.stop();
+    clearInterval(mergedSweep);
     roomClient.stop();
     roomController.abort();
     shuttingDown = (async () => {

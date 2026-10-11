@@ -12,7 +12,18 @@ export const RepoSettingsSchema = z.object({
   setup: z.string().trim().max(2000).optional(),
   /** Remote branch new worktrees start from, e.g. `origin/main`. Unset uses the remote default. */
   baseRef: z.string().trim().max(200).optional(),
+  /** Shell command run in a worktree just before it is archived. A failure stops the archive. */
+  archiveScript: z.string().trim().max(2000).optional(),
+  /** Archive a worktree once the pull request for its branch has merged. */
+  archiveOnMerge: z.boolean().optional(),
+  /** Delete the local branch when a worktree is archived. Restore brings it back from the snapshot. */
+  deleteBranchOnArchive: z.boolean().optional(),
 });
+/** Where a repository lives on the computer, and what its copy list matches there right now. */
+export const RepoPlacesSchema = z.object({
+  root: z.string(), worktrees: z.string(), copyMatches: z.array(z.string()),
+});
+export type RepoPlaces = z.infer<typeof RepoPlacesSchema>;
 export type RepoSettings = z.infer<typeof RepoSettingsSchema>;
 
 export const WorkerWorkspaceSchema = z.object({
@@ -73,5 +84,6 @@ export const WorkspaceSnapshotSchema = z.object({
   legacyMessages: z.array(SavedChatMessageSchema).optional(),
   nextBefore: z.string().optional(),
   settings: RepoSettingsSchema.optional(),
+  places: RepoPlacesSchema.optional(),
 });
 export type WorkspaceSnapshot = z.infer<typeof WorkspaceSnapshotSchema>;

@@ -82,3 +82,57 @@ test('a repository with no settings runs nothing, whatever files it carries', as
     assert.equal(existsSync(join(path, 'ran')), false);
   } finally { f.close(); }
 });
+
+test('settings report where the repository lives and what the copy list matches', async () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.repo, '.env'), 'SECRET=1');
+    const saved = await f.registry.command({ action: 'save-settings', repoId: 'repo', settings: { copy: ['.env', 'missing.txt'] } });
+    assert.deepEqual(saved.places?.copyMatches, ['.env']);
+    assert.equal(saved.places?.worktrees, join(f.base, 'wt', 'repo'));
+    assert.equal(typeof saved.places?.root, 'string');
+  } finally { f.close(); }
+});
+
+test('the archive command runs first, a failure keeps the worktree, and a deleted branch comes back on restore', async () => {
+  const f = fixture();
+  try {
+    await f.registry.command({ action: 'save-settings', repoId: 'repo', settings: { copy: [], archiveScript: 'exit 4', deleteBranchOnArchive: true } });
+    const id = uuidv7();
+    const worker = await f.registry.create('repo', id);
+    const path = join(f.base, 'wt', 'repo', id);
+    writeFileSync(join(path, 'work'), 'done');
+    git(path, 'add', 'work'); git(path, '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'work');
+    writeFileSync(join(path, 'draft'), 'unfinished');
+    await assert.rejects(f.registry.command({ action: 'archive', repoId: 'repo', workerId: id }), /archive command failed/);
+    assert.equal(existsSync(path), true);
+    await f.registry.command({ action: 'save-settings', repoId: 'repo', settings: { copy: [],
+      archiveScript: `printf %s "$LUCIDITY_WORKTREE_NAME" > ${JSON.stringify(join(f.root, 'archived'))}`, deleteBranchOnArchive: true } });
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: id });
+    assert.equal(readFileSync(join(f.root, 'archived'), 'utf8'), worker.title);
+    assert.equal(existsSync(path), false);
+    assert.equal(git(f.repo, 'branch', '--list', worker.branch!), '');
+    await f.registry.command({ action: 'restore', repoId: 'repo', workerId: id });
+    assert.equal(git(path, 'log', '-1', '--format=%s'), 'work');
+    assert.equal(readFileSync(join(path, 'draft'), 'utf8'), 'unfinished');
+    assert.equal(git(path, 'branch', '--show-current'), worker.branch);
+  } finally { f.close(); }
+});
+
+test('a worktree is archived once its pull request merged, unless it has moved on or the repository did not ask', async () => {
+  const f = fixture();
+  try {
+    const id = uuidv7();
+    const worker = await f.registry.create('repo', id);
+    const path = join(f.base, 'wt', 'repo', id);
+    const tip = git(path, 'rev-parse', 'HEAD');
+    const merged = async (_root: string, branch: string) => (branch === worker.branch ? tip : undefined);
+    assert.deepEqual(await f.registry.archiveMerged(merged), []);
+    await f.registry.command({ action: 'save-settings', repoId: 'repo', settings: { copy: [], archiveOnMerge: true } });
+    assert.deepEqual(await f.registry.archiveMerged(async () => 'someotherhead'), []);
+    assert.deepEqual(await f.registry.archiveMerged(async () => undefined), []);
+    assert.deepEqual(await f.registry.archiveMerged(merged), [id]);
+    assert.equal(f.registry.list()[0]?.state, 'archived');
+    assert.equal(existsSync(path), false);
+  } finally { f.close(); }
+});
