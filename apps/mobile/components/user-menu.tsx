@@ -1,14 +1,12 @@
-import { disableReminderDelivery } from '@/lib/notifications';
 import * as React from 'react';
 import { Host, Menu, Section, Button, Image, Text, ZStack } from '@expo/ui/swift-ui';
 import { frame, glassEffect, resizable, clipShape, padding } from '@/lib/ui/modifiers';
-import { useAuth, useUser } from '@clerk/clerk-expo';
+import { useUser } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
 import { useMe } from '@/hooks/useMe';
 import { useUnreadCount } from '@/hooks/useNotifications';
-import { disableQuickCapture } from '@/lib/quickCapture';
 import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
 import { taskSyncLabel } from '@/lib/local-sync/task-status';
 
@@ -32,7 +30,6 @@ function getInitials(name: string): string {
  */
 export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   const { user } = useUser();
-  const { signOut } = useAuth();
   const router = useRouter();
   const { colorScheme, setColorScheme } = useColorScheme();
 
@@ -70,10 +67,6 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   const onSettings = () => router.push('/settings');
   const onActivity = () => router.push('/notifications');
   const onTaskSync = () => router.push('/task-sync');
-  const onSignOut = () => {
-    disableQuickCapture();
-    void disableReminderDelivery().finally(() => signOut());
-  };
 
   const avatarLabel = avatarUri ? (
     <Image
@@ -149,12 +142,6 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
           />
           <Button label="Settings" systemImage="gearshape.fill" onPress={onSettings} />
         </Section>
-        <Button
-          label="Sign Out"
-          systemImage="rectangle.portrait.and.arrow.right"
-          role="destructive"
-          onPress={onSignOut}
-        />
       </Menu>
     </Host>
   );
