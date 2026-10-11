@@ -33,6 +33,7 @@ import { useTabSlots } from '@/hooks/useTabSlots';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter, type Href } from 'expo-router';
 import { useMe } from '@/hooks/useMe';
+import { useSignOut } from '@/hooks/useSignOut';
 import { useRunningApp } from '@/hooks/useAppUpdates';
 import { Monogram } from '@/components/native/Monogram';
 import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
@@ -150,6 +151,7 @@ export default function SettingsScreen() {
   const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
   const me = useMe().data;
+  const signOut = useSignOut();
 
   const running = useRunningApp(packageVersion);
 
@@ -174,20 +176,19 @@ export default function SettingsScreen() {
           </Section>
         ) : null}
 
-        <Section title="Account">
-          <NavRow systemImage="hand.raised" label="Blocked people" accent={accent} chevron={chevron} onPress={() => router.push('/messaging-safety')} />
-          <NavRow systemImage="trash" label="Delete account" accent={accent} chevron={chevron} onPress={() => router.push('/account/delete')} />
-        </Section>
+        {/* Signing out, blocked people and deletion live on the profile behind the card
+            above. Without a handle, or while the account hasn't loaded, there is no card,
+            so the two ways out stay reachable here. */}
+        {me?.handle ? null : (
+          <Section
+            title="Account"
+            modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}>
+            <NavRow systemImage="rectangle.portrait.and.arrow.right" label="Sign out" accent={accent} chevron={chevron} onPress={signOut} />
+            <NavRow systemImage="trash" label="Delete account" accent={accent} chevron={chevron} onPress={() => router.push('/account/delete')} />
+          </Section>
+        )}
 
-        {/* Carries the top gap only when the account card above it isn't rendered — the
-            air belongs under the large title, not between two sections. */}
-        <Section
-          title="Lucid"
-          modifiers={
-            me?.handle
-              ? []
-              : [listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]
-          }>
+        <Section title="Lucid">
           <NavRow
             systemImage="waveform"
             label="Voice"

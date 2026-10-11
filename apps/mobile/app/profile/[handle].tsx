@@ -30,6 +30,7 @@ import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
 import { normalizeHandle } from '@lucidity/shared';
 import { useMe } from '@/hooks/useMe';
+import { useSignOut } from '@/hooks/useSignOut';
 import {
   useHandleLookup,
   useConnections,
@@ -188,6 +189,14 @@ export default function ProfileScreen() {
   // an optional member expression but the body dereferences it after a guard.
   const personHandle = person?.handle ?? null;
   const isSelf = relationship.kind === 'self';
+
+  const signOut = useSignOut();
+  const onSignOut = React.useCallback(() => {
+    Alert.alert('Sign out?', undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign out', style: 'destructive', onPress: signOut },
+    ]);
+  }, [signOut]);
 
   // Skipped on your own profile: the server answers [] there, and asking anyway would
   // flash an empty section on the screen you look at most.
@@ -423,6 +432,36 @@ export default function ProfileScreen() {
                           </HStack>
                         </Section>
                       ) : null}
+                      <Section>
+                        <NavRow
+                          label="Blocked people"
+                          systemImage="hand.raised"
+                          accent={BLUE}
+                          chevron={scheme === 'dark' ? '#5B5B5F' : '#C7C7CC'}
+                          onPress={() => router.push('/messaging-safety')}
+                        />
+                      </Section>
+                      {/* Deleting sits in the footer as plain small text on purpose: it has
+                          to be findable, and it should never be the thing a thumb lands on. */}
+                      <Section
+                        footer={
+                          <Button
+                            onPress={() => router.push('/account/delete')}
+                            modifiers={[buttonStyle('plain')]}>
+                            <UIText
+                              modifiers={[
+                                font({ size: 13 }),
+                                foregroundStyle(MUTED),
+                                frame({ maxWidth: Infinity, alignment: 'center' }),
+                                padding({ top: 12 }),
+                                contentShape(shapes.rectangle()),
+                              ]}>
+                              Delete account
+                            </UIText>
+                          </Button>
+                        }>
+                        <ActionRow label="Sign out" color="#FF453A" onPress={onSignOut} />
+                      </Section>
                     </>
                   ) : null}
 
