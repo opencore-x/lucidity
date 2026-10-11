@@ -1078,9 +1078,15 @@ function useLucidAskState() {
       const running = requestId
         ? messages.find((message) => message.requestId === requestId && !message.observed)
         : stoppableTurn(messages, runningRef.current[session]);
-      if (running?.requestId) client.stop(running.requestId);
+      if (!running?.requestId) return;
+      const sinceSeq = running.lastSeq ?? 0;
+      const hasBody = !!running.text || !!running.tools?.length;
+      client.stop(running.requestId, {
+        sinceSeq,
+        cb: makeCallbacks(session, running.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody }),
+      });
     },
-    []
+    [makeCallbacks]
   );
 
   const dropQueued = React.useCallback(async (session: string, lucidId: string) => {
