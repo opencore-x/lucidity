@@ -831,6 +831,13 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     branch: z.string(),
     diff: z.string(),
+    /** What the turn changed in tracked files: line counts and paths. The phone shows this in
+     *  place of a diff. Absent when nothing changed or the count could not be taken. */
+    changes: z.object({
+      added: z.number().int().nonnegative(),
+      removed: z.number().int().nonnegative(),
+      files: z.array(z.string()).max(40),
+    }).optional(),
     summary: z.string().optional(),
     mode: z.enum(WORKSPACE_MODES).optional(),
     // In-place only: the branch the phone expected this turn to land on, echoed back ONLY

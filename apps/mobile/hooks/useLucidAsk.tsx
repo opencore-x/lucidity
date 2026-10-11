@@ -653,11 +653,12 @@ function useLucidAskState() {
             });
           }
         },
-        onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning) => {
+        onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning, changes) => {
           flush();
           patch((m) => compactDiff({
             ...prep(m),
             diff,
+            ...(changes ? { changes } : {}),
             branch,
             mode,
             movedFrom,

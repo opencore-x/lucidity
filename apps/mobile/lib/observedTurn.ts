@@ -46,7 +46,7 @@ export function observeTurn(
   if (event.type === 'cancelled')
     message = { ...message, state: 'cancelled', approvals: undefined };
   if (event.type === 'code_result')
-    message = compactDiff({ ...message, diff: event.diff, branch: event.branch });
+    message = compactDiff({ ...message, diff: event.diff, branch: event.branch, ...(event.changes ? { changes: event.changes } : {}) });
   if (event.type === 'approval_request')
     message.approvals = [
       ...(message.approvals ?? []).filter((approval) => approval.id !== event.id),

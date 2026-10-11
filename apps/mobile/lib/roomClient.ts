@@ -1,3 +1,4 @@
+import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
   type AgentCommandOption,
@@ -232,7 +233,8 @@ export interface AskCallbacks {
     mode?: WorkspaceMode,
     movedFrom?: string,
     seq?: number,
-    checkpointWarning?: string
+    checkpointWarning?: string,
+    changes?: DiffChanges
   ) => void;
   /** The daemon's allowlisted repos (answer to a `repos` request). */
   onRepos?: (repos: RepoRow[]) => void;
@@ -1568,7 +1570,7 @@ export class LucidRoomClient {
       cb.onToolCall?.(ev.name, ev.phase, seq);
     } else if (ev.type === 'code_result') {
       this.clearTimeout(ev.requestId);
-      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom, seq, ev.checkpointWarning);
+      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom, seq, ev.checkpointWarning, ev.changes);
     } else if (ev.type === 'clone_result') {
       this.clearTimeout(ev.requestId);
       cb.onCloneResult?.(ev.repoId);
