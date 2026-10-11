@@ -26,28 +26,36 @@ interface Preset {
   extra?: ModeOpts;
 }
 
+// 112 is ours, not upstream's: a sheet-sized orb tuned between the 64pt preset and the
+// untouched base profile, so the dots stay fine instead of scaling up with the canvas.
 const PRESETS: Record<ModeKey, Record<OrbSize, Preset>> = {
   orbits: {
+    112: { speed: 1.885, count: 1, size: 1 },
     64: { speed: 1.885, count: 1, size: 1 },
     20: { speed: 3.9, count: 0.238, size: 2.4 }
   },
   globe: {
+    112: { speed: 2.015, count: 0.52, size: 1.5, extra: { scanMul: 4.08, dimBase: 0.45 } },
     64: { speed: 2.015, count: 0.42, size: 1.15, extra: { scanMul: 4.08, dimBase: 0.45 } },
     20: { speed: 2.665, count: 0.105, size: 1.75, extra: { scanMul: 4.335, dimBase: 0.45 } }
   },
   rubik: {
+    112: { speed: 1.82, count: 0.58, size: 1.03 },
     64: { speed: 1.82, count: 0.35, size: 1.05 },
     20: { speed: 1.95, count: 0.088, size: 1.9 }
   },
   wave: {
+    112: { speed: 4.388, count: 0.58, size: 1 },
     64: { speed: 4.388, count: 0.341, size: 1 },
     20: { speed: 3.998, count: 0.105, size: 1.6 }
   },
   ribbon: {
+    112: { speed: 2.34, count: 0.5, size: 0.92, extra: { spin: 0, bandMul: 3.9, wobMul: 1 } },
     64: { speed: 2.34, count: 0.25, size: 0.85, extra: { spin: 0, bandMul: 3.9, wobMul: 1 } },
     20: { speed: 3.12, count: 0.051, size: 1.073, extra: { spin: 0, bandMul: 4.94, wobMul: 1 } }
   },
   morph: {
+    112: { speed: 2.405, count: 0.74, size: 0.6, extra: { spread: 1.45 } },
     64: { speed: 2.405, count: 0.54, size: 0.395, extra: { spread: 1.45 } },
     20: { speed: 2.08, count: 0.53, size: 1.011, extra: { spread: 1.45 } }
   }
