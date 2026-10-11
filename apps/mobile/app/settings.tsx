@@ -34,6 +34,7 @@ import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter, type Href } from 'expo-router';
 import { useMe } from '@/hooks/useMe';
 import { useSignOut } from '@/hooks/useSignOut';
+import { useHandlePromptStore } from '@/stores/handlePromptStore';
 import { useRunningApp } from '@/hooks/useAppUpdates';
 import { Monogram } from '@/components/native/Monogram';
 import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
@@ -152,6 +153,7 @@ export default function SettingsScreen() {
 
   const me = useMe().data;
   const signOut = useSignOut();
+  const openHandlePrompt = useHandlePromptStore((s) => s.open);
 
   const running = useRunningApp(packageVersion);
 
@@ -183,6 +185,7 @@ export default function SettingsScreen() {
           <Section
             title="Account"
             modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}>
+            <NavRow systemImage="at" label="Pick a handle" accent={accent} chevron={chevron} onPress={openHandlePrompt} />
             <NavRow systemImage="rectangle.portrait.and.arrow.right" label="Sign out" accent={accent} chevron={chevron} onPress={signOut} />
             <NavRow systemImage="trash" label="Delete account" accent={accent} chevron={chevron} onPress={() => router.push('/account/delete')} />
           </Section>

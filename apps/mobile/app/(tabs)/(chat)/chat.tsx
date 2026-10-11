@@ -37,7 +37,7 @@ import { useConversations } from '@/hooks/useConversations';
 import { usePendingRequests } from '@/hooks/useConnections';
 import { useIsTyping } from '@/stores/chatTypingStore';
 import { useNeedsHandle } from '@/hooks/useMe';
-import { HandleGate } from '@/components/HandleGate';
+import { HandleNeeded } from '@/components/handle-prompt/HandleNeeded';
 import { formatRelativeTime } from '@/utils/helpers';
 import type { ConversationSummary, ConnectionWithUser } from '@lucidity/shared';
 
@@ -175,14 +175,13 @@ export default function ChatScreen() {
   );
 
 
-  // No handle means there is nothing coherent to show here — you can't be found and
-  // can't address anyone — so the gate replaces the screen rather than sitting on top
-  // of it as a dismissible prompt.
+  // No handle means there is nothing coherent to show here: you can't be found and can't
+  // address anyone. The picker itself is the one global sheet, opened from this button.
   if (needsHandle) {
     return (
       <>
         <Stack.Screen options={{ title: 'Messages', headerLargeTitle: false }} />
-        <HandleGate />
+        <HandleNeeded message="Messages work by @handle. It is how people find you and start a chat." />
       </>
     );
   }
