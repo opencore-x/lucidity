@@ -1,3 +1,4 @@
+import { perf } from './perfMeter';
 import { accountWritesBlocked } from './auth/account-deletion';
 
 export interface ChatCacheStorage {
@@ -54,7 +55,8 @@ export function accountChatCache<T>(storage: ChatCacheStorage, options: {
     },
     save(value: T): Promise<void> {
       if (!options.accountId || accountWritesBlocked(scope)) return Promise.resolve();
-      const snapshot = JSON.stringify(value);
+      const snapshot = perf.time('save.serialize', () => JSON.stringify(value));
+      perf.set('save.bytes', snapshot.length);
       return serial(file, () => write(file, snapshot)).catch(() => {});
     },
   };

@@ -1,3 +1,4 @@
+import { perf } from '@/lib/perfMeter';
 import { observeTurn } from '@/lib/observedTurn';
 import { appendTurnDeltas, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
@@ -493,13 +494,15 @@ function useLucidAskState() {
         void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }, accountId ?? '');
     };
   }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
-  const receiptKey = Object.values(sessions)
-    .flatMap((messages) =>
-      messages
-        .filter((message) => message.requestId)
-        .map((message) => `${message.requestId}:${message.state}`)
-    )
-    .join('|');
+  const receiptKey = perf.time('receiptKey', () =>
+    Object.values(sessions)
+      .flatMap((messages) =>
+        messages
+          .filter((message) => message.requestId)
+          .map((message) => `${message.requestId}:${message.state}`)
+      )
+      .join('|')
+  );
   React.useEffect(() => {
     persistRef.current();
   }, [receiptKey]);
