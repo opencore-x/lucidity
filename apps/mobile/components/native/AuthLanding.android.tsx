@@ -10,6 +10,7 @@ import { AuthSheet } from '@/components/native/AuthSheet';
 import { useAuthSheetStore, type AuthStep } from '@/stores/authSheetStore';
 import { useDevTicketSignIn } from '@/lib/auth/devTicketSignIn';
 import { BrandSignature } from '@/components/brand-signature';
+import { LegalNotice } from '@/components/legal-notice';
 import { isSocialSignInPending, useSocialSignInState } from '@/hooks/useSocialSignIn';
 
 const MUTED_GRAY = '#A1A1AA';
@@ -74,6 +75,7 @@ export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
           onPress={openSignUp}
           muted
         />
+        <LegalNotice />
       </View>
 
       {/* Renders nothing in place — it portals to the `BottomSheetModalProvider` at the root, the

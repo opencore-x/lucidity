@@ -97,6 +97,8 @@ const MAP: Record<string, LucideIcon> = {
   'flag.fill': Lucide.Flag,
   'mic.fill': Lucide.Mic,
   'doc.text': Lucide.FileText,
+  'lock.shield': Lucide.ShieldCheck,
+  envelope: Lucide.Mail,
   'list.bullet': Lucide.List,
   'text.alignleft': Lucide.AlignLeft,
   'square.stack': Lucide.Layers,

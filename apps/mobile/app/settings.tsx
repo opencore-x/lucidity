@@ -36,6 +36,7 @@ import { useMe } from '@/hooks/useMe';
 import { useRunningApp } from '@/hooks/useAppUpdates';
 import { Monogram } from '@/components/native/Monogram';
 import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
+import { openPrivacyPolicy, openSupport, openTerms } from '@/lib/legalLinks';
 
 const MUTED_GRAY = '#8E8E93';
 
@@ -261,6 +262,12 @@ export default function SettingsScreen() {
             chevron={chevron}
             onPress={() => router.push('/api-key')}
           />
+        </Section>
+
+        <Section title="About">
+          <NavRow systemImage="lock.shield" label="Privacy policy" accent={accent} chevron={chevron} onPress={() => void openPrivacyPolicy()} />
+          <NavRow systemImage="doc.text" label="Terms of service" accent={accent} chevron={chevron} onPress={() => void openTerms()} />
+          <NavRow systemImage="envelope" label="Contact support" accent={accent} chevron={chevron} onPress={() => void openSupport()} />
         </Section>
 
         <Section>
