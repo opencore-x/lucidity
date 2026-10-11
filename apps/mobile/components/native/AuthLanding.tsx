@@ -12,6 +12,7 @@ import { AuthSheet } from '@/components/native/AuthSheet';
 import { useAuthSheetStore, type AuthStep } from '@/stores/authSheetStore';
 import { useDevTicketSignIn } from '@/lib/auth/devTicketSignIn';
 import { BrandSignature } from '@/components/brand-signature';
+import { LegalNotice } from '@/components/legal-notice';
 import { isSocialSignInPending, useSocialSignInState } from '@/hooks/useSocialSignIn';
 
 const MUTED_GRAY = '#A1A1AA';
@@ -75,6 +76,7 @@ export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
             />
           </VStack>
         </Host>
+        <LegalNotice />
       </View>
 
       {/* The sheet gets its own zero-size host, the same way the global task and project
