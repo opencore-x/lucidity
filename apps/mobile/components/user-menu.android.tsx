@@ -1,8 +1,7 @@
-import { disableReminderDelivery } from '@/lib/notifications';
 import * as React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useAuth, useUser } from '@clerk/clerk-expo';
+import { useUser } from '@clerk/clerk-expo';
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 import { RNMonogram } from '@/components/native/RNMonogram';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -33,7 +32,6 @@ const AVATAR_SIZE = 36;
  */
 export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   const { user } = useUser();
-  const { signOut } = useAuth();
   const router = useRouter();
   const { colorScheme, setColorScheme } = useColorScheme();
 
@@ -55,7 +53,6 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
     if (syncLabel) items.push({ id: 'sync', title: syncLabel });
     items.push({ id: 'theme', title: dark ? 'Light Mode' : 'Dark Mode' });
     items.push({ id: 'settings', title: 'Settings' });
-    items.push({ id: 'signout', title: 'Sign Out', attributes: { destructive: true } });
     return items;
   }, [myHandle, showActivity, unread, syncLabel, dark]);
 
@@ -77,12 +74,9 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
         case 'settings':
           router.push('/settings');
           return;
-        case 'signout':
-          void disableReminderDelivery().finally(() => signOut());
-          return;
       }
     },
-    [myHandle, router, setColorScheme, dark, signOut]
+    [myHandle, router, setColorScheme, dark]
   );
 
   return (
