@@ -30,6 +30,7 @@ import { GlobalTaskSheet } from '@/components/TaskSheet/GlobalTaskSheet';
 import { GlobalProjectSheet } from '@/components/ProjectSheet/GlobalProjectSheet';
 import { GlobalRequestSheet } from '@/components/RequestSheet/GlobalRequestSheet';
 import { GlobalModelSheet } from '@/components/native/GlobalModelSheet';
+import { HandlePromptSheet } from '@/components/handle-prompt/HandlePromptSheet';
 import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
 import { CardStudioProvider } from '@/hooks/useCardStudio';
 
@@ -268,6 +269,7 @@ function Routes() {
       {isSignedIn && <GlobalProjectSheet />}
       {isSignedIn && <GlobalRequestSheet />}
       {isSignedIn && <GlobalModelSheet />}
+      {isSignedIn && <HandlePromptSheet />}
       {/* Above every screen, pushed ones included, so it stays up while an instruction
           navigates. It covers nothing but itself. */}
       {isSignedIn && <ActPill />}
