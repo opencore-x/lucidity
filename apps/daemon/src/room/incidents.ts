@@ -152,6 +152,8 @@ export interface IncidentBundle {
   snapshot?: IncidentSnapshot;
   /** The tail of the phone's diag ring, when the frame carried it. */
   phoneDiag?: IncidentDiagEvent[];
+  /** The phone's stutter-meter reading, when the frame carried one. */
+  perf?: Record<string, unknown>;
 }
 
 /** Severity for picking which turn a bundle headlines. Higher = worse. */
@@ -282,6 +284,7 @@ export interface BuildIncidentOptions {
   /** The phone socket snapshot + diag ring, when the frame carried them — feeds the detectors. */
   snapshot?: IncidentSnapshot;
   diag?: IncidentDiagEvent[];
+  perf?: Record<string, unknown>;
   now?: () => number;
 }
 
@@ -408,6 +411,7 @@ export function buildIncidentBundle(
     timeline: opts.timeline,
     ...(opts.snapshot ? { snapshot: opts.snapshot } : {}),
     ...(opts.diag ? { phoneDiag: opts.diag } : {}),
+    ...(opts.perf ? { perf: opts.perf } : {}),
   };
 }
 

@@ -261,6 +261,8 @@ export const IncidentReportRequestSchema = HarnessRequestBase.extend({
   snapshot: IncidentSnapshotSchema.optional(),
   /** The tail of the phone's diag ring — feeds SUSPEND_GAP and enriches the timeline. */
   diag: z.array(IncidentDiagEventSchema).max(400).optional(),
+  /** The phone's stutter-meter reading (frame times, redraw counts, time in history work). */
+  perf: z.record(z.string(), z.unknown()).optional(),
 });
 
 // ---- Voice diagnostics (Kokoro TTS drop/pause capture) --------------------

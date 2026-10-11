@@ -382,6 +382,7 @@ export async function dispatchRequest(
       reason: req.reason,
       snapshot: req.snapshot,
       diag: req.diag,
+      perf: req.perf,
     });
     const path = writeIncidentBundle(bundle, deps.incidentsDir);
     deps.telemetry?.record(

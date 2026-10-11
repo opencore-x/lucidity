@@ -1,3 +1,4 @@
+import { perf } from './perfMeter';
 import {
   type AgentCommandOption,
   ComputerPresenceSchema,
@@ -741,6 +742,7 @@ export class LucidRoomClient {
           url: snap.url,
         },
         diag: this.incidentDiag(opts?.focusRequestId),
+        perf: perf.read(),
         ...(opts?.focusRequestId ? { focusRequestId: opts.focusRequestId } : {}),
         ...(opts?.reason ? { reason: opts.reason } : {}),
       },

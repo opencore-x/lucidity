@@ -1,3 +1,5 @@
+import { perf } from '@/lib/perfMeter';
+import { PerfBlock } from './PerfBlock';
 import * as React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -159,6 +161,7 @@ export function RoomDiagnostics({
   const [log, setLog] = React.useState<readonly RoomDiagEvent[]>([]);
   const [ledger, setLedger] = React.useState<readonly TurnRecord[]>([]);
   const [now, setNow] = React.useState(() => Date.now());
+  const [perfReading, setPerfReading] = React.useState(() => perf.read());
   const [copied, setCopied] = React.useState(false);
   const [tab, setTab] = React.useState<DiagTab>('turns');
   // Heartbeat is ~half the log and buries the events that matter, so fold it by default.
@@ -179,6 +182,7 @@ export function RoomDiagnostics({
       setLog(getDiagLog().slice(-160));
       setLedger(getLedger());
       setNow(Date.now());
+      setPerfReading(perf.read());
     };
     tick();
     const id = setInterval(tick, POLL_MS);
@@ -349,6 +353,8 @@ export function RoomDiagnostics({
                   />
                 ) : null}
               </View>
+
+              <PerfBlock reading={perfReading} fg={fg} accent={fg} />
 
               {/* Counters as wrapping chips (there are ~14 now) instead of one long mono line. */}
               <View style={styles.chips}>
