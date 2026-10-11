@@ -69,3 +69,17 @@ export async function listPrs(
     return { branch, prs: [], error: (raw.split('\n')[0] ?? '').slice(0, 200) };
   }
 }
+
+/** The head commit of the merged pull request opened from `branch`, if there is one. Never throws. */
+export async function mergedPrHead(repoRoot: string, branch: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await exec(
+      'gh',
+      ['pr', 'list', '--head', branch, '--state', 'merged', '--limit', '1', '--json', 'headRefOid'],
+      { cwd: repoRoot, env: { ...process.env, PATH: GH_PATH }, maxBuffer: 1024 * 1024 },
+    );
+    return (JSON.parse(stdout) as { headRefOid?: string }[])[0]?.headRefOid;
+  } catch {
+    return undefined;
+  }
+}

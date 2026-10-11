@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { RepoSettingsSchema, sessionProvider, type RepoSettings, type RunReview, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
@@ -6,9 +7,9 @@ import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import { resolveRepo } from './repos.js';
-import { archiveWorktree, ensureWorkspace, restoreArchivedFiles, sessionBranch, sessionWorktreePath, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
+import { archiveWorktree, archivedHead, ensureWorkspace, headSha, restoreArchivedFiles, sessionBranch, sessionWorktreePath, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
 import type { CodeTurnRequest } from './runCodeTurn.js';
-import { copyIncludedFiles, runSetupScript } from './worktreeSetup.js';
+import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup.js';
 import { inspectRun, continuationRequest } from './runReview.js';
 
 /** "Worktree 3": the next number this repository has not used. */
@@ -42,7 +43,49 @@ export class WorkspaceRegistry {
   }
   /** How this repository's worktrees are prepared. Nothing is copied or run until the owner sets it. */
   settings(repoId: string): RepoSettings {
-    return this.store.get<RepoSettings>('repo-settings', repoId) ?? { copy: [] };
+    return RepoSettingsSchema.parse(this.store.get<RepoSettings>('repo-settings', repoId) ?? {});
+  }
+  private places(repoId: string) {
+    const root = this.repo(repoId).root;
+    return { root, worktrees: dirname(sessionWorktreePath(repoId, this.baseDir, 'x')),
+      copyMatches: matchedFiles(root, this.settings(repoId).copy) };
+  }
+  /** Run the archive command, then free the folder. Shared by the phone's Archive and archive-on-merge. */
+  private async archive(worker: SavedWorker): Promise<void> {
+    const { repoId, workerId } = worker;
+    if (worker.state === 'creating' || this.setups.has(workerId)) throw new Error('Wait for workspace setup to finish before archiving.');
+    if (this.store.unfinished(worker.conversationId))
+      throw new Error('Stop this worker and its queued messages before archiving it.');
+    // The session checkout is shared with the classic single session, so its folder stays.
+    if (!worker.sessionCheckout) {
+      const root = this.repo(repoId).root;
+      const settings = this.settings(repoId);
+      const path = sessionWorktreePath(repoId, this.baseDir, workerId);
+      if (settings.archiveScript && existsSync(path))
+        await runSetupScript(root, path, worker.title, settings.archiveScript).catch((error) => {
+          const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
+          throw new Error(`The archive command failed, so this worktree was kept. ${detail}`);
+        });
+      await archiveWorktree(root, { path, branch: worker.branch ?? sessionBranch(repoId, workerId), mode: 'worktree' },
+        workerId, { deleteBranch: settings.deleteBranchOnArchive });
+    }
+    this.save({ ...worker, state: 'archived' });
+  }
+  /** Archive ready worktrees whose pull request has merged, in repositories that asked for it.
+   *  A worktree with commits past the merged head, or a turn in flight, is left alone. */
+  async archiveMerged(mergedHead: (repoRoot: string, branch: string) => Promise<string | undefined>): Promise<string[]> {
+    const archived: string[] = [];
+    for (const worker of this.store.list<SavedWorker>('workers')) {
+      if (worker.state !== 'ready' || worker.sessionCheckout || !worker.path || !worker.branch) continue;
+      try {
+        if (!this.settings(worker.repoId).archiveOnMerge || !existsSync(worker.path)) continue;
+        const merged = await mergedHead(this.repo(worker.repoId).root, worker.branch);
+        if (!merged || merged !== await headSha(worker.path)) continue;
+        await this.archive(worker);
+        archived.push(worker.workerId);
+      } catch { /* busy, or the repository is gone: try again on the next sweep */ }
+    }
+    return archived;
   }
   private save(worker: SavedWorker): void {
     this.store.set('workers', worker.workerId, { ...worker, updatedAt: new Date().toISOString() });
@@ -81,15 +124,17 @@ export class WorkspaceRegistry {
         const gitWorkerId = worker.sessionCheckout ? undefined : workerId;
         const path = sessionWorktreePath(repoId, this.baseDir, gitWorkerId);
         const branchExists = await workspaceBranchExists(repo.root, repoId, gitWorkerId);
-        if (worker.legacy && !existsSync(path) && !branchExists)
+        // A branch deleted on archive is re-created from the commit its snapshot was taken on.
+        const archivedTip = gitWorkerId && !branchExists && !existsSync(path) ? await archivedHead(repo.root, workerId) : undefined;
+        if (worker.legacy && !existsSync(path) && !branchExists && !archivedTip)
           throw new Error('The original worker branch and files are missing. Its conversation is preserved; create a new worker for new work.');
         // A known legacy directory is adopted without fetching or resetting it.
-        const base = existsSync(path) || branchExists || previous?.baseSha
+        const base = existsSync(path) || branchExists || archivedTip || previous?.baseSha
           ? previous?.baseSha ? { ref: previous.baseRef!, sha: previous.baseSha } : undefined
           : await workspaceBase(repo.root, this.settings(repoId).baseRef || this.repos().find((r) => r.id === repoId)?.baseRef);
         if (base) this.save({ ...worker, state: 'creating', baseRef: base.ref, baseSha: base.sha });
         const fresh = !existsSync(path);
-        const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: base?.sha });
+        const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: archivedTip ?? base?.sha });
         if (gitWorkerId) await restoreArchivedFiles(repo.root, workspace, workerId);
         const ready: SavedWorker = { ...worker, state: 'ready', error: undefined, path: await realpath(workspace.path),
           branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
@@ -211,7 +256,7 @@ export class WorkspaceRegistry {
       if (!repoId) throw new Error('Select a repository.');
       this.repo(repoId);
       if (action === 'save-settings') this.store.set('repo-settings', repoId, RepoSettingsSchema.parse(command.settings ?? {}));
-      return { workers: this.list(repoId), settings: this.settings(repoId) };
+      return { workers: this.list(repoId), settings: this.settings(repoId), places: this.places(repoId) };
     }
     if (action === 'import' && repoId && command.legacy?.sessionCheckout) {
       const key = createHash('sha256').update(this.repo(repoId).root).digest('hex');
@@ -245,14 +290,7 @@ export class WorkspaceRegistry {
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {
-        if (worker.state === 'creating' || this.setups.has(workerId)) throw new Error('Wait for workspace setup to finish before archiving.');
-        if (this.store.unfinished(worker.conversationId))
-          throw new Error('Stop this worker and its queued messages before archiving it.');
-        // The session checkout is shared with the classic single session, so its folder stays.
-        if (!worker.sessionCheckout)
-          await archiveWorktree(this.repo(repoId).root, { path: sessionWorktreePath(repoId, this.baseDir, workerId),
-            branch: worker.branch ?? sessionBranch(repoId, workerId), mode: 'worktree' }, workerId);
-        this.save({ ...worker, state: 'archived' });
+        await this.archive(worker);
       } else if (action === 'setup') {
         if (worker.state !== 'ready' || worker.sessionCheckout || !worker.path) throw new Error('This worktree is not ready for setup.');
         if (!this.setups.has(workerId)) this.setUp(this.repo(repoId).root, worker);

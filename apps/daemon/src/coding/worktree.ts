@@ -324,7 +324,7 @@ export function archivedWorktreeRef(workerId: string): string {
  * uncommitted work survives. The branch stays. Throws before removing anything if the
  * snapshot cannot be written.
  */
-export async function archiveWorktree(repoRoot: string, ws: Workspace, workerId: string): Promise<void> {
+export async function archiveWorktree(repoRoot: string, ws: Workspace, workerId: string, opts: { deleteBranch?: boolean } = {}): Promise<void> {
   if (ws.mode === 'in-place' || resolve(ws.path) === resolve(repoRoot)) {
     throw new Error(`refusing to remove the repo checkout itself: ${ws.path}`);
   }
@@ -334,6 +334,18 @@ export async function archiveWorktree(repoRoot: string, ws: Workspace, workerId:
   const sha = (await git(ws.path, ['commit-tree', tree, '-p', head, '-m', 'Archived worktree'])).trim();
   await git(repoRoot, ['update-ref', archivedWorktreeRef(workerId), sha]);
   await git(repoRoot, ['worktree', 'remove', '--force', ws.path]);
+  // The snapshot's parent is the branch tip, so the branch can be re-created from it on restore.
+  if (opts.deleteBranch) await git(repoRoot, ['branch', '-D', ws.branch]).catch(() => {});
+}
+
+/** The commit an archived worker's branch pointed at, for re-creating a branch deleted on archive. */
+export async function archivedHead(repoRoot: string, workerId: string): Promise<string | undefined> {
+  return git(repoRoot, ['rev-parse', '--verify', '--quiet', `${archivedWorktreeRef(workerId)}^`]).then((s) => s.trim() || undefined, () => undefined);
+}
+
+/** The commit checked out in a folder. */
+export async function headSha(path: string): Promise<string> {
+  return (await git(path, ['rev-parse', 'HEAD'])).trim();
 }
 
 /**
