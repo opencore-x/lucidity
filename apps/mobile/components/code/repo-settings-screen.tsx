@@ -1,41 +1,45 @@
 import * as React from 'react';
-import { Stack } from 'expo-router';
 import {
-  Host,
-  List,
+  Button,
+  HStack,
   Section,
+  Spacer,
   Text,
   TextField,
   useNativeState,
 } from '@expo/ui/swift-ui';
 import {
-  listStyle,
-  textSelection,
-  font,
-  frame,
-  accessibilityLabel,
-  foregroundStyle,
-  padding,
-  disabled,
-} from '@/lib/ui/modifiers';
-import {
   autocorrectionDisabled,
+  buttonStyle,
+  contentShape,
+  disabled,
+  font,
+  foregroundStyle,
+  frame,
+  lineLimit,
+  padding,
+  shapes,
+  textFieldStyle,
   textInputAutocapitalization,
-} from '@expo/ui/swift-ui/modifiers';
-import {
-  ActionRow,
-  useNativePalette,
-} from '@/components/automations/nativeRows';
-import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
+  textSelection,
+} from '@/lib/ui/modifiers';
+import { ListScreen, underTitle } from '@/components/native/ListScreen';
+import { useNativePalette } from '@/components/automations/nativeRows';
 import { shortRepo } from '@/components/native/lucidChatShared';
-import { useRepoSettings, type RepoSettingsDraft } from './use-repo-settings';
+import { useNativeTextChange } from '@/hooks/useNativeTextChange';
+import { settingsOf, useRepoSettings, type RepoSettingsDraft } from './use-repo-settings';
 
-const note = (text: string) => (
-  <Text modifiers={[font({ size: 13 })]}>{text}</Text>
-);
+const same = (a: RepoSettingsDraft, b: RepoSettingsDraft) =>
+  JSON.stringify(settingsOf(a)) === JSON.stringify(settingsOf(b));
 
-// The fields save together, so each reads its native state when Save is pressed: a SwiftUI field
-// can show text newer than its last change callback.
+// Paths, commands and branch names: never capitalised or corrected.
+const literal = [
+  textFieldStyle('plain'),
+  frame({ maxWidth: Infinity }),
+  textInputAutocapitalization('never'),
+  autocorrectionDisabled(true),
+];
+
 function Form({
   initial,
   state,
@@ -43,85 +47,107 @@ function Form({
   initial: RepoSettingsDraft;
   state: ReturnType<typeof useRepoSettings>;
 }) {
+  const palette = useNativePalette();
   const copy = useNativeState(initial.copy);
   const setup = useNativeState(initial.setup);
   const baseRef = useNativeState(initial.baseRef);
-  // Paths, commands and branch names: never capitalised or corrected.
-  const code = [
-    font({ design: 'monospaced', size: 15 }),
-    textInputAutocapitalization('never'),
-    autocorrectionDisabled(true),
-    disabled(state.saving),
-  ];
+  // The mirror only decides whether Save is live. Saving reads the native values, because a
+  // SwiftUI field can show text newer than its last change callback.
+  const [draft, setDraft] = React.useState(initial);
+  const [stored, setStored] = React.useState(initial);
+  useNativeTextChange(copy, (text) => setDraft((all) => ({ ...all, copy: text })));
+  useNativeTextChange(setup, (text) => setDraft((all) => ({ ...all, setup: text })));
+  useNativeTextChange(baseRef, (text) => setDraft((all) => ({ ...all, baseRef: text })));
+  const canSave = state.connected && !state.saving && !same(draft, stored);
+  const save = async () => {
+    const next = await state.save({ copy: copy.get(), setup: setup.get(), baseRef: baseRef.get() });
+    if (next) {
+      setStored(next);
+      setDraft(next);
+    }
+  };
   return (
     <>
+      <Section modifiers={[underTitle()]}>
+        <HStack spacing={12}>
+          <Text>Repository</Text>
+          <Spacer />
+          <Text modifiers={[foregroundStyle(palette.muted), lineLimit(1)]}>
+            {shortRepo(state.repoId)}
+          </Text>
+        </HStack>
+      </Section>
       <Section
         title="Files to copy"
-        footer={note(
-          'Files Git ignores, such as .env, copied from the main checkout into each new worktree. One per line.',
-        )}
+        footer={
+          <Text>
+            Files Git ignores, such as .env, copied from the main checkout into each new
+            worktree. One per line.
+          </Text>
+        }
       >
         <TextField
           text={copy}
           placeholder=".env"
           axis="vertical"
-          modifiers={[
-            ...code,
-            frame({ minHeight: 66 }),
-            accessibilityLabel('Files to copy, one per line'),
-          ]}
+          modifiers={[...literal, disabled(state.saving)]}
         />
       </Section>
       <Section
         title="Setup command"
-        footer={note(
-          'Runs on your computer in each new worktree once the files are copied, and again when an archived worktree is restored.',
-        )}
+        footer={
+          <Text>
+            Runs on your computer in each new worktree once the files are copied, and again
+            when an archived worktree is restored.
+          </Text>
+        }
       >
         <TextField
           text={setup}
           placeholder="pnpm install"
           axis="vertical"
-          modifiers={[
-            ...code,
-            frame({ minHeight: 44 }),
-            accessibilityLabel('Setup command'),
-          ]}
+          modifiers={[...literal, disabled(state.saving)]}
         />
       </Section>
       <Section
         title="Base branch"
-        footer={note(
-          'New worktrees start from this branch. Leave it empty to use the repository’s default.',
-        )}
+        footer={
+          <Text>
+            New worktrees start from this branch. Leave it empty to use the repository’s
+            default.
+          </Text>
+        }
       >
         <TextField
           text={baseRef}
           placeholder="origin/main"
-          modifiers={[...code, accessibilityLabel('Base branch')]}
+          modifiers={[...literal, disabled(state.saving)]}
         />
       </Section>
-      <Section>
-        <ActionRow
-          symbol="checkmark.circle"
-          label={state.saving ? 'Saving…' : 'Save'}
-          busy={state.saving}
-          disabled={state.saving || !state.connected}
-          onPress={() =>
-            void state.save({
-              copy: copy.get(),
-              setup: setup.get(),
-              baseRef: baseRef.get(),
-            })
-          }
-        />
-        {state.saveError ? (
-          <Text modifiers={[textSelection(true)]}>{state.saveError}</Text>
-        ) : state.saved ? (
-          <Text modifiers={[font({ size: 15 }), foregroundStyle('secondary')]}>
-            Saved. New worktrees use these settings.
+      <Section
+        footer={
+          state.saveError ? (
+            <Text modifiers={[foregroundStyle(palette.red), textSelection(true)]}>
+              {state.saveError}
+            </Text>
+          ) : state.saved && !canSave ? (
+            <Text>Saved. New worktrees use these settings.</Text>
+          ) : undefined
+        }
+      >
+        <Button onPress={() => void save()} modifiers={[buttonStyle('plain'), disabled(!canSave)]}>
+          <Text
+            modifiers={[
+              foregroundStyle(canSave ? palette.accent : palette.muted),
+              font({ size: 16, weight: 'semibold' }),
+              frame({ maxWidth: Infinity, alignment: 'center' }),
+              padding({ vertical: 4 }),
+              contentShape(shapes.rectangle()),
+            ]}
+          >
+            {state.saving ? 'Saving…' : 'Save'}
           </Text>
-        ) : null}
+        </Button>
       </Section>
     </>
   );
@@ -129,45 +155,27 @@ function Form({
 
 export default function RepoSettingsScreen() {
   const state = useRepoSettings();
-  const palette = useNativePalette();
   return (
-    <>
-      <Stack.Screen
-        options={{ title: state.repoId ? shortRepo(state.repoId) : 'Repository' }}
-      />
-      <Host style={{ flex: 1 }} colorScheme={palette.scheme}>
-        <List
-          modifiers={[
-            listStyle('insetGrouped'),
-            font({ size: 17 }),
-            padding({
-              horizontal: palette.gutter,
-              top: LARGE_TITLE_CONTENT_GAP,
-            }),
-          ]}
-        >
-          {state.data ? (
-            <Form initial={state.data} state={state} />
-          ) : (
-            <Section>
-              <Text modifiers={[textSelection(true)]}>
-                {state.error?.message ??
-                  (state.connected
-                    ? 'Reading this repository’s settings…'
-                    : 'Connect your computer to change how its worktrees are set up.')}
-              </Text>
-              {state.error ? (
-                <ActionRow
-                  symbol="arrow.clockwise"
-                  label="Try again"
-                  disabled={!state.connected || state.isFetching}
-                  onPress={() => void state.refetch()}
-                />
-              ) : null}
-            </Section>
-          )}
-        </List>
-      </Host>
-    </>
+    <ListScreen title="Repo settings">
+      {state.data ? (
+        <Form initial={state.data} state={state} />
+      ) : (
+        <Section modifiers={[underTitle()]}>
+          <Text modifiers={[foregroundStyle('secondary'), textSelection(true)]}>
+            {state.error?.message ??
+              (state.connected
+                ? 'Reading this repository’s settings…'
+                : 'Connect your computer to change how its worktrees are set up.')}
+          </Text>
+          {state.error ? (
+            <Button
+              label="Try again"
+              onPress={() => void state.refetch()}
+              modifiers={[disabled(!state.connected || state.isFetching)]}
+            />
+          ) : null}
+        </Section>
+      )}
+    </ListScreen>
   );
 }
