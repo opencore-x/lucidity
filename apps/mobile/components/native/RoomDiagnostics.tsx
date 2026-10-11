@@ -1,3 +1,5 @@
+import { perf } from '@/lib/perfMeter';
+import { PerfBlock } from './PerfBlock';
 import * as React from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
 import { Host, Picker, Text as UIText } from '@expo/ui/swift-ui';
@@ -96,6 +98,7 @@ export function RoomDiagnostics({
   const [log, setLog] = React.useState<readonly RoomDiagEvent[]>([]);
   const [ledger, setLedger] = React.useState<readonly TurnRecord[]>([]);
   const [now, setNow] = React.useState(() => Date.now());
+  const [perfReading, setPerfReading] = React.useState(() => perf.read());
   const [copied, setCopied] = React.useState(false);
   const [tab, setTab] = React.useState<DiagTab>('turns');
   // Heartbeat is ~half the log and buries the events that matter, so fold it by default.
@@ -112,6 +115,7 @@ export function RoomDiagnostics({
       setLog(getDiagLog().slice(-160));
       setLedger(getLedger());
       setNow(Date.now());
+      setPerfReading(perf.read());
     };
     tick();
     const id = setInterval(tick, POLL_MS);
@@ -283,6 +287,8 @@ export function RoomDiagnostics({
                   />
                 ) : null}
               </View>
+
+              <PerfBlock reading={perfReading} fg={fg} accent={scheme === 'dark' ? '#0A84FF' : '#007AFF'} />
 
               {/* Counters as wrapping chips (there are ~14 now) instead of one long monospace line. */}
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>

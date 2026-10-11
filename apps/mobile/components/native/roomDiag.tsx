@@ -1,3 +1,4 @@
+import { perf, perfLines } from '@/lib/perfMeter';
 import * as React from 'react';
 import { Pressable, View } from 'react-native';
 import {
@@ -209,6 +210,7 @@ export function buildDump(
       .map(([k, v]) => `${k}=${v}`)
       .join(' ')}`
   );
+  lines.push(`performance: ${perfLines(perf.read()).map(([label, value]) => `${label}=${value}`).join('; ')}`);
   // The per-message ledger (#314) — keyed by requestId so it joins to the daemon's turn log.
   lines.push('--- turns (newest last) ---');
   for (const t of ledger) {
