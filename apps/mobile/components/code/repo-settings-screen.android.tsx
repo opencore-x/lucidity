@@ -1,16 +1,11 @@
 import * as React from 'react';
-import { ScrollView } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Stack } from 'expo-router';
-import {
-  Action,
-  Copy,
-  Field,
-  Panel,
-  useAutomationColors,
-} from '@/components/automations/controls';
+import { Action, Copy, Field, Panel } from '@/components/automations/controls';
+import { ListScreen } from '@/components/native/ListScreen';
 import { shortRepo } from '@/components/native/lucidChatShared';
-import { useRepoSettings, type RepoSettingsDraft } from './use-repo-settings';
+import { settingsOf, useRepoSettings, type RepoSettingsDraft } from './use-repo-settings';
+
+const same = (a: RepoSettingsDraft, b: RepoSettingsDraft) =>
+  JSON.stringify(settingsOf(a)) === JSON.stringify(settingsOf(b));
 
 function Form({
   initial,
@@ -20,6 +15,8 @@ function Form({
   state: ReturnType<typeof useRepoSettings>;
 }) {
   const [draft, setDraft] = React.useState(initial);
+  const [stored, setStored] = React.useState(initial);
+  const canSave = state.connected && !state.saving && !same(draft, stored);
   const field = (key: keyof RepoSettingsDraft) => ({
     value: draft[key],
     onChangeText: (text: string) => setDraft((all) => ({ ...all, [key]: text })),
@@ -27,87 +24,77 @@ function Form({
     autoCapitalize: 'none' as const,
     autoCorrect: false,
   });
+  const save = async () => {
+    const next = await state.save(draft);
+    if (next) {
+      setStored(next);
+      setDraft(next);
+    }
+  };
   return (
     <>
       <Panel>
-        <Copy title>Files to copy</Copy>
-        <Field label="Files to copy, one per line" multiline placeholder=".env" {...field('copy')} />
+        <Copy muted>Repository</Copy>
+        <Copy>{shortRepo(state.repoId)}</Copy>
+      </Panel>
+      <Panel>
+        <Field label="Files to copy" multiline placeholder=".env" {...field('copy')} />
         <Copy muted>
-          Files Git ignores, such as .env, copied from the main checkout into
-          each new worktree. One per line.
+          Files Git ignores, such as .env, copied from the main checkout into each new worktree.
+          One per line.
         </Copy>
       </Panel>
       <Panel>
-        <Copy title>Setup command</Copy>
         <Field label="Setup command" multiline placeholder="pnpm install" {...field('setup')} />
         <Copy muted>
-          Runs on your computer in each new worktree once the files are copied,
-          and again when an archived worktree is restored.
+          Runs on your computer in each new worktree once the files are copied, and again when an
+          archived worktree is restored.
         </Copy>
       </Panel>
       <Panel>
-        <Copy title>Base branch</Copy>
         <Field label="Base branch" placeholder="origin/main" {...field('baseRef')} />
         <Copy muted>
-          New worktrees start from this branch. Leave it empty to use the
-          repository’s default.
+          New worktrees start from this branch. Leave it empty to use the repository’s default.
         </Copy>
       </Panel>
-      <Panel>
-        <Action
-          label={state.saving ? 'Saving…' : 'Save'}
-          disabled={state.saving || !state.connected}
-          onPress={() => void state.save(draft)}
-        />
-        {state.saveError ? (
-          <Copy>{state.saveError}</Copy>
-        ) : state.saved ? (
-          <Copy muted>Saved. New worktrees use these settings.</Copy>
-        ) : null}
-      </Panel>
+      <Action
+        label={state.saving ? 'Saving…' : 'Save'}
+        disabled={!canSave}
+        onPress={() => void save()}
+      />
+      {state.saveError ? (
+        <Copy>{state.saveError}</Copy>
+      ) : state.saved && !canSave ? (
+        <Copy muted>Saved. New worktrees use these settings.</Copy>
+      ) : null}
     </>
   );
 }
 
 export default function RepoSettingsScreen() {
   const state = useRepoSettings();
-  const colors = useAutomationColors();
-  const insets = useSafeAreaInsets();
   return (
-    <>
-      <Stack.Screen
-        options={{ title: state.repoId ? shortRepo(state.repoId) : 'Repository' }}
-      />
-      <ScrollView
-        style={{ flex: 1, backgroundColor: colors.bg }}
-        contentContainerStyle={{
-          padding: 16,
-          gap: 16,
-          paddingBottom: insets.bottom + 24,
-        }}
-        keyboardShouldPersistTaps="handled"
-      >
-        {state.data ? (
-          <Form initial={state.data} state={state} />
-        ) : (
-          <Panel>
-            <Copy>
-              {state.error?.message ??
-                (state.connected
-                  ? 'Reading this repository’s settings…'
-                  : 'Connect your computer to change how its worktrees are set up.')}
-            </Copy>
-            {state.error ? (
-              <Action
-                label="Try again"
-                secondary
-                disabled={!state.connected || state.isFetching}
-                onPress={() => void state.refetch()}
-              />
-            ) : null}
-          </Panel>
-        )}
-      </ScrollView>
-    </>
+    <ListScreen title="Repo settings">
+      {state.data ? (
+        <Form initial={state.data} state={state} />
+      ) : (
+        <Panel>
+          <Copy>
+            {state.error?.message ??
+              (state.connected
+                ? 'Reading this repository’s settings…'
+                : 'Connect your computer to change how its worktrees are set up.')}
+          </Copy>
+          {state.error ? (
+            <Action
+              label="Try again"
+              secondary
+              disabled={!state.connected || state.isFetching}
+              onPress={() => void state.refetch()}
+            />
+          ) : null}
+        </Panel>
+      )}
+    </ListScreen>
   );
 }

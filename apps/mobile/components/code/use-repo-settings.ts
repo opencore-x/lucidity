@@ -52,8 +52,9 @@ export function useRepoSettings() {
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string>();
   const [savedAt, setSavedAt] = React.useState(0);
-  const save = async (draft: RepoSettingsDraft) => {
-    if (saving) return;
+  /** Resolves to what the computer stored, or undefined when the save failed. */
+  const save = async (draft: RepoSettingsDraft): Promise<RepoSettingsDraft | undefined> => {
+    if (saving) return undefined;
     setSaving(true);
     setSaveError(undefined);
     try {
@@ -64,10 +65,13 @@ export function useRepoSettings() {
       });
       if (!snapshot.settings)
         throw new Error('The computer did not confirm the change. Try again.');
-      cache.setQueryData(queryKey, draftOf(snapshot.settings));
+      const stored = draftOf(snapshot.settings);
+      cache.setQueryData(queryKey, stored);
       setSavedAt(Date.now());
+      return stored;
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));
+      return undefined;
     } finally {
       setSaving(false);
     }

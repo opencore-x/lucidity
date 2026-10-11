@@ -81,7 +81,7 @@ export function SessionActionsMenu({
     }
     github.push({ id: 'issues', title: 'Issues', attributes: { disabled: !githubBase } });
     items.push({ id: 'github', title: 'GitHub', displayInline: true, subactions: github });
-    if (onSettings) items.push({ id: 'settings', title: 'Repository settings' });
+    if (onSettings) items.push({ id: 'settings', title: 'Repo settings' });
 
     const trailing: MenuAction[] = [];
     if (onClear) trailing.push({ id: 'clear', title: 'Clear' });

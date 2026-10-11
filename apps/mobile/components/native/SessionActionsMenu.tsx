@@ -143,7 +143,7 @@ export function SessionActionsMenu({
         />
       </Section>
       {onSettings ? (
-        <Button label="Repository settings" systemImage="gearshape" onPress={onSettings} />
+        <Button label="Repo settings" systemImage="gearshape" onPress={onSettings} />
       ) : null}
       {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item would spill to its own
           full-width row. A session's Close · Clear · Share is exactly the budget; a worker drops
