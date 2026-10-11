@@ -1,3 +1,4 @@
+import { compactDiff } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { PROVIDER_NAMES } from './providerHandoff';
@@ -64,7 +65,7 @@ export function workerRunMessages(
       message.approvals = message.approvals?.filter((a) => a.id !== frame.id);
     if (frame.type === 'code_result') {
       if (typeof frame.checkpointWarning === 'string') message.checkpointWarning = frame.checkpointWarning;
-      if (typeof frame.diff === 'string') message.diff = frame.diff;
+      if (typeof frame.diff === 'string') Object.assign(message, compactDiff({ diff: frame.diff, changes: message.changes }));
       if (typeof frame.branch === 'string') message.branch = frame.branch;
       if (typeof frame.movedFrom === 'string') message.movedFrom = frame.movedFrom;
       if (frame.mode === 'in-place' || frame.mode === 'worktree')

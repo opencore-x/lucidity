@@ -1,3 +1,4 @@
+import type { DiffChanges } from '@/lib/diffChanges';
 import { noteChatRender, perf, watchFrames } from '@/lib/perfMeter';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { canResendTurn, isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
@@ -47,7 +48,6 @@ import {
   MUTED,
   FAB_ICON_SIZE,
   FAB_DIAMETER,
-  diffStat,
   turnOutcome,
   useThinkingWord,
   useElapsedSeconds,
@@ -665,21 +665,13 @@ function WorkingLog({ log, dark }: { log: string; dark: boolean }) {
   );
 }
 
-/** A coding turn's diff, as a tappable `+133 -12`. A full unified diff is unreadable on a phone —
- *  it wraps every long line and pushes the rest of the transcript off screen — so the stat is the
- *  resting state and the diff itself is one tap behind it, like {@link WorkingLog}. */
-function DiffBlock({ diff, dark }: { diff: string; dark: boolean }) {
-  const [open, setOpen] = React.useState(false);
-  const { added, removed } = React.useMemo(() => diffStat(diff), [diff]);
-  // The cap applies to what we RENDER; the stat above it counted the whole diff.
-  const shown = diff.length > 6000 ? diff.slice(0, 6000) + '\n…(truncated)' : diff;
+/** What a coding reply changed. The diff itself stays on the computer: it is unreadable at this
+ *  width and was most of the chat's weight. */
+function ChangeStat({ changes }: { changes: DiffChanges }) {
   return (
-    <View style={styles.block}>
-      <Disclosure open={open} onPress={() => setOpen((v) => !v)}>
-        <Text style={[styles.diffStat, { color: ADDED_GREEN }]}>{`+${added}`}</Text>
-        <Text style={[styles.diffStat, { color: REMOVED_RED }]}>{`-${removed}`}</Text>
-      </Disclosure>
-      {open ? <MarkdownView content={'```diff\n' + shown + '\n```'} dark={dark} /> : null}
+    <View style={[styles.block, { flexDirection: 'row', gap: 6 }]}>
+      <Text style={[styles.diffStat, { color: ADDED_GREEN }]}>{`+${changes.added}`}</Text>
+      <Text style={[styles.diffStat, { color: REMOVED_RED }]}>{`-${changes.removed}`}</Text>
     </View>
   );
 }
@@ -779,7 +771,7 @@ const LucidBubble = React.memo(function LucidBubble({
   // prose (a pure code turn) so the menu still has something and doesn't bail out, taking Speak
   // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
   // bails, same as a truly empty reply.
-  const copyText = msg.text.trim() ? msg.text : (msg.diff ?? '');
+  const copyText = msg.text;
   const thinkingWord = useThinkingWord(working && !hasBody);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
   const elapsed = useElapsedSeconds(isActiveTurn(msg));
@@ -843,12 +835,12 @@ const LucidBubble = React.memo(function LucidBubble({
         {!isActiveTurn(msg) ? (
           <ToolLine tools={msg.tools ?? []} working={false} elapsed={elapsed} />
         ) : null}
-        {msg.diff ? (
+        {msg.changes ? (
           <>
             <Text style={[styles.outcome, { color: ANDROID_ACCENT[scheme] }]}>
-              {msg.diff.trim() ? turnOutcome(msg.mode, msg.branch) : 'No changes were needed.'}
+              {turnOutcome(msg.mode, msg.branch)}
             </Text>
-            {msg.diff.trim() ? <DiffBlock diff={msg.diff} dark={dark} /> : null}
+            <ChangeStat changes={msg.changes} />
           </>
         ) : null}
         {workingLog ? <WorkingLog log={workingLog} dark={dark} /> : null}

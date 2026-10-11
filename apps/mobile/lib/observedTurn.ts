@@ -1,3 +1,4 @@
+import { compactDiff } from './diffChanges';
 import type { HarnessStreamEvent } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
@@ -45,7 +46,7 @@ export function observeTurn(
   if (event.type === 'cancelled')
     message = { ...message, state: 'cancelled', approvals: undefined };
   if (event.type === 'code_result')
-    message = { ...message, diff: event.diff, branch: event.branch };
+    message = compactDiff({ ...message, diff: event.diff, branch: event.branch });
   if (event.type === 'approval_request')
     message.approvals = [
       ...(message.approvals ?? []).filter((approval) => approval.id !== event.id),

@@ -74,22 +74,6 @@ export function shortRepo(repoId: string): string {
   return i >= 0 ? repoId.slice(i + 1) : repoId;
 }
 
-/** Added/removed line counts for a unified diff, the way `git diff --stat` counts them: the `+++`
- *  and `---` file headers are markers, not content, so they don't count. Everything else — context
- *  lines, `diff --git`, `@@` hunks — is neither. Counted on the FULL diff, before the display cap.
- *
- *  Parsed here rather than sent by the daemon: `code_result` only carries the diff string, and
- *  turns already in a transcript would show nothing if this depended on a new wire field. */
-export function diffStat(diff: string): { added: number; removed: number } {
-  let added = 0;
-  let removed = 0;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++')) added++;
-    else if (line.startsWith('-') && !line.startsWith('---')) removed++;
-  }
-  return { added, removed };
-}
-
 /** The workspace containing the changes; commit choices belong to the agent and user. */
 export function turnOutcome(mode: WorkspaceMode | undefined, branch?: string): string {
   return branch ? `Changes on ${branch}` : mode === 'in-place' ? 'Changes in your checkout' : 'Changes in this workspace';
@@ -229,19 +213,11 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
       }
     }
 
-    if (msg.diff !== undefined) {
-      if (msg.diff.trim()) {
-        lines.push(
-          '```diff',
-          msg.diff.trimEnd(),
-          '```',
-          '',
-          `_${turnOutcome(msg.mode, msg.branch)}_`,
-          ''
-        );
-      } else {
-        lines.push('_No changes were needed._', '');
-      }
+    if (msg.changes) {
+      lines.push(
+        `_${turnOutcome(msg.mode, msg.branch)} +${msg.changes.added} -${msg.changes.removed}${msg.changes.files.length ? ` in ${msg.changes.files.join(', ')}` : ''}_`,
+        ''
+      );
     }
     if (msg.state === 'cancelled') lines.push('_(stopped)_', '');
 

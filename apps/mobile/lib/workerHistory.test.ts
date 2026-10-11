@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workerHistory, workerRunMessages } from './workerHistory';
 
-test('replayed worker history preserves tools, final output and diff without duplicating the prompt', () => {
+test('replayed worker history preserves tools, final output and what changed without duplicating the prompt', () => {
   const run = {
     requestId: 'run',
     prompt: 'fix it',
@@ -25,7 +25,8 @@ test('replayed worker history preserves tools, final output and diff without dup
   const messages = workerHistory({ workers: [], runs: [run] }, cached);
   assert.equal(messages.length, 2);
   assert.equal(messages[1]?.text, 'Fixed');
-  assert.equal(messages[1]?.diff, '+fix');
+  assert.equal(messages[1]?.diff, '', 'the diff text is not kept');
+  assert.deepEqual(messages[1]?.changes, { added: 1, removed: 0, files: [] });
   assert.deepEqual(messages[1]?.tools, [{ name: 'Read', afterChars: 14 }]);
   assert.equal(messages[1]?.lastSeq, 5);
   assert.deepEqual(
