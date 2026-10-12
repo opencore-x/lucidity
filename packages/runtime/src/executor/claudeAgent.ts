@@ -87,7 +87,7 @@ export function claudeAgentOptions(
     : {};
   return {
     cwd: input.cwd,
-    env: claudeSubscriptionEnv(oauthToken),
+    env: { ...claudeSubscriptionEnv(oauthToken), ...input.env },
     model: input.model,
     effort: input.effort as Options['effort'],
     outputFormat: input.outputSchema ? { type: 'json_schema', schema: input.outputSchema } : undefined,
