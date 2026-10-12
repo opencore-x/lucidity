@@ -37,10 +37,13 @@ import {
   type TaskEdit,
   type TaskEditQuestion,
 } from '@lucidity/shared';
+import { AI_CONSENT_REQUIRED } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import { commandEventsApi } from '@/api/commandEvents';
 import { commentsApi } from '@/api/comments';
 import { commandsApi } from '@/api/commands';
+import { ApiError } from '@/api/client';
+import { askAiConsent } from '@/hooks/useAiConsent';
 import { milestonesApi } from '@/api/milestones';
 import { projectsApi } from '@/api/projects';
 import { AuthSessionChangedError } from '@/lib/auth/requestSession';
@@ -160,6 +163,9 @@ async function interpret(request: Parameters<typeof commandsApi.run>[0]): Promis
     return await commandsApi.run(request);
   } catch (error) {
     if (error instanceof AuthSessionChangedError) return commandsApi.run(request);
+    // First use without an answer on record: ask here, and carry on if they allow it.
+    if (error instanceof ApiError && error.code === AI_CONSENT_REQUIRED && (await askAiConsent()))
+      return commandsApi.run(request);
     throw error;
   }
 }
