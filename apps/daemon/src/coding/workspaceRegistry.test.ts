@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { RuntimeStore } from '../runtimeStore.js';
-import { WorkspaceRegistry, nextWorkerTitle } from './workspaceRegistry.js';
+import { WorkspaceRegistry, nextPortBlock, nextWorkerTitle } from './workspaceRegistry.js';
 import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -216,5 +216,29 @@ test('unnamed workers are numbered within their repository', async () => {
     await f.registry.command({ action: 'archive', repoId: 'repo', workerId: second.workerId });
     assert.equal((await f.registry.create('repo', uuidv7())).title, 'Worktree 3');
     assert.equal(nextWorkerTitle(['Delhi', 'Worktree 4', 'Worktree draft']), 'Worktree 5');
+  } finally { f.close(); }
+});
+
+test('each worktree keeps its own block of ports, and its turns and setup command are told', async () => {
+  const f = fixture();
+  try {
+    await f.registry.command({ action: 'save-settings', repoId: 'repo', settings: { copy: [], setup: 'printf %s $LUCIDITY_PORT > port' } });
+    const first = await f.registry.create('repo', uuidv7());
+    const second = await f.registry.create('repo', uuidv7());
+    assert.equal(first.port, 4100);
+    assert.equal(second.port, 4110);
+    const turn = await f.registry.prepare({ id: uuidv7(), repoId: 'repo', workerId: second.workerId, prompt: 'work' });
+    assert.deepEqual(turn.env, { LUCIDITY_PORT: '4110', LUCIDITY_WORKTREE_NAME: 'Worktree 2' });
+    assert.equal(readFileSync(join(turn.path, 'port'), 'utf8'), '4110');
+    // An archived worktree keeps its block, so a restore cannot collide with a newer one.
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: first.workerId });
+    assert.equal((await f.registry.create('repo', uuidv7())).port, 4120);
+    // A worktree from before ports existed gets one on its next turn.
+    const old = f.store.get<Record<string, unknown>>('workers', second.workerId)!;
+    f.store.set('workers', second.workerId, { ...old, port: undefined });
+    assert.equal((await f.registry.prepare({ id: uuidv7(), repoId: 'repo', workerId: second.workerId, prompt: 'work' })).env?.LUCIDITY_PORT, '4110');
+    // The main session is not a worktree and keeps the default ports.
+    assert.equal((await f.registry.prepare({ id: uuidv7(), repoId: 'repo', prompt: 'work' })).env, undefined);
+    assert.equal(nextPortBlock([4100, undefined, 4120]), 4110);
   } finally { f.close(); }
 });

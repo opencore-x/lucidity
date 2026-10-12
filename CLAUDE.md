@@ -551,6 +551,15 @@ warning above applies — verify a route you just added answers before trusting 
 200 and 404s your new routes, so you silently test the wrong build. Run yours on another
 port and confirm a new route responds before trusting any result.
 
+**A Lucidity worktree has ten ports of its own; use them instead of 3001 and 8081.** The daemon
+gives every worktree a block and exports its first port as `LUCIDITY_PORT` to the agent's shell,
+the setup command and the archive command (4100, 4110, and so on; the Code screen's main session
+has none and keeps the defaults). `pnpm dev:api` reads it already, so in a worktree the API comes
+up on `$LUCIDITY_PORT` with nothing passed. Metro does not: start it with
+`expo start --port $((LUCIDITY_PORT + 1))`, and remember the bundle's API host still comes from the
+worktree's `.env` (see the `EXPO_PUBLIC_*` gotcha above), so set `EXPO_PUBLIC_API_URL` there to the
+same port. Conductor workspaces are not Lucidity worktrees and get no block.
+
 **Design mockups live in `.claude/design/` and are tracked.** The rest of `.claude` is
 per-user scratch and ignored. A mockup that stays untracked is invisible to every other
 worktree — that already caused two screens to be built from guesswork.

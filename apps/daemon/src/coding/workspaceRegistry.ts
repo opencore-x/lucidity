@@ -17,6 +17,19 @@ export function nextWorkerTitle(titles: string[]): string {
   const used = titles.map((title) => (title.startsWith('Worktree ') ? Number(title.slice(9)) : 0));
   return `Worktree ${Math.max(0, ...used.filter(Number.isInteger)) + 1}`;
 }
+// Two checkouts fighting over :3001 and :8081 is half of CLAUDE.md's gotchas. Every worktree
+// gets ten ports of its own, kept for its lifetime, well away from those defaults and from the
+// owner's phone Metro on 8090.
+const PORT_BASE = 4100;
+const PORT_BLOCK = 10;
+
+/** The lowest block of ports no other worktree on this computer holds. */
+export function nextPortBlock(taken: Array<number | undefined>): number {
+  const used = new Set(taken);
+  let port = PORT_BASE;
+  while (used.has(port)) port += PORT_BLOCK;
+  return port;
+}
 type SavedWorker = WorkerWorkspace & { path?: string; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages?: WorkspaceSnapshot['legacyMessages']; resume?: string };
 
@@ -62,7 +75,7 @@ export class WorkspaceRegistry {
       const settings = this.settings(repoId);
       const path = sessionWorktreePath(repoId, this.baseDir, workerId);
       if (settings.archiveScript && existsSync(path))
-        await runSetupScript(root, path, worker.title, settings.archiveScript).catch((error) => {
+        await runSetupScript(root, path, worker.title, settings.archiveScript, worker.port).catch((error) => {
           const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
           throw new Error(`The archive command failed, so this worktree was kept. ${detail}`);
         });
@@ -137,7 +150,7 @@ export class WorkspaceRegistry {
         const workspace = await ensureWorkspace(repo.root, repoId, { workerId: gitWorkerId, baseDir: this.baseDir, startPoint: archivedTip ?? base?.sha });
         if (gitWorkerId) await restoreArchivedFiles(repo.root, workspace, workerId);
         const ready: SavedWorker = { ...worker, state: 'ready', error: undefined, path: await realpath(workspace.path),
-          branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
+          port: this.portOf(worker), branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
         this.save(ready);
         if (fresh && gitWorkerId) this.setUp(repo.root, ready);
         return this.public(ready);
@@ -149,6 +162,11 @@ export class WorkspaceRegistry {
     });
   }
 
+  /** A worktree's port block. Archived worktrees keep theirs so a restore comes back on the same ports. */
+  private portOf(worker: SavedWorker): number {
+    return worker.port ?? nextPortBlock(this.store.list<SavedWorker>('workers').map((w) => w.port));
+  }
+
   /** Fill in a worktree: the repository's listed files, then its setup command. This runs after the
    *  worktree is reported ready so the phone is not kept waiting; a turn waits for it in prepare().
    *  A failure is noted on the worker and never fails the worktree. */
@@ -158,7 +176,7 @@ export class WorkspaceRegistry {
     this.save({ ...worker, setup: undefined, error: undefined });
     const run = (async () => {
       copyIncludedFiles(repoRoot, worker.path!, settings.copy);
-      if (settings.setup) await runSetupScript(repoRoot, worker.path!, worker.title, settings.setup);
+      if (settings.setup) await runSetupScript(repoRoot, worker.path!, worker.title, settings.setup, worker.port);
     })().catch((error) => {
       const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
       console.error(`[workspaces] setup failed for ${worker.workerId}: ${detail}`);
@@ -186,7 +204,12 @@ export class WorkspaceRegistry {
       mode: request.workerId ? 'worktree' : request.mode, workerId: gitWorkerId, baseDir: this.baseDir,
     });
     this.store.set('workspaces', conversationKey({ ...request, kind: 'code' }), { ...workspace, repoId: request.repoId });
-    return workspace;
+    const worker = request.workerId ? this.store.get<SavedWorker>('workers', request.workerId) : undefined;
+    if (!worker || worker.sessionCheckout) return workspace;
+    // Worktrees made before ports existed get their block on their next turn.
+    const port = this.portOf(worker);
+    if (worker.port !== port) this.save({ ...worker, port });
+    return { ...workspace, env: { LUCIDITY_PORT: String(port), LUCIDITY_WORKTREE_NAME: worker.title } };
   }
 
   private checkout(command: WorkspaceCommand, commandId?: string): WorkspaceSnapshot {

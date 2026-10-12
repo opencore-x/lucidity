@@ -21,6 +21,8 @@ export interface Workspace {
   /** The branch commits land on. `HEAD` when the in-place checkout is detached. */
   branch: string;
   mode: WorkspaceMode;
+  /** Variables the turn's agent runs with, such as the worktree's port block. */
+  env?: Record<string, string>;
 }
 
 async function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {

@@ -257,6 +257,7 @@ export async function runCodeTurn(
       onApproval: review ? undefined : deps.onApproval,
       images: req.images,
       cwd: ws.path,
+      env: ws.env,
       permissionMode: review ? 'plan' : 'auto',
       ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp }),
       model,
