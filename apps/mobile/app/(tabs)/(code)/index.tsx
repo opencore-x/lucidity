@@ -67,6 +67,10 @@ export default function CodeScreen() {
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const computerId = useComputerStore((state) => state.presence?.computer?.id);
+  // An older computer rejects the command, so the row is only offered once it says it can.
+  const canDeleteWorktrees = useComputerStore(
+    (state) => !!state.presence?.runtime?.features.includes('worktree-delete'),
+  );
   const router = useRouter();
   const params = useLocalSearchParams<{ worker?: string }>();
 
@@ -510,6 +514,7 @@ export default function CodeScreen() {
                     onWorker={openWorker}
                     onNewWorker={newWorker}
                     onRestore={(id) => void worktrees.restoreWorker(id)}
+                    onDelete={canDeleteWorktrees ? (id) => void worktrees.deleteWorker(id) : undefined}
                     repos={openRepos.map((id) => ({ id, label: shortRepo(id) }))}
                     attention={attentionList}
                     scrim={FAB_SCRIM[scheme]}

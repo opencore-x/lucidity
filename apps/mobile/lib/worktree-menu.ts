@@ -1,3 +1,4 @@
+import type { UnmergedWork } from '@lucidity/shared';
 import type { WorkerLane } from '../hooks/useWorktrees';
 import { workerNeedsAttention } from './workerAttention';
 
@@ -13,6 +14,8 @@ export interface WorkspaceMenuProps {
   onWorker: (id: string) => void;
   onNewWorker: () => void;
   onRestore: (id: string) => void;
+  /** Absent when the paired computer cannot delete worktrees, so no Delete rows are offered. */
+  onDelete?: (id: string) => void;
   onRepo: (id: string) => void;
   onChooseRepo: () => void;
 }
@@ -21,7 +24,20 @@ export interface WorkspaceMenuItem {
   title: string;
   selected?: boolean;
   attention?: boolean;
+  destructive?: boolean;
   action: () => void;
+}
+/** The question asked before an archived worktree that still holds work is deleted. */
+export function deleteWorktreePrompt(unmerged: UnmergedWork): string {
+  if (!unmerged.commits)
+    return 'This worktree has uncommitted files that were never saved to a branch. Delete anyway?';
+  const commits =
+    unmerged.commits === 1
+      ? "1 commit that isn't in main"
+      : `${unmerged.commits} commits that aren't in main`;
+  return unmerged.uncommitted
+    ? `This worktree has ${commits}, and uncommitted files. Delete anyway?`
+    : `This worktree has ${commits}. Delete anyway?`;
 }
 export function workspaceMenuGroups(
   props: WorkspaceMenuProps,
@@ -76,11 +92,23 @@ export function workspaceMenuGroups(
             title: 'Archived',
             items: workers
               .filter((lane) => lane.archived)
-              .map((lane) => ({
-                id: `restore:${lane.workerId}`,
-                title: `Restore ${lane.title}`,
-                action: () => props.onRestore(lane.workerId),
-              })),
+              .flatMap((lane): WorkspaceMenuItem[] => [
+                {
+                  id: `restore:${lane.workerId}`,
+                  title: `Restore ${lane.title}`,
+                  action: () => props.onRestore(lane.workerId),
+                },
+                ...(props.onDelete
+                  ? [
+                      {
+                        id: `delete:${lane.workerId}`,
+                        title: `Delete ${lane.title}`,
+                        destructive: true,
+                        action: () => props.onDelete?.(lane.workerId),
+                      },
+                    ]
+                  : []),
+              ]),
           },
         ]
       : []),

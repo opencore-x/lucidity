@@ -29,6 +29,7 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
         id: item.id,
         title: item.title,
         state: item.selected ? ('on' as const) : ('off' as const),
+        ...(item.destructive ? { attributes: { destructive: true } } : {}),
       })),
     ],
   }));

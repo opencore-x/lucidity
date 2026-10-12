@@ -19,6 +19,7 @@ import type {
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
 import { setupWorktree, workspaceLane } from '@/lib/worktree-setup';
 import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
+import { deleteWorktreePrompt } from '@/lib/worktree-menu';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { workerHistory } from '@/lib/workerHistory';
 import { loadWorkspaceHistory } from '@/lib/checkoutHistory';
@@ -611,6 +612,45 @@ export function useWorktrees() {
     [patchWorker],
   );
 
+  /** Delete an archived worktree for good. The computer answers with any work that would be lost
+   *  instead of deleting it; that is confirmed here and sent again with `force`. */
+  const deleteWorker = React.useCallback(async (workerId: string) => {
+    const lane = stateRef.current.workers[workerId];
+    const client = getSharedRoomClient();
+    if (!lane || !client) return;
+    const availability = client.availability('worktree-delete');
+    if (!availability.canSend) { Alert.alert(availability.title, availability.detail); return; }
+    const send = async (force: boolean) => {
+      try {
+        const snapshot = await client.workspaces({
+          action: 'delete',
+          repoId: lane.repoId,
+          workerId,
+          ...(force ? { force } : {}),
+        });
+        if (snapshot.workers.some((worker) => worker.workerId === workerId)) {
+          if (!snapshot.unmerged || force) throw new Error('The computer kept this worktree.');
+          Alert.alert(`Delete ${lane.title}?`, deleteWorktreePrompt(snapshot.unmerged), [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Delete', style: 'destructive', onPress: () => void send(true) },
+          ]);
+          return;
+        }
+        delete submittedRef.current[workerId];
+        activeFollowups.current.delete(workerId);
+        setState((current) => {
+          const { [workerId]: _, ...workers } = current.workers;
+          const next = { ...current, workers };
+          stateRef.current = next;
+          return next;
+        });
+      } catch (error) {
+        Alert.alert('Could not delete worktree', (error as Error).message);
+      }
+    };
+    await send(false);
+  }, []);
+
   const refreshWorkers = React.useCallback(async () => {
     const client = getSharedRoomClient();
     if (!hydratedRef.current || !client?.availability('workspaces').canSend)
@@ -755,6 +795,7 @@ export function useWorktrees() {
     selectWorktree,
     selectedWorker: (repoId: string) => selectedWorktree(state.selectedWorktrees, state.workers, computerId, repoId),
     restoreWorker,
+    deleteWorker,
     loadWorker,
     dropQueued,
     sendToWorker,
