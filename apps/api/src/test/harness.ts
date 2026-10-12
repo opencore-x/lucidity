@@ -127,6 +127,11 @@ export async function resetDatabase(db: {
       `INSERT INTO api_keys (id, user_id, key_hash, key_prefix)
        VALUES ('${u.id.replace('a', 'c')}', '${u.id}', '${sha256(u.key)}', 'luc_harn')`,
     );
+    // The fixture people have agreed to AI features, so a grant alone decides the
+    // existing suites. Consent's own tests delete this row first.
+    await db.execute(
+      `INSERT INTO ai_consents (user_id, granted, disclosure_version) VALUES ('${u.id}', true, 'harness')`,
+    );
   }
 }
 

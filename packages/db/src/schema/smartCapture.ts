@@ -28,6 +28,19 @@ export const featureGrants = pgTable('feature_grants', {
   uniqueIndex('feature_grants_org_active').on(t.organizationId, t.feature).where(sql`${t.revokedAt} is null and ${t.organizationId} is not null`),
 ]);
 
+/**
+ * Whether someone agreed to their task text going to the hosted AI provider. No row
+ * means never asked. `capture_grant_matches` requires `granted`, so every path that
+ * transmits (the capture outbox, its worker, quick actions, day planning) stops without it.
+ */
+export const aiConsents = pgTable('ai_consents', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  granted: boolean('granted').notNull(),
+  // The disclosure wording that was on screen, so a material rewrite can ask again.
+  disclosureVersion: varchar('disclosure_version', { length: 32 }).notNull(),
+  decidedAt: timestamp('decided_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 /** Durable outbox and usage ledger. Task deletion must not replenish paid allowance. */
 export const captureJobs = pgTable('capture_jobs', {
   id: uuid('id').primaryKey(),

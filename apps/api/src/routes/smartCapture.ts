@@ -5,11 +5,12 @@ import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import { captureJobs, captureServiceState, featureGrants, tasks, projects, users, organizations, eq, and, sql, desc } from '@lucidity/db';
 import type { CaptureSuggestions } from '@lucidity/decisions';
-import type { SmartCaptureReview } from '@lucidity/shared';
+import { AiConsentInputSchema, type SmartCaptureReview } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { smartCaptureConfig } from '../smartCapture/config.js';
+import { aiConsentState, recordAiConsent } from '../lib/aiConsent.js';
 import { accessibleProjectIds, assertAssignable, assertProjectAccess, assertTaskAccess } from '../lib/authz.js';
 
 export const captureReviewRouter = new Hono();
@@ -122,6 +123,17 @@ smartCaptureRouter.get('/access', async c => {
     remaining: grant ? Math.max(0, Math.min(grant.monthly_limit - grant.used,
       grant.member_limit === null ? Infinity : grant.member_limit - grant.member_used)) : 0,
     resetsAt });
+});
+
+// The person's own answer to "may task text go to the AI provider". An API key is an
+// automation, not the person, so it can read the answer but not give it.
+smartCaptureRouter.get('/consent', async c => c.json(await aiConsentState((await getCurrentUser(c)).id)));
+smartCaptureRouter.put('/consent', async c => {
+  const user = await getCurrentUser(c);
+  if (callerUsedApiKey(c)) return c.json({ error: 'Answer this in the Lucidity app.' }, 403);
+  const input = AiConsentInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.json({ error: 'Choose whether to allow AI features.' }, 400);
+  return c.json(await recordAiConsent(user.id, input.data.granted));
 });
 
 // Lucidity service operators only. Being an organization owner is not permission

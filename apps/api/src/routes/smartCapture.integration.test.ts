@@ -189,6 +189,29 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     assert.equal((await create({ title: 'Still saves after quota' })).status, 'pending');
   });
 
+  test('nothing is queued or sent until the person agrees, and withdrawing stops a queued capture', async () => {
+    await db.delete(s.aiConsents).where(s.eq(s.aiConsents.userId, ALICE.id));
+    await grant();
+    await create();
+    assert.equal((await jobs()).length, 0, 'a grant without an answer queues nothing');
+    assert.deepEqual((await as(app, ALICE)('GET', '/api/smart-capture/consent')).body,
+      { available: true, granted: null, decidedAt: null });
+    assert.equal((await as(app, CAROL)('GET', '/api/smart-capture/consent')).body.available, false);
+    // An API key is an automation; only the signed-in person can answer.
+    assert.equal((await as(app, ALICE)('PUT', '/api/smart-capture/consent', { granted: true })).status, 403);
+    assert.equal((await as(app, ALICE)('GET', '/api/smart-capture/access')).body.eligible, false);
+
+    const { recordAiConsent } = await import('../lib/aiConsent.js');
+    assert.equal((await recordAiConsent(ALICE.id, true)).granted, true);
+    await create();
+    assert.equal((await jobs()).length, 1);
+    assert.equal((await recordAiConsent(ALICE.id, false)).granted, false);
+    await work(); assert.equal(calls, 0, 'withdrawn before the worker ran');
+    assert.equal((await jobs())[0]?.status, 'skipped');
+    await create();
+    assert.equal((await jobs()).length, 1, 'and nothing new is queued');
+  });
+
   test('revocation and expiry after capture prevent provider calls', async () => {
     const g = await grant(); const task = await create();
     assert.equal((await as(app, ALICE)('POST', `/api/smart-capture/grants/${g.id}/revoke`, {})).status, 404);
