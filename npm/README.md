@@ -9,7 +9,7 @@ on your machine for scheduled briefings and interactive chat.
 Requires Node.js 22 or newer.
 
 ```sh
-npm install -g @opencorelabs/lucidity@0.9.4
+npm install -g @opencorelabs/lucidity@0.9.5
 lucidity setup
 ```
 
@@ -123,7 +123,7 @@ npm run verify:npm -- --local
 This builds the agent and its workspace dependencies, vendors the internal
 libraries as local file dependencies with a private Zod 3 copy for MCP, writes the publishable archive to `dist/npm/`, and verifies the CLI
 and MCP server from isolated global and local installations. Publish that
-archive with `npm publish dist/npm/opencorelabs-lucidity-0.9.4.tgz --access public`.
+archive with `npm publish dist/npm/opencorelabs-lucidity-0.9.5.tgz --access public`.
 The private workspace packages do not need separate npm publications.
 
 Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.
