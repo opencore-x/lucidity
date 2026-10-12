@@ -55,8 +55,9 @@ export function accountChatCache<T>(storage: ChatCacheStorage, options: {
     },
     save(value: T): Promise<void> {
       if (!options.accountId || accountWritesBlocked(scope)) return Promise.resolve();
-      const snapshot = perf.time('save.serialize', () => JSON.stringify(value));
-      perf.set('save.bytes', snapshot.length);
+      // Keyed by file: the chat history, the worktree lanes and the flight recorder all save here.
+      const snapshot = perf.time(`save.serialize.${options.name}`, () => JSON.stringify(value));
+      perf.set(`save.bytes.${options.name}`, snapshot.length);
       return serial(file, () => write(file, snapshot)).catch(() => {});
     },
   };

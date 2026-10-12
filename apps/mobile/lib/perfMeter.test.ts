@@ -15,6 +15,14 @@ test('the meter reports frame percentiles, stalls, timers and counts since the l
   const reading = meter.read();
   assert.equal(reading.windowMs, 1000);
   assert.deepEqual(reading.frames, { samples: 6, p50: 17, p95: 120, max: 120, over50: 2, over100: 1 });
+  assert.deepEqual(reading.scroll, { samples: 0, over25: 0, over50: 0, max: 0 });
+  meter.scrolling(true);
+  for (const ms of [16, 30, 70]) meter.frame(ms);
+  meter.scrolling(false);
+  meter.frame(200);
+  meter.add('chat.render.ms', 12);
+  assert.deepEqual(meter.read().scroll, { samples: 3, over25: 2, over50: 1, max: 70 });
+  assert.deepEqual(meter.read().timers['chat.render.ms'], { count: 1, totalMs: 12, maxMs: 12 });
   assert.deepEqual(reading.timers.receiptKey, { count: 3, totalMs: 15, maxMs: 10 });
   assert.equal(reading.counts['chat.render'], 3);
   const lines = Object.fromEntries(perfLines(reading));

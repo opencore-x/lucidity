@@ -12,6 +12,8 @@ export interface PerfReading {
   /** How long this reading has been accumulating. */
   windowMs: number;
   frames: { samples: number; p50: number; p95: number; max: number; over50: number; over100: number };
+  /** Frames sampled only while the transcript was being scrolled. At 60fps a frame is 16.7ms. */
+  scroll: { samples: number; over25: number; over50: number; max: number };
   timers: Record<string, PerfTimer>;
   counts: Record<string, number>;
   context: Record<string, number>;
@@ -24,6 +26,8 @@ export function createPerfMeter(now: () => number = () => performance.now()) {
   let frames: number[] = [];
   let over50 = 0;
   let over100 = 0;
+  let scroll = { samples: 0, over25: 0, over50: 0, max: 0 };
+  let scrolling = false;
   let timers: Record<string, PerfTimer> = {};
   let counts: Record<string, number> = {};
   let context: Record<string, number> = {};
@@ -37,6 +41,24 @@ export function createPerfMeter(now: () => number = () => performance.now()) {
       if (frames.length > FRAME_SAMPLES) frames.shift();
       if (ms > 50) over50 += 1;
       if (ms > 100) over100 += 1;
+      if (scrolling) {
+        scroll.samples += 1;
+        if (ms > 25) scroll.over25 += 1;
+        if (ms > 50) scroll.over50 += 1;
+        if (ms > scroll.max) scroll.max = ms;
+      }
+    },
+    /** The transcript started or stopped being scrolled by hand. */
+    scrolling(active: boolean): void {
+      scrolling = active;
+    },
+    isScrolling: () => scrolling,
+    /** Charge `ms` to `name` when the duration was measured elsewhere. */
+    add(name: string, ms: number): void {
+      const timer = (timers[name] ??= { count: 0, totalMs: 0, maxMs: 0 });
+      timer.count += 1;
+      timer.totalMs += ms;
+      if (ms > timer.maxMs) timer.maxMs = ms;
     },
     /** Run `work` and charge its duration to `name`. */
     time<T>(name: string, work: () => T): T {
@@ -70,6 +92,7 @@ export function createPerfMeter(now: () => number = () => performance.now()) {
           over50,
           over100,
         },
+        scroll: { ...scroll, max: round(scroll.max) },
         timers: Object.fromEntries(
           Object.entries(timers).map(([name, t]) => [
             name,
@@ -85,6 +108,7 @@ export function createPerfMeter(now: () => number = () => performance.now()) {
       frames = [];
       over50 = 0;
       over100 = 0;
+      scroll = { samples: 0, over25: 0, over50: 0, max: 0 };
       timers = {};
       counts = {};
     },
@@ -124,6 +148,7 @@ export function noteKeystroke(): void {
 export function noteChatRender(): void {
   perf.count('chat.render');
   if (performance.now() - lastKeyAt < 300) perf.count('chat.render.typing');
+  if (perf.isScrolling()) perf.count('chat.render.scrolling');
 }
 
 const per = (timer: PerfTimer | undefined) =>
@@ -139,11 +164,14 @@ export function perfLines(reading: PerfReading): [label: string, value: string][
     ['frame ms (p50 / p95 / max)', `${reading.frames.p50} / ${reading.frames.p95} / ${reading.frames.max}`],
     ['stalls over 50ms / 100ms', `${reading.frames.over50} / ${reading.frames.over100}`],
     ['chat redraws', `${reading.counts['chat.render'] ?? 0} (${((reading.counts['chat.render'] ?? 0) / seconds).toFixed(1)}/s)`],
+    ['scroll frames (over 25ms / 50ms / max)', reading.scroll.samples ? `${reading.scroll.over25} / ${reading.scroll.over50} / ${reading.scroll.max} of ${reading.scroll.samples}` : 'scroll to measure'],
+    ['redraws while scrolling', `${reading.counts['chat.render.scrolling'] ?? 0}`],
+    ['chat redraw ms', per(reading.timers['chat.render.ms'])],
     ['redraws per keystroke', keys ? `${((reading.counts['chat.render.typing'] ?? 0) / keys).toFixed(1)} over ${keys} keys` : 'type to measure'],
     ['receipt scan ms', per(reading.timers['receiptKey'])],
     ['transcript build ms', per(reading.timers['transcript.build'])],
     ['draft save ms (per key)', per(reading.timers['draft.put'])],
-    ['history save ms', per(reading.timers['save.serialize'])],
-    ['history size', `${Math.round((reading.context['save.bytes'] ?? 0) / 1024)} KB`],
+    ['history save ms', per(reading.timers['save.serialize.lucid-sessions'])],
+    ['history size', `${Math.round((reading.context['save.bytes.lucid-sessions'] ?? 0) / 1024)} KB`],
   ];
 }
