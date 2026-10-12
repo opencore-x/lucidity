@@ -579,6 +579,72 @@ test('Stop on a turn nothing is listening for asks for its outcome instead of do
   client.close();
 });
 
+// ── The stuck-turn watchdog (#505) ──
+
+const pulls = (socket: FakeSocket) =>
+  socket.sent.map((raw) => JSON.parse(raw)).filter((m) => m.kind === 'pull');
+
+test('a turn that goes quiet is asked about again and settles with the reply it missed', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  let done = '';
+  let interrupted = 0;
+  const id = client.ask('hi', { ...NOOP, onDone: (text) => { done = text; }, onInterrupted: () => { interrupted += 1; } });
+  socket().message({ type: 'delta', requestId: id, text: 'half', seq: 1 });
+  client.probeQuietTurns(Date.now() + 60_000); // not quiet for long enough yet
+  assert.equal(pulls(socket()).length, 0);
+  // The computer finished and the last frame never arrived, with the socket still open.
+  client.probeQuietTurns(Date.now() + 3 * 60_000);
+  assert.deepEqual(pulls(socket()).map((m) => [m.targetId, m.sinceSeq]), [[id, 1]]);
+  assert.equal(interrupted, 0); // asking does not put a healthy turn into "reconnecting"
+  socket().message({ type: 'done', requestId: id, text: 'half and the rest', seq: 2 });
+  assert.equal(done, 'half and the rest');
+  assert.equal(turn(client, id)!.state, 'done');
+  assert.equal(autoIncidents(socket()).length, 1); // the Mac gets a record of the rescue
+  assert.match(String(autoIncidents(socket())[0]!.reason), /watchdog/);
+  client.close();
+});
+
+test('a quiet turn that is still running stays running, with no first-token clock restarted', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20, lostGraceMs: 10_000 });
+  socket().open();
+  const id = client.code('repo', 'build it', NOOP);
+  socket().message({ type: 'delta', requestId: id, text: 'working', seq: 1 });
+  client.probeQuietTurns(Date.now() + 3 * 60_000);
+  socket().message({ type: 'queue_state', requestId: id, state: 'running', seq: 2 });
+  await tick(60);
+  assert.equal(turn(client, id)!.state, 'streaming');
+  assert.equal(autoIncidents(socket()).length, 0);
+  client.close();
+});
+
+test('nothing is asked while the computer is out of the room', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'delta', requestId: id, text: 'half', seq: 1 });
+  presence(socket(), false);
+  client.probeQuietTurns(Date.now() + 10 * 60_000);
+  assert.equal(pulls(socket()).length, 0);
+  client.close();
+});
+
+test('a pull that was never answered does not block the next one for good', async () => {
+  const { client, socket } = await makeClient({ lostGraceMs: 10_000 });
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'delta', requestId: id, text: 'half', seq: 1 });
+  client.pull(id, 1, NOOP);
+  client.pull(id, 1, NOOP); // still inside the retry window: one on the wire
+  assert.equal(pulls(socket()).length, 1);
+  // The interrupted turn is asked again once the first pull has clearly gone unanswered.
+  client.probeQuietTurns(Date.now() + 60_000);
+  assert.equal(pulls(socket()).length, 2);
+  socket().message({ type: 'done', requestId: id, text: 'half and the rest', seq: 2 });
+  assert.equal(turn(client, id)!.state, 'done');
+  client.close();
+});
+
 // ── Background-freeze stranding (the "no reply after unlocking" gap) ──
 
 test('resumeForeground strands an in-flight turn the reconnect left dangling', async () => {

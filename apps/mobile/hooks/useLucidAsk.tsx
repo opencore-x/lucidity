@@ -322,7 +322,7 @@ function useLucidAskState() {
   // without going stale): the current daemon presence, and the latest `syncInflightTurns`.
   const daemonConnectedRef = React.useRef(daemonConnected);
   daemonConnectedRef.current = daemonConnected;
-  const syncInflightTurnsRef = React.useRef<() => void>(() => {});
+  const syncInflightTurnsRef = React.useRef<(onlyMissing?: boolean) => void>(() => {});
 
   // Settings lives outside LucidProvider, so the global default rides the env store rather
   // than this context — it's the one piece of coding state a non-Code screen has to write.
@@ -891,6 +891,13 @@ function useLucidAskState() {
   React.useEffect(() => {
     if (hydrated && status === 'open' && daemonConnected) syncInflightTurns(true);
   }, [receiptKey, hydrated, status, daemonConnected, syncInflightTurns]);
+  // A bubble showing a turn as running with nothing subscribed to it has no trigger left to
+  // wait for, so look again every minute. Subscribed turns are the room client's own watchdog.
+  React.useEffect(() => {
+    if (!hydrated || status !== 'open' || !daemonConnected) return;
+    const timer = setInterval(() => syncInflightTurnsRef.current(true), 60_000);
+    return () => clearInterval(timer);
+  }, [hydrated, status, daemonConnected]);
 
   // The Lucid pod: ask the general Chat session, resuming its prior Claude session so
   // the thread has memory (continuity). In voice mode (#292) the SENT message carries a
