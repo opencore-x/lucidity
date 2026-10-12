@@ -152,6 +152,7 @@ function Routes() {
               `Stack.Protected` decides whether a route exists, not which one you land
               on, so gating alone left it reachable and never shown. */}
           <Stack.Screen name="messaging-safety" options={{ title: 'Messaging safety', headerBackButtonDisplayMode: 'minimal' }} />
+          <Stack.Screen name="ai-features" options={{ title: 'AI features', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="account/delete" options={{ title: 'Delete account', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="connect-computer" options={{ title: 'Connect a computer' }} />
           <Stack.Screen name="ask-lucid" options={{ title: 'Ask Lucid' }} />

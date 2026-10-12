@@ -39,6 +39,7 @@ import { useRunningApp } from '@/hooks/useAppUpdates';
 import { Monogram } from '@/components/native/Monogram';
 import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
 import { openPrivacyPolicy, openSupport, openTerms } from '@/lib/legalLinks';
+import { useAiConsent } from '@/hooks/useAiConsent';
 
 const MUTED_GRAY = '#8E8E93';
 
@@ -136,6 +137,7 @@ function AccountRow({
  */
 export default function SettingsScreen() {
   const taskSync = useTaskSync();
+  const { data: aiConsent } = useAiConsent();
   // The row's own summary is the bar in its actual order — the one thing worth reading without
   // opening the editor, and it doubles as confirmation that a change stuck.
   const { destinations: barDestinations } = useTabSlots();
@@ -246,6 +248,7 @@ export default function SettingsScreen() {
           {taskSync ? <NavRow systemImage="arrow.triangle.2.circlepath" label="Saved tasks" detail={taskSyncLabel(taskSync)} accent={accent} chevron={chevron} onPress={() => router.push('/task-sync' as Href)} /> : null}
           <NavRow systemImage="trash" label="Trash" accent={accent} chevron={chevron}
             onPress={() => router.push('/trash' as Href)} />
+          {aiConsent?.available ? <NavRow systemImage="sparkles" label="AI features" detail={aiConsent.granted ? 'On' : 'Off'} accent={accent} chevron={chevron} onPress={() => router.push('/ai-features' as Href)} /> : null}
         </Section>
 
         <Section title="Collaboration">

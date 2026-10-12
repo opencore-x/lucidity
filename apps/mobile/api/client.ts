@@ -69,12 +69,22 @@ function errorMessage(body: unknown, status: number): string {
   return `API Error: ${status}`;
 }
 
+/** A failed response, keeping the server's machine-readable `code` beside the message. */
+export class ApiError extends Error {
+  readonly code?: string;
+  constructor(message: string, readonly status: number, code?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    if (typeof code === 'string') this.code = code;
+  }
+}
+
 export async function apiClient<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const response = await apiFetch(endpoint, options);
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(errorMessage(body, response.status));
+    throw new ApiError(errorMessage(body, response.status), response.status, (body as { code?: unknown } | null)?.code);
   }
 
   // Handle 204 No Content

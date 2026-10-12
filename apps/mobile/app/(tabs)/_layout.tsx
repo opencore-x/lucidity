@@ -16,6 +16,7 @@ import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { useActStore } from '@/stores/actStore';
 import { useChatStopStore } from '@/stores/chatStopStore';
+import { useAiConsentPrompt } from '@/hooks/useAiConsent';
 import { useEnvStore } from '@/stores/envStore';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { usePendingInviteStore } from '@/stores/pendingInviteStore';
@@ -46,6 +47,7 @@ export default function TabLayout() {
   const hasHydrated = useNavPrefsStore((s) => s.hasHydrated);
   const pendingInvite = usePendingInviteStore((s) => s.token);
   const inviteHydrated = usePendingInviteStore((s) => s.hasHydrated);
+  useAiConsentPrompt(hasHydrated && inviteHydrated && hasOnboarded && !pendingInvite);
 
   // Nothing below may run on either store's DEFAULTS. `persist` reads SecureStore asynchronously,
   // so for the first render or two every field is still its initial value — and BOTH redirects
