@@ -1,6 +1,6 @@
 {
   "name": "@opencorelabs/lucidity",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Lucidity's local personal agent, command-line interface, and MCP server",
   "type": "module",
   "license": "AGPL-3.0-only",
