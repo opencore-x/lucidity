@@ -1280,6 +1280,7 @@ export function ChatSurface({
       // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
       // them — otherwise every incoming reply would flick them away.
       const scrolling = phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
+      perf.scrolling(scrolling);
       setFabHidden(scrolling);
       // The tab bar goes with them, the way iOS 26 minimizes a native one under a moving scroll
       // view. Only from a surface actually docked under the bar (`bottomInset`) — the read-only
@@ -1335,6 +1336,7 @@ export function ChatSurface({
             after mount (`modeFor` flips in-place → worktree on store hydration and again when the
             daemon's repo list says `allowInPlace: false`). Values may change freely; the shape
             may not. Gate on a view, never on the array. */}
+        <React.Profiler id="chat" onRender={(_id, _phase, ms) => perf.add('chat.render.ms', ms)}>
         <ScrollView
           modifiers={[
             frame({ maxWidth: Infinity, maxHeight: Infinity }),
@@ -1478,6 +1480,7 @@ export function ChatSurface({
             </HStack>
           </VStack>
         </ScrollView>
+        </React.Profiler>
         {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
             While scrolling history the full composer slides down + fades; it's never fully gone and
             can't get stuck hidden because tapping anywhere in the transcript brings it straight
