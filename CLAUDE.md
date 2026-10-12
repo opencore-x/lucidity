@@ -445,12 +445,24 @@ so `expo run:ios --port` can't move it. On 2026-09-25 the Metro serving the owne
 and within seconds another workspace's agent had its own Metro on 8081, pointed at its own API on
 :3099: the next reload would have put another branch's code on the owner's phone, calling an API
 that rejects its live Clerk token. Nothing on the phone says which Metro it loaded. The owner's
-phone therefore uses **8090**: start Metro from the main checkout with
-`APP_ENV=development LUCIDITY_ICLOUD_VAULT=1 npx expo start --port 8090` and launch with
-`xcrun devicectl device process launch --device <id> --terminate-existing com.lucidity.app.dev -- -RCT_jsLocation <mac-ip>:8090`.
-The `--` matters; without it devicectl takes the flag as its own and prints usage. A launch argument
+phone therefore uses **8090**. Run `pnpm phone:dev` from the main checkout: it starts Metro on 8090
+and the local API on 3001 if they aren't up, refuses if another checkout holds either port or the
+phone is locked, and launches the app with `-RCT_jsLocation <mac-name>.local:8090`. If you launch by
+hand, the `--` before that flag matters; without it devicectl takes the flag as its own and prints usage. A launch argument
 lasts one launch; Dev Menu → Configure Bundler stores the same host:port on the phone so home-screen
 launches keep it. Agents: leave 8090 alone, and never stop a Metro you didn't start.
+
+**Address the Mac by NAME (`mac-mini.local`), never by IP.** Symptom: the owner's dev build shows
+"can't find Metro" on a morning when nothing changed. The Mac's address comes from DHCP and moved
+from 192.168.1.6 to 192.168.1.10 on 2026-10-11, and the app had been pinned to the old one. React
+Native pushes you toward the IP (it bakes the build machine's into the app as `ip.txt`), and this
+file and the saved build recipe both said `<mac-ip>`, so every session repeated it. `scripts/phone-dev.sh`
+derives the name with `scutil --get LocalHostName`; use it, and write the name in anything you
+document. One thing still unexplained: a launch ARGUMENT with the name loads fine, but a name STORED
+with Configure Bundler failed at a home-screen launch on 2026-10-12 (React Native checks a stored
+address once at startup with a `GET /status`, and on failure falls back to `ip.txt` on port 8081).
+Until that is understood, relaunch with `pnpm phone:dev` instead of trusting the stored address, and
+do not launch the app on the owner's phone while they are using it: check the lock state and ask.
 
 **Fast Refresh goes silent when the file has a syntax error, and the app keeps showing the last
 good bundle.** So a screenshot taken after a broken edit is a screenshot of the code *before* it —
