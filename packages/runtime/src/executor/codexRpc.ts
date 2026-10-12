@@ -58,7 +58,7 @@ export class CodexRpc implements CodexConnection {
     }
   >();
 
-  constructor(command?: string, cwd?: string) {
+  constructor(command?: string, cwd?: string, env?: Record<string, string>) {
     const prefix = command
       ? []
       : [require.resolve('@openai/codex/bin/codex.js')];
@@ -76,7 +76,7 @@ export class CodexRpc implements CodexConnection {
       ],
       {
         cwd,
-        env: codexSubscriptionEnv(),
+        env: { ...codexSubscriptionEnv(), ...env },
         stdio: ['pipe', 'pipe', 'pipe'],
       },
     );

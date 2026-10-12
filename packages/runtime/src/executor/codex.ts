@@ -171,12 +171,12 @@ export class CodexExecutor implements AgentExecutor {
   constructor(
     private readonly options: {
       command?: string;
-      connect?: (cwd?: string) => CodexConnection;
+      connect?: (cwd?: string, env?: Record<string, string>) => CodexConnection;
     } = {},
   ) {}
-  private connect(cwd?: string) {
+  private connect(cwd?: string, env?: Record<string, string>) {
     return (
-      this.options.connect?.(cwd) ?? new CodexRpc(this.options.command, cwd)
+      this.options.connect?.(cwd, env) ?? new CodexRpc(this.options.command, cwd, env)
     );
   }
   async inspect(ref: ProviderRunRef, options: { cwd?: string; timeoutMs?: number } = {}): Promise<ProviderInspection> {
@@ -432,7 +432,7 @@ export class CodexExecutor implements AgentExecutor {
     try {
       owner.check();
       const pooled = await this.sessions.take(input.resume);
-      rpc = pooled?.rpc ?? this.connect(input.cwd);
+      rpc = pooled?.rpc ?? this.connect(input.cwd, input.env);
       input.onRecovery?.({ pid: rpc.pid, inspectionDisabled: !!command });
       rpc.onRequest = onRequest;
       owner.check();
@@ -480,7 +480,7 @@ export class CodexExecutor implements AgentExecutor {
         // resumes only after the old owner has fully exited.
         await rpc.close();
         owner.check();
-        rpc = this.connect(input.cwd);
+        rpc = this.connect(input.cwd, input.env);
         input.onRecovery?.({ pid: rpc.pid });
         rpc.onRequest = onRequest;
         await initializeCodex(rpc);

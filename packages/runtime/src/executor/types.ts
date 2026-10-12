@@ -73,6 +73,8 @@ export interface ExecutorRunInput {
   provider?: AgentProvider;
   /** Working directory for the run (the target repo for a coding turn, M7). */
   cwd?: string;
+  /** Extra variables for the agent's process, on top of the sanitised daemon environment. */
+  env?: Record<string, string>;
   /** Compatibility policy names; each adapter maps them to native permissions. */
   permissionMode?:
     | 'default'

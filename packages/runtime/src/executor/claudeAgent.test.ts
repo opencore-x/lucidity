@@ -38,6 +38,12 @@ test('remote design MCP retains HTTP configuration and read-only resource tools'
   assert.deepEqual(options.settingSources, []);
 });
 
+test('a turn can add variables to the agent environment without replacing it', () => {
+  const options = claudeAgentOptions({ userPrompt: 'hello', env: { LUCIDITY_PORT: '4110' } });
+  assert.equal(options.env?.LUCIDITY_PORT, '4110');
+  assert.equal(options.env?.PATH, process.env.PATH);
+});
+
 test('companion policy cannot regain shell or subagents, and approvals default to deny', async () => {
   const options = claudeAgentOptions({ userPrompt: 'hello' });
   assert.deepEqual(options.settingSources, []);
