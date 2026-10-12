@@ -1,13 +1,8 @@
 name: Local-first full app builds
 
+# Manual only. This compiles the whole native app on a macOS and a Linux runner, up to
+# 90 minutes each, which is too much to spend on every mobile pull request.
 on:
-  pull_request:
-    paths:
-      - 'apps/mobile/**'
-      - 'packages/shared/**'
-      - 'pnpm-lock.yaml'
-      - 'spikes/mobile-sync/full-app/**'
-      - '.github/workflows/mobile-sync-app.yml'
   workflow_dispatch:
     inputs:
       platform:
