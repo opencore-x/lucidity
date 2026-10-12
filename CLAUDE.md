@@ -458,11 +458,14 @@ from 192.168.1.6 to 192.168.1.10 on 2026-10-11, and the app had been pinned to t
 Native pushes you toward the IP (it bakes the build machine's into the app as `ip.txt`), and this
 file and the saved build recipe both said `<mac-ip>`, so every session repeated it. `scripts/phone-dev.sh`
 derives the name with `scutil --get LocalHostName`; use it, and write the name in anything you
-document. One thing still unexplained: a launch ARGUMENT with the name loads fine, but a name STORED
-with Configure Bundler failed at a home-screen launch on 2026-10-12 (React Native checks a stored
-address once at startup with a `GET /status`, and on failure falls back to `ip.txt` on port 8081).
-Until that is understood, relaunch with `pnpm phone:dev` instead of trusting the stored address, and
-do not launch the app on the owner's phone while they are using it: check the lock state and ask.
+document. A name STORED on the phone works for home-screen launches too: the owner opened the app
+that way on 2026-10-12 and it loaded with no relaunch. One earlier launch that day did fail, and an
+earlier version of this note read that as the stored name being unreliable. React Native checks a
+stored address once at startup with a `GET /status` and falls back to `ip.txt` on port 8081 if
+that fails, so a Metro that is down or still starting at that moment gives the same "can't find
+Metro". Check `pnpm phone:dev --status` before suspecting the name. There is no screen in the app
+for entering an address. Do not launch the app on the owner's phone while they are using it: check
+the lock state and ask.
 
 **Fast Refresh goes silent when the file has a syntax error, and the app keeps showing the last
 good bundle.** So a screenshot taken after a broken edit is a screenshot of the code *before* it —
