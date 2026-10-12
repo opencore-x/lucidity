@@ -65,3 +65,30 @@ export type SmartCaptureReview = {
   message?: string;
   pollAfterMs?: number | null;
 };
+
+/** Bump when the disclosure below changes in a way people should agree to again. */
+export const AI_CONSENT_VERSION = '2026-10-12';
+
+/**
+ * The one wording of what is sent and to whom, shown before anything is transmitted.
+ * It names the recipients on purpose: that is the point of asking.
+ */
+export const AI_CONSENT_DISCLOSURE = {
+  title: 'Allow AI features?',
+  body: 'Lucidity can suggest a project and date for a new task, spot a duplicate, and carry out the quick actions you speak or type. To do that it sends the task or instruction text, your project and milestone names, and the titles, dates and status of related tasks to Vercel’s AI Gateway and TypeSafe’s Jev model. Lucidity keeps what you asked for 14 days to improve quick actions. Notes, journal entries and audio are never sent. You can turn this off at any time in Settings.',
+  allow: 'Allow',
+  decline: 'Not now',
+} as const;
+
+export const AiConsentInputSchema = z.object({ granted: z.boolean() }).strict();
+
+export type AiConsent = {
+  /** The account has AI features to turn on. Nobody else is asked. */
+  available: boolean;
+  /** null until the person has answered. */
+  granted: boolean | null;
+  decidedAt: string | null;
+};
+
+/** The `code` on a 403 from an AI route when the only thing missing is consent. */
+export const AI_CONSENT_REQUIRED = 'ai_consent_required';

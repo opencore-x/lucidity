@@ -23,6 +23,7 @@ import {
 import { captureAttempts, milestones, projects, tasks, and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from '@lucidity/db';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
+import { consentRequired } from '../lib/aiConsent.js';
 import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
 import { smartCaptureConfig } from '../smartCapture/config.js';
 
@@ -91,7 +92,9 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
       accessibleProjectIds(user.id, 'read'),
       accessibleProjectIds(user.id, 'write'),
     ]);
-    if (!(grant as unknown as { rows: unknown[] }).rows.length) return c.json({ error: 'Quick actions isn’t available on this account.' }, 403);
+    if (!(grant as unknown as { rows: unknown[] }).rows.length)
+      return c.json(await consentRequired(user.id, 'Allow AI features in Settings to use quick actions.')
+        ?? { error: 'Quick actions isn’t available on this account.' }, 403);
     // Commands share the service-wide daily provider cap with smart capture.
     const dailyLimit = config.enabled ? config.dailyLimit : Number.POSITIVE_INFINITY;
     if (used >= dailyLimit) return c.json({ error: 'Quick actions has reached today’s limit. It resets at midnight UTC.' }, 429);

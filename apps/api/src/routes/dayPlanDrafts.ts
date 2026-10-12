@@ -6,6 +6,7 @@ import { sql } from '@lucidity/db';
 import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
+import { consentRequired } from '../lib/aiConsent.js';
 import { findPlanningTasks } from '../lib/planningTasks.js';
 import { smartCaptureConfig } from '../smartCapture/config.js';
 import { taskActor, withTaskActorBatch } from '../lib/taskActivity.js';
@@ -28,7 +29,8 @@ export function createDayPlanDraftRouter(options: { client?: DecisionClient } = 
     if (!config.enabled && !options.client) return c.json({ error: 'Speech review is unavailable right now. Your words are kept; you can add tasks manually.' }, 503);
     const grant = await db.execute(sql`SELECT 1 FROM feature_grants g WHERE capture_grant_matches(g.id, ${user.id}::uuid, NULL) LIMIT 1`);
     if (!(grant as unknown as { rows: unknown[] }).rows.length)
-      return c.json({ error: 'AI review isn’t enabled on this account. You can still plan with existing tasks or type new ones.' }, 403);
+      return c.json(await consentRequired(user.id, 'Allow AI features in Settings to review your day by voice. You can still plan with existing tasks or type new ones.')
+        ?? { error: 'AI review isn’t enabled on this account. You can still plan with existing tasks or type new ones.' }, 403);
     const candidates = await findPlanningTasks(user.id, parsed.data.text);
     // Use the capture worker's reservation lock so parallel requests cannot run
     // past the shared daily cap. Reserve before calling the provider, even on error.

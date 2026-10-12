@@ -70,6 +70,17 @@ describe('Jev commands against real migrations', { skip: !hasDb && 'set TEST_DAT
     assert.equal(states.length, 0, 'no provider call without a grant');
   });
 
+  test('a granted account that has not agreed is asked, and nothing is sent', async () => {
+    await db.delete(s.aiConsents).where(s.eq(s.aiConsents.userId, ALICE.id));
+    script = () => ({ action: 'navigate', destination: 'dest_0' });
+    const res = await as(app, ALICE)('POST', '/api/commands', { text: 'go to the dashboard', ...now() });
+    assert.equal(res.status, 403);
+    assert.equal(res.body.code, 'ai_consent_required');
+    assert.equal(states.length, 0, 'no provider call without consent');
+    const carol = await as(app, CAROL)('POST', '/api/commands', { text: 'go to the dashboard', ...now() });
+    assert.equal(carol.body.code, undefined, 'no grant is still "not available", not a question');
+  });
+
   test('finds a task by its words and returns a runnable step, metered against the daily cap', async () => {
     script = (st) => ({ action: 'complete', item: item(st, (i) => !!i.title?.includes('dentist')) });
     const res = await as(app, ALICE)('POST', '/api/commands', { text: 'complete the dentist one', ...now() });
