@@ -13,9 +13,6 @@ export interface WorkspaceMenuProps {
   onMain: () => void;
   onWorker: (id: string) => void;
   onNewWorker: () => void;
-  onRestore: (id: string) => void;
-  /** Absent when the paired computer cannot delete worktrees, so no Delete rows are offered. */
-  onDelete?: (id: string) => void;
   onRepo: (id: string) => void;
   onChooseRepo: () => void;
 }
@@ -24,7 +21,6 @@ export interface WorkspaceMenuItem {
   title: string;
   selected?: boolean;
   attention?: boolean;
-  destructive?: boolean;
   action: () => void;
 }
 /** The question asked before an archived worktree that still holds work is deleted. */
@@ -86,31 +82,5 @@ export function workspaceMenuGroups(
         action: () => props.onRepo(repo.id),
       })),
     },
-    ...(workers.some((lane) => lane.archived)
-      ? [
-          {
-            title: 'Archived',
-            items: workers
-              .filter((lane) => lane.archived)
-              .flatMap((lane): WorkspaceMenuItem[] => [
-                {
-                  id: `restore:${lane.workerId}`,
-                  title: `Restore ${lane.title}`,
-                  action: () => props.onRestore(lane.workerId),
-                },
-                ...(props.onDelete
-                  ? [
-                      {
-                        id: `delete:${lane.workerId}`,
-                        title: `Delete ${lane.title}`,
-                        destructive: true,
-                        action: () => props.onDelete?.(lane.workerId),
-                      },
-                    ]
-                  : []),
-              ]),
-          },
-        ]
-      : []),
   ];
 }

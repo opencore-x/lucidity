@@ -31,7 +31,6 @@ test('the shared menu puts Main first, scopes worktrees to the repo, and keeps r
     onMain: () => calls.push('main'),
     onWorker: (id) => calls.push(id),
     onNewWorker: () => calls.push('new'),
-    onRestore: (id) => calls.push(id),
     onRepo: (id) => calls.push(id),
     onChooseRepo: () => calls.push('choose'),
   };
@@ -50,20 +49,15 @@ test('the shared menu puts Main first, scopes worktrees to the repo, and keeps r
   groups[2]!.items[1]!.action();
   assert.deepEqual(calls, ['main', 'lucidity']);
 });
-test('archived worktrees offer Delete beside Restore only when the computer can delete', () => {
-  const archived = { ...lane('paris', 'jaquar'), archived: true };
-  const calls: string[] = [];
+test('archived worktrees are not listed in the menu', () => {
   const props: WorkspaceMenuProps = {
-    repoId: 'jaquar', repoLabel: 'jaquar', selectedWorker: null, workers: [archived],
+    repoId: 'jaquar', repoLabel: 'jaquar', selectedWorker: null, workers: [{ ...lane('paris', 'jaquar'), archived: true }],
     repos: [], scrim: '', attention: [],
     onMain: () => {}, onWorker: () => {}, onNewWorker: () => {}, onRepo: () => {}, onChooseRepo: () => {},
-    onRestore: (id) => calls.push(`restore ${id}`),
   };
-  assert.deepEqual(workspaceMenuGroups(props).at(-1)!.items.map((item) => item.title), ['Restore paris']);
-  const items = workspaceMenuGroups({ ...props, onDelete: (id) => calls.push(`delete ${id}`) }).at(-1)!.items;
-  assert.deepEqual(items.map((item) => [item.title, !!item.destructive]), [['Restore paris', false], ['Delete paris', true]]);
-  items[1]!.action();
-  assert.deepEqual(calls, ['delete paris']);
+  const groups = workspaceMenuGroups(props);
+  assert.deepEqual(groups.map((group) => group.title), ['New', 'Worktrees - jaquar', 'Repositories']);
+  assert.deepEqual(groups[1]!.items.map((item) => item.title), ['Main']);
 });
 test('the delete question says what would be lost', () => {
   assert.equal(deleteWorktreePrompt({ commits: 3, uncommitted: false }), "This worktree has 3 commits that aren't in main. Delete anyway?");
