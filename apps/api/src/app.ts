@@ -97,7 +97,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   );
 
 // Lucid harness room (#255): one WebSocket both the phone and the daemon dial out
-// to; bridges them by userId, relays bytes opaquely (E2E). Auth at the handshake.
+// to; bridges them by userId, relays frames without reading their content (TLS only, not end to end). Auth at the handshake.
   app.get('/api/room', createRoomHandler(upgradeWebSocket));
 
 // Unauthenticated read-only access to public projects (anyone with the link).
