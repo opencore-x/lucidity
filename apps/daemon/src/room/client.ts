@@ -482,7 +482,10 @@ export async function dispatchRequest(
       // Completion can beat Stop while its terminal frame is lost in transit. Replay
       // the actual outcome so the phone settles without rewriting finished work.
       const state = deps.turnLogs.read(req.targetId);
-      if (state.terminated) for (const frame of state.frames) deps.sendRaw(frame);
+      if (state.terminated) {
+        log(`stop for finished turn ${req.targetId}: replaying its ${state.frames.length} frames`);
+        for (const frame of state.frames) deps.sendRaw(frame);
+      }
     }
     return;
   }
@@ -502,6 +505,10 @@ export async function dispatchRequest(
       });
       return;
     }
+    // The phone is still waiting on a turn this computer already finished: its last frame was
+    // lost on the way. Worth a line, it is the only trace on this side of that failure (#505).
+    if (state.terminated && state.frames.some((frame) => frame.seq > req.sinceSeq))
+      log(`pull for finished turn ${req.targetId}: phone had seq ${req.sinceSeq} of ${state.frames.length}`);
     // Replay the gap verbatim (already logged; don't re-log).
     for (const frame of state.frames) {
       if (frame.seq > req.sinceSeq) sendRaw(frame);
