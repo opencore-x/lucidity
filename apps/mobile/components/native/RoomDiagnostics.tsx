@@ -3,7 +3,7 @@ import { PerfBlock } from './PerfBlock';
 import * as React from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
 import { Host, Picker, Text as UIText } from '@expo/ui/swift-ui';
-import { pickerStyle, tag } from '@/lib/ui/modifiers';
+import { controlSize, pickerStyle, tag } from '@/lib/ui/modifiers';
 import * as Clipboard from 'expo-clipboard';
 import {
   collapseHeartbeats,
@@ -20,6 +20,7 @@ import {
   buildDump,
   clock,
   closeLabel,
+  diagTabs,
   healthVerdict,
   roomMismatch,
   turnFlags,
@@ -39,12 +40,13 @@ import {
  * On-device room diagnostics — makes the phone↔Mac connection legible when a
  * chat mysteriously stops responding. The `LucidRoomClient` records every lifecycle event
  * and a live snapshot; this polls both (no per-event re-render on the hot path) and renders
- * a one-line health verdict, the connection detail rows and lifetime counters, then a
- * `[ Turns | Log ]` segmented control over a single scroll area. Copy dumps everything as text.
+ * a one-line health verdict, then a `[ Connection | Perf | Turns | Log ]` segmented control over a
+ * single scroll area. Copy and Send to Mac dump everything as text, whichever tab is showing.
  *
- * The sheet is a pinned top block + ONE scrolling list (only the selected tab is mounted), so the
- * event log is always reachable — an earlier stacked layout pushed it past the sheet's cap and it
- * clipped off-screen with no way to scroll to it.
+ * The sheet is a pinned top block (title, buttons, verdict, tabs) + ONE scrolling area (only the
+ * selected tab is mounted), so every view reaches its end. The connection rows, the meter and the
+ * counters used to be pinned above the lists too, and on a small phone they pushed the turn list
+ * and the log past the bottom of the sheet with nothing left to scroll (#506).
  *
  * Intentionally always on (production too), so real-device failures can be observed and a
  * pattern found — the entry point is just a small status dot in the nav bar.
@@ -232,93 +234,18 @@ export function RoomDiagnostics({
                 </Text>
               </View>
 
-              <View style={{ marginBottom: 8 }}>
-                <Row
-                  label="daemon"
-                  value={
-                    snap.daemonConnected
-                      ? `online${snap.machine ? ` · ${snap.machine}` : ''}`
-                      : 'offline — not in this room'
-                  }
-                  color={snap.daemonConnected ? GREEN : RED}
-                />
-                <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} />
-                <Row
-                  label="room socket"
-                  value={snap.url.replace(/^wss?:\/\//, '').replace('/api/room?role=phone', '')}
-                  color={mismatch ? AMBER : undefined}
-                />
-                <Row
-                  label="last close"
-                  value={closeLabel(snap.closeCode)}
-                  color={snap.closeCode ? AMBER : undefined}
-                />
-                <Row
-                  label="reconnect attempt"
-                  value={String(snap.attempt)}
-                  color={snap.attempt > 0 ? AMBER : undefined}
-                />
-                <Row label="last inbound" value={ago(now, snap.lastInboundAt)} />
-                <Row
-                  label="longest inbound gap"
-                  value={`${Math.round(snap.longestInboundGapMs / 1000)}s`}
-                  color={snap.longestInboundGapMs > 30_000 ? AMBER : undefined}
-                />
-                <Row
-                  label="last keepalive echo"
-                  value={ago(now, snap.lastPongAt)}
-                  color={liveStale ? RED : undefined}
-                />
-                <Row
-                  label="unanswered keepalives"
-                  value={`${snap.keepalivesSinceProof}${snap.pongsSeen === 0 ? ' (server not echoing)' : ''}`}
-                  color={liveStale ? RED : undefined}
-                />
-                <Row
-                  label="in-flight / lost / outbox"
-                  value={`${snap.pending} / ${snap.lost} / ${snap.outbox}`}
-                  color={snap.lost > 0 ? AMBER : undefined}
-                />
-                {snap.lastTurnDropped ? (
-                  <Row
-                    label="last reply"
-                    value="dropped — the Mac may have finished it"
-                    color={RED}
-                  />
-                ) : null}
-              </View>
-
-              <PerfBlock reading={perfReading} fg={fg} accent={scheme === 'dark' ? '#0A84FF' : '#007AFF'} />
-
-              {/* Counters as wrapping chips (there are ~14 now) instead of one long monospace line. */}
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                {Object.entries(snap.counters).map(([k, v]) => (
-                  <View
-                    key={k}
-                    style={{
-                      backgroundColor: chipBg,
-                      borderRadius: 6,
-                      paddingHorizontal: 7,
-                      paddingVertical: 2,
-                    }}>
-                    <Text
-                      style={{
-                        color: MUTED,
-                        fontSize: 11,
-                        fontFamily: 'Menlo',
-                      }}>{`${k} ${v}`}</Text>
-                  </View>
-                ))}
-              </View>
-
-              {/* Segmented tabs — only the selected list mounts, so there's no nested-scroll conflict. */}
+              {/* Segmented tabs. Only the selected view mounts, so there's no nested-scroll
+                  conflict. `large` because the regular control is 32pt tall, under a thumb's 44. */}
               <Host matchContents colorScheme={scheme} style={{ marginBottom: 8 }}>
                 <Picker
                   selection={tab}
                   onSelectionChange={(v) => setTab(v as DiagTab)}
-                  modifiers={[pickerStyle('segmented')]}>
-                  <UIText modifiers={[tag('turns')]}>{`Turns ${ledger.length}`}</UIText>
-                  <UIText modifiers={[tag('log')]}>Log</UIText>
+                  modifiers={[pickerStyle('segmented'), controlSize('large')]}>
+                  {diagTabs(ledger.length).map((t) => (
+                    <UIText key={t.id} modifiers={[tag(t.id)]}>
+                      {t.label}
+                    </UIText>
+                  ))}
                 </Picker>
               </Host>
 
@@ -333,9 +260,95 @@ export function RoomDiagnostics({
                 </Pressable>
               ) : null}
 
-              {/* The one scroll area. Fills the sheet's remaining height and shows only the tab. */}
-              <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator>
-                {tab === 'turns' ? (
+              {/* The one scroll area. Fills the sheet's remaining height and shows only the tab.
+                  Keyed by tab so each one opens at its top instead of at the offset the last
+                  tab was left at, which on a short tab is past its end. */}
+              <ScrollView key={tab} style={{ flex: 1 }} showsVerticalScrollIndicator>
+                {tab === 'connection' ? (
+                  <>
+                    <View style={{ marginBottom: 8 }}>
+                      <Row
+                        label="daemon"
+                        value={
+                          snap.daemonConnected
+                            ? `online${snap.machine ? ` · ${snap.machine}` : ''}`
+                            : 'offline — not in this room'
+                        }
+                        color={snap.daemonConnected ? GREEN : RED}
+                      />
+                      <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} />
+                      <Row
+                        label="room socket"
+                        value={snap.url.replace(/^wss?:\/\//, '').replace('/api/room?role=phone', '')}
+                        color={mismatch ? AMBER : undefined}
+                      />
+                      <Row
+                        label="last close"
+                        value={closeLabel(snap.closeCode)}
+                        color={snap.closeCode ? AMBER : undefined}
+                      />
+                      <Row
+                        label="reconnect attempt"
+                        value={String(snap.attempt)}
+                        color={snap.attempt > 0 ? AMBER : undefined}
+                      />
+                      <Row label="last inbound" value={ago(now, snap.lastInboundAt)} />
+                      <Row
+                        label="longest inbound gap"
+                        value={`${Math.round(snap.longestInboundGapMs / 1000)}s`}
+                        color={snap.longestInboundGapMs > 30_000 ? AMBER : undefined}
+                      />
+                      <Row
+                        label="last keepalive echo"
+                        value={ago(now, snap.lastPongAt)}
+                        color={liveStale ? RED : undefined}
+                      />
+                      <Row
+                        label="unanswered keepalives"
+                        value={`${snap.keepalivesSinceProof}${snap.pongsSeen === 0 ? ' (server not echoing)' : ''}`}
+                        color={liveStale ? RED : undefined}
+                      />
+                      <Row
+                        label="in-flight / lost / outbox"
+                        value={`${snap.pending} / ${snap.lost} / ${snap.outbox}`}
+                        color={snap.lost > 0 ? AMBER : undefined}
+                      />
+                      {snap.lastTurnDropped ? (
+                        <Row
+                          label="last reply"
+                          value="dropped — the Mac may have finished it"
+                          color={RED}
+                        />
+                      ) : null}
+                    </View>
+                    {/* Counters as wrapping chips (there are ~14 now) instead of one long monospace line. */}
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                      {Object.entries(snap.counters).map(([k, v]) => (
+                        <View
+                          key={k}
+                          style={{
+                            backgroundColor: chipBg,
+                            borderRadius: 6,
+                            paddingHorizontal: 7,
+                            paddingVertical: 2,
+                          }}>
+                          <Text
+                            style={{
+                              color: MUTED,
+                              fontSize: 11,
+                              fontFamily: 'Menlo',
+                            }}>{`${k} ${v}`}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </>
+                ) : tab === 'perf' ? (
+                  <PerfBlock
+                    reading={perfReading}
+                    fg={fg}
+                    accent={scheme === 'dark' ? '#0A84FF' : '#007AFF'}
+                  />
+                ) : tab === 'turns' ? (
                   ledger.length ? (
                     [...ledger].reverse().map((t) => {
                       const flags = turnFlags(t);
