@@ -33,7 +33,19 @@ export const GRAY = '#636366';
 
 export const POLL_MS = 500;
 
-export type DiagTab = 'turns' | 'log';
+export type DiagTab = 'connection' | 'perf' | 'turns' | 'log';
+
+/** The sheet's four tabs, in order, for both platforms' segmented controls. Short labels on
+ *  purpose: four segments share about 320pt on a small phone, and "Performance" alone would take a
+ *  third of that. The turn count rides on its label because it is the number people open this for. */
+export function diagTabs(turnCount: number): { id: DiagTab; label: string }[] {
+  return [
+    { id: 'connection', label: 'Connection' },
+    { id: 'perf', label: 'Perf' },
+    { id: 'turns', label: `Turns ${turnCount}` },
+    { id: 'log', label: 'Log' },
+  ];
+}
 
 export function statusColor(s: RoomStatus): string {
   return s === 'open' ? GREEN : s === 'connecting' ? AMBER : s === 'closed' ? RED : GRAY;
