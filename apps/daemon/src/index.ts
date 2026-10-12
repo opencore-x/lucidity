@@ -64,6 +64,7 @@ import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
 import { mergedPrHead } from './coding/listPrs.js';
 import { sweepStaleRequests } from './sweepStale.js';
+import { stampLogs } from './logTimestamps.js';
 import { runSetup } from './setup/server.js';
 import { runClientSetup } from './mcp/clients.js';
 import { runDecisionsCli } from './decisions/cli.js';
@@ -157,6 +158,8 @@ async function main(): Promise<void> {
     );
     process.exit(1);
   }
+
+  stampLogs();
 
   // The executor default is the Coding pair — the capable model. Every real-time turn
   // (ask/voice) passes the Chat pair explicitly, and coding turns pass the Coding pair
