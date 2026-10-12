@@ -49,16 +49,19 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
               <Button
                 key={item.id}
                 label={item.title}
+                role={item.destructive ? 'destructive' : undefined}
                 systemImage={
-                  item.selected
-                    ? 'circle.fill'
-                    : item.attention
-                      ? 'exclamationmark.circle.fill'
-                      : item.id === 'new-worktree'
-                        ? 'plus'
-                        : item.id === 'choose-repo'
-                          ? 'folder'
-                          : 'circle'
+                  item.destructive
+                    ? 'trash'
+                    : item.selected
+                      ? 'circle.fill'
+                      : item.attention
+                        ? 'exclamationmark.circle.fill'
+                        : item.id === 'new-worktree'
+                          ? 'plus'
+                          : item.id === 'choose-repo'
+                            ? 'folder'
+                            : 'circle'
                 }
                 onPress={item.action}
               />
