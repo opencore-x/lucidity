@@ -131,6 +131,7 @@ export const KIND_COLOR: Partial<Record<RoomDiagKind, string>> = {
   open: GREEN,
   pong: GREEN,
   recover: GREEN,
+  probe: AMBER,
   connect: AMBER,
   reconnect: AMBER,
   keepalive: GRAY,

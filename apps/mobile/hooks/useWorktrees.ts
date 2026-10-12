@@ -333,6 +333,12 @@ export function useWorktrees() {
   React.useEffect(() => {
     recoverWorkerTurns();
   }, [computerPresence, roomStatus, hydrated, recoverWorkerTurns]);
+  // Same once-a-minute look as the main chat, for a worktree turn nothing is subscribed to.
+  React.useEffect(() => {
+    if (!hydrated || roomStatus !== 'open') return;
+    const timer = setInterval(() => recoverWorkerTurns(true), 60_000);
+    return () => clearInterval(timer);
+  }, [hydrated, roomStatus, recoverWorkerTurns]);
   React.useEffect(() => { recoverWorkerTurns(true); }, [receiptKey, recoverWorkerTurns]);
   React.useEffect(() => {
     const subscription = AppState.addEventListener('change', (status) => {

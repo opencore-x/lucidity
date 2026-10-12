@@ -119,6 +119,8 @@ export type RoomDiagKind =
   | 'timeout'
   | 'lost'
   | 'recover'
+  // The watchdog asked the computer again about a turn that had gone quiet (#505).
+  | 'probe'
   | 'retry'
   | 'error'
   | 'dead'
@@ -476,6 +478,19 @@ const MAX_RECONNECT_ATTEMPTS = 6;
 // stays replayable exactly as long as we keep waiting for it.
 const LOST_GRACE_MS = 30 * 60 * 1000;
 
+// The stuck-turn watchdog (#505). A turn that is still subscribed but has heard nothing for
+// this long is asked about again: the computer replays whatever it logged after our last frame,
+// the final one included, or confirms the turn is still running. Without it a reply whose last
+// frame was lost while the socket stayed open (a relay 502) showed as running until the app was
+// reopened. Long silences are normal mid-build, so asking has to be harmless, and it is: a pull
+// never re-runs anything.
+const SILENT_PROBE_MS = 2 * 60 * 1000;
+// A turn already marked interrupted is waiting on a pull, so it is asked again sooner.
+const LOST_PROBE_MS = 45 * 1000;
+// A pull that got no answer stops blocking the next one after this long. It used to block until
+// the socket closed, which on a half-working relay was never.
+const PULL_RETRY_MS = 20 * 1000;
+
 export type ProviderSwitchFields = {
   provider: ComputerProvider;
   handoff?: import('@lucidity/shared').ProviderHandoff;
@@ -521,7 +536,11 @@ export class LucidRoomClient {
   // Turns with a `pull` (durable turn-log re-fetch) currently outstanding. Dedups concurrent
   // pulls, and routes an unrecoverable pull error to a settled cut-off reply (onGaveUp) rather
   // than a red error. Cleared on the turn's terminal frame and on a socket drop.
-  private readonly pulling = new Set<string>();
+  private readonly pulling = new Map<string, number>();
+  // When each subscribed turn last heard from the computer, and which ones the watchdog had to
+  // ask about, so a turn it rescues is reported instead of passing as a normal finish.
+  private readonly heardAt = new Map<string, number>();
+  private readonly probed = new Set<string>();
   private outbox: string[] = [];
   private closedByUser = false;
   // Auto-reconnect state: a dropped socket heals itself with capped backoff, so
@@ -950,6 +969,7 @@ export class LucidRoomClient {
         );
       }
       this.lastKeepaliveAt = now;
+      this.probeQuietTurns(now);
       // Half-open watchdog: if the server has proven it echoes (pongsSeen > 0) yet a run of
       // our keepalives has gone unanswered with no other inbound, the socket is dead in a
       // way iOS never surfaced as a close — force a fresh dial instead of sitting wedged
@@ -1314,6 +1334,7 @@ export class LucidRoomClient {
     }
     this.pending.set(id, cb);
     this.buffers.set(id, '');
+    this.heardAt.set(id, Date.now());
     this.armTimeout(id, timeoutMs);
 
     const payload = JSON.stringify({ id, stream: true, ...body });
@@ -1540,7 +1561,10 @@ export class LucidRoomClient {
     // #314 bundle) and, worse, on a retryable `pull deferred` it cleared the turn's grace timer
     // while the branch just returned — orphaning it with no timer to ever settle. So recover on a
     // real content/terminal frame, never on an error; the error branch owns lost-state from here.
-    if (ev.type !== 'error') this.recoverIfLost(ev.requestId);
+    if (ev.type !== 'error') {
+      this.recoverIfLost(ev.requestId);
+      this.heardAt.set(ev.requestId, Date.now());
+    }
     // Ledger: any streamed frame is inbound proof — advances the turn to `streaming` and
     // carries the phone's seq high-water (compared to the daemon log's `maxSeq` at merge).
     if (
@@ -1553,7 +1577,10 @@ export class LucidRoomClient {
     if (ev.type === 'queue_state') {
       this.clearTimeout(ev.requestId);
       cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message });
-      if (ev.state === 'running') this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
+      // Not for a turn the watchdog asked about: its `running` is the answer to a question,
+      // and a first-token clock on a turn that is quietly mid-build would mark it interrupted.
+      if (ev.state === 'running' && !this.probed.has(ev.requestId))
+        this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
     } else if (ev.type === 'session') {
       cb.onSession?.(ev.sessionId, seq);
     } else if (ev.type === 'approval_request') {
@@ -1588,10 +1615,12 @@ export class LucidRoomClient {
       this.recorder.session(ev.requestId, ev.sessionId);
       this.recorder.done(ev.requestId, seq);
       if (freshStart) this.maybeAutoIncident(ev.requestId, 'session reset'); // #314 step 5
+      this.reportRescue(ev.requestId);
       this.finish(ev.requestId);
       cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart, ...(seq === undefined ? {} : { seq }) });
     } else if (ev.type === 'cancelled') {
       this.recorder.cancelled(ev.requestId, seq);
+      this.reportRescue(ev.requestId);
       this.finish(ev.requestId);
       cb.onCancelled?.(ev.queueAction, seq);
     } else if (ev.type === 'error') {
@@ -1622,6 +1651,7 @@ export class LucidRoomClient {
       }
       this.diag('error', ev.message, ev.requestId);
       this.recorder.error(ev.requestId, ev.message, seq);
+      this.reportRescue(ev.requestId);
       this.finish(ev.requestId);
       cb.onError(ev.message, seq, ev.code);
     }
@@ -1714,6 +1744,8 @@ export class LucidRoomClient {
     this.retried.delete(id);
     this.lost.delete(id);
     this.pulling.delete(id);
+    this.heardAt.delete(id);
+    this.probed.delete(id);
     const lt = this.lostTimers.get(id);
     if (lt) {
       clearTimeout(lt);
@@ -1773,8 +1805,11 @@ export class LucidRoomClient {
   hasSubscription(requestId: string): boolean { return this.pending.has(requestId); }
 
   pull(targetId: string, sinceSeq: number, cb: AskCallbacks): void {
-    if (!targetId || this.pulling.has(targetId)) return; // one pull per turn at a time
-    this.pulling.add(targetId);
+    // One pull per turn at a time, but an unanswered one only holds the slot for a while.
+    const pulledAt = this.pulling.get(targetId);
+    if (!targetId || (pulledAt !== undefined && Date.now() - pulledAt < PULL_RETRY_MS)) return;
+    this.pulling.set(targetId, Date.now());
+    this.heardAt.set(targetId, Date.now());
     const fresh = !this.pending.has(targetId);
     if (fresh) {
       // A relaunch orphan — no live subscription. A relay replay-on-join may have advanced
@@ -1810,6 +1845,42 @@ export class LucidRoomClient {
       if (this.status === 'open' || this.status === 'closed') this.reconnect();
       else void this.connect();
     }
+  }
+
+  /**
+   * Ask the computer again about every subscribed turn that has gone quiet. Runs on the
+   * keepalive tick, so only while the socket is open, and only when the computer is in the
+   * room to answer. Unlike {@link pull} it does not mark the turn interrupted: a healthy turn
+   * that is just thinking gets a `queue_state` back and nothing on screen changes.
+   */
+  probeQuietTurns(now: number = Date.now()): void {
+    if (!this.daemonConnected || this.isSocketLikelyDead()) return;
+    for (const id of this.pending.keys()) {
+      if (!this.recorder.get(id)) continue; // only real prompt turns have a log to pull
+      const quietFor = now - (this.heardAt.get(id) ?? now);
+      if (quietFor < (this.lost.has(id) ? LOST_PROBE_MS : SILENT_PROBE_MS)) continue;
+      const pulledAt = this.pulling.get(id);
+      if (pulledAt !== undefined && now - pulledAt < PULL_RETRY_MS) continue;
+      const sinceSeq = this.seenSeq.get(id) ?? 0;
+      this.pulling.set(id, now);
+      this.heardAt.set(id, now); // one ask per quiet window, not one per keepalive
+      this.probed.add(id);
+      this.diag(
+        'probe',
+        `quiet ${Math.round(quietFor / 1000)}s, since=${sinceSeq}${this.lost.has(id) ? ', interrupted' : ''}`,
+        id
+      );
+      this.recorder.pull(id, sinceSeq);
+      this.ws?.send(JSON.stringify({ id: uuidv7(), stream: true, kind: 'pull', targetId: id, sinceSeq }));
+    }
+  }
+
+  /** A turn the watchdog had to ask about has now settled. The computer finished it and the
+   *  phone was not told, which is the failure #505 is about, so file it. */
+  private reportRescue(id: string): void {
+    if (!this.probed.has(id)) return;
+    this.diag('recover', 'settled after the watchdog asked again', id);
+    this.maybeAutoIncident(id, 'finished turn recovered by watchdog');
   }
 
   /** A real event arrived for `id` — it wasn't actually dead. Clears the grace timer;
