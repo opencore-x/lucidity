@@ -49,11 +49,8 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
               <Button
                 key={item.id}
                 label={item.title}
-                role={item.destructive ? 'destructive' : undefined}
                 systemImage={
-                  item.destructive
-                    ? 'trash'
-                    : item.selected
+                  item.selected
                       ? 'circle.fill'
                       : item.attention
                         ? 'exclamationmark.circle.fill'
