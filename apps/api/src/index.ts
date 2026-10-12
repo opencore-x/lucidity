@@ -12,7 +12,9 @@ import { shutdownServer } from './shutdown.js';
 
 const { app, injectWebSocket } = createApp();
 
-const port = Number(process.env.PORT) || 3001;
+// LUCIDITY_PORT is the first port of a Lucidity worktree's own block, so a worktree's API
+// never lands on the main checkout's 3001.
+const port = Number(process.env.PORT) || Number(process.env.LUCIDITY_PORT) || 3001;
 
 const server = serve(
   {

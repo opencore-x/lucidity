@@ -39,11 +39,12 @@ export function copyIncludedFiles(repoRoot: string, worktree: string, include: s
 }
 
 /** Run one of the repository's commands (setup or archive) in the worktree. */
-export async function runSetupScript(repoRoot: string, worktree: string, name: string, setup: string): Promise<void> {
+export async function runSetupScript(repoRoot: string, worktree: string, name: string, setup: string, port?: number): Promise<void> {
   await exec('/bin/sh', ['-c', setup], {
     cwd: worktree,
     timeout: SETUP_TIMEOUT_MS,
     maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, LUCIDITY_ROOT_PATH: repoRoot, LUCIDITY_WORKTREE_PATH: worktree, LUCIDITY_WORKTREE_NAME: name },
+    env: { ...process.env, LUCIDITY_ROOT_PATH: repoRoot, LUCIDITY_WORKTREE_PATH: worktree, LUCIDITY_WORKTREE_NAME: name,
+      ...(port ? { LUCIDITY_PORT: String(port) } : {}) },
   });
 }

@@ -35,6 +35,8 @@ export const WorkerWorkspaceSchema = z.object({
   resume: z.string().optional(), error: z.string().optional(),
   /** The setup command's progress on a ready worktree. A failure's output is in `error`. */
   setup: z.enum(['running', 'failed']).optional(),
+  /** First of the ten ports reserved for this worktree's servers. */
+  port: z.number().int().min(1024).max(65525).optional(),
   createdAt: z.string(), updatedAt: z.string(),
 });
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
