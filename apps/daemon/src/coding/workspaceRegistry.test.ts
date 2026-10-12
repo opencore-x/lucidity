@@ -140,6 +140,94 @@ test('archive frees the folder and restore brings back committed and uncommitted
   } finally { f.close(); }
 });
 
+const commitIn = (path: string, file: string) => {
+  writeFileSync(join(path, file), 'done');
+  git(path, 'add', file); git(path, '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', `add ${file}`);
+};
+
+test('deleting an archived worktree removes its record, branch and snapshot', async () => {
+  const f = fixture();
+  try {
+    const id = uuidv7(), other = uuidv7();
+    await f.registry.create('repo', id);
+    await f.registry.create('repo', other);
+    await f.registry.prepare({ id: uuidv7(), repoId: 'repo', workerId: id, prompt: 'work' });
+    const conversation = f.registry.list().find((worker) => worker.workerId === id)!.conversationId;
+    assert.ok(f.store.get('workspaces', conversation));
+    await assert.rejects(f.registry.command({ action: 'delete', repoId: 'repo', workerId: id }), /Archive this worktree/);
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: id });
+    const snapshot = await f.registry.command({ action: 'delete', repoId: 'repo', workerId: id });
+    assert.equal(snapshot.unmerged, undefined);
+    assert.deepEqual(snapshot.workers.map((worker) => worker.workerId), [other]);
+    assert.equal(f.store.get('workers', id), undefined);
+    assert.equal(f.store.get('workspaces', conversation), undefined);
+    assert.equal(git(f.repo, 'for-each-ref', 'refs/lucid/archived'), '');
+    assert.equal(git(f.repo, 'branch', '--list', `wt/repo/${id}`), '');
+    assert.notEqual(git(f.repo, 'branch', '--list', `wt/repo/${other}`), '');
+    // A second device may ask again for a worktree that is already gone.
+    assert.deepEqual((await f.registry.command({ action: 'delete', repoId: 'repo', workerId: id })).workers.map((worker) => worker.workerId), [other]);
+  } finally { f.close(); }
+});
+
+test('deleting a worktree with unmerged work answers with what would be lost until forced', async () => {
+  const f = fixture();
+  try {
+    const id = uuidv7();
+    await f.registry.create('repo', id);
+    const path = sessionWorktreePath('repo', f.base, id);
+    commitIn(path, 'one'); commitIn(path, 'two');
+    writeFileSync(join(path, 'draft'), 'unfinished');
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: id });
+    const refused = await f.registry.command({ action: 'delete', repoId: 'repo', workerId: id });
+    assert.deepEqual(refused.unmerged, { commits: 2, uncommitted: true });
+    assert.equal(refused.workers[0]?.state, 'archived');
+    assert.match(git(f.repo, 'for-each-ref', 'refs/lucid/archived'), new RegExp(id));
+    assert.notEqual(git(f.repo, 'branch', '--list', `wt/repo/${id}`), '');
+    const forced = await f.registry.command({ action: 'delete', repoId: 'repo', workerId: id, force: true });
+    assert.deepEqual(forced, { workers: [] });
+    assert.equal(git(f.repo, 'for-each-ref', 'refs/lucid/archived'), '');
+    assert.equal(git(f.repo, 'branch', '--list', `wt/repo/${id}`), '');
+  } finally { f.close(); }
+});
+
+test('a branch deleted on archive still has its commits counted from the snapshot', async () => {
+  const f = fixture();
+  try {
+    const id = uuidv7();
+    await f.registry.command({ action: 'save-settings', repoId: 'repo', settings: { copy: [], deleteBranchOnArchive: true } });
+    await f.registry.create('repo', id);
+    commitIn(sessionWorktreePath('repo', f.base, id), 'one');
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: id });
+    assert.equal(git(f.repo, 'branch', '--list', `wt/repo/${id}`), '');
+    const refused = await f.registry.command({ action: 'delete', repoId: 'repo', workerId: id });
+    assert.deepEqual(refused.unmerged, { commits: 1, uncommitted: false });
+    assert.deepEqual(await f.registry.command({ action: 'delete', repoId: 'repo', workerId: id, force: true }), { workers: [] });
+    assert.equal(git(f.repo, 'for-each-ref', 'refs/lucid/archived'), '');
+  } finally { f.close(); }
+});
+
+test('work that was pushed or rebase-merged into the base is not unmerged', async () => {
+  const f = fixture();
+  try {
+    const merged = uuidv7(), pushed = uuidv7();
+    await f.registry.create('repo', merged);
+    await f.registry.create('repo', pushed);
+    commitIn(sessionWorktreePath('repo', f.base, merged), 'merged');
+    commitIn(sessionWorktreePath('repo', f.base, pushed), 'pushed');
+    git(f.repo, 'push', '-q', 'origin', `wt/repo/${pushed}`);
+    // The base moves on and takes the change under a new sha, as a rebase merge does.
+    commitIn(f.remote, 'unrelated');
+    git(f.remote, 'fetch', '-q', f.repo, `wt/repo/${merged}`);
+    git(f.remote, 'cherry-pick', 'FETCH_HEAD');
+    for (const id of [merged, pushed]) {
+      await f.registry.command({ action: 'archive', repoId: 'repo', workerId: id });
+      assert.equal((await f.registry.command({ action: 'delete', repoId: 'repo', workerId: id })).unmerged, undefined);
+    }
+    assert.deepEqual(f.registry.list(), []);
+    assert.notEqual(git(f.repo, 'branch', '-r', '--list', `origin/wt/repo/${pushed}`), '');
+  } finally { f.close(); }
+});
+
 test('legacy import is idempotent and keeps the phone transcript and provider binding', async () => {
   const f = fixture();
   try {

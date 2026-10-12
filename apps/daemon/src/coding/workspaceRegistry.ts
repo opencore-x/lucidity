@@ -2,12 +2,12 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { RepoSettingsSchema, sessionProvider, type RepoSettings, type RunReview, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { RepoSettingsSchema, sessionProvider, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import { resolveRepo } from './repos.js';
-import { archiveWorktree, archivedHead, ensureWorkspace, headSha, restoreArchivedFiles, sessionBranch, sessionWorktreePath, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
+import { archiveWorktree, archivedHead, deleteArchivedWorktree, ensureWorkspace, headSha, restoreArchivedFiles, sessionBranch, sessionWorktreePath, unmergedArchivedWork, workspaceBase, workspaceBranchExists, type Workspace } from './worktree.js';
 import type { CodeTurnRequest } from './runCodeTurn.js';
 import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup.js';
 import { inspectRun, continuationRequest } from './runReview.js';
@@ -83,6 +83,38 @@ export class WorkspaceRegistry {
         workerId, { deleteBranch: settings.deleteBranchOnArchive });
     }
     this.save({ ...worker, state: 'archived' });
+  }
+  /** Remove an archived worktree for good: its local branch, its snapshot and its record. Answers
+   *  with the work that would be lost, deleting nothing, unless there is none or `force` is set. */
+  private delete(repoId: string, workerId: string, force?: boolean): Promise<UnmergedWork | undefined> {
+    const root = this.repo(repoId).root;
+    // Queued behind create, so a restore that is already under way finishes first and is seen here.
+    return this.lanes.run(root, async () => {
+      const worker = this.store.get<SavedWorker>('workers', workerId);
+      // Already gone: another device may still list a worktree that was deleted from this one.
+      if (!worker) return undefined;
+      if (worker.repoId !== repoId) throw new Error('This worker is not registered in this repository.');
+      if (worker.state !== 'archived') throw new Error('Archive this worktree before deleting it.');
+      // The session checkout's branch and folder belong to the classic single session, so they stay.
+      if (!worker.sessionCheckout) {
+        const branch = worker.branch ?? sessionBranch(repoId, workerId);
+        if (!force) {
+          const unmerged = await unmergedArchivedWork(root, workerId, branch,
+            [worker.baseRef, this.settings(repoId).baseRef, this.repos().find((r) => r.id === repoId)?.baseRef]);
+          if (unmerged.commits || unmerged.uncommitted) return unmerged;
+        }
+        await deleteArchivedWorktree(root, workerId, branch).catch((error) => {
+          const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
+          throw new Error(`This worktree's branch could not be deleted, so it was kept. ${detail}`);
+        });
+      }
+      // The conversation's runs stay: they are the receipts that stop a replayed request running twice.
+      this.store.transaction(() => {
+        this.store.delete('workers', workerId);
+        this.store.delete('workspaces', worker.conversationId);
+      });
+      return undefined;
+    });
   }
   /** Archive ready worktrees whose pull request has merged, in repositories that asked for it.
    *  A worktree with commits past the merged head, or a turn in flight, is left alone. */
@@ -300,6 +332,9 @@ export class WorkspaceRegistry {
           sessionCheckout: command.legacy?.sessionCheckout, legacy: true });
         await this.create(repoId, workerId).catch(() => {});
       }
+    } else if (action === 'delete') {
+      const unmerged = await this.delete(repoId, workerId, command.force);
+      return { workers: this.list(repoId), ...(unmerged ? { unmerged } : {}) };
     } else {
       const worker = this.store.get<SavedWorker>('workers', workerId);
       if (!worker || worker.repoId !== repoId) throw new Error('This worker is not registered in this repository.');

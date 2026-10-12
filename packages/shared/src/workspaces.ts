@@ -43,7 +43,7 @@ export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup']),
+    'settings', 'save-settings', 'setup', 'delete']),
   requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
   instruction: z.string().trim().min(1).max(8000).optional(),
   repoId: z.string().min(1).optional(), workerId: z.uuidv7().optional(),
@@ -51,12 +51,22 @@ export const WorkspaceCommandSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   brief: z.string().max(8000).optional(), before: z.string().optional(),
   settings: RepoSettingsSchema.optional(),
+  /** `delete` only: go ahead even though the worktree holds work that is not in the base branch. */
+  force: z.boolean().optional(),
   legacy: z.object({
     messages: z.array(SavedChatMessageSchema).max(10_000), resume: z.string().optional(),
     sessionCheckout: z.boolean().optional(),
   }).optional(),
 });
 export type WorkspaceCommand = z.infer<typeof WorkspaceCommandSchema>;
+
+/** Work an archived worktree still holds that is neither in the repository's base branch nor pushed. */
+export const UnmergedWorkSchema = z.object({
+  commits: z.number().int().min(0),
+  /** The archive snapshot holds files that were never committed. */
+  uncommitted: z.boolean(),
+});
+export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
@@ -87,5 +97,7 @@ export const WorkspaceSnapshotSchema = z.object({
   nextBefore: z.string().optional(),
   settings: RepoSettingsSchema.optional(),
   places: RepoPlacesSchema.optional(),
+  /** A `delete` that was not carried out: what would be lost. Sending it again with `force` deletes. */
+  unmerged: UnmergedWorkSchema.optional(),
 });
 export type WorkspaceSnapshot = z.infer<typeof WorkspaceSnapshotSchema>;
