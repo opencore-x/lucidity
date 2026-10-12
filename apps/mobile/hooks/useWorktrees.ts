@@ -630,7 +630,7 @@ export function useWorktrees() {
         });
         if (snapshot.workers.some((worker) => worker.workerId === workerId)) {
           if (!snapshot.unmerged || force) throw new Error('The computer kept this worktree.');
-          Alert.alert(`Delete ${lane.title}?`, deleteWorktreePrompt(snapshot.unmerged), [
+          Alert.alert('Unmerged work', deleteWorktreePrompt(snapshot.unmerged), [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Delete', style: 'destructive', onPress: () => void send(true) },
           ]);
@@ -648,7 +648,11 @@ export function useWorktrees() {
         Alert.alert('Could not delete worktree', (error as Error).message);
       }
     };
-    await send(false);
+    // Always asked: the row sits right under Restore and nothing brings a deleted worktree back.
+    Alert.alert(`Delete ${lane.title}?`, 'Its conversation, saved files and local branch are removed from your computer. This cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void send(false) },
+    ]);
   }, []);
 
   const refreshWorkers = React.useCallback(async () => {
