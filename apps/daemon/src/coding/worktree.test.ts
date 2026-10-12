@@ -12,6 +12,9 @@ import {
   recordTurnSnapshot,
   turnSnapshotRef,
   removeWorktree,
+  archiveWorktree,
+  unmergedArchivedWork,
+  deleteArchivedWorktree,
   currentBranch,
   sessionBranch,
   sessionWorktreePath,
@@ -440,6 +443,26 @@ test('a removed legacy worktree reopens its surviving branch without resetting c
     const restored = await ensureWorkspace(repo, 'osm', { baseDir, workerId: 'old-worker', fresh: true });
     assert.equal(git(restored.path, ['rev-parse', 'HEAD']), head);
     assert.equal(readFileSync(join(restored.path, 'keep.txt'), 'utf8'), 'saved');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('an archived worktree in a repository with no remote is measured against its checkout', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const ws = await ensureWorkspace(repo, 'osm', { baseDir, workerId: 'gone' });
+    await archiveWorktree(repo, ws, 'gone');
+    assert.deepEqual(await unmergedArchivedWork(repo, 'gone', ws.branch), { commits: 0, uncommitted: false });
+    const again = await ensureWorkspace(repo, 'osm', { baseDir, workerId: 'gone' });
+    await turn(again, 'work', () => writeFileSync(join(again.path, 'keep.txt'), 'saved'));
+    writeFileSync(join(again.path, 'draft.txt'), 'unsaved');
+    await archiveWorktree(repo, again, 'gone', { deleteBranch: true });
+    assert.deepEqual(await unmergedArchivedWork(repo, 'gone', ws.branch), { commits: 1, uncommitted: true });
+    await deleteArchivedWorktree(repo, 'gone', ws.branch);
+    assert.equal(git(repo, ['for-each-ref', 'refs/lucid/archived', 'refs/heads/wt']), '');
+    // Nothing is left to measure or remove, and neither call minds.
+    assert.deepEqual(await unmergedArchivedWork(repo, 'gone', ws.branch), { commits: 0, uncommitted: false });
+    await deleteArchivedWorktree(repo, 'gone', ws.branch);
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
 

@@ -345,6 +345,73 @@ export async function archivedHead(repoRoot: string, workerId: string): Promise<
   return git(repoRoot, ['rev-parse', '--verify', '--quiet', `${archivedWorktreeRef(workerId)}^`]).then((s) => s.trim() || undefined, () => undefined);
 }
 
+/**
+ * What deleting an archived worker would lose: commits on its branch (or, when the branch was
+ * deleted on archive, on the commit its snapshot was taken from) that are in none of `baseRefs`,
+ * the remote default branch or the branch's own remote copy, plus whether the snapshot holds
+ * files that were never committed.
+ *
+ * A commit whose change is already in the base under another sha does not count, so a branch
+ * that was rebase-merged reads as merged. A squash merge cannot be recognised this way and
+ * still counts. Remote refs are refreshed first when anything looks unmerged, since a pull
+ * request merged on GitHub is only visible after a fetch; offline, the last fetched state is used.
+ */
+export async function unmergedArchivedWork(
+  repoRoot: string,
+  workerId: string,
+  branch: string,
+  baseRefs: (string | undefined)[] = [],
+): Promise<{ commits: number; uncommitted: boolean }> {
+  const sha = (ref: string) =>
+    git(repoRoot, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]).then((s) => s.trim() || undefined, () => undefined);
+  const present = async (refs: (string | undefined)[]) =>
+    [...new Set((await Promise.all(refs.map((ref) => (ref ? sha(ref) : undefined)))).filter((s): s is string => !!s))];
+  const snapshot = archivedWorktreeRef(workerId);
+  const trees = await git(repoRoot, ['rev-parse', '--verify', '--quiet', `${snapshot}^{tree}`])
+    .then(async (tree) => [tree.trim(), (await git(repoRoot, ['rev-parse', '--verify', '--quiet', `${snapshot}^^{tree}`])).trim()], () => []);
+  const uncommitted = trees.length === 2 && trees[0] !== trees[1];
+  const tips = await present([`refs/heads/${branch}`, `${snapshot}^`]);
+  if (!tips.length) return { commits: 0, uncommitted };
+  const kept = async () => {
+    const remoteDefault = await git(repoRoot, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']).then((s) => s.trim(), () => '');
+    const refs = await present([
+      ...baseRefs.flatMap((ref) => (!ref || ref === 'HEAD' || ref.startsWith('origin/') ? [ref] : [`origin/${ref}`, ref])),
+      remoteDefault, remoteDefault && `refs/heads/${remoteDefault.replace(/^origin\//, '')}`,
+      `refs/remotes/origin/${branch}`, `${branch}@{upstream}`,
+    ]);
+    // A repository with no remote and no configured base has only its own checkout to compare against.
+    return refs.length ? refs : present(['HEAD']);
+  };
+  const ahead = async (bases: string[]) =>
+    (await git(repoRoot, ['rev-list', '--no-merges', ...tips, '--not', ...bases])).split('\n').filter(Boolean);
+  let bases = await kept();
+  let commits = await ahead(bases);
+  if (commits.length) {
+    await exec('git', ['fetch', 'origin'], { cwd: repoRoot, timeout: 20_000 }).catch(() => {});
+    bases = await kept();
+    commits = await ahead(bases);
+  }
+  if (commits.length && bases[0]) {
+    const applied = new Set(commits);
+    for (const tip of tips) {
+      const fresh = await git(repoRoot, ['rev-list', '--no-merges', '--cherry-pick', '--right-only', `${bases[0]}...${tip}`]);
+      for (const commit of fresh.split('\n')) applied.delete(commit);
+    }
+    commits = commits.filter((commit) => !applied.has(commit));
+  }
+  return { commits: commits.length, uncommitted };
+}
+
+/** Remove what an archived worker left in the repository: its local branch, if it still has one,
+ *  and its snapshot. The remote branch is not touched. */
+export async function deleteArchivedWorktree(repoRoot: string, workerId: string, branch: string): Promise<void> {
+  // A folder removed by hand still holds its branch until its worktree entry is pruned.
+  await git(repoRoot, ['worktree', 'prune']).catch(() => {});
+  const exists = await git(repoRoot, ['show-ref', '--verify', `refs/heads/${branch}`]).then(() => true, () => false);
+  if (exists) await git(repoRoot, ['branch', '-D', '--end-of-options', branch]);
+  await git(repoRoot, ['update-ref', '-d', archivedWorktreeRef(workerId)]);
+}
+
 /** Per-file added and removed line counts for everything in a folder that differs from `base`,
  *  committed or not. Tracked files only; a binary file counts as zero lines. */
 export async function numstatSince(path: string, base: string): Promise<Map<string, [added: number, removed: number]>> {

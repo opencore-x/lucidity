@@ -82,6 +82,9 @@ export class RuntimeStore {
     this.write(() => this.db.prepare('INSERT INTO records VALUES (?, ?, ?) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value')
       .run(bucket, id, JSON.stringify(value)));
   }
+  delete(bucket: string, id: string): void {
+    this.write(() => this.db.prepare('DELETE FROM records WHERE bucket=? AND id=?').run(bucket, id));
+  }
   list<T>(bucket: string): T[] {
     return this.db.prepare('SELECT value FROM records WHERE bucket=? ORDER BY rowid').all(bucket)
       .map((row: { value: string }) => JSON.parse(row.value) as T);

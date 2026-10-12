@@ -52,6 +52,7 @@ export type ComputerFeature =
   | 'checkout-history'
   | 'workspaces'
   | 'repo-settings'
+  | 'worktree-delete'
   | 'turn-queue'
   | 'provider-handoff'
   | 'queue-control'
