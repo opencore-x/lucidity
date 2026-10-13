@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["DevicePerformanceModule"] },
+  "android": { "modules": ["my.lucidity.performance.DevicePerformanceModule"] }
+}

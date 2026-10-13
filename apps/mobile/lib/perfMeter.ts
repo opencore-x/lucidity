@@ -1,3 +1,5 @@
+import { createDevicePerformanceHistory, type DevicePerformanceReading } from './devicePerformance';
+
 /**
  * A meter for "the app stutters when a chat gets long" (#504). It answers three things from the
  * phone itself: how long JS frames take, how often the chat redraws, and how much time goes to
@@ -11,6 +13,7 @@ export interface PerfTimer { count: number; totalMs: number; maxMs: number }
 export interface PerfReading {
   /** How long this reading has been accumulating. */
   windowMs: number;
+  device?: DevicePerformanceReading;
   frames: { samples: number; p50: number; p95: number; max: number; over50: number; over100: number };
   /** Frames sampled only while the transcript was being scrolled. At 60fps a frame is 16.7ms. */
   scroll: { samples: number; over25: number; over50: number; max: number };
@@ -23,6 +26,7 @@ const FRAME_SAMPLES = 1800; // about 30s at 60fps
 
 export function createPerfMeter(now: () => number = () => performance.now()) {
   let since = now();
+  const device = createDevicePerformanceHistory(now);
   let frames: number[] = [];
   let over50 = 0;
   let over100 = 0;
@@ -35,6 +39,7 @@ export function createPerfMeter(now: () => number = () => performance.now()) {
     sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))]! : 0;
   const round = (ms: number) => Math.round(ms * 10) / 10;
   return {
+    device,
     /** One JS frame took `ms` since the previous one. */
     frame(ms: number): void {
       frames.push(ms);
@@ -84,6 +89,7 @@ export function createPerfMeter(now: () => number = () => performance.now()) {
       const sorted = [...frames].sort((a, b) => a - b);
       return {
         windowMs: Math.round(now() - since),
+        device: device.read(),
         frames: {
           samples: sorted.length,
           p50: round(at(sorted, 0.5)),
@@ -105,6 +111,7 @@ export function createPerfMeter(now: () => number = () => performance.now()) {
     },
     reset(): void {
       since = now();
+      device.reset();
       frames = [];
       over50 = 0;
       over100 = 0;
@@ -117,34 +124,13 @@ export function createPerfMeter(now: () => number = () => performance.now()) {
 
 export const perf = createPerfMeter();
 
-let watchers = 0;
-let handle: number | undefined;
-/** Sample JS frame time while a chat is on screen. Returns the function that stops it. */
-export function watchFrames(): () => void {
-  watchers += 1;
-  if (watchers === 1) {
-    let last = performance.now();
-    const tick = () => {
-      const next = performance.now();
-      perf.frame(next - last);
-      last = next;
-      handle = requestAnimationFrame(tick);
-    };
-    handle = requestAnimationFrame(tick);
-  }
-  return () => {
-    watchers -= 1;
-    if (watchers === 0 && handle !== undefined) cancelAnimationFrame(handle);
-  };
-}
-
 let lastKeyAt = -Infinity;
 /** A key was typed in the composer. */
 export function noteKeystroke(): void {
   perf.count('composer.keystroke');
   lastKeyAt = performance.now();
 }
-/** The chat surface redrew. One that lands right after a keystroke was caused by typing. */
+/** The chat surface redrew. A render near a keystroke is an overlap, not proof that typing caused it. */
 export function noteChatRender(): void {
   perf.count('chat.render');
   if (performance.now() - lastKeyAt < 300) perf.count('chat.render.typing');
@@ -159,7 +145,11 @@ export function perfLines(reading: PerfReading): [label: string, value: string][
   const seconds = Math.max(1, reading.windowMs / 1000);
   const keys = reading.counts['composer.keystroke'] ?? 0;
   return [
-    ['measured for', `${Math.round(seconds)}s`],
+    ['since reset (wall time)', `${Math.round(seconds)}s`],
+    ['thermal state', reading.device?.status === 'available' ? reading.device.latest?.thermalState ?? 'unknown' : reading.device?.status ?? 'not recorded'],
+    ['worst sampled thermal state', reading.device?.worstThermalState ?? 'not recorded'],
+    ['Low Power Mode', reading.device?.status === 'available' && reading.device.latest ? (reading.device.latest.lowPowerMode ? 'on' : 'off') : 'unavailable'],
+    ['device sample age', reading.device?.sampleAgeMs != null ? `${(reading.device.sampleAgeMs / 1000).toFixed(1)}s` : 'not recorded'],
     ['chat size', `${reading.context['chat.messages'] ?? 0} msgs, ${reading.context['chat.chars'] ?? 0} chars`],
     ['frame ms (p50 / p95 / max)', `${reading.frames.p50} / ${reading.frames.p95} / ${reading.frames.max}`],
     ['stalls over 50ms / 100ms', `${reading.frames.over50} / ${reading.frames.over100}`],
