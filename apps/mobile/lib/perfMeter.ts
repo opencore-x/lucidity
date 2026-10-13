@@ -167,6 +167,7 @@ export function perfLines(reading: PerfReading): [label: string, value: string][
     ['scroll frames (over 25ms / 50ms / max)', reading.scroll.samples ? `${reading.scroll.over25} / ${reading.scroll.over50} / ${reading.scroll.max} of ${reading.scroll.samples}` : 'scroll to measure'],
     ['redraws while scrolling', `${reading.counts['chat.render.scrolling'] ?? 0}`],
     ['chat redraw ms', per(reading.timers['chat.render.ms'])],
+    ['orb draw ms', per(reading.timers['orb.record.ms'])],
     ['redraws per keystroke', keys ? `${((reading.counts['chat.render.typing'] ?? 0) / keys).toFixed(1)} over ${keys} keys` : 'type to measure'],
     ['receipt scan ms', per(reading.timers['receiptKey'])],
     ['transcript build ms', per(reading.timers['transcript.build'])],
