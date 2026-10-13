@@ -128,11 +128,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // PowerSync/OP-SQLite adds native code on both platforms; existing binaries cannot load it.
-  runtimeVersion: '6-android-powersync',
+  // DevicePerformance adds native thermal and power diagnostics on both platforms.
+  runtimeVersion: '7-android-performance',
   ios: {
-    // Preserve the iCloud variant while moving both builds to the PowerSync runtime.
-    runtimeVersion: iCloudVaultEnabled ? '8-icloud-journal-watch-powersync' : '6-watch-powersync',
+    // Preserve the iCloud variant while adding the diagnostic module.
+    runtimeVersion: iCloudVaultEnabled ? '9-icloud-journal-watch-performance' : '7-watch-performance',
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,

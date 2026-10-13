@@ -22,7 +22,12 @@ through one `paint()` that touches only `fillStyle` / `beginPath` / `arc` /
 1. retype that ~6-method surface as `engine/ctx.ts` (`Ctx2D`),
 2. back it with Skia in `skiaCtx.ts` (`arc`+`fill` → `SkCanvas.drawCircle`),
 3. replace the web's `<canvas>`+rAF wrapper with `ThinkingOrb.tsx`, which
-   records a fresh Skia `Picture` per frame.
+   records a fresh Skia `Picture` per frame and updates a Reanimated shared value.
+
+Skia observes that value directly, so animation frames no longer trigger React
+commits. The painter still runs on JS; Room health reports its cost as `orb draw ms`
+and diagnostics include `orb.record.ms`. Animation stops while the app is inactive
+or backgrounded, and `paused` keeps a representative still frame.
 
 So the visuals are identical to the web; only the rasterizer changed.
 

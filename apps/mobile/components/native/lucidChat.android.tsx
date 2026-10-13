@@ -1,5 +1,6 @@
 import type { DiffChanges } from '@/lib/diffChanges';
-import { noteChatRender, perf, watchFrames } from '@/lib/perfMeter';
+import { noteChatRender, perf } from '@/lib/perfMeter';
+import { watchFrames } from '@/lib/perfMonitor';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { canResendTurn, isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';

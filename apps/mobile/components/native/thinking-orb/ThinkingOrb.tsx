@@ -3,15 +3,11 @@
 // a DOM <canvas> + requestAnimationFrame drawing loop, we record a fresh
 // Skia Picture each frame through the SkiaCtx2D shim and hand it to a
 // <Canvas>.
-//
-// PROTOTYPE NOTE: the frame loop drives React state at ~60fps. That's fine
-// for a single small isolated orb, but for production this clock should be
-// hoisted onto the UI thread (Skia `useClock` / a reanimated shared value)
-// once the engine draw is worklet-ready, so the JS thread and the React
-// reconciler stay idle while the orb spins.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useColorScheme } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { AppState, useColorScheme } from 'react-native';
+import { useSharedValue } from 'react-native-reanimated';
 import { Canvas, Picture, Skia, type SkPicture } from '@shopify/react-native-skia';
+import { perf } from '@/lib/perfMeter';
 import { MODE_DRAWS } from './engine/registry';
 import type { ModeDraw } from './engine/types';
 import type { ModeOpts } from './engine/profiles';
@@ -20,10 +16,12 @@ import { SkiaCtx2D } from './skiaCtx';
 import type { ThinkingOrbProps } from './types';
 
 function record(draw: ModeDraw, size: number, tSec: number, dark: boolean, opts: ModeOpts): SkPicture {
-  const rec = Skia.PictureRecorder();
-  const canvas = rec.beginRecording(Skia.XYWHRect(0, 0, size, size));
-  draw(new SkiaCtx2D(canvas), size, tSec, dark, opts);
-  return rec.finishRecordingAsPicture();
+  return perf.time('orb.record.ms', () => {
+    const rec = Skia.PictureRecorder();
+    const canvas = rec.beginRecording(Skia.XYWHRect(0, 0, size, size));
+    draw(new SkiaCtx2D(canvas), size, tSec, dark, opts);
+    return rec.finishRecordingAsPicture();
+  });
 }
 
 export function ThinkingOrb({
@@ -43,23 +41,44 @@ export function ThinkingOrb({
 
   // Start on a deterministic representative frame (matches the web's
   // reduced-motion / paused still).
-  const [picture, setPicture] = useState<SkPicture>(() => record(draw, size, 0.6, dark, opts));
-  const rafRef = useRef(0);
+  const [initialPicture] = useState(() => record(draw, size, 0.6, dark, opts));
+  // Skia observes the picture directly, so animation doesn't commit a React tree every frame.
+  // The vendored painter still runs on JS; its cost is measured separately from React renders.
+  const picture = useSharedValue(initialPicture);
 
   useEffect(() => {
-    if (paused) {
-      setPicture(record(draw, size, 0.6, dark, opts));
-      return;
-    }
-    const start = Date.now();
+    picture.set(record(draw, size, 0.6, dark, opts));
+    if (paused) return;
+
+    let raf: number | undefined;
+    let active = false;
+    const start = performance.now();
     const loop = () => {
-      const tSec = ((Date.now() - start) / 1000) * effSpeed;
-      setPicture(record(draw, size, tSec, dark, opts));
-      rafRef.current = requestAnimationFrame(loop);
+      if (!active) return;
+      const tSec = ((performance.now() - start) / 1000) * effSpeed;
+      picture.set(record(draw, size, tSec, dark, opts));
+      raf = requestAnimationFrame(loop);
     };
-    rafRef.current = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [draw, size, dark, effSpeed, paused, opts]);
+    const stop = () => {
+      active = false;
+      if (raf !== undefined) cancelAnimationFrame(raf);
+      raf = undefined;
+    };
+    const resume = () => {
+      if (active) return;
+      active = true;
+      raf = requestAnimationFrame(loop);
+    };
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') resume();
+      else stop();
+    });
+    if (AppState.currentState === 'active') resume();
+    return () => {
+      stop();
+      subscription.remove();
+    };
+  }, [draw, size, dark, effSpeed, paused, opts, picture]);
 
   return (
     <Canvas style={[{ width: size, height: size }, style]}>
