@@ -26,17 +26,19 @@ const GAP = 8;
  */
 export function ConnectionToast({
   state,
+  activityLabel,
   topInset,
   onReconnect,
   colorScheme,
 }: {
   state: ConnState;
+  activityLabel?: string;
   machine: string | null;
   topInset: number;
   onReconnect: () => void;
   colorScheme: 'dark' | 'light';
 }) {
-  if (state === 'healthy' || state === 'daemonOffline') return null;
+  if ((state === 'healthy' && !activityLabel) || state === 'daemonOffline') return null;
 
   let label: string;
   let icon: React.ReactNode;
@@ -44,7 +46,10 @@ export function ConnectionToast({
   // The one state whose action isn't a retry: the connection is fine, it's just somewhere else.
   // So the button says what it does instead of showing a refresh arrow.
   let useHere = false;
-  if (state === 'otherDevice') {
+  if (state === 'healthy') {
+    label = activityLabel!;
+    icon = <ProgressView />;
+  } else if (state === 'otherDevice') {
     label = 'Lucid is in use on another device';
     icon = <Image systemName="iphone.and.arrow.forward" size={13} color={WARN} />;
     useHere = true;
