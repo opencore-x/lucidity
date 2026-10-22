@@ -554,7 +554,9 @@ export default function CodeScreen() {
       ) : null}
       <ConnectionToast
         state={connState}
-        activityLabel={worker?.setupState === 'creating'
+        activityLabel={workerId && worktrees.archivingWorkers.has(workerId)
+          ? 'Archiving worktree…'
+          : worker?.setupState === 'creating'
           ? 'Preparing worktree…'
           : worker?.setup === 'running' ? 'Running worktree setup…' : undefined}
         machine={machine}
