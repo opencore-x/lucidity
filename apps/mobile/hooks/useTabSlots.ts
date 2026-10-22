@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Platform } from 'react-native';
 import {
   Flag,
   FolderKanban,
@@ -7,6 +8,7 @@ import {
   MessagesSquare,
   Mic,
   NotebookText,
+  StickyNote,
   Sun,
   Terminal,
   Users,
@@ -140,7 +142,13 @@ export const TAB_DESTINATIONS: readonly TabDestination[] = [
     sfSymbol: 'flag.fill',
     href: '/milestones',
   },
-  { key: 'notes', label: 'Notes', icon: NotebookText, sfSymbol: 'note.text', href: '/notes' },
+  {
+    key: 'notes',
+    label: 'Notes',
+    icon: Platform.OS === 'ios' ? StickyNote : NotebookText,
+    sfSymbol: Platform.OS === 'ios' ? 'note' : 'note.text',
+    href: '/notes',
+  },
   // The only destination outside the tab navigator entirely (`app/journal/`), so reaching it covers
   // the bar rather than switching it. A slot for it is a shortcut out, and it never reads as active.
   { key: 'journal', label: 'Journal', icon: Mic, sfSymbol: 'mic.fill', href: '/journal' },

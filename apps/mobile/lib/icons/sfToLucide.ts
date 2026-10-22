@@ -131,6 +131,7 @@ const MAP: Record<string, LucideIcon> = {
   'terminal.fill': Lucide.Terminal,
   checklist: Lucide.ListTodo,
   'note.text': Lucide.NotebookText,
+  note: Lucide.StickyNote,
   book: Lucide.BookOpen,
   'building.2.fill': Lucide.Building2,
 
