@@ -99,6 +99,7 @@ const MAP: Record<string, LucideIcon> = {
   folder: Lucide.Folder,
   'folder.fill': Lucide.Folder,
   'flag.fill': Lucide.Flag,
+  target: Lucide.Target,
   'mic.fill': Lucide.Mic,
   'doc.text': Lucide.FileText,
   'lock.shield': Lucide.ShieldCheck,

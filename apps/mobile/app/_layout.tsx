@@ -241,6 +241,7 @@ function Routes() {
           <Stack.Screen name="automation-run/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="habits" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="goal" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="goals" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="focus" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="weekly-review" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen

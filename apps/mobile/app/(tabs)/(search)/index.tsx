@@ -49,6 +49,7 @@ import { TaskComposer } from '@/components/native/TaskComposer';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import {
   JumpRowContent,
+  GOALS_DESTINATION,
   squircleFootprint,
   SQUIRCLE_GAP,
   SQUIRCLE_PADDING,
@@ -65,6 +66,7 @@ import { useQuickAddProjects } from '@/hooks/useQuickAdd';
 import { draftFields, type QuickAddDraft } from '@/lib/quickAdd';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllMilestones } from '@/hooks/useMilestones';
+import { useGoals } from '@/hooks/useGoals';
 import { useOrganizations } from '@/hooks/useOrganizations';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip } from '@/components/native/OrgChips';
@@ -186,6 +188,8 @@ export default function TasksScreen() {
   // Only for the Milestones tile's count. Shares the ['milestones'] cache with the Milestones
   // screen, so it's one request on a cold landing and free after that.
   const { data: milestones = [] } = useAllMilestones();
+  const { data: goals } = useGoals();
+  const goalCount = goals?.goals.length;
   const { data: orgs = [] } = useOrganizations();
   const isLoading = recentLoading || projectsLoading;
 
@@ -245,7 +249,7 @@ export default function TasksScreen() {
   const handleCreateTask = React.useCallback(() => setComposing(true), []);
 
   /**
-   * Capture, then the four task-shaped places, each carrying its own count.
+   * Capture, then the task groupings, each carrying its own count.
    *
    * Every number is the arithmetic its own destination does, so a tile can't disagree with what
    * you find when you tap it — Today is overdue plus due-today, Inbox is every open root task
@@ -291,6 +295,7 @@ export default function TasksScreen() {
         href: '/(tabs)/(search)/milestones',
         count: milestones.length,
       },
+      { ...GOALS_DESTINATION, count: goalCount },
       {
         id: 'today',
         label: 'Today',
@@ -306,7 +311,7 @@ export default function TasksScreen() {
         count: inboxCount,
       },
     ];
-  }, [dueSoon.length, taskCounts, projects.length, milestones.length, handleCreateTask]);
+  }, [dueSoon.length, taskCounts, projects.length, milestones.length, goalCount, handleCreateTask]);
 
   /**
    * Shrunk just enough that the tile after the last fully-visible one peeks.
