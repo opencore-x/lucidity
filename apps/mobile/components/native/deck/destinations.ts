@@ -54,9 +54,9 @@ export type Destination = {
 };
 
 /**
- * The three ways to group your tasks (#320).
+ * Ways to group your tasks (#320).
  *
- * Today, Projects and Milestones — the heading above the row ("Tasks grouped by") is what gives
+ * Today, Projects, Milestones and Goals: the heading above the row ("Tasks grouped by") gives
  * them their common shape, so anything added here should be another *grouping* of tasks rather
  * than just another destination. Notes used to sit here and was dropped for exactly that reason:
  * a note isn't a task. It's still reachable from the tab bar's overflow menu.
@@ -72,10 +72,15 @@ export type Destination = {
  */
 // Exported so `JumpRow.android.tsx` renders the same list rather than keeping a copy that
 // silently drifts the first time a shortcut is added.
+export const GOALS_DESTINATION: Destination = {
+  id: 'goals', label: 'Goals', icon: 'target', href: '/goals',
+};
+
 export const DESTINATIONS: Destination[] = [
   { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today' },
   { id: 'projects', label: 'Projects', icon: 'folder.fill', href: '/projects' },
   { id: 'milestones', label: 'Milestones', icon: 'flag.fill', href: '/milestones' },
+  GOALS_DESTINATION,
 ];
 
 /**
