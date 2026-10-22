@@ -49,10 +49,12 @@ const MAP: Record<string, LucideIcon> = {
   'arrow.right.to.line': Lucide.ArrowRightToLine,
   'line.3.horizontal': Lucide.Menu,
   ellipsis: Lucide.Ellipsis,
+  'ellipsis.circle': Lucide.CircleEllipsis,
 
   // state and confirmation
   checkmark: Lucide.Check,
   'checkmark.circle.fill': Lucide.CircleCheck,
+  'checkmark.circle': Lucide.CircleCheck,
   xmark: Lucide.X,
   'xmark.circle.fill': Lucide.CircleX,
   'circle.fill': Lucide.Circle,
@@ -82,9 +84,11 @@ const MAP: Record<string, LucideIcon> = {
 
   // playback and voice
   'play.circle.fill': Lucide.CirclePlay,
+  'forward.end': Lucide.SkipForward,
   'stop.fill': Lucide.Square,
   'stop.circle.fill': Lucide.CircleStop,
   waveform: Lucide.AudioLines,
+  guitar: Lucide.Guitar,
   'speaker.slash.fill': Lucide.VolumeX,
 
   // objects and places
@@ -146,6 +150,7 @@ const MAP: Record<string, LucideIcon> = {
   gearshape: Lucide.Settings,
   'gearshape.fill': Lucide.Settings,
   laptopcomputer: Lucide.Laptop,
+  icloud: Lucide.Cloud,
   iphone: Lucide.Smartphone,
   'antenna.radiowaves.left.and.right': Lucide.RadioTower,
   'gearshape.2.fill': Lucide.Settings2,
