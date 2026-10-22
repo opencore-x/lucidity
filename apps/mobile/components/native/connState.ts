@@ -1,16 +1,16 @@
 import * as React from 'react';
 
 /**
- * The connection state machine behind the toast, in a module with no platform twin.
+ * The connection state machine behind the status banner, in a module with no platform twin.
  *
- * `ConnectionToast.android.tsx` cannot import `./ConnectionToast` — Metro resolves the platform
+ * `StatusBanner.android.tsx` cannot import `./StatusBanner` — Metro resolves the platform
  * extension first, so that specifier resolves back to the twin itself and the module recurses
  * until the stack blows. Anything both sides need lives here instead, the same arrangement as
  * `deck/cardTokens.ts` and `monogramIdentity.ts`. Both files re-export these names, so callers
- * keep importing them from `@/components/native/ConnectionToast` as before.
+ * keep importing them from `@/components/native/StatusBanner` as before.
  *
  * Nothing here draws, and none of it is platform-specific: it is the reading of the socket, which
- * has to be identical on both platforms or the two toasts disagree about the same connection.
+ * has to be identical on both platforms or the two banners disagree about the same connection.
  */
 
 export type ConnState =
@@ -41,7 +41,7 @@ export function connStateOf(
 
 /**
  * Debounce the connection state so a sub-second blip — the daemon restarting, a brief
- * Wi‑Fi hiccup, a reconnect — doesn't flash the toast. The UI only reflects a state once
+ * Wi‑Fi hiccup, a reconnect — doesn't flash the banner. The UI only reflects a state once
  * it has held for `ms`; while the socket flaps faster than that, the last stable state
  * stays put. Starts 'healthy' so a fast cold-launch connect never flashes anything.
  */
