@@ -677,21 +677,12 @@ function TotalElapsedLabel({ secs }: { secs: number }) {
   );
 }
 
-/** Disclosure for a coding turn's streamed working log (the long live narration the short summary
- *  replaces at settle — see AskMessage.log).
- *
- *  Expanded by default, both while streaming and after settle — the working log is the point of a
- *  coding turn, so it stays open in the transcript rather than folding into a "Show working" stub you
- *  have to hunt for.
- *
- *  A tap pins the state from then on — `override` outranks the default — so collapsing a noisy log
- *  sticks, and a log you opened stays open. */
+/** Keep the final reply concise; the saved working log is one tap away. */
 function WorkingLog({ log, dark }: { log: string; dark: boolean }) {
-  const [override, setOverride] = React.useState<boolean | null>(null);
-  const open = override ?? true;
+  const [open, setOpen] = React.useState(false);
   return (
     <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
-      <Button onPress={() => setOverride(!open)} modifiers={[buttonStyle('plain')]}>
+      <Button onPress={() => setOpen(!open)} modifiers={[buttonStyle('plain')]}>
         <HStack spacing={4}>
           <Image systemName={open ? 'chevron.down' : 'chevron.right'} size={11} color={MUTED} />
           <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>
