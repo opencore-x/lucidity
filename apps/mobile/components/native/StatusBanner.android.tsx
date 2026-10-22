@@ -22,14 +22,12 @@ const DANGER = '#FF6B6B';
 const BAR_BG = '#2A2A2E';
 const BAR_FG = '#FFFFFF';
 
-// Gap below the nav bar. The toast rides at the top, centered, so it stays clear of the
+// Gap below the nav bar. The banner rides at the top, centered, so it stays clear of the
 // composer — a taller/stacked composer or the keyboard can't collide with it.
 const GAP = 8;
 
 /**
- * Android twin of the connection toast, and worth building rather than stubbing: this is the
- * only thing on screen that says the phone has lost the Mac. Rendering nothing would make a dead
- * socket look exactly like Lucid thinking, on the one feature that is entirely a socket.
+ * Android status banner for connection state and worktree progress.
  *
  * Material's snackbar rather than the iOS glass capsule. There is no glass on Android and no way
  * to fake it, so this is an elevated inverse surface, which is the same idea in the local
@@ -40,7 +38,7 @@ const GAP = 8;
  * surface in both themes, so the bar is dark either way and its action takes the dark-scheme
  * accent; the prop stays in the signature so both platforms take the same props.
  */
-export function ConnectionToast({
+export function StatusBanner({
   state,
   activityLabel,
   topInset,

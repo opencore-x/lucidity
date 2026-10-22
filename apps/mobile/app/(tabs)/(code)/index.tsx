@@ -12,10 +12,10 @@ import { useEnvStore } from '@/stores/envStore';
 import { useComputerStore } from '@/stores/computerStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import {
-  ConnectionToast,
+  StatusBanner,
   connStateOf,
   useStableConnState,
-} from '@/components/native/ConnectionToast';
+} from '@/components/native/StatusBanner';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import {
   ChatSurface,
@@ -552,7 +552,7 @@ export default function CodeScreen() {
           />
         </View>
       ) : null}
-      <ConnectionToast
+      <StatusBanner
         state={connState}
         activityLabel={workerId && worktrees.archivingWorkers.has(workerId)
           ? 'Archiving worktree…'

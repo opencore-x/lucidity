@@ -12,19 +12,19 @@ export { connStateOf, useStableConnState, type ConnState } from './connState';
 const WARN = '#FF9F0A';
 const DANGER = '#FF6B6B';
 
-// Gap below the transparent nav bar. The toast rides at the top, centered, so it stays
+// Gap below the transparent nav bar. The banner rides at the top, centered, so it stays
 // clear of the composer — a taller/stacked composer or the keyboard can't collide with it.
 const GAP = 8;
 
 /**
- * Connection status as a small floating Liquid Glass capsule (native iOS 26 `glassEffect`),
+ * Connection status and worktree progress in a floating Liquid Glass capsule,
  * matching {@link Toast}. Absolutely positioned just below the transparent nav bar and
  * centered, so it floats over the transcript, stays clear of the composer, and never
  * shifts layout. Reanimated drives the fade; the glass material is the native SwiftUI
  * `HStack`. Each failure point gets its own machine-named line, and the phone-actionable
  * ones (auth, unreachable) carry a small refresh icon.
  */
-export function ConnectionToast({
+export function StatusBanner({
   state,
   activityLabel,
   topInset,

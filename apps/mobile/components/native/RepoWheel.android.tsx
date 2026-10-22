@@ -72,7 +72,7 @@ function wheelTick() {
 
 /**
  * The wheel is a full-bleed dark overlay in BOTH schemes, so it takes fixed values rather than a
- * scheme branch, the same call `ConnectionToast.android.tsx` makes for its snackbar. Pure black
+ * scheme branch, the same call `StatusBanner.android.tsx` makes for its snackbar. Pure black
  * rather than the theme's near-black `background`: the wheel is a scrim over the whole app, and
  * on an OLED panel the floating rows want to sit on nothing at all.
  */
