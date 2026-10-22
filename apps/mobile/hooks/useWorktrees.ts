@@ -478,11 +478,17 @@ export function useWorktrees() {
     await client.controlQueued(message.requestId, 'cancel');
   }, []);
 
+  const archivingRef = React.useRef(new Set<string>());
+  const [archivingWorkers, setArchivingWorkers] = React.useState<ReadonlySet<string>>(new Set());
   const removeWorker = React.useCallback(
     async (workerId: string) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
-      if (!client || !lane) return;
+      if (!client || !lane || archivingRef.current.has(workerId)) return;
+      const availability = client.availability('workspaces');
+      if (!availability.canSend) { Alert.alert(availability.title, availability.detail); return; }
+      archivingRef.current.add(workerId);
+      setArchivingWorkers(new Set(archivingRef.current));
       try {
         await client.workspaces({
           action: 'archive',
@@ -492,6 +498,9 @@ export function useWorktrees() {
         patchWorker(workerId, { archived: true });
       } catch (error) {
         Alert.alert('Could not archive worktree', (error as Error).message);
+      } finally {
+        archivingRef.current.delete(workerId);
+        setArchivingWorkers(new Set(archivingRef.current));
       }
     },
     [patchWorker],
@@ -806,6 +815,7 @@ export function useWorktrees() {
     continueWith,
     steerQueued,
     removeWorker,
+    archivingWorkers,
     stopWorker,
     reset,
   };
