@@ -519,7 +519,7 @@ export default function CodeScreen() {
                     }}
                   />
                   <SessionActionsMenu
-                    closeLabel={workerId ? 'Archive worktree' : 'Close'}
+                    closeLabel={workerId ? 'Archive' : 'Close'}
                     scrim={FAB_SCRIM[scheme]}
                     machine={machine}
                     githubBase={activeRow?.htmlUrl}
