@@ -282,7 +282,7 @@ export function TaskRow({
         </Chip>
       );
     }
-    if (progress) {
+    if (progress && progress.total > 0) {
       meta.push(
         <Chip key="progress" background={chipBg}>
           <Text numberOfLines={1} style={[styles.metaText, { color: muted }]}>
