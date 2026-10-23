@@ -8,6 +8,7 @@ import {
   HStack,
   Spacer,
   List,
+  Section,
   Image,
   Text as UIText,
 } from '@expo/ui/swift-ui';
@@ -246,148 +247,150 @@ export default function ProjectScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
-              <VStack spacing={8} alignment="leading" modifiers={[listRowSeparator('hidden')]}>
-                {/* Whose project this is. Tappable, because the natural next
-                    question after "this belongs to OpenCore" is "what else does?" */}
-                {org ? (
-                  <HStack
-                    spacing={6}
-                    modifiers={[
-                      contentShape(shapes.rectangle()),
-                      onTapGesture(() => router.push(`/org/${org.handle}`)),
-                    ]}>
-                    <Monogram
-                      name={org.name}
-                      handle={org.handle}
-                      avatarUrl={org.avatarUrl}
-                      size={16}
-                    />
-                    <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
-                      {org.name}
-                    </UIText>
-                  </HStack>
-                ) : null}
-                {project.description ? (
-                  <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
-                    {project.description}
-                  </UIText>
-                ) : null}
-                <HStack spacing={8}>
-                  <SegmentTab
-                    label="Active"
-                    count={activeTasks.length}
-                    selected={selectedTab === 'active'}
-                    onPress={() => setSelectedTab('active')}
-                    tintColor={project.color}
-                  />
-                  <SegmentTab
-                    label="Completed"
-                    count={completedTasks.length}
-                    selected={selectedTab === 'completed'}
-                    onPress={() => setSelectedTab('completed')}
-                    tintColor={project.color}
-                  />
-                  <Spacer />
-                  {!isInbox && VISIBILITY_CHIP[project.visibility ?? 'private'] ? (
+              <Section>
+                <VStack spacing={8} alignment="leading" modifiers={[listRowSeparator('hidden')]}>
+                  {/* Whose project this is. Tappable, because the natural next
+                      question after "this belongs to OpenCore" is "what else does?" */}
+                  {org ? (
                     <HStack
-                      spacing={4}
+                      spacing={6}
                       modifiers={[
-                        padding({ horizontal: 8, vertical: 3 }),
-                        glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
+                        contentShape(shapes.rectangle()),
+                        onTapGesture(() => router.push(`/org/${org.handle}`)),
                       ]}>
-                      <Image
-                        systemName={VISIBILITY_CHIP[project.visibility!].glyph}
-                        size={11}
-                        color={MUTED_GRAY}
+                      <Monogram
+                        name={org.name}
+                        handle={org.handle}
+                        avatarUrl={org.avatarUrl}
+                        size={16}
                       />
-                      <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 12 })]}>
-                        {VISIBILITY_CHIP[project.visibility!].label}
+                      <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
+                        {org.name}
                       </UIText>
                     </HStack>
                   ) : null}
-                </HStack>
-              </VStack>
+                  {project.description ? (
+                    <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
+                      {project.description}
+                    </UIText>
+                  ) : null}
+                  <HStack spacing={8}>
+                    <SegmentTab
+                      label="Active"
+                      count={activeTasks.length}
+                      selected={selectedTab === 'active'}
+                      onPress={() => setSelectedTab('active')}
+                      tintColor={project.color}
+                    />
+                    <SegmentTab
+                      label="Completed"
+                      count={completedTasks.length}
+                      selected={selectedTab === 'completed'}
+                      onPress={() => setSelectedTab('completed')}
+                      tintColor={project.color}
+                    />
+                    <Spacer />
+                    {!isInbox && VISIBILITY_CHIP[project.visibility ?? 'private'] ? (
+                      <HStack
+                        spacing={4}
+                        modifiers={[
+                          padding({ horizontal: 8, vertical: 3 }),
+                          glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
+                        ]}>
+                        <Image
+                          systemName={VISIBILITY_CHIP[project.visibility!].glyph}
+                          size={11}
+                          color={MUTED_GRAY}
+                        />
+                        <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 12 })]}>
+                          {VISIBILITY_CHIP[project.visibility!].label}
+                        </UIText>
+                      </HStack>
+                    ) : null}
+                  </HStack>
+                </VStack>
 
-              {/* A dropped request must not render as an empty project. */}
-              {tasksFailed ? (
-                <LoadFailed what="these tasks" error={tasksError} />
-              ) : selectedTab === 'active' ? (
-                localTasks.length === 0 ? (
-                  // A brand new project used to render nothing at all here — no
-                  // rows and no words, which reads as broken rather than empty.
+                {/* A dropped request must not render as an empty project. */}
+                {tasksFailed ? (
+                  <LoadFailed what="these tasks" error={tasksError} />
+                ) : selectedTab === 'active' ? (
+                  localTasks.length === 0 ? (
+                    // A brand new project used to render nothing at all here — no
+                    // rows and no words, which reads as broken rather than empty.
+                    <UIText
+                      modifiers={[
+                        foregroundStyle(MUTED_GRAY),
+                        frame({ maxWidth: Infinity, alignment: 'center' }),
+                        padding({ vertical: 40 }),
+                      ]}>
+                      {readOnly ? 'No tasks yet.' : 'No tasks yet — tap + to add one.'}
+                    </UIText>
+                  ) : // Drag-reorder is an edit affordance. A `List.ForEach` stays draggable
+                  // even with no onMove handler (it just can't persist), so in read-only
+                  // we render a plain map with no ForEach — exactly like the completed
+                  // list, which has no drag.
+                  readOnly ? (
+                    localTasks.map((task) => (
+                      <SwipeableTaskRow
+                        key={task.id}
+                        task={task}
+                        progress={subtaskProgress.get(task.id) ?? null}
+                        readOnly
+                      />
+                    ))
+                  ) : (
+                    <List.ForEach onMove={onMove}>
+                      {localTasks.map((task) => (
+                        <SwipeableTaskRow
+                          key={task.id}
+                          task={task}
+                          progress={subtaskProgress.get(task.id) ?? null}
+                        />
+                      ))}
+                    </List.ForEach>
+                  )
+                ) : completedTasks.length === 0 ? (
                   <UIText
                     modifiers={[
                       foregroundStyle(MUTED_GRAY),
                       frame({ maxWidth: Infinity, alignment: 'center' }),
                       padding({ vertical: 40 }),
                     ]}>
-                    {readOnly ? 'No tasks yet.' : 'No tasks yet — tap + to add one.'}
+                    No completed tasks
                   </UIText>
-                ) : // Drag-reorder is an edit affordance. A `List.ForEach` stays draggable
-                // even with no onMove handler (it just can't persist), so in read-only
-                // we render a plain map with no ForEach — exactly like the completed
-                // list, which has no drag.
-                readOnly ? (
-                  localTasks.map((task) => (
-                    <SwipeableTaskRow
-                      key={task.id}
-                      task={task}
-                      progress={subtaskProgress.get(task.id) ?? null}
-                      readOnly
-                    />
-                  ))
                 ) : (
-                  <List.ForEach onMove={onMove}>
-                    {localTasks.map((task) => (
+                  <>
+                    {completedTasks.slice(0, completedShown).map((task) => (
                       <SwipeableTaskRow
                         key={task.id}
                         task={task}
                         progress={subtaskProgress.get(task.id) ?? null}
+                        readOnly={readOnly}
                       />
                     ))}
-                  </List.ForEach>
-                )
-              ) : completedTasks.length === 0 ? (
-                <UIText
-                  modifiers={[
-                    foregroundStyle(MUTED_GRAY),
-                    frame({ maxWidth: Infinity, alignment: 'center' }),
-                    padding({ vertical: 40 }),
-                  ]}>
-                  No completed tasks
-                </UIText>
-              ) : (
-                <>
-                  {completedTasks.slice(0, completedShown).map((task) => (
-                    <SwipeableTaskRow
-                      key={task.id}
-                      task={task}
-                      progress={subtaskProgress.get(task.id) ?? null}
-                      readOnly={readOnly}
-                    />
-                  ))}
-                  {completedTasks.length > completedShown ? (
-                    <HStack
-                      spacing={6}
-                      modifiers={[
-                        contentShape(shapes.rectangle()),
-                        onTapGesture(() => setCompletedShown((n) => n + COMPLETED_PAGE)),
-                      ]}>
-                      <UIText
+                    {completedTasks.length > completedShown ? (
+                      <HStack
+                        spacing={6}
                         modifiers={[
-                          foregroundStyle(project.color ?? MUTED_GRAY),
-                          font({ size: 15 }),
+                          contentShape(shapes.rectangle()),
+                          onTapGesture(() => setCompletedShown((n) => n + COMPLETED_PAGE)),
                         ]}>
-                        {`Show ${Math.min(COMPLETED_PAGE, completedTasks.length - completedShown)} more`}
-                      </UIText>
-                      <Spacer />
-                      <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
-                        {`${completedTasks.length - completedShown} left`}
-                      </UIText>
-                    </HStack>
-                  ) : null}
-                </>
-              )}
+                        <UIText
+                          modifiers={[
+                            foregroundStyle(project.color ?? MUTED_GRAY),
+                            font({ size: 15 }),
+                          ]}>
+                          {`Show ${Math.min(COMPLETED_PAGE, completedTasks.length - completedShown)} more`}
+                        </UIText>
+                        <Spacer />
+                        <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
+                          {`${completedTasks.length - completedShown} left`}
+                        </UIText>
+                      </HStack>
+                    ) : null}
+                  </>
+                )}
+              </Section>
             </List>
             {composing && !readOnly ? (
               <TaskComposer

@@ -1005,6 +1005,9 @@ export function Section({ title, header, footer, children, modifiers }: Common &
   const style = React.useContext(ListStyleContext);
   const grouped = style === 'insetGrouped' || style === 'grouped' || style === 'automatic';
   const rows = sectionRows(children);
+  const hidesSeparator = (row: React.ReactNode) =>
+    React.isValidElement<Common>(row) &&
+    interpret(row.props.modifiers ?? []).rowSeparatorHidden;
 
   return (
     <View style={[{ marginTop: i.sectionTopMargin ?? 18 }, i.view]}>
@@ -1025,7 +1028,7 @@ export function Section({ title, header, footer, children, modifiers }: Common &
         }>
         {rows.map((row, index) => (
           <View key={index}>
-            {index > 0 && grouped ? (
+            {index > 0 && grouped && !hidesSeparator(row) && !hidesSeparator(rows[index - 1]) ? (
               <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: s.separator, marginLeft: 16 }} />
             ) : null}
             <View style={grouped ? { paddingHorizontal: 16, paddingVertical: 12, minHeight: 48, justifyContent: 'center' } : { paddingHorizontal: 16, paddingVertical: 8 }}>
