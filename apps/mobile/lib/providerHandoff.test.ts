@@ -63,7 +63,7 @@ test('a long conversation keeps its most recent messages and says what it left o
   assert.doesNotMatch(text, /message 0 /);
 });
 
-test('a provider switch retains the Fast-mode context so completed actions are not repeated', () => {
+test('a provider switch retains the Fast AI context so completed actions are not repeated', () => {
   const text = handoffTranscript([
     { ...user('u-1', 'research hotels'), handoffContext: 'Completed actions have already happened; do not repeat them. Created Trip, task trip-id.' },
     reply('l-1', '', { state: 'error', note: 'Provider unavailable' }),

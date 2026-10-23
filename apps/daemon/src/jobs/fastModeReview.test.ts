@@ -84,6 +84,15 @@ test('three problems are enough on their own, and an open issue gets the new evi
   assert.match(result.text, /Added new evidence to 1 open task/);
 });
 
+test('issues filed under the old name receive evidence without creating duplicate tasks', async () => {
+  const filed = [{ id: 'legacy-1', title: 'Fast mode: Read "second mile" as a milestone', description: 'Review key: `ordinal-mile`' }];
+  const f = fakes([event(1, 'unclear'), event(2, 'failed'), event(3, 'undone')], reply, filed);
+  await runFastModeReview({ ...f, repoRoot: null });
+  const writes = f.requests.filter((r) => r.method === 'POST');
+  assert.deepEqual(writes.map((r) => r.endpoint), ['/api/tasks/legacy-1/comments', '/api/tasks']);
+  assert.equal(writes[1]!.body!.title, 'Fast AI: Expire recently touched tasks');
+});
+
 test('an unreadable reply files nothing and reviews the same sentences next time', async () => {
   const f = fakes(Array.from({ length: 15 }, (_, i) => event(i + 1)), 'I could not do that.');
   const result = await runFastModeReview({ ...f, repoRoot: null });

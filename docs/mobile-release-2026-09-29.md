@@ -1,6 +1,6 @@
 # Mobile 0.6.2 beta, 29 September 2026
 
-Fresh native builds include the iOS task-sheet priority menu and separate Upcoming/History sections, stable Dashboard card geometry, provider/model names in the composer, Today without the personal greeting, subtle planning transitions, and immediate Fast mode listening without the extra Chat icon. Fast mode resumes after silence and still exposes microphone permission errors.
+Fresh native builds include the iOS task-sheet priority menu and separate Upcoming/History sections, stable Dashboard card geometry, provider/model names in the composer, Today without the personal greeting, subtle planning transitions, and immediate Fast AI listening without the extra Chat icon. Fast AI resumes after silence and still exposes microphone permission errors.
 
 Source: clean merged commit `026264b632868ecbd36453b084541d69c3bd88d4`. PRs [419](https://github.com/opencore-x/lucidity/pull/419), [420](https://github.com/opencore-x/lucidity/pull/420), [421](https://github.com/opencore-x/lucidity/pull/421), [422](https://github.com/opencore-x/lucidity/pull/422) and [423](https://github.com/opencore-x/lucidity/pull/423) preserve their focused commits. No public store rollout or OTA publication was performed.
 

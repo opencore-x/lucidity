@@ -679,7 +679,7 @@ export function choiceBySaying(labels: readonly string[], text: string): number 
   return hits.length === 1 ? hits[0]! : null;
 }
 
-/** A question Fast mode asked about a task ("What should the comment say?"), answered next. */
+/** A question Fast AI asked about a task ("What should the comment say?"), answered next. */
 export type TaskEditQuestion = 'due' | 'comment' | 'subtask' | 'title' | 'description' | 'newDescription' | 'reminder';
 
 /** The next words, read as the answer to `question` rather than as an instruction. */

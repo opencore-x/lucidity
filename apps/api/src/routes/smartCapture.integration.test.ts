@@ -87,7 +87,7 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     assert.equal(await nextCaptureAt(), null, 'completed work schedules no retry');
   });
 
-  test('a Fast mode task keeps what was heard, is analysed when Jev read it, and lists as spoken', async () => {
+  test('a Fast AI task keeps what was heard, is analysed when Jev read it, and lists as spoken', async () => {
     await grant();
     const said = { ...captureContext, analyze: true, heard: "let's create a new task call it by a new car", readBy: 'jev' };
     const spoken = await create({ title: 'Buy a new car', captureContext: said });
@@ -99,7 +99,7 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     assert.ok((await jobs()).some((j) => j.taskId === spoken.id), 'queued for smart capture');
   });
 
-  test('Fast mode instructions are recorded for the review, per person, for two weeks', async () => {
+  test('Fast AI instructions are recorded for the review, per person, for two weeks', async () => {
     const event = (id: string) => ({ id, mode: 'fast', heard: 'open projects', handledBy: 'phone', did: 'navigate', ms: 2, screen: 'dash', outcome: 'done' });
     const first = uuidv7();
     assert.equal((await as(app, ALICE)('POST', '/api/command-events', event(first))).status, 202, 'not recorded without the grant');

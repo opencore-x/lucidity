@@ -1,5 +1,5 @@
 /**
- * How recorded Fast mode and Chat instructions read, shared by the get_command_events tool and
+ * How recorded Fast AI and Chat instructions read, shared by the get_command_events tool and
  * `pnpm fastmode:log`: grouped by the sentence they came from, each row with what read it, what it
  * acted on, what it answers, and what Jev said.
  */
@@ -100,7 +100,7 @@ export function summarizeCommandEvents(events: CommandEvent[]): string {
   const elapsed = answered.filter((e) => e.ms != null).map((e) => e.ms!).sort((a, b) => a - b);
   return [
     `${events.length} rows from ${turns} sentence${turns === 1 ? '' : 's'}`,
-    fast.length ? `phone read ${phone} of ${fast.length} Fast mode rows (${Math.round((phone / fast.length) * 100)}%)` : '',
+    fast.length ? `phone read ${phone} of ${fast.length} Fast AI rows (${Math.round((phone / fast.length) * 100)}%)` : '',
     jevMs.length ? `Jev median ${jevMs[Math.floor(jevMs.length / 2)]}ms, slowest ${jevMs.at(-1)}ms` : '',
     handoffs.length ? `handoffs ${handoffs.length} (${handoffs.filter((e) => e.rule === 'handoff:auto:v1').length} automatic), ${answered.length} agent replies received (completion not verified)${elapsed.length ? `, median ${elapsed[Math.floor(elapsed.length / 2)]}ms from original request` : ''}` : '',
     outcomes.size ? `not done: ${[...outcomes].map(([o, n]) => `${o} ${n}`).join(', ')}` : 'no failures or pending replies recorded',

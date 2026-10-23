@@ -3,10 +3,10 @@ import type { AgentExecutor, ApiClient } from '@lucidity/runtime';
 import type { JobResult } from './runner.js';
 
 /**
- * The voice task review: every few hours, compare each task made by voice in Fast mode with the
+ * The voice task review: every few hours, compare each task made by voice in Fast AI with the
  * words it was heard as, and fix its wording.
  *
- * Fast mode reads an instruction in a second, on the phone or through Jev, and sometimes gets the
+ * Fast AI reads an instruction in a second, on the phone or through Jev, and sometimes gets the
  * words wrong: "Let's create a new task call it by a new car" saved as the title, "by" for "buy",
  * "every sunday" left in it. This catches up afterwards, the way journal extraction does, so the
  * capture itself stays instant.

@@ -37,7 +37,7 @@ test('a row recorded before turns existed still reads', () => {
 
 test('the numbers a review starts from', () => {
   assert.equal(summarizeCommandEvents([asked, answer, jev]),
-    '3 rows from 3 sentences; phone read 2 of 3 Fast mode rows (67%); Jev median 1200ms, slowest 1200ms; not done: asked 1.');
+    '3 rows from 3 sentences; phone read 2 of 3 Fast AI rows (67%); Jev median 1200ms, slowest 1200ms; not done: asked 1.');
   assert.equal(summarizeCommandEvents([]), 'No instructions recorded in that period.');
 });
 

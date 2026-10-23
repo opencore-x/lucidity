@@ -106,7 +106,7 @@ export function ActPill() {
   const trial = useEnvStore((s) => s.autoHandoffTrial);
   const target = useActStore((s) => s.target);
   const setTarget = useActStore((s) => s.setTarget);
-  // Fast mode acts on what is said; Chat mode asks Lucid and reads the answer. Same pill.
+  // Fast AI acts on what is said; Chat mode asks Lucid and reads the answer. Same pill.
   const savedTarget = useEnvStore((s) => s.voiceTarget);
   const chatMode = (trial ? target : savedTarget) === 'ask';
   const openTaskSheet = useSheetStore((s) => s.openSheet);

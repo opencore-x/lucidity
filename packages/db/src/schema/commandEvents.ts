@@ -3,9 +3,9 @@ import { sql } from 'drizzle-orm';
 import { users } from './users.js';
 
 /**
- * One row per instruction said to Fast mode or Chat on the Lucid button: what was heard, who read
+ * One row per instruction said to Fast AI or Chat on the Lucid button: what was heard, who read
  * it, what it did, and what happened next (undone, a choice picked, handed to Chat). Read by the
- * Fast mode review automation to find what to improve. Kept for 14 days; the API prunes older rows
+ * Fast AI review automation to find what to improve. Kept for 14 days; the API prunes older rows
  * whenever it writes a new one.
  */
 export const commandEvents = pgTable('command_events', {

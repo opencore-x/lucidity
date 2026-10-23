@@ -34,7 +34,7 @@ const MAX_PHRASES = 100;
  * take a vocabulary (Apple's). Names are what gets misheard: "Neucleosoft" came through as
  * "nucleus of". Each is cut to how it would be said: "neucleosoft/K5" is "neucleosoft K5", and
  * "M10: Journal — Lucid knows what's happening" is "Journal". Parakeet takes no vocabulary, so
- * Fast mode also puts misheard names back after the fact (`repairNames` in @lucidity/shared).
+ * Fast AI also puts misheard names back after the fact (`repairNames` in @lucidity/shared).
  */
 export function spokenVocabulary(names: readonly string[]): string[] {
   const said = names

@@ -6,7 +6,7 @@
  * organization name by how it sounds, and replaced when the two are one sound apart.
  *
  * Deliberately cautious, since a wrong swap changes what an instruction does, and tuned against
- * the instructions actually said to Fast mode. A name said right is never touched. Only names with
+ * the instructions actually said to Fast AI. A name said right is never touched. Only names with
  * at least five consonant sounds are considered, and those with five must sound exactly alike;
  * longer ones may be one sound apart ("nucleus of" for "Neucleosoft"). The first sound must match
  * ("voice setting" is not "Vacation in goa"), a run never starts with a command word ("open cone"

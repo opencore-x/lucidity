@@ -1,17 +1,17 @@
-# Quick actions: what you can say
+# Fast AI: what you can say
 
-Quick actions (previously Fast mode) is the command side of the Lucid button: say one instruction and the app carries it out, with Undo. This page lists what it understands today, where each kind of instruction is read, and the traps that cost time while building it. Read it before adding a phrase, so nothing here gets rediscovered.
+Fast AI is the command side of the Lucid button: say one instruction and the app carries it out, with Undo. This page lists what it understands today, where each kind of instruction is read, and the traps that cost time while building it. Read it before adding a phrase, so nothing here gets rediscovered.
 
 Tapping the lightning button opens the pill and starts the microphone automatically, including
 when reopening it. No second tap is needed. The pill shows “Getting ready…” during microphone
 setup, then “Listening…” when speech is actually being captured. A permission or model error is
-shown in the pill so it can be corrected and retried. If recognition ends before hearing any words, the open interaction resumes listening automatically. Fast mode has no separate Chat icon, whether the handoff trial is enabled or disabled; long-press the navigation button for direct Chat.
+shown in the pill so it can be corrected and retried. If recognition ends before hearing any words, the open interaction resumes listening automatically. Fast AI has no separate Chat icon, whether the handoff trial is enabled or disabled; long-press the navigation button for direct Chat.
 
 Most instructions never leave the phone. `packages/shared/src/commandLocal.ts` reads them (`resolveLocalCommand`, `addedTaskWords`, `taskEdit`) and `apps/mobile/hooks/useActCommands.ts` carries them out with the same React Query mutations the app's buttons use. Only what the phone can't read with certainty goes to Jev through `POST /api/commands` (`packages/decisions/src/command.ts`), which costs a call and one to two seconds. Design notes and timings for the Jev side are in `docs/jev-decisions.md`.
 
-Every instruction is recorded in `command_events` for accounts with a `smart_capture` grant, and read back with the MCP tool `get_command_events` or `pnpm fastmode:log --since 6h`. The daemon's Fast mode review reads the same rows. The examples below that carry a date came from that log; see "Reading the log" at the end.
+Every instruction is recorded in `command_events` for accounts with a `smart_capture` grant, and read back with the MCP tool `get_command_events` or `pnpm fastmode:log --since 6h`. The daemon's Fast AI review reads the same rows. The examples below that carry a date came from that log; see "Reading the log" at the end.
 
-The [automatic handoff trial](fast-agent-trial.md) starts each new button interaction in Quick actions. When Jev returns `lucid`, the request continues with the computer's Chat agent and the pill names that agent. Follow-ups stay in Chat until the pill closes. Long-press the navigation button to enter Chat directly. Enable or disable **Automatic handoff trial** in Voice settings; development builds start with it enabled, release builds require opting in.
+The [automatic handoff trial](fast-agent-trial.md) starts each new button interaction in Fast AI. When Jev returns `lucid`, the request continues with the computer's Chat agent and the pill names that agent. Follow-ups stay in Chat until the pill closes. Long-press the navigation button to enter Chat directly. Enable or disable **Automatic handoff trial** in Voice settings; development builds start with it enabled, release builds require opting in.
 
 ## Going places
 
@@ -61,13 +61,13 @@ Priority has no named levels anywhere else in the app, so the words land on the 
 
 The same rules as the sheet apply and are said out loud rather than passed to Jev: repeating needs a due date, a milestone must be in the task's own project, and a reminder can't be in the past. A reminder given a day but no time is set for 9 AM, 2 PM for "afternoon", 6 PM for "evening" and 8 PM for "tonight".
 
-With a dated birthday task open, say “Make it repeat yearly, then remind me the day before at 10pm.” The steps execute in order against the open task. With no task open, Quick actions asks which recent task to use. Relative reminders need an explicit clock time, use the repeating task’s fixed timezone, and replace a one-time override. The confirmation names the timezone. “The day before at 10” asks for AM/PM rather than guessing. An older phone is told to update before receiving a recurring-reminder command.
+With a dated birthday task open, say “Make it repeat yearly, then remind me the day before at 10pm.” The steps execute in order against the open task. With no task open, Fast AI asks which recent task to use. Relative reminders need an explicit clock time, use the repeating task’s fixed timezone, and replace a one-time override. The confirmation names the timezone. “The day before at 10” asks for AM/PM rather than guessing. An older phone is told to update before receiving a recurring-reminder command.
 
 Leaving the words out asks for them, and the next words answer: "add a comment" asks "What should the comment say?", "rename it" asks "What should it be called?", "add a reminder" asks "When should I remind you?", "add a due date" asks "When is it due?".
 
 ## With no task open
 
-The edits above said without naming a task ("add a comment saying ...", "mark it blocked") need a task to land on, and with none open they don't go to Jev. Due date, project, done, reopen, start and delete are the exception: those still go to Jev, which reads "it" as the task the last instruction touched. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast mode instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
+The edits above said without naming a task ("add a comment saying ...", "mark it blocked") need a task to land on, and with none open they don't go to Jev. Due date, project, done, reopen, start and delete are the exception: those still go to Jev, which reads "it" as the task the last instruction touched. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast AI instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
 
 ## Projects
 
@@ -79,7 +79,7 @@ Read on the phone, by name or as "this project" on a project's own screen ("arch
 | "archive vacation in goa", "archive this project" | Archives it, with Undo |
 | "delete the project vacation in goa", "delete this project" | Asks first |
 
-Deleting a project deletes every task in it on the server, with no undo, so Fast mode asks the same question the project sheet does ("Delete "Vacation in goa" and all 2 of its tasks? That can't be undone.") and offers archiving beside it. "yes" or "delete" picks the delete, "archive it" the archive, and a position works as for any choice. "delete a project" asks which one; a name that matches none says so. An archived project is hidden from the phone's list, so it can't be named until it is unarchived. "Delete the project vacation in Goa" came back unclear from Jev on 2026-09-25, before any of this existed.
+Deleting a project deletes every task in it on the server, with no undo, so Fast AI asks the same question the project sheet does ("Delete "Vacation in goa" and all 2 of its tasks? That can't be undone.") and offers archiving beside it. "yes" or "delete" picks the delete, "archive it" the archive, and a position works as for any choice. "delete a project" asks which one; a name that matches none says so. An archived project is hidden from the phone's list, so it can't be named until it is unarchived. "Delete the project vacation in Goa" came back unclear from Jev on 2026-09-25, before any of this existed.
 
 ## Asking Jev
 
@@ -110,7 +110,7 @@ The phone reads an edit that names another task ("add a comment to car wash sayi
 - "close" read as "complete". "Close the task" completed a task on 2026-09-26, because `COMPLETE_THIS` listed "close". Close now closes the sheet.
 - Anything starting "add" read as a new task. `addedTaskWords` is the last reader in the chain, so every edit phrase starting with "add" needs to be caught by `taskEdit` first and listed in `NOT_A_TASK`, or it becomes a task called "Comment that".
 - A regex alternation for "it" that lists "this" before "this task" matches "this" and leaves "task" in the comment. `THIS` lists the longer forms first.
-- The sheet's title didn't change after a rename from Fast mode while its status did. The title is a concatenated SwiftUI `Text`, which keeps its first string when only a child's text changes; it is keyed on the title now.
+- The sheet's title didn't change after a rename from Fast AI while its status did. The title is a concatenated SwiftUI `Text`, which keeps its first string when only a child's text changes; it is keyed on the title now.
 - "Which task?" found nothing on the Dashboard: `findTask` reads only lists already cached, and the Dashboard loads none. Recent tasks are loaded like any step's task.
 - "remind me to ..." is a new task, not a reminder, and stays that way.
 - "add buy socks tomorrow" sent to Jev reads as rescheduling the existing task "Socks" (0.56 to 0.70, with the old prompt as well as the new). The phone reads that phrase itself, so it only matters for adds the phone isn't sure of.
@@ -122,7 +122,7 @@ A new edit touches, in order: the pattern and its test in `commandLocal.ts` and 
 
 ## Trying it in the simulator
 
-The simulator can't run speech recognition, so type: long-press the Speak button on the pill, type into the "Quick actions" prompt and tap Go. Use your own Metro on a spare port with `-RCT_jsLocation` (see CLAUDE.md), never 8090. Sign in with `apps/mobile/scripts/dev-signin.sh`; in a Conductor worktree run it with `NODE_PATH` pointing at `node_modules/.pnpm/dotenv@*/node_modules`, or it fails without printing anything. An account with no paired computer and no grant is enough for everything the phone does, and records nothing in `command_events`.
+The simulator can't run speech recognition, so type: long-press the Speak button on the pill, type into the "Fast AI" prompt and tap Go. Use your own Metro on a spare port with `-RCT_jsLocation` (see CLAUDE.md), never 8090. Sign in with `apps/mobile/scripts/dev-signin.sh`; in a Conductor worktree run it with `NODE_PATH` pointing at `node_modules/.pnpm/dotenv@*/node_modules`, or it fails without printing anything. An account with no paired computer and no grant is enough for everything the phone does, and records nothing in `command_events`.
 
 ## Reading the log
 
@@ -134,10 +134,10 @@ Rows recorded before 2026-09-26 have none of the trace fields. For those, which 
 
 ## The review
 
-The daemon's builtin "Fast mode review" (`apps/daemon/src/jobs/fastModeReview.ts`) checks every two hours and runs a model when 15 sentences have been said since the last review, 3 went wrong, or a nonempty sample has waited 24 hours. Empty samples cost nothing. It reads the Lucidity checkout with read-only tools to make each change exact, and files each proposal as a "Fast mode: ..." task in the Lucidity project with the quoted sentences, the change and its risk. A proposal carries a stable key written into the task ("Review key: `ordinal-mile`"); when the same issue comes up again while that task is open, the new evidence is added to it as a comment instead of a second task. Where it got to is kept in `~/.lucidity/fastmode-review.json`.
+The daemon's builtin "Fast AI review" (`apps/daemon/src/jobs/fastModeReview.ts`) checks every two hours and runs a model when 15 sentences have been said since the last review, 3 went wrong, or a nonempty sample has waited 24 hours. Empty samples cost nothing. It reads the Lucidity checkout with read-only tools to make each change exact, and files each proposal as a "Fast AI: ..." task in the Lucidity project with the quoted sentences, the change and its risk. A proposal carries a stable key written into the task ("Review key: `ordinal-mile`"); when the same issue comes up again while that task is open, the new evidence is added to it as a comment instead of a second task. Where it got to is kept in `~/.lucidity/fastmode-review.json`.
 
 Reviews use `updated_since` so an agent reply that finishes after the previous review is still included. Handoff rows share the Fast instruction's `turnId`, link its event with `replyTo`, and distinguish automatic from manual transfers. Their elapsed time starts with the original Fast request. `answered` means a reply arrived, not that the requested work was verified complete. A handoff or clarification is not itself a defect; the review looks for blocked computers, incomplete replies, cancellations, unnecessary transfers, repeated requests and duplicate actions.
 
 It replaced an agent automation that reported every six hours whatever had happened, and whose reports waited to be read: on 2026-09-26 two sat unreviewed while one had found the stale "it" and "second mile" bugs.
 
-The next step, not built yet: the review opens a draft PR that adds each failing sentence as a test in `commandLocal.test.ts` (written the way the existing ones are, "said to Fast mode on 2026-09-25") together with the fix, so a misread sentence becomes a permanent regression test and the owner only approves or rejects.
+The next step, not built yet: the review opens a draft PR that adds each failing sentence as a test in `commandLocal.test.ts` (written the way the existing ones are, "said to Fast AI on 2026-09-25") together with the fix, so a misread sentence becomes a permanent regression test and the owner only approves or rejects.
