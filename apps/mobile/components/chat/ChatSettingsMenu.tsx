@@ -1,4 +1,4 @@
-import { Text, View } from 'react-native';
+import { Text, View, useWindowDimensions } from 'react-native';
 import { Host, Menu, Button, RNHostView } from '@expo/ui/swift-ui';
 import { accessibilityLabel } from '@/lib/ui/modifiers';
 import { ChevronDown } from 'lucide-react-native';
@@ -6,8 +6,10 @@ import { COLORS } from '@/lib/theme';
 import type { ChatSettingsMenuProps } from './chatSettingsTypes';
 
 export function ChatSettingsMenu({ label, scheme, onProfile, onPrivacy }: ChatSettingsMenuProps) {
+  // Remeasure the native title when Dynamic Type changes its text width.
+  const { fontScale } = useWindowDimensions();
   return (
-    <Host matchContents colorScheme={scheme} ignoreSafeArea="all">
+    <Host key={fontScale} matchContents colorScheme={scheme} ignoreSafeArea="all">
       <Menu modifiers={[accessibilityLabel(`${label}, chat settings`)]} label={
         <RNHostView matchContents>
           <View style={{ minHeight: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
