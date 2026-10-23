@@ -19,6 +19,7 @@ import {
 
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { contrastingLabel } from '@/lib/colorContrast';
 
 import { interpret, type Axis, type Interpreted, type ModifierConfig } from './modifiers';
 import { useNativeState, useObserved, type ObservableState } from './state';
@@ -489,14 +490,15 @@ export function Button({
   const plain = i.buttonStyle === 'plain' || i.buttonStyle === 'borderless';
   const filled = i.buttonStyle === 'borderedProminent' || i.buttonStyle === 'glassProminent';
   const tint = role === 'destructive' ? '#FF453A' : (i.tint ?? s.accent);
+  const contentColor = (i.text.color as string) ?? (filled ? contrastingLabel(tint, s.background) : tint);
 
   const content = (
     <>
       {systemImage ? (
-        <SymbolIcon name={systemImage} size={(i.text.fontSize as number) ?? 17} color={filled ? '#000' : ((i.text.color as string) ?? tint)} />
+        <SymbolIcon name={systemImage} size={(i.text.fontSize as number) ?? 17} color={contentColor} />
       ) : null}
       {label ? (
-        <RNText style={[{ color: filled ? '#000' : ((i.text.color as string) ?? tint), fontSize: 17 }, i.text]}>{label}</RNText>
+        <RNText style={[{ color: contentColor, fontSize: 17 }, i.text]}>{label}</RNText>
       ) : null}
       {children}
     </>
@@ -531,7 +533,7 @@ export function Button({
         i.view,
       ]}>
       <AxisContext.Provider value="row">
-        <TextStyleProvider value={i.text}>{content}</TextStyleProvider>
+        <TextStyleProvider value={{ ...i.text, ...(filled ? { color: contentColor } : {}) }}>{content}</TextStyleProvider>
       </AxisContext.Provider>
     </Pressable>
   );
