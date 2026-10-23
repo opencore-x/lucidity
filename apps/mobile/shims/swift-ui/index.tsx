@@ -505,7 +505,7 @@ export function Button({
   // A label that asked for infinite width is how SwiftUI is told to stretch the button, and
   // it is the only way three glass buttons come out equal width. Nothing about the button's
   // own modifiers says so, so it has to be read off the label.
-  const stretch = childWantsMainAxis(children, axis);
+  const stretch = childWantsMainAxis(children, 'row');
   const big = i.controlSize === 'large' || i.controlSize === 'extraLarge';
 
   return (
@@ -527,10 +527,12 @@ export function Button({
           borderRadius: 100,
           backgroundColor: filled ? tint : (i.glass ? s.cardRaised : s.card),
         },
-        stretch && GROWS,
+        stretch && (axis === 'row' ? GROWS : { alignSelf: 'stretch' }),
         i.view,
       ]}>
-      <TextStyleProvider value={i.text}>{content}</TextStyleProvider>
+      <AxisContext.Provider value="row">
+        <TextStyleProvider value={i.text}>{content}</TextStyleProvider>
+      </AxisContext.Provider>
     </Pressable>
   );
 }
@@ -1023,19 +1025,30 @@ export function Section({ title, header, footer, children, modifiers }: Common &
       <View
         style={
           grouped
-            ? { marginHorizontal: 16, borderRadius: 16, backgroundColor: s.card, overflow: 'hidden' }
+            ? { marginHorizontal: 16, borderRadius: 16, overflow: 'hidden' }
             : undefined
         }>
-        {rows.map((row, index) => (
-          <View key={index}>
-            {index > 0 && grouped && !hidesSeparator(row) && !hidesSeparator(rows[index - 1]) ? (
-              <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: s.separator, marginLeft: 16 }} />
-            ) : null}
-            <View style={grouped ? { paddingHorizontal: 16, paddingVertical: 12, minHeight: 48, justifyContent: 'center' } : { paddingHorizontal: 16, paddingVertical: 8 }}>
-              {row}
+        {rows.map((row, index) => {
+          const rowStyle = interpret(React.isValidElement<Common>(row) ? row.props.modifiers : []);
+          const insets = { ...i.rowInsets, ...rowStyle.rowInsets };
+          return (
+            <View key={index} style={{ backgroundColor: rowStyle.rowBackground ?? i.rowBackground ?? (grouped ? s.card : 'transparent') }}>
+              {index > 0 && grouped && !i.rowSeparatorHidden && !hidesSeparator(row) && !hidesSeparator(rows[index - 1]) ? (
+                <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: s.separator, marginLeft: 16 }} />
+              ) : null}
+              <View style={{
+                paddingLeft: insets.leading ?? 16,
+                paddingRight: insets.trailing ?? 16,
+                paddingTop: insets.top ?? (grouped ? 12 : 8),
+                paddingBottom: insets.bottom ?? (grouped ? 12 : 8),
+                minHeight: grouped ? 48 : undefined,
+                justifyContent: 'center',
+              }}>
+                {row}
+              </View>
             </View>
-          </View>
-        ))}
+          );
+        })}
       </View>
       {/* A footer is a caption, and it has to say so here. On iOS the List gives it that
           style for free, so no call site sets a font — which came out as full-size body text
