@@ -62,13 +62,13 @@ export function MilestoneRow({
           {milestone.name}
         </Text>
         {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
-        <View style={styles.progressRow}>
+        {progress && total > 0 ? <View style={styles.progressRow}>
           <Text style={styles.meta}>{`${completed}/${total}`}</Text>
           <View style={[styles.track, { backgroundColor: track }]}>
             <View style={[styles.fill, { width, backgroundColor: fill }]} />
           </View>
           <Text style={styles.meta}>{`${percent}%`}</Text>
-        </View>
+        </View> : null}
       </View>
       <SfIcon name="chevron.right" size={13} color={MUTED_GRAY} />
     </Pressable>
