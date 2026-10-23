@@ -41,7 +41,7 @@ describe('Fast AI beta allowance against real migrations', { skip: !hasDb && 'se
   });
   const reserve = (user = ALICE, id = uuidv7(), limit = 1000) =>
     db.execute(s.sql`select reserve_fast_ai(${user.id}::uuid, ${id}::uuid, 'command', ${limit}) as result`);
-  const fill = async (costMicros = 5_000_000) => {
+  const fill = async (costMicros = 1_000_000) => {
     await db.insert(s.fastAiUsage).values({ id: uuidv7(), userId: ALICE.id, source: 'command', reservedMicros: 10000, costMicros, settledAt: new Date() });
   };
   const request = { state: 'test', questions: { intent: { type: 'boolean' as const, instructions: 'test' } } };
@@ -58,7 +58,7 @@ describe('Fast AI beta allowance against real migrations', { skip: !hasDb && 'se
   });
 
   test('usage reports only this account’s percentage and a UTC Monday reset, with no money fields', async () => {
-    await fill(2_500_000);
+    await fill(500_000);
     const response = await as(app, ALICE)('GET', '/api/smart-capture/usage');
     assert.equal(response.status, 200);
     assert.equal(response.body.windows[0].usedPercent, 50);
@@ -70,7 +70,9 @@ describe('Fast AI beta allowance against real migrations', { skip: !hasDb && 'se
   });
 
   test('parallel reservations cannot overspend, replay a token, or cross account balances', async () => {
-    await fill(4_990_000);
+    await fill(990_000);
+    assert.ok((await as(app, ALICE)('GET', '/api/smart-capture/access')).body.remaining > 0,
+      'exactly one full reservation remaining still allows a call');
     const ids = Array.from({ length: 12 }, () => uuidv7());
     const outcomes = await Promise.all(ids.map(id => reserve(ALICE, id)));
     assert.equal(outcomes.filter(r => r.rows[0]?.result === 'allowed').length, 1);
@@ -79,6 +81,24 @@ describe('Fast AI beta allowance against real migrations', { skip: !hasDb && 'se
     assert.equal((await reserve(BOB)).rows[0]?.result, 'allowed');
     assert.equal((await command()).status, 429); assert.equal(calls, 0);
     assert.equal((await as(app, ALICE)('GET', '/api/smart-capture/access')).body.remaining, 0);
+  });
+
+  test('less than one reservation remaining blocks access before the percentage reaches 100', async () => {
+    await fill(990_001);
+    const usage = await as(app, ALICE)('GET', '/api/smart-capture/usage');
+    assert.ok(usage.body.windows[0].usedPercent > 99 && usage.body.windows[0].usedPercent < 100);
+    const access = await as(app, ALICE)('GET', '/api/smart-capture/access');
+    assert.equal(access.body.remaining, 0);
+    assert.equal(access.body.resetsAt, usage.body.windows[0].resetsAt);
+    assert.equal((await command()).body.code, 'weekly_limit');
+    assert.equal(calls, 0);
+  });
+
+  test('spend from the former allowance remains counted and blocks further calls', async () => {
+    await fill(2_000_000);
+    assert.equal((await as(app, ALICE)('GET', '/api/smart-capture/usage')).body.windows[0].usedPercent, 200);
+    assert.equal((await command()).body.code, 'weekly_limit');
+    assert.equal(calls, 0);
   });
 
   test('actual costs release holds, settlement is idempotent, unknown costs and timeouts keep holds', async () => {
@@ -94,14 +114,14 @@ describe('Fast AI beta allowance against real migrations', { skip: !hasDb && 'se
     rows = await db.select().from(s.fastAiUsage);
     assert.equal(rows.filter(r => r.costMicros === null).length, 2);
     assert.equal(rows.filter(r => r.costMicros === 0).length, 1);
-    assert.equal((await meter.fastAiUsage(ALICE.id)).windows[0]!.usedPercent, 0.42);
+    assert.equal((await meter.fastAiUsage(ALICE.id)).windows[0]!.usedPercent, 2.1);
     assert.equal((await db.select().from(s.captureAttempts)).length, 4);
   });
 
   test('provider exceptions retain reservations and unexpected pricing stops new admissions', async () => {
     const broken = meter.meteredDecisionClient({ evaluate: async () => { throw new Error('network'); } }, { userId: ALICE.id, source: 'command', dailyLimit: 100 });
     await assert.rejects(broken.evaluate(request), /network/);
-    assert.equal((await meter.fastAiUsage(ALICE.id)).windows[0]!.usedPercent, 0.2);
+    assert.equal((await meter.fastAiUsage(ALICE.id)).windows[0]!.usedPercent, 1);
     cost = 0.02;
     await meter.meteredDecisionClient(client, { userId: ALICE.id, source: 'command', dailyLimit: 100 }).evaluate(request);
     assert.equal((await reserve(BOB)).rows[0]?.result, 'service_paused');
@@ -130,7 +150,7 @@ describe('Fast AI beta allowance against real migrations', { skip: !hasDb && 'se
     assert.equal(calls, 1);
     assert.equal((await db.select().from(s.captureAttempts)).length, 1);
     await db.delete(s.tasks).where(s.eq(s.tasks.id, task.body.id));
-    assert.equal((await meter.fastAiUsage(ALICE.id)).windows[0]!.usedPercent, 0.02);
+    assert.equal((await meter.fastAiUsage(ALICE.id)).windows[0]!.usedPercent, 0.1);
     await fill(); await create();
     await work({ client, dailyLimit: 100 });
     assert.equal(calls, 1);

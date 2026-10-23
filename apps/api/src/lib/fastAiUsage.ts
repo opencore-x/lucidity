@@ -41,11 +41,23 @@ export function meteredDecisionClient(base: DecisionClient, options: {
 }
 
 export async function fastAiUsage(userId: string): Promise<AiUsage> {
+  return (await fastAiUsageState(userId)).usage;
+}
+
+/** Read the same policy used by admission; clients only receive the usage snapshot. */
+export async function fastAiUsageState(userId: string): Promise<{ usage: AiUsage; canReserve: boolean }> {
   const result = await db.execute(sql`select now() as sampled_at, fast_ai_week_start() + interval '168 hours' as resets_at,
-    COALESCE(sum(COALESCE(cost_micros, reserved_micros)), 0) as used
-    from fast_ai_usage where user_id = ${userId}::uuid and reserved_at >= fast_ai_week_start()`);
+    weekly_limit_micros, reservation_micros,
+    COALESCE((select sum(COALESCE(cost_micros, reserved_micros)) from fast_ai_usage
+      where user_id = ${userId}::uuid and reserved_at >= fast_ai_week_start()), 0) as used
+    from fast_ai_policy()`);
   const row = result.rows[0]!;
-  return { provider: 'fast-ai', status: 'available', sampledAt: new Date(String(row.sampled_at)).toISOString(),
-    windows: [{ id: 'weekly', label: 'Weekly', usedPercent: Number(row.used) / 5_000_000 * 100,
-      windowMinutes: 10080, resetsAt: new Date(String(row.resets_at)).toISOString() }] };
+  const used = Number(row.used);
+  const limit = Number(row.weekly_limit_micros);
+  return {
+    canReserve: used + Number(row.reservation_micros) <= limit,
+    usage: { provider: 'fast-ai', status: 'available', sampledAt: new Date(String(row.sampled_at)).toISOString(),
+      windows: [{ id: 'weekly', label: 'Weekly', usedPercent: used / limit * 100,
+        windowMinutes: 10080, resetsAt: new Date(String(row.resets_at)).toISOString() }] },
+  };
 }

@@ -7,7 +7,7 @@ import { captureJobs, captureServiceState, featureGrants, tasks, projects, users
 import type { CaptureSuggestions } from '@lucidity/decisions';
 import { AiConsentInputSchema, type SmartCaptureReview } from '@lucidity/shared';
 import { db } from '../lib/db.js';
-import { fastAiUsage } from '../lib/fastAiUsage.js';
+import { fastAiUsage, fastAiUsageState } from '../lib/fastAiUsage.js';
 import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { smartCaptureConfig } from '../smartCapture/config.js';
@@ -119,8 +119,8 @@ smartCaptureRouter.get('/access', async c => {
     ORDER BY (g.organization_id IS NOT NULL) DESC, g.created_at, g.id LIMIT 1
   `);
   const grant = (result as unknown as { rows: { id: string; source: string; monthly_limit: number; member_limit: number | null; used: number; member_used: number }[] }).rows[0];
-  const usage = await fastAiUsage(user.id);
-  const weeklyExhausted = (usage.windows[0]?.usedPercent ?? 100) > 99.8;
+  const { usage, canReserve } = await fastAiUsageState(user.id);
+  const weeklyExhausted = !canReserve;
   const now = new Date();
   const resetsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
   return c.json({ enabled: smartCaptureConfig().enabled, eligible: Boolean(grant),
