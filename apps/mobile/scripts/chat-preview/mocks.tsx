@@ -1,0 +1,32 @@
+import * as React from 'react';
+import { createNavigationContainerRef, useNavigation, useRoute } from 'expo-router/react-navigation';
+export const navigationRef = createNavigationContainerRef<any>();
+function Screen({ options }: { options: any }) {
+  const navigation = useNavigation();
+  React.useLayoutEffect(() => { navigation.setOptions(options); }, [navigation, options]);
+  return null;
+}
+export const Stack = { Screen };
+export const useLocalSearchParams = () => useRoute().params ?? {};
+const router = { push: (target: any) => navigationRef.navigate('destination', {
+  title: typeof target === 'string' ? 'Profile' : 'Privacy settings', target: JSON.stringify(target),
+}) };
+export const useRouter = () => router;
+export const useMyUserId = () => '01900000-0000-7000-8000-0000000000a2';
+const other = { id: '01900000-0000-7000-8000-0000000000a1', name: 'Alice', handle: 'alice' };
+export const useConversations = () => ({ data: [{ id: 'thread', otherUser: other }] });
+const history = [{
+  id: '01900000-0000-7000-8000-000000000011', conversationId: 'thread', senderUserId: other.id,
+  senderKind: 'human', content: 'Alice assigned CT-1: Check the release notes before the team review',
+  taskId: '01900000-0000-7000-8000-000000000001', authorName: 'Alice', authorHandle: 'alice',
+}];
+export const useMessages = () => ({ data: history, isLoading: false, refetch: async () => {} });
+export const useSendMessage = () => ({ mutateAsync: async () => {} });
+export const useMarkRead = () => ({ mutate: () => {} });
+export const useTypingPing = () => () => {};
+export const newMessageId = () => 'fixture';
+export const useMessagingSafety = () => ({ data: { canMessage: true }, refetch: async () => {} });
+export const useVoiceInput = () => ({ supported: false });
+export const useQuickAdd = () => null;
+export const useEnvStore = (select: any) => select({ voiceMode: false });
+export const tasksApi = { get: async (id: string) => ({ id, title: 'Check the release notes before the team review' }) };
