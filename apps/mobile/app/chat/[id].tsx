@@ -26,6 +26,7 @@ import {
 } from '@/hooks/useConversations';
 import { useMyUserId } from '@/hooks/useMe';
 import { TaskComposer } from '@/components/native/TaskComposer';
+import { ChatSettingsMenu } from '@/components/chat/ChatSettingsMenu';
 import type { MessageWithAuthor } from '@lucidity/shared';
 
 const BLUE = '#0A84FF';
@@ -130,31 +131,9 @@ export default function ThreadScreen() {
   const otherId = other?.id;
   const headerTitle = React.useCallback(
     () => otherId ? (
-      <MenuView
-        title="Chat settings"
-        actions={[
-          ...(otherHandle ? [{ id: 'profile', title: 'View profile' }] : []),
-          { id: 'privacy', title: 'Privacy settings' },
-        ]}
-        onPressAction={({ nativeEvent }) => {
-          if (nativeEvent.event === 'profile' && otherHandle) {
-            router.push(`/profile/${otherHandle}`);
-          } else if (nativeEvent.event === 'privacy') {
-            router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '' } });
-          }
-        }}>
-        <View
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel={`${headerLabel}, chat settings`}
-          accessibilityHint="Opens profile and privacy settings"
-          style={{ minHeight: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <Text numberOfLines={1} style={{ color: COLORS[scheme].foreground, fontSize: 17, fontWeight: '600', flexShrink: 1 }}>
-            {headerLabel}
-          </Text>
-          <Text accessible={false} style={{ color: MUTED, fontSize: 14 }}>⌄</Text>
-        </View>
-      </MenuView>
+      <ChatSettingsMenu label={headerLabel} scheme={scheme}
+        onProfile={otherHandle ? () => router.push(`/profile/${otherHandle}`) : undefined}
+        onPrivacy={() => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '' } })} />
     ) : <Text style={{ color: COLORS[scheme].foreground, fontSize: 17, fontWeight: '600' }}>{headerLabel}</Text>,
     [headerLabel, otherHandle, otherId, router, scheme],
   );
