@@ -1,5 +1,7 @@
 # Mobile tasks: session handoff
 
+For Play tester invitations and npm publishing, the [24 October automation handoff](release-automation-handoff.md) records the merged commands and remaining account setup. Its pending live checks are separate from the older mobile release receipts below.
+
 ## API hosting, 8 October 2026
 
 The production API and public/sign-in pages now run alongside PowerSync on the existing DigitalOcean host. Render is suspended and retained for rollback; Neon is unchanged. Auth, task uploads and replication, TLS renewal, failed-deployment rollback and the existing Mac daemon's reconnection pass. The phone trial remains limited. The [current sync checkpoint](mobile-sync-design.md) and [API runbook](../infra/api/README.md) supersede the earlier Render hosting notes. Existing #471 stays open for other apps and deployment automation.
