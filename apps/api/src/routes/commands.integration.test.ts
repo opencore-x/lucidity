@@ -44,7 +44,7 @@ describe('Jev commands against real migrations', { skip: !hasDb && 'set TEST_DAT
   let office: string;
   let secret: string;
   beforeEach(async () => {
-    await resetDatabase(db as unknown as { execute: (q: string) => Promise<unknown> });
+    await resetDatabase(db as unknown as { execute: (q: string) => Promise<unknown> }, { betaAccess: false });
     states = [];
     office = uuidv7();
     await db.insert(s.projects).values({ id: office, userId: ALICE.id, name: 'Office', key: 'OFF' });

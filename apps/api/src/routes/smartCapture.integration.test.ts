@@ -47,7 +47,7 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     processNext = (await import('../smartCapture/worker.js')).processNextCapture;
   });
   beforeEach(async () => {
-    await resetDatabase(db as unknown as { execute: (q: string) => Promise<unknown> });
+    await resetDatabase(db as unknown as { execute: (q: string) => Promise<unknown> }, { betaAccess: false });
     calls = 0; beforeAnswer = undefined; fail = false; lastState = undefined;
   });
   const work = (dailyLimit = 100) => processNext({ client, dailyLimit });

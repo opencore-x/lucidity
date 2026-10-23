@@ -15,7 +15,7 @@ describe('daily plan interpretation', { skip: !hasDb && 'set TEST_DATABASE_URL' 
   beforeEach(async () => {
     setTestEnv();
     const { createApp } = await import('../app.js'); const { db } = await import('../lib/db.js');
-    await resetDatabase(db as unknown as { execute: (query: string) => Promise<unknown> });
+    await resetDatabase(db as unknown as { execute: (query: string) => Promise<unknown> }, { betaAccess: false });
     const app = createApp({ planningClient: client }).app;
     alice = as(app, ALICE); bob = as(app, BOB); seen = [];
   });
