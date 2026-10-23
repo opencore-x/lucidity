@@ -7,6 +7,7 @@
     "dev:api": "turbo run dev --filter=@lucidity/api...",
     "dev:mobile": "turbo run dev --filter=@lucidity/mobile",
     "phone:dev": "./scripts/phone-dev.sh",
+    "play:testers": "bash scripts/play-testers/run.sh",
     "dev:web": "turbo run dev --filter=@lucidity/web",
     "dev:desktop": "pnpm --filter @lucidity/desktop dev",
     "dev:daemon": "turbo run dev --filter=@lucidity/daemon...",
