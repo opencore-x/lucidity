@@ -28,6 +28,49 @@ Use the testing track for the company's installation/update flow. Release
 availability may take time, especially for the first upload; verify the opt-in
 page before treating an invitation as ready.
 
+## Manage testers from the terminal
+
+`pnpm play:testers` uses Playwright and the installed Google Chrome. It targets
+Lucidity's internal track in the `opencore software` account and the selected
+`neucleosoft` email list. Google does not expose individual tester email lists
+through its public publishing API.
+
+Sign in once using the dedicated browser window:
+
+```sh
+pnpm play:testers login
+```
+
+Use `dev@opencore.in` and select `opencore software`. The command verifies access
+to the internal tester list before closing the window. The private browser profile
+lives at `~/.lucidity/browser/play-console`, outside the checkout. Renew the login
+with the same command when Google expires the session. Node.js 20+ and Google Chrome
+are required; the first command installs the pinned dependency in this tool's own
+directory without changing the monorepo dependencies.
+
+Subsequent commands run headlessly:
+
+```sh
+pnpm play:testers check tester@example.com
+pnpm play:testers add tester@example.com
+```
+
+Both print JSON containing membership status and the opt-in link copied from Play
+Console. `add` preserves existing members, skips an address already present, and
+reloads the saved list to verify the addition. It refuses to edit another account,
+app, or an unselected list. It does not send email; send the returned link to the
+tester after `present` and `verified` are both true. If a save is interrupted, run
+`check` before retrying. Only one command can use the browser profile at a time.
+
+Run `npm test --prefix scripts/play-testers` for browser tests using intercepted
+fixture pages, without connecting to Play Console. A live `check` also verifies
+the saved login and current Console UI. Browser automation can need maintenance
+when Google changes that UI.
+
+The six fixture tests pass. A live addition through this CLI is still pending the
+initial sign-in to its dedicated profile; the earlier tester invitation used the
+existing signed-in browser. Do not treat fixture coverage as a verified live save.
+
 ## Connect Google Play to Expo once
 
 **Connected and verified on 14 September 2026.** EAS has both the existing Android
