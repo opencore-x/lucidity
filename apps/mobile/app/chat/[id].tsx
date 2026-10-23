@@ -25,7 +25,6 @@ import {
   newMessageId,
 } from '@/hooks/useConversations';
 import { useMyUserId } from '@/hooks/useMe';
-import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import type { MessageWithAuthor } from '@lucidity/shared';
 
@@ -128,19 +127,36 @@ export default function ThreadScreen() {
   const markRead = useMarkRead(id ?? '');
   const pingTyping = useTypingPing(id);
 
-  // Opening the other person's profile from inside the thread, which is where iOS users
-  // look for it (tap the name in Messages/WhatsApp). A header button rather than making
-  // the title tappable: a nav-bar title isn't a reliable hit target here, and the glass
-  // tray already exists for exactly this.
   const otherId = other?.id;
-  const headerRight = React.useCallback(
+  const headerTitle = React.useCallback(
     () => otherId ? (
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        {otherHandle && <HeaderGlassButton systemImage="person.crop.circle" accessibilityLabel="View profile" onPress={() => router.push(`/profile/${otherHandle}`)} />}
-        <HeaderGlassButton systemImage="hand.raised" accessibilityLabel="Messaging safety" onPress={() => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '' } })} />
-      </View>
-    ) : null,
-    [otherHandle, otherId, router],
+      <MenuView
+        title="Chat settings"
+        actions={[
+          ...(otherHandle ? [{ id: 'profile', title: 'View profile' }] : []),
+          { id: 'privacy', title: 'Privacy settings' },
+        ]}
+        onPressAction={({ nativeEvent }) => {
+          if (nativeEvent.event === 'profile' && otherHandle) {
+            router.push(`/profile/${otherHandle}`);
+          } else if (nativeEvent.event === 'privacy') {
+            router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '' } });
+          }
+        }}>
+        <View
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={`${headerLabel}, chat settings`}
+          accessibilityHint="Opens profile and privacy settings"
+          style={{ minHeight: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Text numberOfLines={1} style={{ color: COLORS[scheme].foreground, fontSize: 17, fontWeight: '600', flexShrink: 1 }}>
+            {headerLabel}
+          </Text>
+          <Text accessible={false} style={{ color: MUTED, fontSize: 14 }}>⌄</Text>
+        </View>
+      </MenuView>
+    ) : <Text style={{ color: COLORS[scheme].foreground, fontSize: 17, fontWeight: '600' }}>{headerLabel}</Text>,
+    [headerLabel, otherHandle, otherId, router, scheme],
   );
 
   const listRef = React.useRef<FlatList<ThreadMessage>>(null);
@@ -213,7 +229,7 @@ export default function ThreadScreen() {
   return (
     <>
       <Stack.Screen
-        options={{ title: headerLabel, headerLargeTitle: false, headerRight }}
+        options={{ title: headerLabel, headerLargeTitle: false, headerTitle, headerTitleAlign: 'center' }}
       />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -288,7 +304,7 @@ export default function ThreadScreen() {
               onChangeText={onChangeText}
             />
           </Host> : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void safety.refetch(); }}>
-            {safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Open Messaging safety to unblock.' : 'Messaging is unavailable. You may need to reconnect.'}
+            {safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Tap their name above, then Privacy settings to unblock.' : 'Messaging is unavailable. You may need to reconnect.'}
           </Text>}
         </View>
       </KeyboardAvoidingView>
