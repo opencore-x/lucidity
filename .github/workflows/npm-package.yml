@@ -1,32 +1,57 @@
 name: npm release checks
 
-# Verify release candidates before publishing to npm.
+# Publishing is an explicit manual action after the full install matrix passes.
 on:
   push:
     tags:
       - 'npm-v*'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified archive (main only)
+        type: boolean
+        default: false
+      version:
+        description: Exact stable version in npm/package.json (required for publishing)
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
   group: npm-package-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   pack:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ${{ inputs.publish && 'macos-15' || 'ubuntu-latest' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Validate publication request
+        if: inputs.publish
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          node scripts/check-npm-release.mjs --source "$RELEASE_VERSION"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
+      - run: node --test scripts/check-npm-release.test.mjs
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/daemon...
+      - name: Build Apple Silicon speech helper for publication
+        if: inputs.publish
+        run: npm run build:speech --prefix apps/daemon
       - run: npm run pack:npm
+      - name: Check release archive
+        if: inputs.publish
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/check-npm-release.mjs --archive "$RELEASE_VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: lucidity-npm
@@ -52,3 +77,28 @@ jobs:
           name: lucidity-npm
           path: dist/npm
       - run: npm run verify:npm -- ${{ matrix.install-mode == 'local' && '--local' || '' }}
+
+  publish:
+    needs: [pack, install]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'opencore-x/lucidity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global npm@11.21.0 --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: lucidity-npm
+          path: dist/npm
+      - name: Publish the tested archive with npm trusted publishing
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          archive="$(node scripts/check-npm-release.mjs --archive "$RELEASE_VERSION")"
+          npm publish "$archive" --access public --ignore-scripts --registry=https://registry.npmjs.org/
