@@ -122,8 +122,10 @@ npm run verify:npm -- --local
 
 This builds the agent and its workspace dependencies, vendors the internal
 libraries as local file dependencies with a private Zod 3 copy for MCP, writes the publishable archive to `dist/npm/`, and verifies the CLI
-and MCP server from isolated global and local installations. Publish that
-archive with `npm publish dist/npm/opencorelabs-lucidity-0.9.5.tgz --access public`.
+and MCP server from isolated global and local installations. A local publication
+uses `npm publish dist/npm/opencorelabs-lucidity-0.9.5.tgz --access public` and may
+require browser authentication. The GitHub publishing command below avoids that
+per-release login once npm trusts the workflow.
 The private workspace packages do not need separate npm publications.
 
 Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.
@@ -145,6 +147,25 @@ gh workflow run npm-package.yml --ref main
 ```
 
 Select the candidate branch or tag with `--ref` when it is elsewhere, and confirm the run's commit matches the source being released. Pushing a release tag already starts a run, so no additional manual dispatch is needed for that tag. Review the complete matrix result before publishing the release archive.
+
+To publish an approved stable version from `main`, set its exact version explicitly:
+
+```sh
+gh workflow run npm-package.yml --ref main -f publish=true -f version=0.9.5
+```
+
+Replace the example version with the new version in `npm/package.json`. Publication builds on Apple Silicon macOS so the archive includes speech support, checks global and local installs on all three platforms, then publishes that same archive from a separate job. The job rejects mismatched versions, changed archive bytes and missing speech files. Ordinary check runs and tag pushes do not publish. Merging the workflow does not release anything.
+
+**One-time npm setup:** [trusted publishing](https://docs.npmjs.com/trusted-publishers/) authenticates the GitHub job using OIDC. In the package settings, trust `opencore-x/lucidity`, workflow `npm-package.yml`, with direct publishing allowed and no environment name. No npm token is needed in GitHub. The equivalent [npm CLI setup](https://docs.npmjs.com/cli/v12/commands/npm-trust/) requires npm 11.15+ and an authenticated account with package write access and 2FA:
+
+```sh
+npm trust list @opencorelabs/lucidity
+npm trust github @opencorelabs/lucidity --repo opencore-x/lucidity --file npm-package.yml --allow-publish
+```
+
+Inspect any existing trust before adding another; do not revoke unrelated publishers. Initial setup can require browser authentication. Create the trust when the next release is ready: npm expires a new configuration if its first successful publication does not happen within two days. GitHub-hosted runners must also be available; an Actions billing block prevents both verification and publication. A local `npm whoami` or dry run does not validate OIDC. That requires the first authorized release through this workflow.
+
+Run `node --test scripts/check-npm-release.test.mjs` to check the archive guards without publishing.
 
 The workflow globally and locally installs the same archive on Windows, macOS, and Linux using
 Node.js 22. It verifies CLI/imports, platform-specific provider binaries (and absence

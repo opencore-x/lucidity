@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { checkArchive, checkSource } from './check-npm-release.mjs';
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'npm-release-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, text) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  const manifest = {
+    name: '@opencorelabs/lucidity',
+    version: '1.2.3',
+    repository: { url: 'git+https://github.com/opencore-x/lucidity.git' },
+  };
+  write('npm/package.json', JSON.stringify(manifest));
+  write('package/package.json', JSON.stringify(manifest));
+  for (const path of [
+    'dist/assets/speech/lucidity-speech',
+    'native/speech/Sources/lucidity-speech/Speech.swift',
+    'native/speech/Package.resolved',
+    'dist/assets/speech/licenses/FluidAudio/LICENSE',
+  ])
+    write(`package/${path}`, 'fixture');
+  const archive = join(root, 'dist/npm/opencorelabs-lucidity-1.2.3.tgz');
+  function pack() {
+    mkdirSync(dirname(archive), { recursive: true });
+    execFileSync('tar', ['-czf', archive, '-C', root, 'package']);
+    write(
+      'dist/npm/pack-report.json',
+      JSON.stringify({
+        filename: 'opencorelabs-lucidity-1.2.3.tgz',
+        integrity: `sha512-${createHash('sha512').update(readFileSync(archive)).digest('base64')}`,
+      }),
+    );
+  }
+  pack();
+  return { root, manifest, archive, write, pack };
+}
+
+test('accepts a matching stable release archive with speech support', (t) => {
+  const { root, archive } = fixture(t);
+  assert.equal(checkArchive('1.2.3', root), archive);
+});
+
+test('rejects omitted, prerelease, malformed and mismatched versions', (t) => {
+  const { root } = fixture(t);
+  for (const version of [
+    undefined,
+    '',
+    '1.2.3-beta.1',
+    '01.2.3',
+    '../1.2.3',
+    '1.2.4',
+  ]) {
+    assert.throws(() => checkSource(version, root));
+  }
+});
+
+test('rejects a valid tarball belonging to another package or release', (t) => {
+  const { root, manifest, write, pack } = fixture(t);
+  for (const change of [
+    { name: '@someone/else' },
+    { version: '1.2.2' },
+    { repository: { url: 'https://github.com/another/repo' } },
+  ]) {
+    write('package/package.json', JSON.stringify({ ...manifest, ...change }));
+    pack();
+    assert.throws(() => checkArchive('1.2.3', root), /differs from source/);
+  }
+});
+
+test('rejects a changed archive even when its manifest is still readable', (t) => {
+  const { root, archive } = fixture(t);
+  writeFileSync(archive, Buffer.from('extra bytes'), { flag: 'a' });
+  assert.throws(() => checkArchive('1.2.3', root), /changed after packing/);
+});
+
+test('refuses to publish the Linux check archive without the speech helper', (t) => {
+  const { root, pack } = fixture(t);
+  rmSync(join(root, 'package/dist/assets/speech/lucidity-speech'));
+  pack();
+  assert.throws(
+    () => checkArchive('1.2.3', root),
+    /missing dist\/assets\/speech\/lucidity-speech/,
+  );
+});
