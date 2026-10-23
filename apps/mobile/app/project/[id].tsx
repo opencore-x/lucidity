@@ -48,7 +48,7 @@ import { draftFields, type QuickAddDraft } from '@/lib/quickAdd';
 import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { INBOX_PROJECT, INBOX_PROJECT_ID } from '@/utils/helpers';
 import { procurementDestination } from '@/lib/teams';
-import { PROCUREMENT_PROJECT_KEY } from '@lucidity/shared';
+import { PROCUREMENT_PROJECT_KEY, type Task } from '@lucidity/shared';
 import { useCommandScreen } from '@/hooks/useCommandScreen';
 
 const MUTED_GRAY = '#8E8E93';
@@ -56,6 +56,8 @@ const MUTED_GRAY = '#8E8E93';
 // Completed history is unbounded (one project here holds 400 tasks) and every row mounts a
 // SwipeableTaskRow, so the tab reveals a page at a time instead of all of it at once.
 const COMPLETED_PAGE = 20;
+// A fresh [] while loading retriggers activeTasks → setLocalTasks on every render.
+const EMPTY_TASKS: Task[] = [];
 
 // Visibility chip on the project page (mirrors the row badge, with a label here).
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
@@ -83,7 +85,7 @@ export default function ProjectScreen() {
   // Scoped to this project (or the Inbox), so the screen loads its own tasks rather than
   // the whole table and then filtering it down.
   const {
-    data: allTasks = [],
+    data: allTasks = EMPTY_TASKS,
     isLoading: tasksLoading,
     isError: tasksFailed,
     error: tasksError,
