@@ -470,6 +470,13 @@
       "when": 1791819117234,
       "tag": "0066_ai_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1792791371649,
+      "tag": "0067_chat_task_links",
+      "breakpoints": true
     }
   ]
 }

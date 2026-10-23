@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { MiddlewareHandler } from 'hono';
 import { userBlocks, messagingRestrictions, connections, eq, and, or, sql, inArray } from '@lucidity/db';
-import { db, withDatabaseTransaction } from './db.js';
+import { db, withDatabaseTransaction, afterDatabaseCommit } from './db.js';
 import { createError } from './errors.js';
 import { getCurrentUser } from './auth.js';
 import { notifyUser } from '../room/index.js';
@@ -20,8 +20,8 @@ export const socialMutation: MiddlewareHandler = async (c, next) => {
     await db.execute(sql`select pg_advisory_xact_lock(746382019)`);
     await deliveries.run(pending, next);
     if (c.error) throw c.error;
+    if (c.res.status < 400) for (const publish of pending) afterDatabaseCommit(publish);
   });
-  if (c.res.status < 400) for (const publish of pending) publish();
 };
 
 export function afterSocialCommit(action: () => void): void {

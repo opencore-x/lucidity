@@ -7,6 +7,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { MenuView } from '@expo/ui/community/menu';
 import { useMessagingSafety } from '@/hooks/useMessagingSafety';
@@ -26,6 +27,7 @@ import {
 } from '@/hooks/useConversations';
 import { useMyUserId } from '@/hooks/useMe';
 import { TaskComposer } from '@/components/native/TaskComposer';
+import { TaskAssignmentNotice } from '@/components/chat/TaskAssignmentNotice';
 import { ChatSettingsMenu } from '@/components/chat/ChatSettingsMenu';
 import type { MessageWithAuthor } from '@lucidity/shared';
 
@@ -63,8 +65,9 @@ function Bubble({
   scheme: 'light' | 'dark';
   onReport?: () => void;
 }) {
+  const { width } = useWindowDimensions();
   const dark = scheme === 'dark';
-  const bubble = (
+  const bubble = message.taskId ? <TaskAssignmentNotice message={message} scheme={scheme} /> : (
     <View
       style={{
         alignSelf: mine ? 'flex-end' : 'flex-start',
@@ -102,7 +105,7 @@ function Bubble({
   );
   return onReport ? (
     <MenuView shouldOpenOnLongPress actions={[{ id: 'report', title: 'Report message' }]}
-      onPressAction={() => onReport()}>{bubble}</MenuView>
+      onPressAction={() => onReport()}><View style={{ width }}>{bubble}</View></MenuView>
   ) : bubble;
 }
 

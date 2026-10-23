@@ -27,6 +27,8 @@ export const MessageSchema = z.object({
   // migration when it arrives.
   senderKind: z.enum(SENDER_KINDS),
   content: z.string(),
+  // Present on assignment notices. Older APIs and ordinary messages may omit it.
+  taskId: z.uuidv7().nullish(),
   createdAt: z.coerce.date(),
 });
 
