@@ -55,6 +55,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.speech?.view().available ? ['transcribe'] : []),
       ...(opts.speech ? ['voice-capture', 'voice-capture-status'] : []),
       ...(opts.models ? ['models'] : []),
+      ...(opts.usage ? ['usage'] : []),
       ...(opts.commands ? ['commands'] : []),
       ...(opts.controls ? ['permission', 'steer'] : []),
       ...(opts.codeHandler ? ['code'] : []),

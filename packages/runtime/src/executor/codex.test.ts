@@ -109,6 +109,23 @@ class FakeCodex implements CodexConnection {
   }
 }
 
+test('usage reads account limits without creating a thread or starting inference, and closes on failure', async () => {
+  for (const fail of [false, true]) {
+    const rpc = new FakeCodex();
+    const original = rpc.request.bind(rpc);
+    rpc.request = async <T>(method: string, params: unknown): Promise<T> => {
+      if (method !== 'account/rateLimits/read') return original(method, params);
+      if (fail) throw new Error('unavailable');
+      return { rateLimits: { secondary: { usedPercent: 42, windowDurationMins: 10080 } } } as T;
+    };
+    const executor = new CodexExecutor({ connect: () => rpc });
+    if (fail) await assert.rejects(executor.usage(), /unavailable/);
+    else assert.equal((await executor.usage()).windows[0]?.usedPercent, 42);
+    assert.ok(rpc.closed);
+    assert.ok(!rpc.calls.some(c => /^(thread|turn)\//.test(c.method)));
+  }
+});
+
 test('Codex keeps request ownership until connection teardown finishes', async () => {
   const connection = new FakeCodex();
   let release!: () => void;

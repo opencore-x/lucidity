@@ -131,6 +131,7 @@ export interface DispatchDeps {
   runtime?: () => ComputerRuntime;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
+  usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   harness: LucidHarness;
   askContext: (query?: string) => Promise<AskContext>;
@@ -450,6 +451,15 @@ export async function dispatchRequest(
         message:
           error instanceof Error ? error.message : 'Command discovery failed.',
       });
+    }
+    return;
+  }
+  if (req.kind === 'usage') {
+    try {
+      if (!deps.usage) throw new Error('Usage is unavailable.');
+      send({ kind: 'usage', requestId: req.id, usage: await deps.usage(req.provider) });
+    } catch {
+      send({ type: 'error', requestId: req.id, message: 'Usage is unavailable. Try again in a moment.' });
     }
     return;
   }
@@ -855,6 +865,7 @@ export interface RoomClientOptions {
   onProviderHealth?: (listener: () => void) => () => void;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
+  usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   config: DaemonConfig;
   harness: LucidHarness;
@@ -1150,6 +1161,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
       controls: opts.controls,
       models: opts.models,
+      usage: opts.usage,
       commands: opts.commands,
       askContext,
       briefingContext,

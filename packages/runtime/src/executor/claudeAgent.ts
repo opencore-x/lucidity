@@ -1,3 +1,4 @@
+import { claudeUsage } from './usage.js';
 import {
   findAgentCommand,
   parseAgentCommand,
@@ -221,6 +222,34 @@ export class ClaudeAgentExecutor implements AgentExecutor {
   }
   async dispose() {
     await this.turns.dispose();
+  }
+
+  async usage() {
+    const incoming = new AsyncQueue<SDKUserMessage>();
+    const abortController = new AbortController();
+    const active = (this.options.query ?? query)({ prompt: incoming, options: {
+      ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken), abortController,
+    } });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          requireClaudeSubscription(await active.accountInfo());
+          const read = active.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+          if (typeof read !== 'function') return claudeUsage(null);
+          return claudeUsage(await read.call(active, { skipBehaviors: true }));
+        })(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Claude usage is unavailable.')), 15_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      incoming.end();
+      abortController.abort();
+      active.close();
+      await active.return();
+    }
   }
 
   /** Start the SDK control channel without ever supplying an inference prompt. */

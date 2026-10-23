@@ -1,3 +1,4 @@
+import { codexUsage } from './usage.js';
 import {
   parseAgentCommand,
   findAgentCommand,
@@ -220,6 +221,25 @@ export class CodexExecutor implements AgentExecutor {
   }
   async dispose() {
     await Promise.all([this.turns.dispose(), this.sessions.dispose()]);
+  }
+
+  async usage() {
+    const rpc = this.connect();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          await initializeCodex(rpc);
+          return codexUsage(await rpc.request('account/rateLimits/read', {}));
+        })(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Codex usage is unavailable.')), 15_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      await rpc.close();
+    }
   }
 
   async models(): Promise<ExecutorModel[]> {

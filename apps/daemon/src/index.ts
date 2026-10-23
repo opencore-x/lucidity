@@ -449,6 +449,7 @@ async function main(): Promise<void> {
     harness,
     controls,
     models: (provider) => providers[provider].models(),
+    usage: (provider) => providers[provider].usage(),
     commands: async (provider, context) => {
       const commands = await providers[provider].commands({
         ...commandContext(context, config), mcp: context ? codingMcp : mcp,
