@@ -7,21 +7,16 @@ import {
   VStack,
   HStack,
   Spacer,
-  List,
-  Section,
   Image,
   Text as UIText,
 } from '@expo/ui/swift-ui';
 import {
   padding,
-  listStyle,
   listRowSeparator,
-  refreshable,
   frame,
   foregroundStyle,
   font,
   glassEffect,
-  scrollDismissesKeyboard,
   onTapGesture,
   contentShape,
   shapes,
@@ -39,6 +34,7 @@ import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
 import { useSubtaskProgressMap } from '@/hooks/useSubtaskProgress';
 import { LoadFailed } from '@/components/native/LoadFailed';
 import { TaskComposer } from '@/components/native/TaskComposer';
+import { ProjectTaskList } from '@/components/native/project-task-list';
 import { SegmentTab } from '@/components/native/SegmentTab';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
 import { useProject, useProjects } from '@/hooks/useProjects';
@@ -243,13 +239,20 @@ export default function ProjectScreen() {
               frame({ maxWidth: Infinity, maxHeight: Infinity }),
               padding({ horizontal: gutter }),
             ]}>
-            <List
-              modifiers={[
-                listStyle('insetGrouped'),
-                refreshable(onRefresh),
-                scrollDismissesKeyboard('interactively'),
-              ]}>
-              <Section>
+            <ProjectTaskList
+              key={`${id}:${selectedTab}`}
+              onRefresh={onRefresh}
+              onMove={!tasksFailed && selectedTab === 'active' && !readOnly ? onMove : undefined}
+              tasks={tasksFailed ? [] : selectedTab === 'active' ? localTasks : completedTasks.slice(0, completedShown)}
+              renderTask={(task) => (
+                <SwipeableTaskRow
+                  key={task.id}
+                  task={task}
+                  progress={subtaskProgress.get(task.id) ?? null}
+                  readOnly={readOnly}
+                />
+              )}
+              header={
                 <VStack spacing={8} alignment="leading" modifiers={[listRowSeparator('hidden')]}>
                   {/* Whose project this is. Tappable, because the natural next
                       question after "this belongs to OpenCore" is "what else does?" */}
@@ -311,66 +314,19 @@ export default function ProjectScreen() {
                     ) : null}
                   </HStack>
                 </VStack>
-
-                {/* A dropped request must not render as an empty project. */}
-                {tasksFailed ? (
-                  <LoadFailed what="these tasks" error={tasksError} />
-                ) : selectedTab === 'active' ? (
-                  localTasks.length === 0 ? (
-                    // A brand new project used to render nothing at all here — no
-                    // rows and no words, which reads as broken rather than empty.
-                    <UIText
-                      modifiers={[
-                        foregroundStyle(MUTED_GRAY),
-                        frame({ maxWidth: Infinity, alignment: 'center' }),
-                        padding({ vertical: 40 }),
-                      ]}>
-                      {readOnly ? 'No tasks yet.' : 'No tasks yet — tap + to add one.'}
-                    </UIText>
-                  ) : // Drag-reorder is an edit affordance. A `List.ForEach` stays draggable
-                  // even with no onMove handler (it just can't persist), so in read-only
-                  // we render a plain map with no ForEach — exactly like the completed
-                  // list, which has no drag.
-                  readOnly ? (
-                    localTasks.map((task) => (
-                      <SwipeableTaskRow
-                        key={task.id}
-                        task={task}
-                        progress={subtaskProgress.get(task.id) ?? null}
-                        readOnly
-                      />
-                    ))
-                  ) : (
-                    <List.ForEach onMove={onMove}>
-                      {localTasks.map((task) => (
-                        <SwipeableTaskRow
-                          key={task.id}
-                          task={task}
-                          progress={subtaskProgress.get(task.id) ?? null}
-                        />
-                      ))}
-                    </List.ForEach>
-                  )
-                ) : completedTasks.length === 0 ? (
-                  <UIText
-                    modifiers={[
-                      foregroundStyle(MUTED_GRAY),
-                      frame({ maxWidth: Infinity, alignment: 'center' }),
-                      padding({ vertical: 40 }),
-                    ]}>
-                    No completed tasks
-                  </UIText>
-                ) : (
-                  <>
-                    {completedTasks.slice(0, completedShown).map((task) => (
-                      <SwipeableTaskRow
-                        key={task.id}
-                        task={task}
-                        progress={subtaskProgress.get(task.id) ?? null}
-                        readOnly={readOnly}
-                      />
-                    ))}
-                    {completedTasks.length > completedShown ? (
+              }
+              emptyContent={tasksFailed ? (
+                <LoadFailed what="these tasks" error={tasksError} />
+              ) : (
+                <UIText modifiers={[
+                  foregroundStyle(MUTED_GRAY),
+                  frame({ maxWidth: Infinity, alignment: 'center' }),
+                  padding({ vertical: 40 }),
+                ]}>
+                  {selectedTab === 'completed' ? 'No completed tasks' : readOnly ? 'No tasks yet.' : 'No tasks yet — tap + to add one.'}
+                </UIText>
+              )}
+              footer={!tasksFailed && selectedTab === 'completed' && completedTasks.length > completedShown ? (
                       <HStack
                         spacing={6}
                         modifiers={[
@@ -389,11 +345,8 @@ export default function ProjectScreen() {
                           {`${completedTasks.length - completedShown} left`}
                         </UIText>
                       </HStack>
-                    ) : null}
-                  </>
-                )}
-              </Section>
-            </List>
+              ) : null}
+            />
             {composing && !readOnly ? (
               <TaskComposer
                 placeholder="Add task…"
