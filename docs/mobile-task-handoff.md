@@ -1,6 +1,10 @@
 # Mobile tasks: session handoff
 
-For Play tester invitations and npm publishing, the [24 October automation handoff](release-automation-handoff.md) records the merged commands and remaining account setup. Its pending live checks are separate from the older mobile release receipts below.
+For Play tester invitations and npm publishing, the [24 October automation handoff](release-automation-handoff.md) records the merged commands and remaining account setup. Its pending live checks are separate from mobile build and store-submission status below.
+
+## Mobile beta 0.12.0, 24 October 2026
+
+iOS **0.12.0 (1211)** is available in internal TestFlight (`VALID` / `IN_BETA_TESTING`), and Android **0.12.0 (1210)** is `completed` on Google Play's internal track. Both were built on EAS from clean merged main `166a4469`; the original signed artifacts and independent store status passed verification. The existing `0.12.0` version bump was sufficient. Open PR #475 is outside this release. See the [release receipt](mobile-release-2026-10-24.md) for exact build/submission IDs, retained artifacts, existing Expo Doctor findings and validation limits before creating another build. Physical-device installation remains unverified.
 
 ## API hosting, 8 October 2026
 
