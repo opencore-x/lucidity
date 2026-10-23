@@ -9,6 +9,7 @@ import { useUnreadCount } from '@/hooks/useNotifications';
 import { useMe } from '@/hooks/useMe';
 import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
 import { taskSyncLabel } from '@/lib/local-sync/task-status';
+import { useUsageSheetStore } from '@/stores/usageSheetStore';
 
 const AVATAR_SIZE = 36;
 
@@ -51,6 +52,7 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
       items.push({ id: 'activity', title: unread > 0 ? `Activity (${unread})` : 'Activity' });
     }
     if (syncLabel) items.push({ id: 'sync', title: syncLabel });
+    items.push({ id: 'usage', title: 'Usage' });
     items.push({ id: 'theme', title: dark ? 'Light Mode' : 'Dark Mode' });
     items.push({ id: 'settings', title: 'Settings' });
     return items;
@@ -67,6 +69,9 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
           return;
         case 'sync':
           router.push('/task-sync');
+          return;
+        case 'usage':
+          useUsageSheetStore.getState().open();
           return;
         case 'theme':
           setColorScheme(dark ? 'light' : 'dark');
