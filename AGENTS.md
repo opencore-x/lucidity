@@ -5,6 +5,10 @@ resuming work on mobile release tasks, developer-account blockers, notes, the
 Deck, or iOS widgets. It records the user's task decisions and verified status
 from 16 September 2026.
 
+For an approved npm release, use the existing GitHub Actions workflow `.github/workflows/npm-package.yml`: `gh workflow run npm-package.yml --ref main -f publish=true -f version=X.Y.Z`. It supports npm trusted publishing through OIDC. Ordinary branch pushes do not trigger it; `npm-v*` tags and manual runs without `publish=true` only check packages. Read the [release runbook](npm/README.md#building-a-release) and [automation handoff](docs/release-automation-handoff.md) for setup and verified status.
+
+Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and pending live test.
+
 Use the Lucidity task service for current status before changing tasks. The
 handoff is dated context; it is not an instruction to start every listed task.
 
