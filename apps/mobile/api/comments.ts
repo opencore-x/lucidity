@@ -11,10 +11,10 @@ export const commentsApi = {
   mentionCandidates: (taskId: string, query: string) =>
     apiClient<(CommentMentionCandidate | LucidMentionCandidate)[]>(`/api/tasks/${taskId}/comment-mentions?q=${encodeURIComponent(query)}`),
 
-  create: (taskId: string, content: string, id?: string) =>
+  create: (taskId: string, content: string, id?: string, replyToId?: string) =>
     apiClient<Comment>(`/api/tasks/${taskId}/comments`, {
       method: 'POST',
-      body: JSON.stringify({ content, id, invokeLucid: hasLucidMention(content) }),
+      body: JSON.stringify({ content, id, replyToId, invokeLucid: hasLucidMention(content) }),
     }),
 
   update: (taskId: string, commentId: string, content: string) =>

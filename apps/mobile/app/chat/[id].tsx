@@ -64,6 +64,7 @@ function Bubble({
   mine,
   scheme,
   onReport,
+  onReply,
   onOpen,
   focused,
 }: {
@@ -73,6 +74,7 @@ function Bubble({
    *  wrong default here is invisible in light mode. */
   scheme: 'light' | 'dark';
   onReport?: () => void;
+  onReply?: () => void;
   onOpen: (id: string) => void;
   focused: boolean;
 }) {
@@ -103,6 +105,10 @@ function Bubble({
         // extra layout that would shift when the ack arrives.
         opacity: message.pending ? 0.55 : 1,
       }}>
+      {message.replyToId ? <Pressable accessibilityRole="button" accessibilityLabel="View replied message"
+        onPress={() => onOpen(message.replyToId!)} style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Text style={{ color: mine && !message.lucidInvocation ? '#fff' : COLORS[scheme].foreground, fontWeight: '600' }}>Reply to a message</Text>
+      </Pressable> : null}
       {/* An explicit colour on BOTH branches. This used to be `mine ? '#fff' : undefined`,
           and RN's default Text colour is flat black rather than the adaptive label colour —
           so every incoming message rendered black on dark grey and was unreadable. It
@@ -118,9 +124,9 @@ function Bubble({
         author={message.authorHandle ? `@${message.authorHandle}` : message.authorName || (mine ? 'you' : 'the author')} /> : null}
     </View>
   );
-  return onReport ? (
-    <MenuView shouldOpenOnLongPress actions={[{ id: 'report', title: 'Report message' }]}
-      onPressAction={() => onReport()}><View style={{ width }}>{bubble}</View></MenuView>
+  return onReport || onReply ? (
+    <MenuView shouldOpenOnLongPress actions={[...(onReply ? [{ id: 'reply', title: 'Reply' }] : []), ...(onReport ? [{ id: 'report', title: 'Report message' }] : [])]}
+      onPressAction={({ nativeEvent }) => nativeEvent.event === 'reply' ? onReply?.() : onReport?.()}><View style={{ width }}>{bubble}</View></MenuView>
   ) : bubble;
 }
 
@@ -218,17 +224,20 @@ export default function ThreadScreen() {
     };
   }, []);
 
-  const pendingMessage = React.useRef<{ id: string; content: string } | null>(null);
+  const [replyTo, setReplyTo] = React.useState<ThreadMessage | null>(null);
+  const replyToId = replyTo?.id;
+  const pendingMessage = React.useRef<{ id: string; content: string; replyToId?: string } | null>(null);
   const onSubmit = React.useCallback(
     async (content: string) => {
       if (!id) throw new Error('Conversation is unavailable.');
-      if (!pendingMessage.current || pendingMessage.current.content !== content)
-        pendingMessage.current = { content, id: newMessageId() };
+      if (!pendingMessage.current || pendingMessage.current.content !== content || pendingMessage.current.replyToId !== replyToId)
+        pendingMessage.current = { content, replyToId, id: newMessageId() };
       await send.mutateAsync(pendingMessage.current);
       pendingMessage.current = null;
+      setReplyTo(null);
       setFocusedId(undefined);
     },
-    [id, send],
+    [id, send, replyToId],
   );
 
   const onChangeText = React.useCallback(
@@ -240,9 +249,9 @@ export default function ThreadScreen() {
 
   const renderItem = React.useCallback(
     ({ item }: { item: ThreadMessage }) => (
-      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} focused={item.id === focusedId} onOpen={setFocusedId} onReport={!isMine(item, myUserId) && !item.pending && otherId ? () => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '', messageId: item.id } }) : undefined} />
+      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} focused={item.id === focusedId} onOpen={setFocusedId} onReply={safety.data?.canMessage && !item.pending && !item.taskId ? () => setReplyTo(item) : undefined} onReport={!isMine(item, myUserId) && !item.pending && otherId ? () => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '', messageId: item.id } }) : undefined} />
     ),
-    [myUserId, scheme, focusedId, otherId, otherHandle, router],
+    [myUserId, scheme, focusedId, otherId, otherHandle, router, safety.data?.canMessage],
   );
 
   return (
@@ -329,6 +338,12 @@ export default function ThreadScreen() {
             above the keys. Left to itself SwiftUI would apply its OWN keyboard avoidance on
             top of that and the composer would ride a whole keyboard too high. */}
         <View style={{ paddingBottom: keyboardUp ? 0 : insets.bottom }}>
+          {replyTo ? <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+            <Text style={{ color: COLORS[scheme].foreground, fontSize: 15 }} numberOfLines={2}>Replying to {replyTo.authorName}: {replyTo.content}</Text>
+            <Pressable accessibilityRole="button" onPress={() => setReplyTo(null)} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: COLORS[scheme].foreground }}>Cancel reply</Text>
+            </Pressable>
+          </View> : null}
           {safety.data?.canMessage ? <Host
             matchContents={{ vertical: true }}
             ignoreSafeArea="keyboard"

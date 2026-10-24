@@ -124,10 +124,10 @@ export const conversationsApi = {
 
   /** `id` is a client-generated uuidv7 so the optimistic bubble keeps its identity
    *  and a retry after a lost response can't post the message twice. */
-  send: (conversationId: string, content: string, id?: string) =>
+  send: (conversationId: string, content: string, id?: string, replyToId?: string) =>
     apiClient<SentMessage>(`/api/conversations/${conversationId}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ id, content, invokeLucid: hasLucidMention(content) }),
+      body: JSON.stringify({ id, content, replyToId, invokeLucid: hasLucidMention(content) }),
     }),
 
   markRead: (conversationId: string, upTo?: string) =>

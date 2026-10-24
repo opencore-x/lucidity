@@ -230,7 +230,7 @@ export async function apiClient<T>(
   if (url.pathname.includes('/comments')) {
     if (options?.method === 'POST') {
       scenario('queued', 'comment');
-      comments[0] = { ...comments[0], id: body.id, content: body.content };
+      comments[0] = { ...comments[0], id: body.id, content: body.content, replyToId: body.replyToId };
       run.source = { kind: 'comment', taskId: tasks[0].id, commentId: body.id };
       return comments[0] as T;
     }
@@ -256,7 +256,7 @@ export async function apiClient<T>(
   if (url.pathname.endsWith('/messages')) {
     if (options?.method === 'POST') {
       scenario('queued', 'message');
-      messages[0] = { ...messages[0], id: body.id, content: body.content };
+      messages[0] = { ...messages[0], id: body.id, content: body.content, replyToId: body.replyToId };
       run.source = {
         kind: 'message',
         conversationId: 'thread',

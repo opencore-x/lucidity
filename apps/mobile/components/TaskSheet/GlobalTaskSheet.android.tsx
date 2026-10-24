@@ -276,7 +276,7 @@ function TaskDetails({
         hasParent={depth > 0}
         undoMessage={undoVisible ? undoMessage : null}
         onUpdate={updateTask}
-        onCreate={(mode, text) =>
+        onCreate={(mode, text, replyToId) =>
           perform(async () => {
             if (!text.trim()) throw new Error('Enter some text first.');
             if (mode === 'subtask')
@@ -291,6 +291,7 @@ function TaskDetails({
               await createComment.mutateAsync({
                 taskId: task.id,
                 content: text.trim(),
+                replyToId,
               });
           })
         }

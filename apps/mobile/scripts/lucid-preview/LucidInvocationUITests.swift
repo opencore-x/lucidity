@@ -99,6 +99,21 @@ final class LucidInvocationUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Stop Lucid"].exists)
     capture(app, "chat-new-request")
   }
+  func testLinkedMessageReply() {
+    let app = launch()
+    app.buttons["Chat queued"].tap()
+    let source = text(app, "@lucid summarize the measurements")
+    XCTAssertTrue(source.waitForExistence(timeout: 15), app.debugDescription)
+    source.press(forDuration: 1)
+    app.buttons["Reply"].tap()
+    XCTAssertTrue(text(app, "Replying to").waitForExistence(timeout: 10), app.debugDescription)
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    field.tap(); field.typeText("Confirmed")
+    app.buttons["Send message"].tap()
+    XCTAssertTrue(app.buttons["View replied message"].waitForExistence(timeout: 15), app.debugDescription)
+    XCTAssertFalse(app.buttons["Cancel reply"].exists)
+    capture(app, "chat-linked-human-reply")
+  }
   func testRepositoryConsentChangeStopAndWorktree() {
     let app = launch()
     for appearance in 1...2 {

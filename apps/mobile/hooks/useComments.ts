@@ -64,13 +64,13 @@ export function useComments(taskId: string) {
 
 export function useCreateComment() {
   const queryClient = useQueryClient();
-  const draft = useRef<{ taskId: string; content: string; id: string } | null>(null);
+  const draft = useRef<{ taskId: string; content: string; id: string; replyToId?: string } | null>(null);
 
   return useMutation({
-    mutationFn: ({ taskId, content }: { taskId: string; content: string }) => {
-      if (draft.current?.taskId !== taskId || draft.current.content !== content)
-        draft.current = { taskId, content, id: uuidv7() };
-      return commentsApi.create(taskId, content, draft.current.id);
+    mutationFn: ({ taskId, content, replyToId }: { taskId: string; content: string; replyToId?: string }) => {
+      if (draft.current?.taskId !== taskId || draft.current.content !== content || draft.current.replyToId !== replyToId)
+        draft.current = { taskId, content, replyToId, id: uuidv7() };
+      return commentsApi.create(taskId, content, draft.current.id, replyToId);
     },
     onSuccess: (data, { taskId }) => {
       if (draft.current?.id === data.id) draft.current = null;

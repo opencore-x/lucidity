@@ -1,3 +1,4 @@
+import { useSheetStore } from '@/stores/sheetStore';
 import { TaskRecurrenceSection } from './TaskRecurrenceSection.android';
 import { formatCapturedDueDate, displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
@@ -266,7 +267,7 @@ export type TaskSheetContentProps = {
   hasParent: boolean;
   undoMessage: string | null;
   onUpdate: (data: UpdateTask) => Promise<boolean>;
-  onCreate: (mode: 'subtask' | 'comment', text: string) => Promise<boolean>;
+  onCreate: (mode: 'subtask' | 'comment', text: string, replyToId?: string) => Promise<boolean>;
   onToggleSubtask: (id: string) => void;
   onMoveSubtask: (id: string, direction: -1 | 1) => void;
   onDeleteSubtask: (id: string) => void;
@@ -797,6 +798,7 @@ function CommentBody({
       <Text color={colors.onSurfaceVariant} style={{ typography: 'labelSmall' }}>
         {formatRelativeTime(comment.createdAt)}
       </Text>
+      {comment.replyToId ? <TextButton onClick={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })}><Text>View replied comment</Text></TextButton> : null}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={dark} /> : <MarkdownBlock content={comment.content} dark={dark} />}
       {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
     </Column>
@@ -830,7 +832,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
     if (!canEdit) return Promise.resolve(false);
     if (editor === 'title') return onUpdate({ title: text.trim() });
     if (editor === 'description') return onUpdate({ description: text.trim() ? text : null });
-    const saved = await props.onCreate(editor === 'comment' ? 'comment' : 'subtask', text.trim());
+    const saved = await props.onCreate(editor === 'comment' ? 'comment' : 'subtask', text.trim(), editor === 'comment' ? props.focusCommentId : undefined);
     if (saved && editor === 'comment') setCommentsExpanded(true);
     return saved;
   };

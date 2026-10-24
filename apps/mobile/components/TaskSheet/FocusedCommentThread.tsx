@@ -227,6 +227,7 @@ export function FocusedCommentThread({
                   : colors.card,
             }}
           >
+            {comment.replyToId ? action('View replied comment', () => useSheetStore.setState({ commentFocus: { taskId, commentId: comment.replyToId! } })) : null}
             {comment.id === commentId ? (
               <Text
                 style={{
