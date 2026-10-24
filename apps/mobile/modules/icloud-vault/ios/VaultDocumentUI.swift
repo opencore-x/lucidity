@@ -37,7 +37,8 @@ final class VaultDocumentUI: NSObject, UIDocumentPickerDelegate, QLPreviewContro
       let preview = QLPreviewController()
       preview.dataSource = self
       preview.delegate = self
-      next = preview
+      preview.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(closePreview))
+      next = UINavigationController(rootViewController: preview)
     }
     controller = next
     presenter.present(next, animated: true)
@@ -72,6 +73,10 @@ final class VaultDocumentUI: NSObject, UIDocumentPickerDelegate, QLPreviewContro
     selection = nil
     controller = nil
     callback?(.success([]))
+  }
+
+  @objc private func closePreview() {
+    controller?.dismiss(animated: true) { [weak self] in self?.finish() }
   }
 
   private func finish() {
