@@ -14,7 +14,7 @@ Contenders must be side-effect-free replay adapters. `startedRepositoryId` recor
 
 ## Validation and integration boundary
 
-Eight focused tests use synthetic cases with similarly named repositories, confirmed training mappings, a repository removed from the candidate list, a general question, wrong choices, corrections, failures, changed ordering, and unknown/over-budget cost. Abstaining from a request with a known expected repository counts as unresolved even if the contender reports success. They verify the evaluation machinery, not a live Jev router's accuracy. The decisions package build passes.
+Nine focused tests use synthetic cases with similarly named repositories, confirmed training mappings, a repository removed from the candidate list, a general question, wrong choices, corrections, failures, changed ordering, and unknown/over-budget cost. Abstaining from a request with a known expected repository counts as unresolved even if the contender reports success. Withdrawing a choice after reordering is distinct from keeping it without a correction. They verify the evaluation machinery, not a live Jev router's accuracy. The decisions package build passes.
 
 Before integrating the rest of LUCI-517:
 

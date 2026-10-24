@@ -201,6 +201,26 @@ test('a correction does not erase a wrong initial start, and unknown cost is not
   assert.equal(metrics.p95LatencyMs, 500);
 });
 
+test('withdrawing a choice after reordering counts as a changed routing outcome', () => {
+  const row = {
+    caseId: 'withdrawn',
+    partition: 'held_out' as const,
+    expectedRepositoryId: 'app',
+    allowedRepositoryIds: ['app', 'docs'],
+  };
+  const metrics = summarizeRepositoryReplay([
+    { ...row, order: 'original', result: result('app') },
+    {
+      ...row,
+      order: 'reversed',
+      result: result('app', { correctedRepositoryId: null }),
+    },
+  ]);
+  assert.equal(metrics.orderSensitiveCases, 1);
+  assert.equal(metrics.corrections, 1);
+  assert.equal(metrics.unresolved, 1);
+});
+
 test('failures, unresolved requests, latency and cost remain visible and gate review', async () => {
   for (const [patch, reason] of [
     [{ outcome: 'unresolved' }, 'unresolved_or_failed_regression'],

@@ -149,7 +149,7 @@ export function summarizeRepositoryReplay(
       JSON.stringify([
         value.selectedRepositoryId,
         value.startedRepositoryId,
-        value.correctedRepositoryId,
+        finalRepositoryId,
         value.outcome,
       ]),
     );
