@@ -17,7 +17,8 @@ function contained(root: string, path: string) {
   return !!rel && !rel.startsWith('..' + sep) && rel !== '..' && !isAbsolute(rel);
 }
 function segment(value: string) {
-  let name = value.normalize('NFC').replace(/[\/\\\u0000-\u001f:]/g, '-').replace(/^\.+/, '').trim().slice(0, 120);
+  const clean = value.normalize('NFC').replace(/[\/\\\u0000-\u001f\u007f:]/g, '-').replace(/^\.+/, '').trim();
+  let name = Array.from(clean).slice(0, 120).join('');
   while (Buffer.byteLength(name) > 180) name = Array.from(name).slice(0, -1).join('');
   return name || 'Untitled';
 }

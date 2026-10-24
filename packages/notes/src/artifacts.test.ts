@@ -60,12 +60,14 @@ test('receipts reject traversal and never interpret arbitrary tool prose as an a
 
 test('long and Unicode filenames preserve the extension used by native viewers', async (t) => {
   const f = await fixture(t);
-  for (const name of ['Review '.repeat(25) + '.pdf', '報'.repeat(70) + '.pdf']) {
+  for (const name of ['Review '.repeat(25) + '.pdf', '報'.repeat(70) + '.pdf', 'a'.repeat(119) + '🧪.pdf', 'Report\u007f.pdf']) {
     const source = join(f.checkout, name);
     await writeFile(source, '%PDF-1.4');
     const artifact = await saveArtifact(f.vault, source, f);
     assert.ok(artifact.name.endsWith('.pdf'));
     assert.ok(Buffer.byteLength(artifact.name) < 255);
+    assert.doesNotThrow(() => encodeURIComponent(artifact.name));
+    if (name.includes('🧪')) assert.ok(artifact.name.endsWith('🧪.pdf'));
     assert.equal(artifact.mediaType, 'application/pdf');
     assert.equal(await readFile(join(f.vault, artifact.path), 'utf8'), '%PDF-1.4');
   }
