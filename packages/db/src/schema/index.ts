@@ -42,3 +42,4 @@ export * from './taskSyncProjection.js';
 export * from './messagingSafety.js';
 export * from './lucidInvocations.js';
 export * from './repositoryRouting.js';
+export * from './lucidFollowups.js';

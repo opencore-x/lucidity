@@ -115,3 +115,4 @@ export * from './schema/taskSyncProjection.js';
 
 export * from './schema/messagingSafety.js';
 export * from './schema/repositoryRouting.js';
+export * from './schema/lucidFollowups.js';

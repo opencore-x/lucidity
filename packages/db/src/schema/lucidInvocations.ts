@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, unique, index, check, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, unique, index, check, jsonb, boolean } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { users } from './users.js';
 import { tasks } from './tasks.js';
@@ -20,6 +20,7 @@ export const lucidInvocations = pgTable('lucid_invocations', {
   replyId: uuid('reply_id').notNull(),
   heartbeatAt: timestamp('heartbeat_at'),
   routing: jsonb('routing'),
+  hasFollowup: boolean('has_followup').notNull().default(false),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 }, (table) => [

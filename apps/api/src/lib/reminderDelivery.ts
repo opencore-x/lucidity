@@ -62,7 +62,7 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
     const [job] = await db.select().from(reminderDeliveries).where(eq(reminderDeliveries.id, id));
     if (!job) continue;
     const [device] = await db.select().from(reminderDevices).where(eq(reminderDevices.id, job.deviceId));
-    const [task] = await db.select().from(tasks).where(eq(tasks.id, job.taskId));
+    const [task] = job.taskId ? await db.select().from(tasks).where(eq(tasks.id, job.taskId)) : [];
     const [occurrence] = job.occurrenceId
       ? await db.select().from(taskOccurrences).where(eq(taskOccurrences.id, job.occurrenceId)) : [];
     let authorized = false;

@@ -533,6 +533,13 @@
       "when": 1792843173200,
       "tag": "0075_repository_learning",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1792847120003,
+      "tag": "0076_lucid_followups",
+      "breakpoints": true
     }
   ]
 }
