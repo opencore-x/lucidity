@@ -25,6 +25,7 @@ import {
   CONFIG_DIR,
 } from './config.js';
 import { LaneQueue } from './queue.js';
+import { startLucidInvocations } from './lucidInvocations.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
 import { SavedWorkflow } from './automations/workflow.js';
@@ -402,6 +403,10 @@ async function main(): Promise<void> {
 
   // Interactive chat server (lite local gateway): loopback + token auth.
   const roomController = new AbortController();
+  const lucidInvocations = startLucidInvocations({
+    account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+    executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
+  });
   const chatServer = createChatServer({
     signal: roomController.signal,
     config,
@@ -599,6 +604,7 @@ async function main(): Promise<void> {
       await Promise.all([
         stoppedAutomations,
         roomClient.drain(),
+        lucidInvocations.drain(),
         ...Object.values(providers).map((provider) => provider.dispose()),
       ]);
       await queue.drain();
