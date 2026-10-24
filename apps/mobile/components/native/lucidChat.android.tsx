@@ -996,7 +996,9 @@ export function ChatSurface({
   voice,
   readOnly = false,
   composerRole = 'chat',
+  onReady,
 }: {
+  onReady?: () => void;
   supportsImages?: boolean;
   feature?: 'ask' | 'code';
   provider?: 'claude' | 'codex';
@@ -1301,6 +1303,7 @@ export function ChatSurface({
    * and the view follows it only if the user was already parked there.
    */
   const onContentSizeChange = React.useCallback((_w: number, h: number) => {
+    onReady?.();
     const grewFrom = grewAtRef.current;
     if (grewFrom != null) {
       grewAtRef.current = null;
@@ -1311,7 +1314,7 @@ export function ChatSurface({
     }
     if (anchorBottomRef.current && pinnedRef.current)
       scrollRef.current?.scrollToEnd({ animated: false });
-  }, []);
+  }, [onReady]);
 
   const scrollToBottom = React.useCallback(() => {
     scrollRef.current?.scrollToEnd({ animated: true });

@@ -1020,7 +1020,10 @@ export function ChatSurface({
   voice,
   readOnly = false,
   composerRole = 'chat',
+  onReady,
 }: {
+  /** Called after the native transcript has laid out, including an empty conversation. */
+  onReady?: () => void;
   supportsImages?: boolean;
   feature?: 'ask' | 'code';
   provider?: 'claude' | 'codex';
@@ -1354,6 +1357,7 @@ export function ChatSurface({
               frame({ maxWidth: Infinity }),
               padding({ horizontal: TRANSCRIPT_INSET + gutter, top: topInset + 16 }),
               scrollTargetLayout(),
+              onGeometryChange(() => onReady?.()),
               // Without this the tap only lands on the bubbles themselves — the gaps between them
               // and the tall reserved band below the last message (what the composer floats over)
               // are transparent and swallow the tap. A rectangle hit-shape makes the whole column

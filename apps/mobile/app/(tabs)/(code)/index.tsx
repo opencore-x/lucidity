@@ -8,6 +8,7 @@ import { WorkspaceMenu } from '@/components/native/WorkspaceMenu';
 import { pendingSwitch } from '@/lib/providerHandoff';
 import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
+import { ChatSwitchTransition } from '@/components/code/ChatSwitchTransition';
 import { useEnvStore } from '@/stores/envStore';
 import { useComputerStore } from '@/stores/computerStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
@@ -423,9 +424,9 @@ export default function CodeScreen() {
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
         // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
         // fades its own content out as it passes beneath the bar.
-        <View style={{ flex: 1 }}>
-          <ChatSurface
-            key={draftKey}
+        <ChatSwitchTransition key={draftKey} scheme={scheme}>
+          {(onReady) => <ChatSurface
+            onReady={onReady}
             commandSessionId={worker?.resume ?? (!workerId && activeRepo ? sessionIds[activeRepo] : undefined)}
             commandContext={
               activeRepo ? { repoId: activeRepo, mode: activeMode, ...(workerId ? { workerId } : {}) } : undefined
@@ -549,8 +550,8 @@ export default function CodeScreen() {
                 </>
               ) : null
             }
-          />
-        </View>
+          />}
+        </ChatSwitchTransition>
       ) : null}
       <StatusBanner
         state={connState}
