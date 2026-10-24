@@ -44,3 +44,19 @@ export function useDeleteNotification() {
     },
   });
 }
+
+export function useMarkCommentRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: notificationsApi.markCommentRead,
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: feedKey }); },
+  });
+}
+
+export function useMarkUnread() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: notificationsApi.markUnread,
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: feedKey }); },
+  });
+}

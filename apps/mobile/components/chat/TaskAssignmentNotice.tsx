@@ -22,7 +22,7 @@ export function TaskAssignmentNotice({
     opening.current = true;
     setBusy(true);
     try {
-      openSheet(await tasksApi.get(message.taskId));
+      openSheet(await tasksApi.get(message.taskId), undefined, message.commentId ?? undefined);
     } catch {
       Alert.alert(
         'Could not open task',
@@ -54,14 +54,14 @@ export function TaskAssignmentNotice({
       <Text
         style={{ color: colors.mutedForeground, fontSize: 13, marginBottom: 6 }}
       >
-        Task assigned
+        {message.commentId ? 'Mentioned in a comment' : 'Task assigned'}
       </Text>
       <Text style={{ color: colors.foreground, fontSize: 16 }}>
         {message.content}
       </Text>
       <Pressable
         accessibilityRole="link"
-        accessibilityLabel={`Open task. ${message.content}`}
+        accessibilityLabel={`Open ${message.commentId ? 'comment' : 'task'}. ${message.content}`}
         accessibilityState={{ busy, disabled: busy }}
         disabled={busy}
         onPress={() => {
@@ -77,7 +77,7 @@ export function TaskAssignmentNotice({
             textDecorationLine: 'underline',
           }}
         >
-          {busy ? 'Opening task…' : 'Open task'}
+          {busy ? 'Opening…' : message.commentId ? 'Open comment' : 'Open task'}
         </Text>
       </Pressable>
     </View>

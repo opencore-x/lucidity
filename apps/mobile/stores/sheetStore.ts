@@ -5,6 +5,8 @@ interface SheetState {
   taskStack: Task[];
   isPresented: boolean;
   occurrenceFocus: TaskOccurrence | null;
+  commentFocus: { taskId: string; commentId: string } | null;
+  clearCommentFocus: () => void;
 
   // Computed getters
   currentTask: () => Task | null;
@@ -12,7 +14,7 @@ interface SheetState {
   canGoBack: () => boolean;
 
   // Actions
-  openSheet: (task: Task, occurrence?: TaskOccurrence) => void;
+  openSheet: (task: Task, occurrence?: TaskOccurrence, commentId?: string) => void;
   closeSheet: () => void;
   onDismissed: () => void;
   resetState: () => void;
@@ -28,6 +30,8 @@ export const useSheetStore = create<SheetState>((set, get) => ({
   taskStack: [],
   isPresented: false,
   occurrenceFocus: null,
+  commentFocus: null,
+  clearCommentFocus: () => set({ commentFocus: null }),
 
   currentTask: () => {
     const stack = get().taskStack;
@@ -43,16 +47,16 @@ export const useSheetStore = create<SheetState>((set, get) => ({
 
   // Present the sheet on a fresh single-task stack. The native BottomSheet is
   // driven by `isPresented` (state), not an imperative ref.
-  openSheet: (task, occurrence) => set({ taskStack: [task], isPresented: true, occurrenceFocus: occurrence ?? null }),
+  openSheet: (task, occurrence, commentId) => set({ taskStack: [task], isPresented: true, occurrenceFocus: occurrence ?? null, commentFocus: commentId ? { taskId: task.id, commentId } : null }),
 
   // Request dismissal. taskStack is cleared in onDismissed (after the sheet has
   // fully animated away) so the content doesn't blank mid-animation.
   closeSheet: () => set({ isPresented: false }),
 
   // Wired to the native BottomSheet `onDismiss` (fires post-animation).
-  onDismissed: () => set({ taskStack: [], occurrenceFocus: null }),
+  onDismissed: () => set({ taskStack: [], occurrenceFocus: null, commentFocus: null }),
 
-  resetState: () => set({ taskStack: [], isPresented: false, occurrenceFocus: null }),
+  resetState: () => set({ taskStack: [], isPresented: false, occurrenceFocus: null, commentFocus: null }),
 
   drillDown: (task) =>
     set((state) => ({

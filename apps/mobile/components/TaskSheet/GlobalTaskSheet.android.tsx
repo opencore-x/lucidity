@@ -143,6 +143,7 @@ function TaskDetails({
   const assignees = useAssigneeOptions(project);
   const milestones = useMilestones(task.projectId);
   const comments = useComments(task.id);
+  const commentFocus = useSheetStore((state) => state.commentFocus);
   const activity = useTaskActivity(task.id);
   const me = useMe();
   const update = useUpdateTask();
@@ -233,6 +234,8 @@ function TaskDetails({
   return (
     <TaskSheetFrame>
       <TaskSheetContent
+        focusCommentId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined}
+        onCommentDetails={() => useSheetStore.getState().clearCommentFocus()}
         task={task}
         onCaptureUpdated={syncTask}
         allTasks={allTasks}
