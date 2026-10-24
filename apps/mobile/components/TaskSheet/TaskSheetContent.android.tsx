@@ -723,7 +723,10 @@ function TextEditor({
       </OutlinedTextField>
       {mentions.visible ? <CommentMentionSuggestions {...mentions} onSelect={(handle) => {
         const next = completeCommentMention(text.value, handle);
-        textBinding.current.value = next; setDraft(next); void field.current?.focus();
+        textBinding.current.value = next;
+        setDraft(next);
+        void field.current?.setSelection(next.length, next.length);
+        void field.current?.focus();
       }} /> : null}
       <Row horizontalArrangement="end" modifiers={[fillMaxWidth()]}>
         <TextButton enabled={!busy} onClick={onCancel}>

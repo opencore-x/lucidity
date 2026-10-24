@@ -87,3 +87,7 @@ A native usage-sheet test found all expected labels and passed, but its largest-
 ## Chat keyboard offsets
 
 The Lucid invocation preview exposed the DM composer behind the iOS software keyboard at accessibility text sizes. Its `KeyboardAvoidingView` measured inside a navigation screen, while keyboard coordinates were relative to the window. Pass the actual header height as `keyboardVerticalOffset`, using `useHeaderHeight` from `expo-router/react-navigation`. A larger Send hit area did not fix the underlying geometry and was discarded. Verify a complete type, suggestion, send and clear sequence with the software keyboard visible; an input field's accessibility frame alone does not prove that its Send button is reachable. The isolated iOS 26.5 test passed after the offset correction.
+
+## Continue typing after a completed mention
+
+The Android comment editor replaced `@lu` with `@lucid ` but retained the old native caret position. Continued typing produced `@lusummarize thiscid `, so the apparent successful selection did not produce a valid mention. After changing the native text binding, explicitly move the field's selection to the end of the completed mention before restoring focus. Native verification must type more text after selecting a suggestion, not merely assert that the suggestion disappeared. The Lucid preview verified `@lucid summarize this` with the Android software keyboard after this correction.
