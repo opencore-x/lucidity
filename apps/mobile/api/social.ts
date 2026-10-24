@@ -1,3 +1,4 @@
+import { deviceTimeZone } from '@/lib/recurrenceDisplay';
 import { apiClient } from './client';
 import { hasLucidMention } from '@lucidity/shared';
 import type {
@@ -127,7 +128,7 @@ export const conversationsApi = {
   send: (conversationId: string, content: string, id?: string, replyToId?: string) =>
     apiClient<SentMessage>(`/api/conversations/${conversationId}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ id, content, replyToId, invokeLucid: hasLucidMention(content) }),
+      body: JSON.stringify({ id, content, replyToId, invocationTimeZone: deviceTimeZone(), invokeLucid: hasLucidMention(content) }),
     }),
 
   markRead: (conversationId: string, upTo?: string) =>

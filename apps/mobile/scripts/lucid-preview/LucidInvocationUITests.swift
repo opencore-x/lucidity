@@ -114,6 +114,95 @@ final class LucidInvocationUITests: XCTestCase {
     XCTAssertFalse(app.buttons["Cancel reply"].exists)
     capture(app, "chat-linked-human-reply")
   }
+  func testPrivateFollowupSaveCancelAndSource() {
+    let app = launch()
+    for appearance in 1...2 {
+      for _ in 0..<5 { if app.buttons["Private reminder request"].isHittable { break }; app.swipeDown() }
+      app.buttons["Private reminder request"].tap()
+      XCTAssertTrue(app.buttons["Private follow-up"].waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertFalse(app.buttons["View Lucid reply"].exists)
+      app.buttons["Private follow-up"].tap()
+      XCTAssertTrue(text(app, "Choose an exact time").waitForExistence(timeout: 15), app.debugDescription)
+      capture(app, "followup-details-\(appearance)")
+      for _ in 0..<8 { if app.buttons["Time: 14:30"].isHittable { break }; app.swipeUp() }
+      app.buttons["Time: 14:30"].tap()
+      for _ in 0..<4 { if app.buttons["Use selected time"].isHittable { break }; app.swipeUp() }
+      app.buttons["Use selected time"].tap()
+      for _ in 0..<10 { if app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Condition")).firstMatch.isHittable { break }; app.swipeUp() }
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Condition")).firstMatch.tap()
+      app.buttons["If Ankit has not replied"].tap()
+      for _ in 0..<8 { if app.buttons["Save reminder"].isHittable { break }; app.swipeUp() }
+      app.buttons["Save reminder"].tap()
+      for _ in 0..<10 { if text(app, "Scheduled privately").isHittable { break }; app.swipeDown() }
+      XCTAssertTrue(text(app, "Scheduled privately").exists, app.debugDescription)
+      capture(app, "followup-scheduled-\(appearance)")
+      app.buttons["Open source"].tap()
+      XCTAssertTrue(text(app, "Confirm the north wall measurement").waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertTrue(app.buttons["Latest messages"].exists)
+      app.navigationBars.buttons.firstMatch.tap()
+      for _ in 0..<10 { if app.buttons["Cancel reminder"].isHittable { break }; app.swipeUp() }
+      app.buttons["Cancel reminder"].tap()
+      for _ in 0..<10 { if text(app, "Cancelled by you").isHittable { break }; app.swipeDown() }
+      XCTAssertTrue(text(app, "Cancelled by you").exists, app.debugDescription)
+      capture(app, "followup-cancelled-\(appearance)")
+      app.navigationBars.buttons.firstMatch.tap()
+      app.navigationBars.buttons.firstMatch.tap()
+      for _ in 0..<5 { if app.buttons["Appearance"].isHittable { break }; app.swipeDown() }
+      app.buttons["Appearance"].tap()
+    }
+  }
+  func testPrivateFollowupFailedSavePreservesEdits() {
+    let app = launch()
+    for _ in 0..<5 { if app.buttons["Reminder save failure"].isHittable { break }; app.swipeDown() }
+    app.buttons["Reminder save failure"].tap()
+    app.buttons["Private follow-up"].tap()
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)
+    field.tap(); field.typeText(" before ordering")
+    let list = app.collectionViews.firstMatch
+    if list.exists { list.swipeUp() } else {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)))
+    }
+    for _ in 0..<10 { if app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Condition")).firstMatch.isHittable { break }; app.swipeUp() }
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Condition")).firstMatch.tap()
+    app.buttons["Always"].tap()
+    for _ in 0..<8 { if app.buttons["Save reminder"].isHittable { break }; app.swipeUp() }
+    app.buttons["Save reminder"].tap()
+    for _ in 0..<10 { if text(app, "Your edits are kept").isHittable { break }; app.swipeDown() }
+    XCTAssertTrue(text(app, "Your edits are kept").exists, app.debugDescription)
+    XCTAssertTrue(String(describing: field.value).contains("before ordering"), app.debugDescription)
+    capture(app, "followup-save-error")
+    for _ in 0..<10 { if app.buttons["Save reminder"].isHittable { break }; app.swipeUp() }
+    app.buttons["Save reminder"].tap()
+    for _ in 0..<10 { if text(app, "Scheduled privately").isHittable { break }; app.swipeDown() }
+    XCTAssertTrue(text(app, "Scheduled privately").exists, app.debugDescription)
+    app.navigationBars.buttons.firstMatch.tap(); app.buttons["Private follow-up"].tap()
+    XCTAssertTrue(String(describing: field.value).contains("before ordering"), app.debugDescription)
+    capture(app, "followup-saved-edit")
+  }
+  func testSavedFollowupNotificationResponse() {
+    let app = launch()
+    for title in ["Saved reminder tap", "Unavailable reminder tap", "Other account reminder tap"] {
+      for _ in 0..<6 { if app.buttons[title].isHittable { break }; app.swipeUp() }
+      app.buttons[title].tap()
+      if title == "Saved reminder tap" {
+        XCTAssertTrue(text(app, "Confirm the north wall measurement").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["Latest messages"].exists)
+        capture(app, "followup-saved-notification-source")
+        app.navigationBars.buttons.firstMatch.tap()
+      } else if title == "Unavailable reminder tap" {
+        XCTAssertTrue(text(app, "The source changed or is no longer available").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["Open source"].exists)
+        capture(app, "followup-saved-notification-unavailable")
+        app.navigationBars.buttons.firstMatch.tap()
+      } else {
+        XCTAssertTrue(app.alerts["Reminder unavailable"].waitForExistence(timeout: 15), app.debugDescription)
+        app.alerts.buttons["OK"].tap()
+        XCTAssertFalse(app.buttons["Latest messages"].exists)
+      }
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+  }
   func testRepositoryConsentChangeStopAndWorktree() {
     let app = launch()
     for appearance in 1...2 {

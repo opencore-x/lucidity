@@ -17,6 +17,7 @@ export function LucidCommentStatus({ comment }: { comment: Comment }) {
           <Text>{state.stopping ? 'Stopping…' : 'Stop Lucid'}</Text>
         </TextButton>
       ) : null}
+      {state.canFollowup ? <TextButton onClick={state.onFollowup}><Text>Private follow-up</Text></TextButton> : null}
       {state.canRoute ? (
         <TextButton onClick={state.onRouting}>
           <Text>Repository and worktree</Text>

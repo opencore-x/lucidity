@@ -34,6 +34,7 @@ export function LucidCommentStatus({ comment }: { comment: Comment }) {
           </Text>
         </Button>
       ) : null}
+      {state.canFollowup ? <Button onPress={state.onFollowup} modifiers={[buttonStyle('borderless')]}><Text modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' })]}>Private follow-up</Text></Button> : null}
       {state.canRoute ? (
         <Button
           onPress={state.onRouting}

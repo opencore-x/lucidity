@@ -7,9 +7,15 @@ export {
 export const useLucid = () => ({ openRepo: (_id: string) => {} });
 const navigate = (target: any) =>
   navigationRef.navigate(
-    target.pathname === '/repository-routing/[id]'
-      ? 'repository'
-      : 'destination',
+    target.pathname === '/followups/[id]'
+      ? 'followup'
+      : target.pathname === '/followups'
+        ? 'followups'
+        : target.pathname === '/chat/[id]'
+          ? 'chat'
+          : target.pathname === '/repository-routing/[id]'
+            ? 'repository'
+            : 'destination',
     target.params ?? {},
   );
 export const useRouter = () => ({ push: navigate, navigate });

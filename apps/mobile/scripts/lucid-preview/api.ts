@@ -9,6 +9,8 @@ import type {
   LucidInvocation,
   MessageWithAuthor,
 } from '@lucidity/shared';
+import type { FollowupDetails } from '../../api/followups';
+import { ApiError } from '../mentions-preview/api';
 import type { RepositoryLearning } from '../../api/repositoryRouting';
 export { ApiError } from '../mentions-preview/api';
 export { tasks, me, actor };
@@ -21,6 +23,11 @@ let run: LucidInvocation;
 let comments: Comment[] = [],
   messages: MessageWithAuthor[] = [];
 let collision = false;
+let followup: FollowupDetails | null = null;
+let failFollowupSave = false;
+export const failNextFollowupSave = () => {
+  failFollowupSave = true;
+};
 let routing: any = null,
   routingConsent = false;
 let learning: RepositoryLearning | null = null;
@@ -33,6 +40,7 @@ export function scenario(
   older = false,
 ) {
   collision = false;
+  followup = null;
   routing = null;
   learning = null;
   const author = other ? actor : me;
@@ -147,6 +155,62 @@ export function routingScenario() {
     runs: [],
   };
 }
+export function followupScenario(unavailable = false) {
+  scenario('queued', 'message');
+  const conversationId = uid(1000);
+  run.hasFollowup = true;
+  run.status = 'completed';
+  run.source = { kind: 'message', conversationId, messageId: sourceId };
+  run.detail =
+    'Private follow-up controls are available to the person who asked.';
+  messages[0] = {
+    ...messages[0],
+    conversationId,
+    content: '@lucid if Ankit has not replied tomorrow afternoon, remind me',
+  };
+  const target = {
+    ...messages[0],
+    id: uid(499),
+    senderUserId: actor.id,
+    authorName: actor.name,
+    authorHandle: actor.handle,
+    lucidInvocation: undefined,
+    content: 'Confirm the north wall measurement before ordering.',
+  };
+  messages.unshift(target);
+  followup = {
+    followup: {
+      id: run.id,
+      invokerId: me.id,
+      revision: 0,
+      state: unavailable ? 'unavailable' : 'needs_details',
+      kind: 'reminder',
+      source: unavailable
+        ? null
+        : { kind: 'message', conversationId, messageId: target.id },
+      text: unavailable ? null : 'Check the north wall measurement',
+      condition: null,
+      scheduledAt: '2099-10-15T09:00:00.000Z',
+      timeZone: 'Asia/Kolkata',
+      detail: unavailable
+        ? 'The source changed or is no longer available.'
+        : 'Choose an exact time and condition to finish this private reminder.',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+    references: unavailable
+      ? []
+      : [target, messages[1]].map((item) => ({
+          source: { kind: 'message', conversationId, messageId: item.id },
+          userId: item.senderUserId,
+          name: item.authorName,
+          handle: item.authorHandle,
+          content: item.content,
+        })),
+    deliveryEnabled: true,
+  };
+  return conversationId;
+}
 export async function apiClient<T>(
   path: string,
   options?: RequestInit,
@@ -154,6 +218,48 @@ export async function apiClient<T>(
   const url = new URL(path, 'https://preview.invalid');
   const body = options?.body ? JSON.parse(String(options.body)) : {};
   if (options?.method && options.method !== 'GET') writes.push({ path, body });
+  if (url.pathname.startsWith('/api/lucid/followups')) {
+    if (options?.method === 'PUT' || options?.method === 'POST') {
+      if (failFollowupSave) {
+        failFollowupSave = false;
+        throw new Error('Synthetic offline');
+      }
+      if (!followup || body.revision !== followup.followup.revision)
+        throw new ApiError('Refresh before saving.', 409);
+      followup.followup = {
+        ...followup.followup,
+        revision: body.revision + 1,
+        state:
+          body.action === 'cancel'
+            ? 'cancelled'
+            : body.action === 'resolve'
+              ? 'resolved'
+              : 'scheduled',
+        detail:
+          body.action === 'cancel'
+            ? 'Cancelled by you.'
+            : body.action === 'resolve'
+              ? 'Marked resolved by you.'
+              : 'Scheduled privately. Only you receive this reminder.',
+        ...(options.method === 'PUT'
+          ? {
+              text: body.text,
+              kind: body.kind,
+              source: body.source,
+              condition: body.condition,
+              timeZone: body.timeZone,
+            }
+          : {}),
+      };
+    }
+    return JSON.parse(
+      JSON.stringify(
+        url.pathname === '/api/lucid/followups'
+          ? [followup?.followup]
+          : followup,
+      ),
+    ) as T;
+  }
   if (url.pathname === '/api/repository-routing/consent') {
     if (options?.method === 'POST') routingConsent = body.granted;
     return { granted: routingConsent } as T;
@@ -230,7 +336,12 @@ export async function apiClient<T>(
   if (url.pathname.includes('/comments')) {
     if (options?.method === 'POST') {
       scenario('queued', 'comment');
-      comments[0] = { ...comments[0], id: body.id, content: body.content, replyToId: body.replyToId };
+      comments[0] = {
+        ...comments[0],
+        id: body.id,
+        content: body.content,
+        replyToId: body.replyToId,
+      };
       run.source = { kind: 'comment', taskId: tasks[0].id, commentId: body.id };
       return comments[0] as T;
     }
@@ -246,7 +357,8 @@ export async function apiClient<T>(
   if (url.pathname === '/api/conversations')
     return [
       {
-        id: 'thread',
+        id:
+          run.source.kind === 'message' ? run.source.conversationId : 'thread',
         createdAt: new Date(),
         otherUser: actor,
         lastMessage: null,
@@ -256,7 +368,12 @@ export async function apiClient<T>(
   if (url.pathname.endsWith('/messages')) {
     if (options?.method === 'POST') {
       scenario('queued', 'message');
-      messages[0] = { ...messages[0], id: body.id, content: body.content, replyToId: body.replyToId };
+      messages[0] = {
+        ...messages[0],
+        id: body.id,
+        content: body.content,
+        replyToId: body.replyToId,
+      };
       run.source = {
         kind: 'message',
         conversationId: 'thread',

@@ -10,14 +10,26 @@ import { createNativeStackNavigator } from 'expo-router/build/react-navigation/n
 import ThreadScreen from '../../app/chat/[id]';
 import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet';
 import { useComputerStore } from '../../stores/computerStore';
+import { useReminderLifecycle } from '../../hooks/useReminderLifecycle';
+import { retainResponse } from './notification-response';
 import { me } from './api';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
 import { FONT_ASSETS } from '../../lib/fonts';
 import { navigationRef } from '../mentions-preview/mocks';
+import FollowupScreen from '../../components/followups/screen';
+import FollowupsScreen from '../../components/followups/list';
 import RepositoryRoutingScreen from '../../components/repository-routing/screen';
-import { scenario, tasks, sourceId, collide, routingScenario } from './api';
+import {
+  scenario,
+  tasks,
+  sourceId,
+  collide,
+  routingScenario,
+  followupScenario,
+  failNextFollowupSave,
+} from './api';
 import type { LucidInvocation } from '@lucidity/shared';
 const Stack = createNativeStackNavigator();
 const fonts =
@@ -61,6 +73,32 @@ function Menu() {
         }
       />
       <Button
+        title="Private reminder request"
+        onPress={() => {
+          client.clear();
+          navigationRef.navigate('chat', { id: followupScenario() });
+        }}
+      />
+      <Button
+        title="Reminder save failure"
+        onPress={() => {
+          client.clear();
+          const id = followupScenario();
+          failNextFollowupSave();
+          navigationRef.navigate('chat', { id });
+        }}
+      />
+      <Button
+        title="Unavailable reminder"
+        onPress={() => {
+          client.clear();
+          followupScenario(true);
+          navigationRef.navigate('followup', {
+            id: '01900000-0000-7000-8000-000000000700',
+          });
+        }}
+      />
+      <Button
         title="Repository request"
         onPress={() => {
           client.clear();
@@ -80,6 +118,14 @@ function Menu() {
           navigationRef.navigate('chat', { id: 'thread' });
         }}
       />
+      {['Saved reminder tap', 'Unavailable reminder tap', 'Other account reminder tap'].map((title) => (
+        <Button key={title} title={title} onPress={() => {
+          client.clear();
+          followupScenario(title === 'Unavailable reminder tap');
+          retainResponse(title === 'Other account reminder tap' ? 'another-account' : me.id, '01900000-0000-7000-8000-000000000700');
+          navigationRef.navigate('notification');
+        }} />
+      ))}
       {(
         ['queued', 'running', 'completed', 'failed', 'invalidated'] as const
       ).map((status) => (
@@ -138,6 +184,9 @@ function Preview() {
             options={{ title: 'Lucid preview' }}
           />
           <Stack.Screen name="chat" component={ThreadScreen} />
+          <Stack.Screen name="followup" component={FollowupScreen} />
+          <Stack.Screen name="followups" component={FollowupsScreen} />
+          <Stack.Screen name="notification" component={NotificationResponseScreen} />
           <Stack.Screen name="repository" component={RepositoryRoutingScreen} />
           <Stack.Screen
             name="destination"
@@ -148,6 +197,10 @@ function Preview() {
       </NavigationContainer>
     </SafeAreaProvider>
   );
+}
+function NotificationResponseScreen() {
+  useReminderLifecycle();
+  return <Text>Opening saved reminder response…</Text>;
 }
 registerRootComponent(() => (
   <QueryClientProvider client={client}>

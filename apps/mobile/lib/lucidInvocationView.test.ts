@@ -71,3 +71,11 @@ test('repository controls belong to the invoker and Code completion has no share
     false,
   );
 });
+
+test('private follow-up controls belong to the invoker and do not link a nonexistent shared reply', () => {
+  const reminder = { ...run, status: 'completed' as const, hasFollowup: true };
+  assert.equal(lucidInvocationView(reminder, 'request', 'alice').canFollowup, true);
+  assert.equal(lucidInvocationView(reminder, 'request', 'bob').canFollowup, false);
+  assert.equal(lucidInvocationView(reminder, 'request', null).canFollowup, false);
+  assert.equal(lucidInvocationView(reminder, 'request', 'alice').link, null);
+});

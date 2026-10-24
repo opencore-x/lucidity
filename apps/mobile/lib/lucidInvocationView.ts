@@ -10,6 +10,7 @@ export function lucidInvocationView(
   const reply = rowId === run.replyId;
   return {
     reply,
+    canFollowup: run.invokerId === myUserId && !!run.hasFollowup,
     canRoute:
       run.invokerId === myUserId &&
       !!run.routingState &&
@@ -18,7 +19,7 @@ export function lucidInvocationView(
       run.invokerId === myUserId && ['queued', 'running'].includes(run.status),
     link: reply
       ? { id: sourceId, label: 'View request' }
-      : run.status === 'completed' &&
+      : run.status === 'completed' && !run.hasFollowup &&
           (!run.routingState || run.routingState === 'general')
         ? { id: run.replyId, label: 'View Lucid reply' }
         : null,

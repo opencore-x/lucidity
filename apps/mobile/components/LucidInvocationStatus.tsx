@@ -44,6 +44,7 @@ export function LucidInvocationStatus(props: LucidInvocationStatusProps) {
             state.stopping,
           )
         : null}
+      {state.canFollowup ? action('Private follow-up', state.onFollowup) : null}
       {state.canRoute
         ? action('Repository and worktree', state.onRouting)
         : null}

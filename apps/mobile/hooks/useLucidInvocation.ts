@@ -23,6 +23,10 @@ export function useLucidInvocation(run: LucidInvocation, rowId: string) {
   });
   return {
     ...view,
+    onFollowup: () => {
+      useSheetStore.getState().closeSheet();
+      router.push({ pathname: '/followups/[id]', params: { id: run.id } } as Href);
+    },
     onRouting: () => {
       useSheetStore.getState().closeSheet();
       router.push({
