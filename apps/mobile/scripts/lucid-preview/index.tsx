@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import ThreadScreen from '../../app/chat/[id]';
+import { LARGE_TITLE_SCREEN_OPTIONS } from '../../lib/headerConfig';
 import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet';
 import { useComputerStore } from '../../stores/computerStore';
 import { useReminderLifecycle } from '../../hooks/useReminderLifecycle';
@@ -183,7 +184,7 @@ function Preview() {
             component={Menu}
             options={{ title: 'Lucid preview' }}
           />
-          <Stack.Screen name="chat" component={ThreadScreen} />
+          <Stack.Screen name="chat" component={ThreadScreen} options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="followup" component={FollowupScreen} />
           <Stack.Screen name="followups" component={FollowupsScreen} />
           <Stack.Screen name="notification" component={NotificationResponseScreen} />

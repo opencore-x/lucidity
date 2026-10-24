@@ -106,7 +106,7 @@ A native usage-sheet test found all expected labels and passed, but its largest-
 
 ## Chat keyboard offsets
 
-The Lucid invocation preview exposed the DM composer behind the iOS software keyboard at accessibility text sizes. Its `KeyboardAvoidingView` measured inside a navigation screen, while keyboard coordinates were relative to the window. Pass the actual header height as `keyboardVerticalOffset`, using `useHeaderHeight` from `expo-router/react-navigation`. A larger Send hit area did not fix the underlying geometry and was discarded. Verify a complete type, suggestion, send and clear sequence with the software keyboard visible; an input field's accessibility frame alone does not prove that its Send button is reachable. The isolated iOS 26.5 test passed after the offset correction.
+The 24 October Lucid invocation preview exposed the DM composer behind the iOS software keyboard, but its opaque header differed from production. Adding `useHeaderHeight` fixed that fixture and introduced a header-sized gap in the real chat, whose transparent header overlays a full-window screen. The 25 October correction removes that offset and gives the fixture the production `LARGE_TITLE_SCREEN_OPTIONS`. Choose an offset from the screen's actual origin; a header's existence does not mean it displaces the screen. The regression reproduced 171 points between Send and the keyboard's accessibility frame before the fix and 55 afterward; iOS excludes the prediction strip from that frame, while the inspected screenshot shows the composer's normal six-point bottom spacing. Check pixels as well as frames, and verify type, suggestion, send and clear with the software keyboard visible.
 
 ## Continue typing after a completed mention
 
