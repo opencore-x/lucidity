@@ -96,31 +96,38 @@ exact-source opening acceptance before production sending is enabled.
 
 ## Physical iPhone delivery, 24 October
 
-At approximately 20:41 IST, the real reminder outbox sent one synthetic private
-follow-up through Expo after Lucidity Dev was terminated on the paired iPhone 14
-Pro. Expo accepted the send, and the notification arrived, confirmed in the
-session. The installed development app was `com.lucidity.app.dev`, version 0.10.3
-(2140); the separate Lucidity release app was left unchanged.
+The final check passed at approximately 21:05 IST against source at `f1dc262f`.
+The real reminder outbox sent a synthetic private follow-up through Expo after
+Lucidity Dev was terminated on the paired iPhone 14 Pro. Tapping the notification
+cold-launched the app, and the production opening hook selected the exact
+conversation and message. The source message appeared in the production chat
+screen with its blue highlight, confirmed on the phone. The installed development
+app was `com.lucidity.app.dev`, version 0.10.3 (2140); the separate release app
+was left unchanged.
 
-This check used the real API handlers, disposable PostgreSQL on port 54429,
+This check used real API handlers, disposable PostgreSQL on port 54429,
 temporary API/Metro ports 4240/4241, synthetic accounts and an explicitly
-registered test device. It exercised actual native notification registration and
-delivery. The fixture imports the production notification-opening hook but
-records its chosen route in a test screen rather than rendering the full app.
-No real task, message or production push setting was changed.
+registered test device. Native notification registration, Expo delivery, the
+production notification-opening hook and production chat component ran together.
+Authentication and router wiring were fixture adapters. No real task, message or
+production push setting was changed. This does not establish signed release or
+Android acceptance.
 
-Exact-source opening is not yet verified. The first cold launch did not return
-to the fixture because its bundler address was supplied only as a launch
-argument; the saved address remained `mac-mini.local:8090`. Preparing a second
-check revealed the phone was locked, so iOS refused to relaunch the test app.
-Resume with the phone unlocked, temporarily preserve the fixture bundler address
-across the notification launch, then restore the saved address. A confirmed
-notification delivery is not evidence that this opening check passed. No Android
-device was attached.
+Earlier attempts confirmed delivery but could not complete the opening check:
+the first did not retain the fixture bundler address across a cold launch; a
+later route-recording fixture showed a blank page. The final fixture retained its
+bundler address temporarily and rendered the actual chat component. Its native
+retained notification response and chosen route matched the seeded follow-up,
+conversation and message IDs, with no render error recorded.
 
-The temporary services and disposable database were stopped, test push
-registrations were removed and the original bundler setting was read back
-unchanged. The unfinished local fixture and resume instructions are retained
-outside tracked source in `.context/lucid-followup-phone/`. The first-send log is
-`/private/tmp/lucid-integration-phone-api-first.log`; its registration token is
-not logged. No production sending was enabled.
+The final evidence is retained locally in
+`.context/lucid-followup-phone/real-chat-result.json` and
+`/private/tmp/lucid-integration-phone-real-chat-api.log`; registration tokens are
+not logged. The resumable fixture remains outside tracked source in
+`.context/lucid-followup-phone/preview-sources/`.
+
+Cleanup removed the synthetic device registration and stopped the temporary
+API, Metro and disposable PostgreSQL. The original development bundler setting
+`mac-mini.local:8090` was restored in the stopped app's preferences and read back;
+all other preferences were unchanged. The copied preview sources were removed
+from the working tree. No production sending was enabled.

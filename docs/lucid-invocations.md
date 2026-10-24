@@ -14,7 +14,7 @@ Local audit evidence is `/private/tmp/lucid-integration-migrations.mjs`, its `-r
 
 The integration review fixed alternative repository README symlinks escaping their allowlisted root in `1b60f533`. Seven routing tests, daemon types and the daemon build pass. The [real Codex repository-to-Code check](repository-routing-learning.md#real-repository-to-code-check-24-october) passes with one verified worktree and one Code turn; it does not establish Jev selection accuracy. The rejected synthetic replay gate and unavailable Claude subscription authentication remain explicit limits. No source was pushed, merged or deployed, and the user's daemon was not restarted.
 
-The [physical iPhone follow-up check](contextual-followups.md#physical-iphone-delivery-24-october) confirms actual delivery through Expo while Lucidity Dev was closed. Exact-source opening remains pending because the test needs a cold-launch fixture address and an unlocked phone. A physical Android device and current signed release binaries remain outstanding.
+The [physical iPhone follow-up check](contextual-followups.md#physical-iphone-delivery-24-october) passes delivery through Expo with Lucidity Dev closed and opening the exact source message in the production chat screen. The blue source highlight was confirmed on the phone. This uses a synthetic account and fixture navigation/authentication around the production opening hook and chat component; a physical Android device and current signed release binaries remain outstanding.
 
 ### Release sequence
 
@@ -42,7 +42,7 @@ Apply migrations `0072_lucid_invocations` and `0073_retain_lucid_source_receipts
 
 Local checks passed: 17 invocation integration tests against disposable PostgreSQL with real migrations, 14 existing human-mention integration tests, 5 shared parser tests, 72 runtime adapter tests, 5 daemon recovery tests and 11 focused mobile tests. Relevant package builds, mobile types and both native JavaScript exports passed; targeted mobile lint had zero errors and three warnings. Tests cover duplicate delivery/claims/completion, source edit/deletion/replay, access revocation, blocks, account deletion, legacy handles, unsafe input/output, agent-loop suppression, pagination and process/reconnect recovery.
 
-The [native preview](../apps/mobile/scripts/lucid-preview/README.md) records five passing iOS UI tests, both themes, accessibility-large text and the software keyboard, with [dated screenshots](design-references/lucidity-ui.md). Android native review is recorded separately there. Bundle export does not establish native acceptance. Physical devices, hosted migrations, production delivery and daemon restart were not performed. These are release checks still to complete; no deployment or push is included in this implementation.
+The [native preview](../apps/mobile/scripts/lucid-preview/README.md) records five passing iOS UI tests, both themes, accessibility-large text and the software keyboard, with [dated screenshots](design-references/lucidity-ui.md). Android native review is recorded separately there. Bundle export does not establish native acceptance. The later physical iPhone development-app check is recorded above. Hosted migrations, production delivery, daemon restart, Android and current signed release acceptance remain outstanding; no deployment or production push is included in this implementation.
 
 ## Live provider smoke check
 
