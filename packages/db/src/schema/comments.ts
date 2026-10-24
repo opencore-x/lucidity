@@ -33,6 +33,8 @@ export const comments = pgTable('comments', {
     .references(() => users.id)
     .notNull(),
   content: text('content').notNull(),
+  // Retain the link if the original is deleted; reads still require source access.
+  replyToId: uuid('reply_to_id'),
   source: commentSourceEnum('source').default('user').notNull(),
   authorKind: authorKindEnum('author_kind').default('human').notNull(),
   // Unknown for historical AI comments: source='claude' was also used by Codex.

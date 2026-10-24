@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { RecurrenceTimeZoneSchema } from '../recurrence.js';
 import { SENDER_KINDS, MESSAGE_MAX_LENGTH } from '../constants.js';
 import { HandleSchema } from './user.js';
+import { LucidInvocationSchema } from '../lucidInvocations.js';
 
 // A conversation is just an id plus its participants — no title, no type, no owner.
 // v1 only ever creates 2-participant DMs, but the table is not shaped as "userA/userB"
@@ -27,15 +29,20 @@ export const MessageSchema = z.object({
   // migration when it arrives.
   senderKind: z.enum(SENDER_KINDS),
   content: z.string(),
+  replyToId: z.uuid().nullish(),
   // Present on assignment notices. Older APIs and ordinary messages may omit it.
   taskId: z.uuidv7().nullish(),
   commentId: z.uuidv7().nullish(),
+  lucidInvocation: LucidInvocationSchema.optional(),
   createdAt: z.coerce.date(),
 });
 
 // Sending a message. Trimmed before the length check so whitespace can't be used to
 // clear the min, and rejected if empty — an empty bubble is never intentional.
 export const CreateMessageSchema = z.object({
+  invokeLucid: z.boolean().optional(),
+  invocationTimeZone: RecurrenceTimeZoneSchema.optional(),
+  replyToId: z.uuid().nullish(),
   content: z
     .string()
     .transform((s) => s.trim())

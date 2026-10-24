@@ -199,6 +199,7 @@ export default function SettingsScreen() {
         )}
 
         <Section title="Lucid">
+          <NavRow systemImage="bell" label="Private follow-ups" accent={accent} chevron={chevron} onPress={() => router.push('/followups' as Href)} />
           <NavRow
             systemImage="waveform"
             label="Voice"

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { commentsApi } from '@/api/comments';
 import { useToastStore } from '@/stores/toastStore';
 import type { Comment } from '@lucidity/shared';
+import { hasActiveLucid } from '@/lib/lucidInvocationView';
 
 const UNDO_DELAY = 4000;
 
@@ -57,18 +58,19 @@ export function useComments(taskId: string) {
     queryKey: ['comments', taskId],
     queryFn: () => commentsApi.list(taskId),
     enabled: !!taskId,
+    refetchInterval: (query) => hasActiveLucid(query.state.data) ? 3000 : false,
   });
 }
 
 export function useCreateComment() {
   const queryClient = useQueryClient();
-  const draft = useRef<{ taskId: string; content: string; id: string } | null>(null);
+  const draft = useRef<{ taskId: string; content: string; id: string; replyToId?: string } | null>(null);
 
   return useMutation({
-    mutationFn: ({ taskId, content }: { taskId: string; content: string }) => {
-      if (draft.current?.taskId !== taskId || draft.current.content !== content)
-        draft.current = { taskId, content, id: uuidv7() };
-      return commentsApi.create(taskId, content, draft.current.id);
+    mutationFn: ({ taskId, content, replyToId }: { taskId: string; content: string; replyToId?: string }) => {
+      if (draft.current?.taskId !== taskId || draft.current.content !== content || draft.current.replyToId !== replyToId)
+        draft.current = { taskId, content, replyToId, id: uuidv7() };
+      return commentsApi.create(taskId, content, draft.current.id, replyToId);
     },
     onSuccess: (data, { taskId }) => {
       if (draft.current?.id === data.id) draft.current = null;

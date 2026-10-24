@@ -1,9 +1,10 @@
-import { pgTable, uuid, varchar, timestamp, integer, bigint, boolean, unique, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, timestamp, integer, bigint, boolean, unique, index, check } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { users } from './users.js';
 import { tasks } from './tasks.js';
 import { taskOccurrences } from './taskOccurrences.js';
 import { notifications } from './notifications.js';
+import { lucidFollowups } from './lucidFollowups.js';
 
 export const reminderDevices = pgTable('reminder_devices', {
   id: uuid('id').primaryKey(),
@@ -17,7 +18,8 @@ export const reminderDevices = pgTable('reminder_devices', {
 export const reminderDeliveries = pgTable('reminder_deliveries', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   deviceId: uuid('device_id').notNull().references(() => reminderDevices.id, { onDelete: 'cascade' }),
-  taskId: uuid('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
+  taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
+  followupId: uuid('followup_id').references(() => lucidFollowups.id, { onDelete: 'cascade' }),
   occurrenceId: uuid('occurrence_id').references(() => taskOccurrences.id, { onDelete: 'cascade' }),
   /** Mention alerts share the durable device queue; the chat copy never queues another push. */
   notificationId: uuid('notification_id').references(() => notifications.id, { onDelete: 'cascade' }),
@@ -34,6 +36,7 @@ export const reminderDeliveries = pgTable('reminder_deliveries', {
   receiptCheckedAt: timestamp('receipt_checked_at', { withTimezone: true }),
   lastError: varchar('last_error', { length: 200 }),
 }, (table) => [
+  check('reminder_deliveries_target', sql`num_nonnulls(${table.taskId}, ${table.followupId}) = 1 AND (${table.taskId} IS NOT NULL OR (${table.occurrenceId} IS NULL AND ${table.notificationId} IS NULL))`),
   unique('reminder_deliveries_device_key').on(table.deviceId, table.deliveryKey),
   index('reminder_deliveries_queue_idx').on(table.state, table.nextAttemptAt),
 ]);

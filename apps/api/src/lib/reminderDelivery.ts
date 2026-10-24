@@ -4,6 +4,7 @@ import { assertTaskAccess } from './authz.js';
 import { isAppError } from './errors.js';
 import { startTaskWorker } from './taskWorkers.js';
 import { assertSocialContact } from './messagingSafety.js';
+import { dispatchFollowup, followupCandidates, queueDueFollowups } from './followupDelivery.js';
 
 type Ticket = { status: 'ok'; id: string } | { status: 'error'; details?: { error?: string } };
 type Receipt = { status: 'ok' | 'error'; details?: { error?: string } };
@@ -51,6 +52,7 @@ export async function queueDueReminders(): Promise<void> {
 export async function runReminderSweep(transport: ReminderTransport = expoTransport, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return;
   await queueDueReminders();
+  await queueDueFollowups();
   for (let i = 0; i < 20 && !signal?.aborted; i++) {
     const claimed = await db.execute(sql`UPDATE reminder_deliveries SET state = 'leased', attempts = attempts + 1,
       lease_until = now() + interval '1 minute' WHERE id = (
@@ -61,8 +63,12 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
     const id = String(claimed.rows[0]!.id);
     const [job] = await db.select().from(reminderDeliveries).where(eq(reminderDeliveries.id, id));
     if (!job) continue;
+    if (job.followupId) {
+      await dispatchFollowup(job.id, (current, device, payload) => deliverReminder(current, device, payload, transport));
+      continue;
+    }
     const [device] = await db.select().from(reminderDevices).where(eq(reminderDevices.id, job.deviceId));
-    const [task] = await db.select().from(tasks).where(eq(tasks.id, job.taskId));
+    const [task] = job.taskId ? await db.select().from(tasks).where(eq(tasks.id, job.taskId)) : [];
     const [occurrence] = job.occurrenceId
       ? await db.select().from(taskOccurrences).where(eq(taskOccurrences.id, job.occurrenceId)) : [];
     let authorized = false;
@@ -84,33 +90,39 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
       await db.update(reminderDeliveries).set({ state: 'cancelled', leaseUntil: null }).where(eq(reminderDeliveries.id, id));
       continue;
     }
-    try {
-      const ticket = await transport.send({ to: device.pushToken, sound: 'default', title: mention ? 'Lucidity mention' : 'Lucidity reminder',
-        // Keep task content out of a queued push after an offline sign-out/account switch.
-        body: mention ? 'Someone mentioned you in a task comment.' : 'You have a task reminder.',
-        channelId: mention ? 'task-mentions' : 'task-reminders',
-        expiration: Math.floor(job.scheduledAt.getTime() / 1000) + 3600,
-        data: { taskId: task.id, occurrenceId: job.occurrenceId, deliveryId: id,
-          ...(mention ? { commentId: mention.commentId, notificationId: mention.id } : {}) },
-      });
-      if (ticket?.status === 'ok' && typeof ticket.id === 'string') {
-        await db.update(reminderDeliveries).set({ state: 'sent', ticketId: ticket.id, tokenUsed: device.pushToken,
-          sentAt: new Date(), receiptStatus: 'pending', leaseUntil: null, lastError: null }).where(eq(reminderDeliveries.id, id));
-      } else {
-        const code = ticket?.status === 'error' ? ticket.details?.error : 'InvalidResponse';
-        if (code === 'DeviceNotRegistered') await disableToken(device.id, device.pushToken);
-        if (code === 'MessageRateExceeded' || code === 'InvalidResponse') throw new Error(code);
-        await db.update(reminderDeliveries).set({ state: 'failed', lastError: code ?? 'PushRejected', leaseUntil: null }).where(eq(reminderDeliveries.id, id));
-      }
-    } catch {
-      // The provider can accept a request whose response is lost. The outbox prevents
-      // application duplicates, but transport retries remain at-least-once delivery.
-      await db.update(reminderDeliveries).set({ state: job.attempts >= 8 ? 'failed' : 'pending',
-        nextAttemptAt: new Date(Date.now() + Math.min(900, 2 ** job.attempts * 10) * 1000),
-        leaseUntil: null, lastError: 'Delivery request failed; retry scheduled' }).where(eq(reminderDeliveries.id, id));
-    }
+    await deliverReminder(job, device, {
+      title: mention ? 'Lucidity mention' : 'Lucidity reminder',
+      // Keep source content out of a queued push after an offline account switch.
+      body: mention ? 'Someone mentioned you in a task comment.' : 'You have a task reminder.',
+      channelId: mention ? 'task-mentions' : 'task-reminders',
+      data: { taskId: task.id, occurrenceId: job.occurrenceId, deliveryId: id,
+        ...(mention ? { commentId: mention.commentId, notificationId: mention.id } : {}) },
+    }, transport);
   }
   if (!signal?.aborted) await checkReminderReceipts(transport);
+}
+
+async function deliverReminder(job: typeof reminderDeliveries.$inferSelect, device: typeof reminderDevices.$inferSelect,
+  payload: Record<string, unknown>, transport: ReminderTransport): Promise<boolean> {
+  try {
+    const ticket = await transport.send({ ...payload, to: device.pushToken, sound: 'default',
+      expiration: Math.floor(job.scheduledAt.getTime() / 1000) + 3600 });
+    if (ticket?.status === 'ok' && typeof ticket.id === 'string') {
+      await db.update(reminderDeliveries).set({ state: 'sent', ticketId: ticket.id, tokenUsed: device.pushToken,
+        sentAt: new Date(), receiptStatus: 'pending', leaseUntil: null, lastError: null }).where(eq(reminderDeliveries.id, job.id));
+      return true;
+    }
+    const code = ticket?.status === 'error' ? ticket.details?.error : 'InvalidResponse';
+    if (code === 'DeviceNotRegistered') await disableToken(device.id, device.pushToken);
+    if (code === 'MessageRateExceeded' || code === 'InvalidResponse') throw new Error(code);
+    await db.update(reminderDeliveries).set({ state: 'failed', lastError: code ?? 'PushRejected', leaseUntil: null }).where(eq(reminderDeliveries.id, job.id));
+  } catch {
+    // A provider may accept a request whose response is lost. Transport retries are at-least-once.
+    await db.update(reminderDeliveries).set({ state: job.attempts >= 8 ? 'failed' : 'pending',
+      nextAttemptAt: new Date(Date.now() + Math.min(900, 2 ** job.attempts * 10) * 1000),
+      leaseUntil: null, lastError: 'Delivery request failed; retry scheduled' }).where(eq(reminderDeliveries.id, job.id));
+  }
+  return false;
 }
 
 /** Opening the comment, deleting it, removing the mention, or losing access cancels an unsent alert. */
@@ -154,6 +166,12 @@ export async function nextReminderAt(): Promise<number | null> {
       SELECT scheduled_at AS at FROM (${reminderCandidates}) candidates
       WHERE NOT EXISTS (SELECT 1 FROM reminder_deliveries d
         WHERE d.device_id = candidates.device_id AND d.delivery_key = candidates.delivery_key)
+      UNION ALL
+      SELECT scheduled_at AS at FROM (${followupCandidates}) candidates
+      WHERE NOT EXISTS (SELECT 1 FROM reminder_deliveries d
+        WHERE d.device_id = candidates.device_id AND d.delivery_key = candidates.delivery_key)
+      UNION ALL
+      SELECT scheduled_at + interval '1 hour' FROM lucid_followups WHERE state = 'scheduled'
       UNION ALL
       SELECT greatest(next_attempt_at, CASE WHEN state = 'leased' THEN lease_until END)
         FROM reminder_deliveries WHERE state IN ('pending', 'leased')

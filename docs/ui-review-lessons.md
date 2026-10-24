@@ -29,7 +29,7 @@ Use the production component and normal navigation in a dedicated native fixture
 
 For the affected flow, check both platform implementations in light and dark, then increase system text size with realistic long content. Open disclosures, scroll to the primary action, type with the native keyboard, submit, leave and reopen. Exercise the relevant loading, empty, disconnected, saving, error and accepted states. Verify the saved value and resulting action count as well as the visible text. For recovery, a rapid double tap must create one continuation and retain held follow-ups. If a platform or state was not exercised, record that limit instead of calling the whole flow verified.
 
-The preview itself can mislead a review. Android initially showed a blank fixture because font asset loading failed; the recovery fixture now exposes loading failures and serves its fonts through a local route. Changing Android font scale recreated the activity and returned to the preview menu, so a screenshot taken immediately afterward showed the wrong screen. Fast automated iOS typing also dropped characters during this session. Check the visible field and persisted value, and retry with deliberate native input before diagnosing a product bug. Keep fixture setup fixes in the fixture; the README holds the device-specific setup details.
+The preview itself can mislead a review. Android initially showed a blank fixture because font asset loading failed; the recovery fixture now exposes loading failures and serves its fonts through a local route. Changing Android font scale recreated the activity and returned to the preview menu, so a screenshot taken immediately afterward showed the wrong screen. Fast automated iOS typing also dropped characters during this session. Check the visible field and persisted value, and retry with deliberate native input before diagnosing a product bug. Keep fixture setup fixes in the fixture; the README holds the device-specific setup details. The 24 October repository-flow check also initially treated an offscreen SwiftUI List action as missing because its lazy row was absent from the accessibility tree. Scroll toward the action before asserting that it exists, then verify it is hittable; the [Lucid native test](../apps/mobile/scripts/lucid-preview/LucidInvocationUITests.swift) now follows that order.
 
 ## Keep evidence that the next review can trust
 
@@ -83,3 +83,23 @@ Mobile type checking and the contrast test pass. Full mobile lint reports zero e
 ## Percentage rows at accessibility sizes
 
 A native usage-sheet test found all expected labels and passed, but its largest-text screenshots showed “Claude” wrapping one letter onto a new line and the title truncated beside Refresh. Presence and tappability assertions do not prove a readable layout. Switch label/value rows to a vertical arrangement at accessibility sizes, give the sheet a large detent, and keep the header action compact. Inspect both the initial viewport and a scrolled screenshot before treating a native interaction pass as visual approval.
+
+## Chat keyboard offsets
+
+The Lucid invocation preview exposed the DM composer behind the iOS software keyboard at accessibility text sizes. Its `KeyboardAvoidingView` measured inside a navigation screen, while keyboard coordinates were relative to the window. Pass the actual header height as `keyboardVerticalOffset`, using `useHeaderHeight` from `expo-router/react-navigation`. A larger Send hit area did not fix the underlying geometry and was discarded. Verify a complete type, suggestion, send and clear sequence with the software keyboard visible; an input field's accessibility frame alone does not prove that its Send button is reachable. The isolated iOS 26.5 test passed after the offset correction.
+
+## Continue typing after a completed mention
+
+The 24 October follow-up preview exposed an Android chat button that appeared in
+the accessibility tree but did not navigate. Wrapping the whole interactive
+bubble in a native long-press `MenuView` intercepted taps on its Lucid actions.
+Keep bubbles containing Lucid controls or an explicit reply link outside that
+wrapper on Android, with separate Reply/Report actions. The corrected preview
+opened the production private editor. Also distinguish a menu's visible text label
+from its separately accessible button: the first matching label is not always the
+tap target. The [follow-up runner](../apps/mobile/scripts/lucid-preview/android-followup-check.py)
+prioritizes clickable controls when labels match.
+
+The Android comment editor replaced `@lu` with `@lucid ` but retained the old native caret position. Continued typing produced `@lusummarize thiscid `, so the apparent successful selection did not produce a valid mention. Separate binding and selection writes also raced during a later check. Use the field's native `setText` method, which updates text and the end selection together, then restore focus when it resolves. Native verification must wait for the inserted mention and type more text, not merely assert that the suggestion disappeared. The Lucid preview verified `@lucid summarize this` with the Android software keyboard after this correction.
+
+The same review found an accessible but visually blank Post comment button. The task sheet's Text wrapper explicitly applies the surface foreground, overriding Compose Button's inherited content color. Pass the action's `onPrimary` color to its child text, with the disabled foreground when unavailable. Checking the accessibility label alone missed white text on a white fill; inspect the native screenshot too. At 1.4 text scale, Cancel also touched the adjacent action because its shared wrapper removes horizontal padding. Restore padding on that editor action; both appearances then kept the labels visibly separated with the keyboard open.

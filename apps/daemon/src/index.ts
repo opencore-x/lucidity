@@ -25,6 +25,9 @@ import {
   CONFIG_DIR,
 } from './config.js';
 import { LaneQueue } from './queue.js';
+import { LucidRepositoryWorker } from './coding/lucidRouting.js';
+import { computerId } from './room/computer.js';
+import { startLucidInvocations } from './lucidInvocations.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
 import { SavedWorkflow } from './automations/workflow.js';
@@ -324,6 +327,7 @@ async function main(): Promise<void> {
             // Read to make each proposal exact; the review never writes to it.
             repoRoot: resolveRepo(LUCIDITY_REPO, listAllowlist(config))?.root ?? null,
             state: fastModeReviewState(join(CONFIG_DIR, 'fastmode-review.json')),
+            computerId: computerId(),
           });
         else if (job.id === 'builtin:prune') {
           turnLogs.prune();
@@ -402,6 +406,15 @@ async function main(): Promise<void> {
 
   // Interactive chat server (lite local gateway): loopback + token auth.
   const roomController = new AbortController();
+  const lucidInvocations = startLucidInvocations({
+    account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+    executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
+    coding: new LucidRepositoryWorker({ store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
+      computerId: computerId(), executor, queue, signal: roomController.signal, mcp: codingMcp,
+      model: config.codeModel, effort: config.codeEffort,
+      onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
+    }),
+  });
   const chatServer = createChatServer({
     signal: roomController.signal,
     config,
@@ -599,6 +612,7 @@ async function main(): Promise<void> {
       await Promise.all([
         stoppedAutomations,
         roomClient.drain(),
+        lucidInvocations.drain(),
         ...Object.values(providers).map((provider) => provider.dispose()),
       ]);
       await queue.drain();

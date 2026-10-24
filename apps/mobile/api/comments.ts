@@ -1,5 +1,6 @@
+import { deviceTimeZone } from '@/lib/recurrenceDisplay';
 import { apiClient } from './client';
-import type { Comment, CommentMentionCandidate } from '@lucidity/shared';
+import { hasLucidMention, type Comment, type CommentMentionCandidate, type LucidMentionCandidate } from '@lucidity/shared';
 
 export const commentsApi = {
   list: (taskId: string) =>
@@ -9,12 +10,12 @@ export const commentsApi = {
     apiClient<Comment>(`/api/tasks/${taskId}/comments/${commentId}`),
 
   mentionCandidates: (taskId: string, query: string) =>
-    apiClient<CommentMentionCandidate[]>(`/api/tasks/${taskId}/comment-mentions?q=${encodeURIComponent(query)}`),
+    apiClient<(CommentMentionCandidate | LucidMentionCandidate)[]>(`/api/tasks/${taskId}/comment-mentions?q=${encodeURIComponent(query)}`),
 
-  create: (taskId: string, content: string, id?: string) =>
+  create: (taskId: string, content: string, id?: string, replyToId?: string) =>
     apiClient<Comment>(`/api/tasks/${taskId}/comments`, {
       method: 'POST',
-      body: JSON.stringify({ content, id }),
+      body: JSON.stringify({ content, id, replyToId, invocationTimeZone: deviceTimeZone(), invokeLucid: hasLucidMention(content) }),
     }),
 
   update: (taskId: string, commentId: string, content: string) =>

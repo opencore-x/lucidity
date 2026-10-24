@@ -1,0 +1,250 @@
+import XCTest
+
+@MainActor
+final class LucidInvocationUITests: XCTestCase {
+  override func setUpWithError() throws { continueAfterFailure = false }
+  private func launch() -> XCUIApplication {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
+    app.launchArguments = ["-RCT_jsLocation", "127.0.0.1:4231"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Chat queued"].waitForExistence(timeout: 60), app.debugDescription)
+    return app
+  }
+  private func capture(_ app: XCUIApplication, _ name: String) {
+    let attachment = XCTAttachment(screenshot: app.screenshot())
+    attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+  }
+  private func text(_ app: XCUIApplication, _ contains: String) -> XCUIElement {
+    app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", contains)).firstMatch
+  }
+  func testChatStopAndReplyLinks() {
+    let app = launch()
+    app.buttons["Chat queued"].tap()
+    XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(text(app, "Waiting for your computer").exists)
+    capture(app, "chat-queued")
+    app.buttons["Stop Lucid"].tap()
+    XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+    capture(app, "chat-stopped")
+    app.navigationBars.buttons.firstMatch.tap()
+    app.buttons["Chat completed"].tap()
+    XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+    app.buttons["View request"].tap()
+    XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 10))
+    capture(app, "chat-linked-request")
+    app.buttons["View Lucid reply"].tap()
+    capture(app, "chat-linked-reply")
+  }
+  func testCommentStopAndComposer() {
+    let app = launch()
+    app.buttons["Comment running"].tap()
+    XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 20), app.debugDescription)
+    capture(app, "comment-running")
+    app.buttons["Stop Lucid"].tap()
+    XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 10))
+    app.buttons["Reply"].tap()
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+    field.tap(); field.typeText("@lu")
+    let suggestion = app.buttons["Lucid · assistant · @lucid"]
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 10), app.debugDescription)
+    capture(app, "comment-suggestion")
+    suggestion.tap()
+    XCTAssertTrue(String(describing: field.value).contains("@lucid"))
+    capture(app, "comment-completed-mention")
+  }
+  func testOlderRequestAndOtherInvoker() {
+    let app = launch()
+    for _ in 0..<3 { if app.buttons["Older request link"].isHittable { break }; app.swipeUp() }
+    app.buttons["Older request link"].tap()
+    XCTAssertTrue(app.buttons["View request"].waitForExistence(timeout: 10))
+    app.buttons["View request"].tap()
+    XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 10), app.debugDescription)
+    capture(app, "chat-older-request")
+    app.navigationBars.buttons.firstMatch.tap()
+    for _ in 0..<3 { if app.buttons["Other person's request"].isHittable { break }; app.swipeUp() }
+    app.buttons["Other person's request"].tap()
+    XCTAssertTrue(text(app, "for @ankit").waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+    capture(app, "chat-other-invoker")
+  }
+  func testBothAppearances() {
+    let app = launch()
+    for index in 1...2 {
+      app.buttons["Appearance"].tap()
+      app.buttons["Chat completed"].tap()
+      XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+      capture(app, "chat-appearance-\(index)")
+      app.navigationBars.buttons.firstMatch.tap()
+      app.buttons["Comment completed"].tap()
+      XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 15))
+      app.buttons["View Lucid reply"].tap()
+      XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+      capture(app, "comment-appearance-\(index)")
+      app.buttons["Close task"].tap()
+    }
+  }
+  func testMessageComposerSubmission() {
+    let app = launch()
+    app.buttons["Chat queued"].tap()
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap(); field.typeText("@lu")
+    let suggestion = app.buttons["Lucid · assistant · @lucid"]
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+    suggestion.tap(); field.typeText(" summarize this")
+    app.buttons["Send message"].tap()
+    XCTAssertTrue(text(app, "summarize this").waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.buttons["Stop Lucid"].exists)
+    capture(app, "chat-new-request")
+  }
+  func testLinkedMessageReply() {
+    let app = launch()
+    app.buttons["Chat queued"].tap()
+    let source = text(app, "@lucid summarize the measurements")
+    XCTAssertTrue(source.waitForExistence(timeout: 15), app.debugDescription)
+    source.press(forDuration: 1)
+    app.buttons["Reply"].tap()
+    XCTAssertTrue(text(app, "Replying to").waitForExistence(timeout: 10), app.debugDescription)
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    field.tap(); field.typeText("Confirmed")
+    app.buttons["Send message"].tap()
+    XCTAssertTrue(app.buttons["View replied message"].waitForExistence(timeout: 15), app.debugDescription)
+    XCTAssertFalse(app.buttons["Cancel reply"].exists)
+    capture(app, "chat-linked-human-reply")
+  }
+  func testPrivateFollowupSaveCancelAndSource() {
+    let app = launch()
+    for appearance in 1...2 {
+      for _ in 0..<5 { if app.buttons["Private reminder request"].isHittable { break }; app.swipeDown() }
+      app.buttons["Private reminder request"].tap()
+      XCTAssertTrue(app.buttons["Private follow-up"].waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertFalse(app.buttons["View Lucid reply"].exists)
+      app.buttons["Private follow-up"].tap()
+      XCTAssertTrue(text(app, "Choose an exact time").waitForExistence(timeout: 15), app.debugDescription)
+      capture(app, "followup-details-\(appearance)")
+      for _ in 0..<8 { if app.buttons["Time: 14:30"].isHittable { break }; app.swipeUp() }
+      app.buttons["Time: 14:30"].tap()
+      for _ in 0..<4 { if app.buttons["Use selected time"].isHittable { break }; app.swipeUp() }
+      app.buttons["Use selected time"].tap()
+      for _ in 0..<10 { if app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Condition")).firstMatch.isHittable { break }; app.swipeUp() }
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Condition")).firstMatch.tap()
+      app.buttons["If Ankit has not replied"].tap()
+      for _ in 0..<8 { if app.buttons["Save reminder"].isHittable { break }; app.swipeUp() }
+      app.buttons["Save reminder"].tap()
+      for _ in 0..<10 { if text(app, "Scheduled privately").isHittable { break }; app.swipeDown() }
+      XCTAssertTrue(text(app, "Scheduled privately").exists, app.debugDescription)
+      capture(app, "followup-scheduled-\(appearance)")
+      app.buttons["Open source"].tap()
+      XCTAssertTrue(text(app, "Confirm the north wall measurement").waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertTrue(app.buttons["Latest messages"].exists)
+      app.navigationBars.buttons.firstMatch.tap()
+      for _ in 0..<10 { if app.buttons["Cancel reminder"].isHittable { break }; app.swipeUp() }
+      app.buttons["Cancel reminder"].tap()
+      for _ in 0..<10 { if text(app, "Cancelled by you").isHittable { break }; app.swipeDown() }
+      XCTAssertTrue(text(app, "Cancelled by you").exists, app.debugDescription)
+      capture(app, "followup-cancelled-\(appearance)")
+      app.navigationBars.buttons.firstMatch.tap()
+      app.navigationBars.buttons.firstMatch.tap()
+      for _ in 0..<5 { if app.buttons["Appearance"].isHittable { break }; app.swipeDown() }
+      app.buttons["Appearance"].tap()
+    }
+  }
+  func testPrivateFollowupFailedSavePreservesEdits() {
+    let app = launch()
+    for _ in 0..<5 { if app.buttons["Reminder save failure"].isHittable { break }; app.swipeDown() }
+    app.buttons["Reminder save failure"].tap()
+    app.buttons["Private follow-up"].tap()
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)
+    field.tap(); field.typeText(" before ordering")
+    let list = app.collectionViews.firstMatch
+    if list.exists { list.swipeUp() } else {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)))
+    }
+    for _ in 0..<10 { if app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Condition")).firstMatch.isHittable { break }; app.swipeUp() }
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Condition")).firstMatch.tap()
+    app.buttons["Always"].tap()
+    for _ in 0..<8 { if app.buttons["Save reminder"].isHittable { break }; app.swipeUp() }
+    app.buttons["Save reminder"].tap()
+    for _ in 0..<10 { if text(app, "Your edits are kept").isHittable { break }; app.swipeDown() }
+    XCTAssertTrue(text(app, "Your edits are kept").exists, app.debugDescription)
+    XCTAssertTrue(String(describing: field.value).contains("before ordering"), app.debugDescription)
+    capture(app, "followup-save-error")
+    for _ in 0..<10 { if app.buttons["Save reminder"].isHittable { break }; app.swipeUp() }
+    app.buttons["Save reminder"].tap()
+    for _ in 0..<10 { if text(app, "Scheduled privately").isHittable { break }; app.swipeDown() }
+    XCTAssertTrue(text(app, "Scheduled privately").exists, app.debugDescription)
+    app.navigationBars.buttons.firstMatch.tap(); app.buttons["Private follow-up"].tap()
+    XCTAssertTrue(String(describing: field.value).contains("before ordering"), app.debugDescription)
+    capture(app, "followup-saved-edit")
+  }
+  func testSavedFollowupNotificationResponse() {
+    let app = launch()
+    for title in ["Saved reminder tap", "Unavailable reminder tap", "Other account reminder tap"] {
+      for _ in 0..<6 { if app.buttons[title].isHittable { break }; app.swipeUp() }
+      app.buttons[title].tap()
+      if title == "Saved reminder tap" {
+        XCTAssertTrue(text(app, "Confirm the north wall measurement").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["Latest messages"].exists)
+        capture(app, "followup-saved-notification-source")
+        app.navigationBars.buttons.firstMatch.tap()
+      } else if title == "Unavailable reminder tap" {
+        XCTAssertTrue(text(app, "The source changed or is no longer available").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["Open source"].exists)
+        capture(app, "followup-saved-notification-unavailable")
+        app.navigationBars.buttons.firstMatch.tap()
+      } else {
+        XCTAssertTrue(app.alerts["Reminder unavailable"].waitForExistence(timeout: 15), app.debugDescription)
+        app.alerts.buttons["OK"].tap()
+        XCTAssertFalse(app.buttons["Latest messages"].exists)
+      }
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+  }
+  func testRepositoryConsentChangeStopAndWorktree() {
+    let app = launch()
+    for appearance in 1...2 {
+      app.buttons["Repository request"].tap()
+      XCTAssertTrue(app.buttons["Repository and worktree"].waitForExistence(timeout: 15), app.debugDescription)
+      app.buttons["Repository and worktree"].tap()
+      XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 15), app.debugDescription)
+      for _ in 0..<8 { if app.buttons["Allow repository routing"].isHittable { break }; app.swipeUp() }
+      capture(app, "repository-consent-\(appearance)")
+      app.buttons["Allow repository routing"].tap()
+      for _ in 0..<8 { if app.buttons["Turn off repository routing"].isHittable { break }; app.swipeUp() }
+      XCTAssertTrue(app.buttons["Turn off repository routing"].exists, app.debugDescription)
+      app.buttons["Turn off repository routing"].tap()
+      XCTAssertTrue(app.buttons["Allow repository routing"].waitForExistence(timeout: 15))
+      for _ in 0..<8 { if app.buttons["Synthetic documentation"].isHittable { break }; app.swipeDown() }
+      app.buttons["Synthetic documentation"].tap()
+      for _ in 0..<8 { if app.buttons["Stop Lucid"].isHittable { break }; app.swipeDown() }
+      XCTAssertTrue(text(app, "Previous destination").waitForExistence(timeout: 15), app.debugDescription)
+      app.buttons["Stop Lucid"].tap()
+      XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+      let link = "Use Synthetic documentation for this conversation"
+      let forgetLink = "Forget Linked: Synthetic documentation for this conversation"
+      let forgetLearned = "Forget Learned from your choice: Synthetic documentation for this conversation"
+      for _ in 0..<8 { if app.buttons[link].isHittable { break }; app.swipeUp() }
+      app.buttons[link].tap()
+      XCTAssertTrue(app.buttons[forgetLink].waitForExistence(timeout: 15), app.debugDescription)
+      capture(app, "repository-saved-choices-\(appearance)")
+      app.buttons[forgetLink].tap()
+      XCTAssertTrue(app.buttons[link].waitForExistence(timeout: 15))
+      app.buttons[forgetLearned].tap()
+      XCTAssertTrue(text(app, "No saved choices").waitForExistence(timeout: 15), app.debugDescription)
+      for _ in 0..<8 { if text(app, "Stopped.").isHittable { break }; app.swipeDown() }
+      XCTAssertTrue(text(app, "Previous destination").exists, app.debugDescription)
+      XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+      capture(app, "repository-stopped-\(appearance)")
+      let worktree = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic documentation")).firstMatch
+      XCTAssertTrue(worktree.exists, app.debugDescription); worktree.tap()
+      XCTAssertTrue(text(app, "Saved Code worktree").waitForExistence(timeout: 15), app.debugDescription)
+      for _ in 0..<3 { app.navigationBars.buttons.firstMatch.tap() }
+      for _ in 0..<4 { if app.buttons["Appearance"].isHittable { break }; app.swipeDown() }
+      app.buttons["Appearance"].tap()
+    }
+  }
+}

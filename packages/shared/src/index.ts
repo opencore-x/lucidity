@@ -451,3 +451,6 @@ export * from './commentMentions.js';
 
 export { AiUsageSchema, AiUsageWindowSchema } from './aiUsage.js';
 export type { AiUsage, AiUsageWindow } from './aiUsage.js';
+export * from './lucidInvocations.js';
+export * from './repositoryRouting.js';
+export * from './lucidFollowups.js';

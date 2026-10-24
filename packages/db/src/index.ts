@@ -17,6 +17,7 @@ export * from './schema/githubConnections.js';
 export * from './schema/projects.js';
 export * from './schema/milestones.js';
 export * from './schema/comments.js';
+export * from './schema/lucidInvocations.js';
 export * from './schema/taskEvents.js';
 export * from './schema/taskSyncReceipts.js';
 export * from './schema/taskTombstones.js';
@@ -113,3 +114,5 @@ export * from './schema/goals.js';
 export * from './schema/taskSyncProjection.js';
 
 export * from './schema/messagingSafety.js';
+export * from './schema/repositoryRouting.js';
+export * from './schema/lucidFollowups.js';

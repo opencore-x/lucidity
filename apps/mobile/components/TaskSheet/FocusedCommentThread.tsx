@@ -17,6 +17,9 @@ import { commentAuthorLabel } from '@/lib/commentAttribution';
 import { FONTS } from '@/lib/fonts';
 import { COLORS } from '@/lib/theme';
 import { CommentMarkdown } from './CommentMarkdown';
+import { LucidInvocationStatus } from '@/components/LucidInvocationStatus';
+import { hasActiveLucid } from '@/lib/lucidInvocationView';
+import { useSheetStore } from '@/stores/sheetStore';
 import { RNMonogram } from '@/components/native/RNMonogram';
 import { formatRelativeTime } from '@/utils/helpers';
 
@@ -42,6 +45,7 @@ export function FocusedCommentThread({
     queryKey: ['comments', taskId, commentId],
     queryFn: () => commentsApi.get(taskId, commentId),
     retry: false,
+    refetchInterval: (query) => hasActiveLucid(query.state.data ? [query.state.data] : []) ? 3000 : false,
   });
   const { mutate: markRead } = useMarkCommentRead();
   const scroll = React.useRef<ScrollView>(null);
@@ -223,6 +227,7 @@ export function FocusedCommentThread({
                   : colors.card,
             }}
           >
+            {comment.replyToId ? action('View replied comment', () => useSheetStore.setState({ commentFocus: { taskId, commentId: comment.replyToId! } })) : null}
             {comment.id === commentId ? (
               <Text
                 style={{
@@ -266,6 +271,9 @@ export function FocusedCommentThread({
               {formatRelativeTime(comment.createdAt)}
             </Text>
             <CommentMarkdown comment={comment} scheme={scheme} />
+            {comment.lucidInvocation ? <LucidInvocationStatus run={comment.lucidInvocation} rowId={comment.id} scheme={scheme}
+              author={comment.authorHandle ? `@${comment.authorHandle}` : comment.authorName || 'the author'}
+              onOpen={(id) => useSheetStore.setState({ commentFocus: { taskId, commentId: id } })} /> : null}
           </View>
         ))}
       </ScrollView>

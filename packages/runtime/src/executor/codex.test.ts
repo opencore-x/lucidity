@@ -1029,3 +1029,26 @@ test('history inspection is bounded and unsupported identities never start a tra
   assert.equal((await executor.inspect({ sessionId: 'thread', turnId: 'turn' }, { timeoutMs: 5 })).status, 'unknown');
   assert.equal(rpc.closed, true);
 });
+test('shared answers exclude private instructions, memory, skills and sessions', async () => {
+  class SharedCodex extends FakeCodex {
+    override async request<T>(method: string, params: any): Promise<T> {
+      if (method === 'skills/list') return { data: [{ cwd: '/tmp/context', skills: [{ path: '/private/skill/SKILL.md' }], errors: [] }] } as T;
+      return super.request(method, params);
+    }
+  }
+  const connection = new SharedCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  for await (const event of executor.runStream({ requestId: 'shared-test', userPrompt: 'Shared question', systemPrompt: 'Only this thread', cwd: '/tmp/context', noTools: true, isolateContext: true })) {
+    if (event.type !== 'delta') continue;
+    const params = connection.calls.find((call) => call.method === 'thread/start')!.params;
+    assert.equal(params.ephemeral, true);
+    assert.equal(params.developerInstructions, 'Only this thread');
+    assert.equal(params.config.project_doc_max_bytes, 0);
+    assert.equal(params.config['memories.use_memories'], false);
+    assert.equal(params.config['tools.view_image'], false);
+    assert.deepEqual(params.config['skills.config'], [{ path: '/private/skill', enabled: false }]);
+    await executor.steer!('shared-test', 'Finish');
+  }
+  assert.throws(() => codexRunConfig({ userPrompt: 'x', noTools: true, isolateContext: true, resume: 'private' }, {}));
+  assert.equal(connection.closed, true);
+});
