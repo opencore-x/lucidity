@@ -728,7 +728,10 @@ function TextEditor({
         void field.current?.setText(next).then(() => field.current?.focus());
       }} /> : null}
       <Row horizontalArrangement="end" modifiers={[fillMaxWidth()]}>
-        <TextButton enabled={!busy} onClick={onCancel}>
+        <TextButton
+          enabled={!busy}
+          onClick={onCancel}
+          contentPadding={{ start: 12, end: 12, top: 8, bottom: 8 }}>
           <Text>Cancel</Text>
         </TextButton>
         <Button
