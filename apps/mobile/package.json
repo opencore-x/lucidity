@@ -20,7 +20,7 @@
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
     "check-android": "node scripts/check-android-twins.mjs",
-    "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\" \"plugins/**/*.test.cjs\" \"scripts/*.test.mjs\" && pnpm run test:sync",
+    "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"lib/**/*.test.tsx\" \"hooks/**/*.test.ts\" \"plugins/**/*.test.cjs\" \"scripts/*.test.mjs\" && pnpm run test:sync",
     "test:sync": "tsx --test --test-force-exit --test-timeout=120000 \"lib/local-sync/*.integration.ts\"",
     "eas-build-post-install": "pnpm --filter @lucidity/shared --filter @lucidity/db build",
     "update:beta": "node scripts/update.mjs beta",
