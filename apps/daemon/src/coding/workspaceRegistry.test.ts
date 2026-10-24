@@ -330,3 +330,25 @@ test('each worktree keeps its own block of ports, and its turns and setup comman
     assert.equal(nextPortBlock([4100, undefined, 4120]), 4110);
   } finally { f.close(); }
 });
+
+
+test('repository verification defers copying and setup across restarts until execution', async () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.repo, 'local.env'), 'private setup input');
+    f.store.set('repo-settings', 'repo', { copy: ['local.env'], setup: 'echo ready > setup-result' });
+    const request = { id: uuidv7(), workerId: uuidv7(), repoId: 'repo', prompt: 'fix repo' };
+    const ws = await f.registry.prepare(request, { deferSetup: true });
+    assert.equal(existsSync(join(ws.path, 'local.env')), false);
+    assert.equal(existsSync(join(ws.path, 'setup-result')), false);
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    await restarted.prepare(request, { deferSetup: true });
+    assert.equal(existsSync(join(ws.path, 'setup-result')), false);
+    await restarted.prepare(request);
+    assert.equal(readFileSync(join(ws.path, 'local.env'), 'utf8'), 'private setup input');
+    assert.equal(readFileSync(join(ws.path, 'setup-result'), 'utf8').trim(), 'ready');
+    writeFileSync(join(ws.path, 'setup-result'), 'keep');
+    await restarted.prepare(request);
+    assert.equal(readFileSync(join(ws.path, 'setup-result'), 'utf8'), 'keep');
+  } finally { f.close(); }
+});
