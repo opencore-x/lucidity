@@ -41,3 +41,19 @@ The runner checks Stop, invoker attribution and controls, exact source/reply lin
 On 24 October 2026 these phases passed on Medium Phone / Android 16 API 36.1, 1080×2400, native debug client 0.2.6 (1338), using a separate temporary data image with 4 GB RAM and four cores. The original emulator data was not wiped. The review found and fixed mention caret placement and the editor action's foreground color. A subsequent visual check at 1.4 text scale found cramped Cancel/Post comment spacing; the final padding change was checked in both appearances. Captures and exact source revisions are in the [native reference](../../../../docs/design-references/lucidity-ui.md).
 
 Both iOS and Android JavaScript exports, mobile types and 11 focused mobile tests passed; the Android editor changes also passed targeted lint and native checks. Physical devices, production native builds and hosted message delivery remain untested. The separate [live-provider smoke check](../../../../docs/lucid-invocations.md) passed with Codex for comments and DMs; Claude could not run because subscription authentication was unavailable.
+
+## Repository routing and saved choices
+
+The “Repository request” scenario opens the production repository screen from a DM invocation. Its two synthetic repositories exercise separate hosted-routing consent and revocation, a changed destination, Stop, preserved worktree history, an explicit conversation link and removal of both linked and learned choices. The fixture pairs a synthetic computer; Code navigation ends at a labelled placeholder. It does not execute a provider, create a real worktree or mutate a real account. API and daemon tests cover those backend boundaries separately.
+
+Run the iOS flow with the generated project above and `-only-testing:LucidInvocationUITests/LucidInvocationUITests/testRepositoryConsentChangeStopAndWorktree`. For Android, use the same setup as above and run:
+
+```sh
+ADB="$HOME/Library/Android/sdk/platform-tools/adb" python3 \
+  apps/mobile/scripts/lucid-preview/android-routing-check.py \
+  emulator-5554 .context/repository-routing-android
+```
+
+The iOS flow passed on 24 October at 18:03–18:04 IST with default text, then again at 18:10–18:12 at accessibility-large text, in light and dark appearance on the same iPhone 17 Pro / iOS 26.5 client. It confirms that changing saved choices leaves the stopped request and both worktrees intact. Android passed the same actions in both appearances at 1.4 text scale, with captures at 18:06–18:08 IST. Native list rows can be absent from the accessibility tree until scrolled into view; the iOS test scrolls before asserting offscreen actions. Allow a cold Android emulator to finish startup and dismiss any System UI startup warning before running its accessibility checks.
+
+Mobile types, focused view tests, targeted lint and full Expo lint passed; the latter has 105 existing warnings and zero errors. Native checks use synthetic services and do not establish live Jev selection quality, provider verification or real Code execution. See the [routing/learning handoff](../../../../docs/repository-routing-learning.md) for migration, replay and rollout limits.
