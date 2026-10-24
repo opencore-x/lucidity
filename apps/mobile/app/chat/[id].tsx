@@ -14,7 +14,7 @@ import { MenuView } from '@expo/ui/community/menu';
 import { useQuery } from '@tanstack/react-query';
 import { conversationsApi } from '@/api/social';
 import { ApiError } from '@/api/client';
-import { LucidInvocationStatus } from '@/components/LucidInvocationStatus';
+import { LucidMessageStatus } from '@/components/chat/LucidMessageStatus';
 import { hasActiveLucid } from '@/lib/lucidInvocationView';
 import { useMessagingSafety } from '@/hooks/useMessagingSafety';
 import { Host } from '@expo/ui/swift-ui';
@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
+import { FONTS } from '@/lib/fonts';
 import {
   useConversations,
   useMessages,
@@ -79,12 +80,16 @@ function Bubble({
 }) {
   const { width } = useWindowDimensions();
   const dark = scheme === 'dark';
-  // Android's native context menu consumes touches on nested reply and Lucid actions.
-  const inlineActions = Platform.OS === 'android' && !!(message.lucidInvocation || message.replyToId);
+  const lucidReply = message.senderKind === 'agent' && !!message.lucidInvocation;
+  const outgoing = mine && !lucidReply;
+  const author = message.authorHandle ? `@${message.authorHandle}` : message.authorName || (mine ? 'you' : 'the author');
+  // Lucid actions sit outside the menu; inline reply links still need direct touches.
+  const inlineActions = Platform.OS === 'android' && !!message.replyToId;
   const bubble = message.taskId ? <TaskAssignmentNotice message={message} scheme={scheme} /> : (
     <View
+      testID={`message-content-${message.id}`}
       style={{
-        alignSelf: mine ? 'flex-end' : 'flex-start',
+        alignSelf: outgoing ? 'flex-end' : 'flex-start',
         maxWidth: '78%',
         marginVertical: 3,
         marginHorizontal: 12,
@@ -96,7 +101,7 @@ function Bubble({
         // bubble at all; the sender's blue was doing all the work of distinguishing sides.
         borderWidth: focused ? 2 : 0,
         borderColor: dark ? '#80BFFF' : '#003D80',
-        backgroundColor: mine && !message.lucidInvocation
+        backgroundColor: outgoing
           ? BLUE
           : dark
             ? 'rgba(120,120,128,0.36)'
@@ -108,7 +113,7 @@ function Bubble({
       }}>
       {message.replyToId ? <Pressable accessibilityRole="button" accessibilityLabel="View replied message"
         onPress={() => onOpen(message.replyToId!)} style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text style={{ color: mine && !message.lucidInvocation ? '#fff' : COLORS[scheme].foreground, fontWeight: '600' }}>Reply to a message</Text>
+        <Text style={{ color: outgoing ? '#fff' : COLORS[scheme].foreground, fontWeight: '600' }}>Reply to a message</Text>
       </Pressable> : null}
       {/* An explicit colour on BOTH branches. This used to be `mine ? '#fff' : undefined`,
           and RN's default Text colour is flat black rather than the adaptive label colour —
@@ -116,24 +121,35 @@ function Bubble({
           looked perfect in light mode, which is why it shipped. */}
       <Text
         style={{
-          color: mine && !message.lucidInvocation ? '#FFFFFF' : COLORS[scheme].foreground,
-          fontSize: 16,
+          color: outgoing ? '#FFFFFF' : COLORS[scheme].foreground,
+          fontFamily: FONTS.regular,
+          fontSize: 17,
         }}>
-        {message.senderKind === 'agent' ? `${message.authorHandle ? '@' + message.authorHandle : message.authorName || 'User'} · via ${message.lucidInvocation ? 'Lucid' : 'AI'}\n` : ''}{message.content}
+        {message.senderKind === 'agent' && !lucidReply ? `${author} · via AI\n` : ''}{message.content}
       </Text>
-      {message.lucidInvocation ? <LucidInvocationStatus run={message.lucidInvocation} rowId={message.id} scheme={scheme} onOpen={onOpen}
-        author={message.authorHandle ? `@${message.authorHandle}` : message.authorName || (mine ? 'you' : 'the author')} /> : null}
       {inlineActions ? [{ label: 'Reply', action: onReply }, { label: 'Report message', action: onReport }].filter(item => item.action).map(item => (
         <Pressable key={item.label} accessibilityRole="button" onPress={item.action} style={{ minHeight: 48, justifyContent: 'center' }}>
-          <Text style={{ color: mine && !message.lucidInvocation ? '#fff' : COLORS[scheme].foreground }}>{item.label}</Text>
+          <Text style={{ color: outgoing ? '#fff' : COLORS[scheme].foreground }}>{item.label}</Text>
         </Pressable>
       )) : null}
     </View>
   );
-  return !inlineActions && (onReport || onReply) ? (
+  const messageContent = !inlineActions && (onReport || onReply) ? (
     <MenuView shouldOpenOnLongPress actions={[...(onReply ? [{ id: 'reply', title: 'Reply' }] : []), ...(onReport ? [{ id: 'report', title: 'Report message' }] : [])]}
       onPressAction={({ nativeEvent }) => nativeEvent.event === 'reply' ? onReply?.() : onReport?.()}><View style={{ width }}>{bubble}</View></MenuView>
   ) : bubble;
+  return <View style={{ marginVertical: message.lucidInvocation ? 8 : 0 }}>
+    {lucidReply ? <View style={{ marginHorizontal: 26, marginBottom: 5, maxWidth: '78%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 }}>
+      <Text style={{ color: COLORS[scheme].foreground, fontFamily: FONTS.semibold, fontSize: 14 }}>Lucid</Text>
+      <Text style={{ color: COLORS[scheme].mutedForeground, fontFamily: FONTS.regular, fontSize: 12 }}>
+        Requested by {mine ? 'you' : author}
+      </Text>
+    </View> : null}
+    {messageContent}
+    {message.lucidInvocation ? <View style={{ alignSelf: outgoing ? 'flex-end' : 'flex-start', width: '78%', marginHorizontal: 12, paddingHorizontal: 6, paddingTop: 2 }}>
+      <LucidMessageStatus run={message.lucidInvocation} rowId={message.id} scheme={scheme} onOpen={onOpen} author={author} mine={mine} />
+    </View> : null}
+  </View>;
 }
 
 export default function ThreadScreen() {

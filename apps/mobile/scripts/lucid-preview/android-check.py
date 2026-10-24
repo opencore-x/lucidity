@@ -75,7 +75,7 @@ def compose(kind, suffix=''):
     else: raise AssertionError('Mention was not inserted into the editor.')
     run('shell', 'input', 'text', 'summarize%sthis')
     if kind == 'message':
-        tap('Send'); wait('summarize this', partial=True); wait('Stop Lucid')
+        tap('Send'); wait('summarize this', partial=True); wait('Cancel Lucid request')
         assert all('@lucid' not in n.get('text', '') for n in tree().iter('node') if n.get('class') == 'android.widget.EditText'), 'Send did not clear the composer'
         shot('chat-new-request-keyboard'); back()
     else:
@@ -90,12 +90,12 @@ if os.environ.get('LUCID_CHECK_COMPOSERS_ONLY'):
     print('Both mention composers passed.', flush=True)
     sys.exit(0)
 if not os.environ.get('LUCID_CHECK_FROM_COMPOSERS'):
-    menu('Chat queued'); wait('Stop Lucid'); shot('chat-queued'); tap('Stop Lucid')
-    wait('Stopped.', partial=True); assert find('Stop Lucid', tree()) is None; home()
+    menu('Chat queued'); wait('Cancel Lucid request'); shot('chat-queued'); tap('Cancel Lucid request')
+    wait('Lucid stopped'); assert find('Cancel Lucid request', tree()) is None; home()
     print('Chat Stop passed.', flush=True)
-    menu('Chat completed'); wait('via Lucid', partial=True); tap('View request'); wait('View Lucid reply'); tap('View Lucid reply'); home()
+    menu('Chat completed'); wait('Requested by you', partial=True); tap('View request'); wait('View Lucid reply'); tap('View Lucid reply'); home()
     menu('Older request link'); wait('Later site discussion', partial=True); scrolltap('View request'); wait('View Lucid reply'); shot('chat-old-source'); home()
-    menu("Other person's request"); wait('for @ankit', partial=True); assert find('Stop Lucid', tree()) is None; home()
+    menu("Other person's request"); wait('Requested by @ankit', partial=True); assert find('Stop Lucid', tree()) is None; home()
     print('Attribution, source links and invoker controls passed.', flush=True)
 menu('Comment running'); wait('Stop Lucid'); tap('Stop Lucid'); wait('Stopped.', partial=True); compose('comment'); home()
 menu('Chat queued'); compose('message'); home()
@@ -104,7 +104,7 @@ original = run('shell', 'settings', 'get', 'system', 'font_scale').decode().stri
 try:
     run('shell', 'settings', 'put', 'system', 'font_scale', '1.4')
     for appearance in ['first', 'second']:
-        menu('Chat completed'); wait('via Lucid', partial=True); shot('chat-large-'+appearance); home()
+        menu('Chat completed'); wait('Requested by you', partial=True); shot('chat-large-'+appearance); home()
         menu('Comment completed'); scrolltap('View Lucid reply'); wait('via Lucid', partial=True); shot('comment-large-'+appearance); home()
         menu('Comment running'); compose('comment', '-large-'+appearance); home()
         menu('Appearance')
