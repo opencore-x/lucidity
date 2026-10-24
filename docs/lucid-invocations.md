@@ -20,4 +20,21 @@ Apply migrations `0072_lucid_invocations` and `0073_retain_lucid_source_receipts
 
 Local checks passed: 17 invocation integration tests against disposable PostgreSQL with real migrations, 14 existing human-mention integration tests, 5 shared parser tests, 72 runtime adapter tests, 5 daemon recovery tests and 11 focused mobile tests. Relevant package builds, mobile types and both native JavaScript exports passed; targeted mobile lint had zero errors and three warnings. Tests cover duplicate delivery/claims/completion, source edit/deletion/replay, access revocation, blocks, account deletion, legacy handles, unsafe input/output, agent-loop suppression, pagination and process/reconnect recovery.
 
-The [native preview](../apps/mobile/scripts/lucid-preview/README.md) records five passing iOS UI tests, both themes, accessibility-large text and the software keyboard, with [dated screenshots](design-references/lucidity-ui.md). Android native interaction remains unverified after emulator ANRs/startup trouble. Bundle export does not establish native acceptance. Physical devices, live provider inference, hosted migrations, production delivery and daemon restart were not performed. These are release checks still to complete; no deployment or push is included in this implementation.
+The [native preview](../apps/mobile/scripts/lucid-preview/README.md) records five passing iOS UI tests, both themes, accessibility-large text and the software keyboard, with [dated screenshots](design-references/lucidity-ui.md). Android native review is recorded separately there. Bundle export does not establish native acceptance. Physical devices, hosted migrations, production delivery and daemon restart were not performed. These are release checks still to complete; no deployment or push is included in this implementation.
+
+## Live provider smoke check
+
+On 24 October, Codex completed both a comment and a DM through the real API handlers, invocation worker, local SQLite receipts and provider adapter. Each returned the expected synthetic answer attributed to its invoker; a second worker poll did not repeat inference or publication. The final reusable-script run took 7.4 and 6.1 seconds respectively. It used disposable PostgreSQL, synthetic Alice/Bob accounts and an existing Codex subscription login. No real task or conversation was modified.
+
+Claude returned the existing subscription-authentication error before answering, including when given the daemon's saved OAuth setting. Its live path remains blocked until subscription authentication is available. The failure produced a generic failed invocation, without publishing the provider error. This is distinct from the passing Claude adapter tests.
+
+The opt-in [smoke script](../apps/daemon/scripts/lucid-invocation-smoke.mts) resets a local disposable database named `luci259`. From `apps/daemon`, with that database already running:
+
+```sh
+TEST_DATABASE_URL=postgres://YOUR_USER@127.0.0.1:54429/luci259 \
+LUCID_SMOKE_DATABASE_URL=postgres://YOUR_USER@127.0.0.1:54429/luci259 \
+LUCID_SMOKE_PROVIDER=codex \
+node --import tsx scripts/lucid-invocation-smoke.mts
+```
+
+Use `LUCID_SMOKE_PROVIDER=claude` to check the other adapter. Both database variables must match; remote hosts and other database names are rejected before reset. The provider receives only the fixed synthetic request and its source-local context.
