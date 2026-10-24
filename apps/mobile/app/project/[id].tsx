@@ -37,6 +37,7 @@ import { TaskComposer } from '@/components/native/TaskComposer';
 import { ProjectTaskList } from '@/components/native/project-task-list';
 import { SegmentTab } from '@/components/native/SegmentTab';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
+import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import { useProject, useProjects } from '@/hooks/useProjects';
 import { useTasks, useCreateTask, useReorderTasks } from '@/hooks/useTasks';
 import { useQuickAddProjects } from '@/hooks/useQuickAdd';
@@ -77,6 +78,7 @@ export default function ProjectScreen() {
     ? orgs.find((o) => o.id === project.organizationId)
     : undefined;
   const projectLoading = isInbox ? false : fetchedProjectLoading;
+  const { scrollModifier, headerTitle } = useCollapsingTitle(project?.name ?? '');
 
   // Scoped to this project (or the Inbox), so the screen loads its own tasks rather than
   // the whole table and then filtering it down.
@@ -203,6 +205,7 @@ export default function ProjectScreen() {
         options={{
           ...LARGE_TITLE_SCREEN_OPTIONS,
           title: project.name,
+          headerTitle,
           headerTintColor: project.color ?? undefined,
           headerRight: () => (
             <View style={layout.row}>
@@ -226,8 +229,7 @@ export default function ProjectScreen() {
           ),
         }}
       />
-      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-        <Host style={{ flex: 1 }} colorScheme={scheme}>
+        <Host style={{ flex: 1, backgroundColor: COLORS[scheme].background }} colorScheme={scheme}>
           {/* ZStack (not VStack) so the List fills the whole Host — its dark insetGrouped
               background sits BEHIND the translucent glass composer (a VStack sibling would
               expose the bare Host background → opaque/white behind the glass). SwiftUI
@@ -241,6 +243,7 @@ export default function ProjectScreen() {
             ]}>
             <ProjectTaskList
               key={`${id}:${selectedTab}`}
+              scrollModifier={scrollModifier}
               onRefresh={onRefresh}
               onMove={!tasksFailed && selectedTab === 'active' && !readOnly ? onMove : undefined}
               tasks={tasksFailed ? [] : selectedTab === 'active' ? localTasks : completedTasks.slice(0, completedShown)}
@@ -358,7 +361,6 @@ export default function ProjectScreen() {
             ) : null}
           </ZStack>
         </Host>
-      </View>
     </>
   );
 }

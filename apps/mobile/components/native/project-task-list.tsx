@@ -1,13 +1,20 @@
-import { List, Section } from '@expo/ui/swift-ui';
-import { listStyle, refreshable, scrollDismissesKeyboard } from '@/lib/ui/modifiers';
+import { List, Section, VStack } from '@expo/ui/swift-ui';
+import { listRowBackground, listRowInsets, listRowSeparator, listSectionMargins, listStyle, refreshable, scrollDismissesKeyboard } from '@/lib/ui/modifiers';
+import { underTitle } from './ListScreen';
 import type { ProjectTaskListProps } from './project-task-list.types';
 
 /** Keep native iOS reordering; Android supplies a virtualized scrolling list. */
-export function ProjectTaskList({ header, tasks, renderTask, emptyContent, footer, onMove, onRefresh }: ProjectTaskListProps) {
+export function ProjectTaskList({ header, tasks, renderTask, emptyContent, footer, onMove, onRefresh, scrollModifier }: ProjectTaskListProps) {
   return (
-    <List modifiers={[listStyle('insetGrouped'), refreshable(onRefresh), scrollDismissesKeyboard('interactively')]}>
+    <List modifiers={[...(scrollModifier ? [scrollModifier] : []), listStyle('insetGrouped'), refreshable(onRefresh), scrollDismissesKeyboard('interactively')]}>
+      <Section modifiers={[underTitle(), listSectionMargins({ edges: 'bottom', length: 0 })]}>
+        <VStack alignment="leading" modifiers={[
+          listRowBackground('#00000000'),
+          listRowSeparator('hidden'),
+          listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
+        ]}>{header}</VStack>
+      </Section>
       <Section>
-        {header}
         {tasks.length === 0 ? emptyContent : onMove ? (
           <List.ForEach onMove={onMove}>{tasks.map(renderTask)}</List.ForEach>
         ) : tasks.map(renderTask)}
