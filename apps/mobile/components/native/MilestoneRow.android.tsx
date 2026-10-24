@@ -4,6 +4,7 @@ import { SfIcon } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
+import { FONTS } from '@/lib/fonts';
 import { useMilestoneProgress } from '@/hooks/useMilestones';
 import type { Milestone } from '@lucidity/shared';
 
@@ -57,17 +58,17 @@ export function MilestoneRow({
       accessibilityRole="button"
       style={styles.row}>
       <View style={styles.body}>
-        <Text numberOfLines={1} style={[styles.title, { color: COLORS[dark ? 'dark' : 'light'].foreground }]}>
+        <Text style={[styles.title, { color: COLORS[dark ? 'dark' : 'light'].foreground }]}>
           {milestone.name}
         </Text>
         {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
-        <View style={styles.progressRow}>
+        {progress && total > 0 ? <View style={styles.progressRow}>
           <Text style={styles.meta}>{`${completed}/${total}`}</Text>
           <View style={[styles.track, { backgroundColor: track }]}>
             <View style={[styles.fill, { width, backgroundColor: fill }]} />
           </View>
           <Text style={styles.meta}>{`${percent}%`}</Text>
-        </View>
+        </View> : null}
       </View>
       <SfIcon name="chevron.right" size={13} color={MUTED_GRAY} />
     </Pressable>
@@ -77,10 +78,10 @@ export function MilestoneRow({
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   body: { flex: 1, gap: 6 },
-  title: { fontSize: 16, fontWeight: '600' },
-  subtitle: { fontSize: 12, color: MUTED_GRAY },
+  title: { fontFamily: FONTS.semibold, fontSize: 16 },
+  subtitle: { fontFamily: FONTS.regular, fontSize: 12, color: MUTED_GRAY },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  meta: { fontSize: 12, color: MUTED_GRAY },
+  meta: { fontFamily: FONTS.regular, fontSize: 12, color: MUTED_GRAY },
   /** Material's determinate linear indicator: a 4dp track with a rounded fill on it. */
   track: { flex: 1, height: 4, borderRadius: 2, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 2 },

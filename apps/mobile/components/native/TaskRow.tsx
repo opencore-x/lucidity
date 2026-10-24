@@ -199,7 +199,7 @@ export function TaskRow({
         </HStack>
       );
     }
-    if (progress) {
+    if (progress && progress.total > 0) {
       meta.push(
         <HStack key="progress" modifiers={CHIP_MODS}>
           <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: META_FONT })]}>

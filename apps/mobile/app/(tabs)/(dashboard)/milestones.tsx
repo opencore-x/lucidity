@@ -1,6 +1,7 @@
 import { useBarReserve } from '@/components/tabbar/chrome';
 import * as React from 'react';
-import { View, ActivityIndicator, Alert, ActionSheetIOS, useWindowDimensions } from 'react-native';
+import { View, ActivityIndicator, Alert, ActionSheetIOS, Platform, useWindowDimensions } from 'react-native';
+import { MenuView } from '@expo/ui/community/menu';
 import { Stack, useRouter } from 'expo-router';
 import {
   Host,
@@ -20,6 +21,8 @@ import {
   frame,
   foregroundStyle,
   listRowSeparator,
+  listRowBackground,
+  listRowInsets,
   buttonStyle,
   controlSize,
   padding,
@@ -28,6 +31,7 @@ import {
   scrollPosition,
   scrollTargetLayout,
   id as scrollTargetId,
+  font,
 } from '@/lib/ui/modifiers';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -174,11 +178,19 @@ export default function MilestonesScreen() {
   const headerRight = React.useCallback(
     () => (
       <View style={layout.row}>
-        <HeaderGlassButton systemImage="plus" onPress={handleCreateMilestone} />
+        {Platform.OS === 'android' && !effectiveProjectId && projects.length > 1 ? (
+          <MenuView
+            actions={projects.map((project) => ({ id: project.id, title: project.name }))}
+            onPressAction={({ nativeEvent }) => setPendingProjectId(nativeEvent.event)}>
+            <View pointerEvents="none">
+              <HeaderGlassButton systemImage="plus" accessibilityLabel="Add milestone to a project" onPress={handleCreateMilestone} />
+            </View>
+          </MenuView>
+        ) : <HeaderGlassButton systemImage="plus" accessibilityLabel="Add milestone" onPress={handleCreateMilestone} />}
         <UserMenu />
       </View>
     ),
-    [handleCreateMilestone]
+    [handleCreateMilestone, effectiveProjectId, projects]
   );
 
   const filterButton = (id: string | null, label: string) => (
@@ -189,6 +201,7 @@ export default function MilestonesScreen() {
       modifiers={[
         controlSize('small'),
         buttonStyle(effectiveProjectId === id ? 'glassProminent' : 'glass'),
+        font({ size: 14 }),
         scrollTargetId(id ?? 'all'),
       ]}
     />
@@ -237,8 +250,12 @@ export default function MilestonesScreen() {
                   the content. Left loose in the list, the heading above and the bottom inset below
                   are the section's first and last rows, and being transparent spacers they take
                   the rounding with them — which is how the card ended up square top and bottom. */}
-              <Section>
-                {projectsWithMilestones.length > 1 ? (
+              {projectsWithMilestones.length > 1 ? (
+                <Section modifiers={[
+                  listRowBackground('#00000000'),
+                  listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 }),
+                  listRowSeparator('hidden'),
+                ]}>
                 <ScrollView
                   axes="horizontal"
                   modifiers={[
@@ -255,8 +272,9 @@ export default function MilestonesScreen() {
                     {projectsWithMilestones.map((p) => filterButton(p.id, p.name))}
                   </HStack>
                 </ScrollView>
+                </Section>
               ) : null}
-
+              <Section>
               {filteredMilestones.length === 0 ? (
                 <UIText
                   modifiers={[

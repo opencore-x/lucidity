@@ -292,7 +292,8 @@ export default function ProfileScreen() {
                   modifiers={[
                     foregroundStyle(MUTED),
                     frame({ maxWidth: Infinity, alignment: 'center' }),
-                    padding({ vertical: 56 }),
+                    padding({ vertical: 56, horizontal: 24 }),
+                    multilineTextAlignment('center'),
                   ]}>
                   {`No one is using @${handle}`}
                 </UIText>

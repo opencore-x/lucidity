@@ -54,7 +54,7 @@ export function MilestoneRow({
         {subtitle ? (
           <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 12 })]}>{subtitle}</Text>
         ) : null}
-        <HStack spacing={8}>
+        {progress && total > 0 ? <HStack spacing={8}>
           <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 12 })]}>
             {`${completed}/${total}`}
           </Text>
@@ -66,7 +66,7 @@ export function MilestoneRow({
             ]}
           />
           <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 12 })]}>{`${percent}%`}</Text>
-        </HStack>
+        </HStack> : null}
       </VStack>
       <Image systemName="chevron.right" size={13} color={MUTED_GRAY} />
     </HStack>

@@ -21,6 +21,7 @@ export const approvalScript = `
 const box = document.getElementById('body');
 const error = document.getElementById('error');
 const code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+document.getElementById('setup-guide').hidden = Boolean(code);
 const showError = e => { error.textContent = e.message || 'Could not connect. Please try again.'; error.hidden = false; };
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function request(path, body, method = 'POST') {
@@ -34,9 +35,10 @@ async function request(path, body, method = 'POST') {
 }
 async function manage() {
   const computers = await request('', undefined, 'GET');
-  box.innerHTML = '<p class="eyebrow">Your connections</p><h1>Make yourself<br>at home.</h1><p class="lead">Manage the computers you have authorized. Disconnecting one leaves your other credentials intact.</p><div class="manage"></div>';
+  box.innerHTML = computers.length
+    ? '<p class="eyebrow">Your connections</p><h1>Make yourself<br>at home.</h1><p class="lead">Manage the computers you have authorized. Disconnecting one leaves your other credentials intact.</p><div class="manage"></div>'
+    : '<p class="eyebrow">Your first connection</p><h1>Connect your<br>computer.</h1><p class="lead">Install Lucidity on your computer, then link it to the account you use on your phone.</p><div class="manage"></div>';
   const list = box.querySelector('.manage');
-  if (!computers.length) list.innerHTML = '<div class="card">No computers connected yet.</div>';
   for (const computer of computers) {
     const card = document.createElement('div'); card.className = 'card';
     card.innerHTML = '<div><strong>' + escape(computer.name) + '</strong><p>Connected ' + escape(new Date(computer.createdAt).toLocaleDateString()) + '</p></div><button class="secondary">Disconnect</button>';
@@ -79,6 +81,21 @@ window.addEventListener('load', async () => {
 `;
 
 const router = new Hono();
+const setupGuide = `<section id="setup-guide" aria-labelledby="setup-title" hidden>
+<h2 id="setup-title">Start on your computer</h2>
+<p>Your phone works on its own. Connect a computer to add AI conversations and local tools.</p>
+<ol class="details">
+<li>Install <a href="https://nodejs.org/en/download">Node.js 22.13 or newer</a>. On Windows, install <a href="https://git-scm.com/downloads/win">Git for Windows</a>, including Git Bash, for Claude and local coding.</li>
+<li>Open PowerShell on Windows or Terminal on macOS/Linux and run these commands, one at a time:
+<pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest
+lucidity setup</code></pre></li>
+<li>In the setup window, choose <strong>Connect my account</strong>. Sign in with the same Lucidity account as your phone, match the displayed code, and approve your computer. Setup includes the code in the link automatically.</li>
+<li>Return to the setup window, choose a signed-in AI provider, and finish. To add Lucidity tools to your own Claude Code or Codex sessions, select that app under <strong>Make it yours</strong>.</li>
+</ol>
+<p class="fine">Keep the terminal open while using AI on Windows. On your phone, open <strong>Connect a computer</strong> to check its status.</p>
+<details><summary>Updating an existing installation</summary><p>Stop the foreground agent with Ctrl+C, then run:</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>npm install -g @opencorelabs/lucidity@latest
+lucidity --deliver stdout</code></pre><p class="fine">Your connection and settings stay saved. If you installed the macOS background agent, run <code>lucidity install</code> after updating to restart it.</p></details>
+</section>`;
 router.get('/', (c) => {
   c.header('Cache-Control', 'no-store');
   c.header('Referrer-Policy', 'no-referrer');
@@ -99,7 +116,7 @@ router.get('/', (c) => {
   const legalLinks = '<nav class="fine" aria-label="About Lucidity"><a href="/about">About Lucidity</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></nav>';
   return c.html(
     setupPage(
-      body.replace('</section></main>', legalLinks + '</section></main>'),
+      body.replace('</section></main>', setupGuide + legalLinks + '</section></main>'),
       approvalScript,
       nonce,
       `<script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
