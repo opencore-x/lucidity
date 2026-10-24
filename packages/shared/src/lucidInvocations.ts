@@ -40,6 +40,7 @@ export const LucidInvocationSchema = z.object({
   /** A fixed public explanation, never a provider error or private tool output. */
   detail: z.string(),
   routingState: InvocationRoutingSchema.shape.state.optional(),
+  hasFollowup: z.boolean().optional(),
 });
 
 export type LucidSource = z.infer<typeof LucidSourceSchema>;

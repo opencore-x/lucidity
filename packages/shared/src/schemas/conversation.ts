@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RecurrenceTimeZoneSchema } from '../recurrence.js';
 import { SENDER_KINDS, MESSAGE_MAX_LENGTH } from '../constants.js';
 import { HandleSchema } from './user.js';
 import { LucidInvocationSchema } from '../lucidInvocations.js';
@@ -40,6 +41,7 @@ export const MessageSchema = z.object({
 // clear the min, and rejected if empty — an empty bubble is never intentional.
 export const CreateMessageSchema = z.object({
   invokeLucid: z.boolean().optional(),
+  invocationTimeZone: RecurrenceTimeZoneSchema.optional(),
   replyToId: z.uuid().nullish(),
   content: z
     .string()

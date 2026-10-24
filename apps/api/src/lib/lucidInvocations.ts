@@ -32,6 +32,7 @@ export function publicInvocation(row: InvocationRow): LucidInvocation {
   const routing = row.routing ? InvocationRoutingSchema.parse(row.routing) : undefined;
   return { id: row.id, source: invocationSource(row), invokerId: row.userId, status: row.status,
     ...(routing ? { routingState: routing.state } : {}),
+    ...(row.hasFollowup ? { hasFollowup: true } : {}),
     replyId: row.replyId, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
     detail: stale ? 'Connection lost. Reconnect your computer to recover this run; it will not be started again.' : row.detail };
 }
@@ -79,14 +80,16 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
   return { ...common, instruction: source.content, discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
 }
 
-export async function enqueueLucid(source: typeof comments.$inferSelect | typeof messages.$inferSelect, requested: boolean) {
+export async function enqueueLucid(source: typeof comments.$inferSelect | typeof messages.$inferSelect, requested: boolean, timeZone?: string) {
   const comment = 'authorKind' in source;
   const human = comment ? source.authorKind === 'human' : source.senderKind === 'human';
   if (!requested || !human || !hasLucidMention(source.content)) return;
   // A legacy person's @lucid mention remains an ordinary message, even in new clients.
   if (!(await lucidIdentityAvailable())) return;
   if (isObjectionableMessage(source.content)) throw createError('UNSAFE_INVOCATION', 'Lucid cannot respond to this request. Please revise it before sending.', 400);
+  const capturedAt = new Date();
   const [row] = await db.insert(lucidInvocations).values({ id: uuidv7(), replyId: uuidv7(),
+    createdAt: capturedAt, updatedAt: capturedAt,
     userId: comment ? source.userId : source.senderUserId,
     taskId: comment ? source.taskId : null, commentId: comment ? source.id : null,
     conversationId: comment ? null : source.conversationId, messageId: comment ? null : source.id,
@@ -94,7 +97,8 @@ export async function enqueueLucid(source: typeof comments.$inferSelect | typeof
   }).onConflictDoNothing().returning();
   if (!row) throw createError('INVOCATION_SOURCE_USED', 'This request was already handled. Send a new message to start another run.', 409);
   await invocationContext(row);
-  return publicInvocation(row);
+  const { prepareFollowup } = await import('./lucidFollowups.js');
+  return publicInvocation(await prepareFollowup(row, timeZone) ?? row);
 }
 
 export async function withLucidInvocations<T extends { id: string }>(rows: T[]) {

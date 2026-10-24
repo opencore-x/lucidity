@@ -355,7 +355,7 @@ router.post('/:id/messages', async (c) => {
     })
     .returning();
 
-  const lucidInvocation = await enqueueLucid(created!, parsed.data.invokeLucid === true && body?.senderKind !== 'agent');
+  const lucidInvocation = await enqueueLucid(created!, parsed.data.invokeLucid === true && body?.senderKind !== 'agent', parsed.data.invocationTimeZone);
 
   // A receipt per OTHER participant. The sender gets none — their own message is
   // trivially read by them, and omitting it keeps unread counts a plain row count.

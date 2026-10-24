@@ -35,6 +35,7 @@ import inviteLandingRouter from './routes/inviteLanding.js';
 import messagingSafetyRouter from './routes/messagingSafety.js';
 import connectionRouter from './routes/connections.js';
 import conversationRouter from './routes/conversations.js';
+import lucidFollowupRouter from './routes/lucidFollowups.js';
 import lucidInvocationRouter from './routes/lucidInvocations.js';
 import { createRepositoryRoutingRouter } from './routes/repositoryRouting.js';
 import journalRouter from './routes/journal.js';
@@ -129,6 +130,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/connections', connectionRouter);
   app.route('/api/conversations', conversationRouter);
   app.route('/api/lucid', lucidInvocationRouter);
+  app.route('/api/lucid/followups', lucidFollowupRouter);
   app.route('/api/repository-routing', createRepositoryRoutingRouter({ client: options.repositoryClient }));
   app.route('/api/journal', journalRouter);
   app.route('/api/proposals', proposalRouter);

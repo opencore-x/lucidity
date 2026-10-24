@@ -151,7 +151,7 @@ router.post('/:taskId/comments', commentMutation, async (c) => {
     .returning();
 
   const mentions = await notifyCommentMentions(task, newComment, user);
-  const lucidInvocation = await enqueueLucid(newComment!, parsed.data.invokeLucid === true && parsed.data.source !== 'claude');
+  const lucidInvocation = await enqueueLucid(newComment!, parsed.data.invokeLucid === true && parsed.data.source !== 'claude', parsed.data.invocationTimeZone);
 
   // The people this concerns: whoever raised it and whoever is doing it. `notify`
   // drops the actor's own row, so commenting on your own task tells nobody.

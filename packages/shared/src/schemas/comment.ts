@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RecurrenceTimeZoneSchema } from '../recurrence.js';
 import { COMMENT_SOURCE_VALUES, SENDER_KINDS } from '../constants.js';
 import { LucidInvocationSchema } from '../lucidInvocations.js';
 
@@ -8,6 +9,7 @@ export const CreateCommentSchema = z.object({
   content: z.string().min(1),
   /** New composer submissions opt in; imports and historical retries never launch work. */
   invokeLucid: z.boolean().optional(),
+  invocationTimeZone: RecurrenceTimeZoneSchema.optional(),
   replyToId: z.uuid().nullish(),
   /**
    * A REQUEST, not a fact. The server decides the stored value and only honours a
