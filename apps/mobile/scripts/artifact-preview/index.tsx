@@ -13,7 +13,7 @@ import { ChatSurface } from '../../components/native/lucidChat';
 import NotesScreen from '../../app/(tabs)/(dashboard)/notes';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
-import { navigationRef } from './mocks';
+import { navigationRef, enableSampleFileActions } from './mocks';
 import files from './files.json';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
@@ -27,9 +27,11 @@ async function seed() {
 }
 function Menu() {
   const { colorScheme, setColorScheme } = useColorScheme();
+  const [sample, setSample] = React.useState(false);
   return <View style={{ flex: 1, justifyContent: 'center' }}>
+    <Button title={sample ? 'Sample file actions enabled' : 'Use sample file actions'} onPress={() => { enableSampleFileActions(); setSample(true); }} />
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
-    {['Screenshot', 'PDF', 'Waiting', 'Long filename'].map(mode => <Button key={mode} title={mode} onPress={() => navigationRef.navigate('chat', { mode })} />)}
+    {['Compact attachments', 'Screenshot', 'PDF', 'Waiting', 'Long filename'].map(mode => <Button key={mode} title={mode} onPress={() => navigationRef.navigate('chat', { mode })} />)}
   </View>;
 }
 function Chat({ route }: any) {
@@ -38,9 +40,13 @@ function Chat({ route }: any) {
   const artifact = mode === 'PDF' ? files['Review.pdf'] : mode === 'Waiting'
     ? { ...files['Project.png'], id: 'a'.repeat(64), name: 'Pending screenshot.png' }
     : mode === 'Long filename' ? { ...files['Project.png'], name: 'Project settings and navigation with larger accessibility text.png', caption: 'Saved output remains available after the coding checkout is removed.' } : files['Project.png'];
+  const artifacts = mode === 'Compact attachments' ? [
+    { ...files['Project.png'], name: 'chat-status-waiting-dark.png', caption: 'Your message stays prominent. Lucid’s waiting status, explanation and Cancel action sit below the bubble. Native iPhone preview with sample data.' },
+    { ...files['Review.pdf'], caption: 'Design review, including the waiting state, reply attribution and keyboard spacing.' },
+  ] : [artifact];
   return <ChatSurface messages={[
     { id: 'u-1', role: 'user', text: 'Show me the result.' },
-    { id: 'l-2', role: 'lucid', text: 'Here is the saved output.', artifacts: [artifact], state: 'done' },
+    { id: 'l-2', role: 'lucid', text: 'Here are the previews. Tap an attachment to open it.', artifacts, state: 'done' },
   ]} emptyHint="" sending={false} dark={colorScheme === 'dark'} scheme={colorScheme} readOnly />;
 }
 function Preview() {

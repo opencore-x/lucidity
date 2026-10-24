@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { ActivityIndicator, AppState, Image, Platform, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useRouter } from 'expo-router';
 import { FileText } from 'lucide-react-native';
 import type { Artifact } from '@lucidity/shared';
@@ -7,22 +8,35 @@ import { notesBackend, type NotesBackend } from '@/lib/notes';
 import type { ArtifactPreview } from '@/modules/icloud-vault/src/ICloudVault.types';
 import { FONTS } from '@/lib/fonts';
 import { useCodeColumn } from '@/components/native/lucidChatShared';
+import { ArtifactMenu } from './artifact-menu';
 
 export function ArtifactCards({ artifacts, dark, backend = notesBackend }: {
   artifacts: Artifact[]; dark: boolean; backend?: NotesBackend;
 }) {
   const { content } = useCodeColumn();
-  return <View style={{ width: content, gap: 12 }}>
-    {artifacts.map((artifact) => <ArtifactCard key={artifact.id} artifact={artifact} dark={dark} backend={backend} />)}
+  const [reduceTransparency, setReduceTransparency] = React.useState(true);
+  React.useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let active = true;
+    void AccessibilityInfo.isReduceTransparencyEnabled().then(value => {
+      if (active) setReduceTransparency(value);
+    }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('reduceTransparencyChanged', setReduceTransparency);
+    return () => { active = false; subscription.remove(); };
+  }, []);
+  const glass = !reduceTransparency && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
+  return <View style={{ width: content, gap: 8 }}>
+    {artifacts.map((artifact) => <ArtifactCard key={artifact.id} artifact={artifact} dark={dark} backend={backend} glass={glass} />)}
   </View>;
 }
 
-function ArtifactCard({ artifact, dark, backend }: { artifact: Artifact; dark: boolean; backend: NotesBackend }) {
+function ArtifactCard({ artifact, dark, backend, glass }: { artifact: Artifact; dark: boolean; backend: NotesBackend; glass: boolean }) {
   const router = useRouter();
   const [preview, setPreview] = React.useState<ArtifactPreview>();
   const [error, setError] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [acting, setActing] = React.useState(false);
+  const [expanded, setExpanded] = React.useState(false);
   const refresh = React.useRef<() => void>(() => {});
   const actionInFlight = React.useRef(false);
   const foreground = dark ? '#F5F5F5' : '#171717';
@@ -69,30 +83,54 @@ function ArtifactCard({ artifact, dark, backend }: { artifact: Artifact; dark: b
     finally { actionInFlight.current = false; setActing(false); }
   }
   const size = artifact.size < 1024 * 1024 ? `${Math.max(1, Math.ceil(artifact.size / 1024))} KB` : `${(artifact.size / (1024 * 1024)).toFixed(1)} MB`;
+  const format = artifact.name.includes('.') ? artifact.name.split('.').pop()!.toUpperCase() : 'File';
 
-
-  return <View style={{ borderRadius: 18, padding: 14, gap: 9, backgroundColor: dark ? '#202023' : '#F0F0F3', borderWidth: 1, borderColor: dark ? '#37373C' : '#DDDEE3' }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`Open ${artifact.name}`} disabled={!preview || acting}
-      onPress={() => void present('preview')} style={{ minHeight: 44, gap: 10 }}>
-      {preview?.thumbnailUri ? <Image source={{ uri: preview.thumbnailUri }} accessibilityLabel={artifact.caption ?? artifact.name}
-        style={{ width: '100%', height: 210, borderRadius: 8 }} resizeMode="contain" /> : <FileText size={28} color={muted} />}
-      <Text style={{ color: foreground, fontSize: 17, fontFamily: FONTS.semibold }}>{artifact.name}</Text>
-    </Pressable>
-    {artifact.caption ? <Text style={{ color: foreground, fontSize: 15, fontFamily: FONTS.regular }}>{artifact.caption}</Text> : null}
-    <Text style={{ color: muted, fontSize: 13 }}>{size} · Saved in Notes</Text>
-    {loading || acting ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <ActivityIndicator size="small" color={muted} /><Text style={{ color: muted }}>{acting ? 'Opening…' : 'Looking in iCloud…'}</Text>
-    </View> : null}
-    {error ? <Text accessibilityRole="alert" style={{ color: muted, fontSize: 14 }}>{error}</Text> : null}
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -10 }}>
-      {preview ? <>
-        <ArtifactAction label="Open" name={artifact.name} color={accent} disabled={acting} onPress={() => void present('preview')} />
-        <ArtifactAction label="Share" name={artifact.name} color={accent} disabled={acting} onPress={() => void present('export')} />
-        <ArtifactAction label="Show in Notes" name={artifact.name} color={accent} disabled={acting} onPress={() => router.push({ pathname: '/(tabs)/(dashboard)/notes', params: { file: preview.path } })} />
-      </> : backend.prepareArtifact ? <ArtifactAction label="Try again" name={artifact.name} color={accent} disabled={loading} onPress={() => refresh.current()} /> : null}
+  return <View testID={`artifact-card-${artifact.id}`} style={styles.card}>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {glass ? <GlassView colorScheme={dark ? 'dark' : 'light'} glassEffectStyle="regular" style={styles.surface} />
+        : <View style={[styles.surface, { backgroundColor: dark ? '#202023' : '#F0F0F3',
+          borderWidth: StyleSheet.hairlineWidth, borderColor: dark ? '#44444B' : '#DADAE0' }]} />}
     </View>
+    <View style={styles.row}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Open ${artifact.name}`} accessibilityHint="Opens the full attachment"
+        accessibilityState={{ disabled: !preview || acting }} disabled={!preview || acting}
+        onPress={() => void present('preview')} style={({ pressed }) => [styles.open, { opacity: pressed ? 0.6 : 1 }]}>
+        <View accessible={false} style={[styles.thumbnail, { backgroundColor: dark ? '#FFFFFF0C' : '#00000006' }]}>
+          {preview?.thumbnailUri ? <Image source={{ uri: preview.thumbnailUri }} accessible={false}
+            style={styles.thumbnailImage} resizeMode="contain" /> : <FileText size={24} color={muted} />}
+        </View>
+        <View style={styles.identity}>
+          <Text numberOfLines={expanded ? undefined : 2} style={[styles.name, { color: foreground }]}>{artifact.name}</Text>
+          <Text style={[styles.metadata, { color: muted }]}>{format} · {size}</Text>
+        </View>
+      </Pressable>
+      <ArtifactMenu name={artifact.name} dark={dark} ready={!!preview} busy={acting} expanded={expanded}
+        onToggleDetails={() => setExpanded(value => !value)} onShare={() => void present('export')}
+        onShowInNotes={() => { if (preview) router.push({ pathname: '/(tabs)/(dashboard)/notes', params: { file: preview.path } }); }} />
+    </View>
+    {artifact.caption ? <Text numberOfLines={expanded ? undefined : 2} style={[styles.caption, { color: muted }]}>{artifact.caption}</Text> : null}
+    {expanded ? <Text style={[styles.metadata, { color: muted }]}>Saved in Notes</Text> : null}
+    {loading || acting ? <View style={styles.status}>
+      <ActivityIndicator size="small" color={muted} /><Text style={[styles.metadata, { color: muted }]}>{acting ? 'Opening…' : 'Looking in iCloud…'}</Text>
+    </View> : null}
+    {error ? <Text accessibilityRole="alert" style={[styles.caption, { color: muted }]}>{error}</Text> : null}
+    {!preview && backend.prepareArtifact && !loading ? <ArtifactAction label="Try again" name={artifact.name} color={accent} disabled={false} onPress={() => refresh.current()} /> : null}
   </View>;
 }
+
+const styles = StyleSheet.create({
+  card: { borderRadius: 22, padding: 12, gap: 8 },
+  surface: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, borderRadius: 22 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  open: { flex: 1, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  thumbnail: { width: 48, height: 56, borderRadius: 10, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  thumbnailImage: { width: 48, height: 56 },
+  identity: { flex: 1, gap: 4 },
+  name: { fontSize: 15, fontFamily: FONTS.semibold },
+  metadata: { fontSize: 12, fontFamily: FONTS.regular, flexShrink: 1 },
+  caption: { fontSize: 13, fontFamily: FONTS.regular },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+});
 
 function ArtifactAction({ label, name, color, onPress, disabled }: {
   label: string; name: string; color: string; onPress: () => void; disabled: boolean;
