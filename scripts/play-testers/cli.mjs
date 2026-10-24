@@ -48,7 +48,12 @@ try {
     channel: 'chrome',
     chromiumSandbox: true,
     headless: command !== 'login',
-    ignoreDefaultArgs: ['--enable-automation'],
+    // Use Chrome's normal credential store so manual sign-in survives reuse.
+    ignoreDefaultArgs: [
+      '--enable-automation',
+      '--use-mock-keychain',
+      '--password-store=basic',
+    ],
     viewport: command === 'login' ? null : { width: 1440, height: 1000 },
   });
   context.setDefaultTimeout(30_000);

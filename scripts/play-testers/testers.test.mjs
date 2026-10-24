@@ -24,6 +24,7 @@ async function fixture({
   selected = true,
   dropExisting = false,
   loseSave = false,
+  companySession = 1,
 } = {}) {
   const context = await browser.newContext();
   const initial = ['first@example.com', 'second@example.com'];
@@ -77,14 +78,51 @@ async function fixture({
         document.querySelector('#main').removeAttribute('aria-hidden');
       };
     </script></body></html>`;
-  await context.route('**/*', (route) =>
-    route.fulfill({ contentType: 'text/html', body: html }),
-  );
+  await context.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.startsWith('/console/developers/')) {
+      const session =
+        url.searchParams.get('authuser') === 'dev@opencore.in'
+          ? companySession
+          : 0;
+      url.pathname = url.pathname.replace(
+        '/console/',
+        `/console/u/${session}/`,
+      );
+      url.searchParams.delete('authuser');
+    }
+    return route.fulfill({
+      contentType: 'text/html',
+      body:
+        `<script>history.replaceState(null, '', ${JSON.stringify(url.href)});</script>` +
+        (url.pathname.startsWith(`/console/u/${companySession}/`)
+          ? html
+          : '<body>Personal account: Review Terms of Service</body>'),
+    });
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(1000);
   await page.goto(TRACK_URL);
   return { context, page, initial };
 }
+
+test('selects the company login regardless of sign-in order', async () => {
+  for (const companySession of [0, 1]) {
+    const { context, page } = await fixture({ companySession });
+    try {
+      assert.equal(
+        (await manageTester(page, { email: 'first@example.com' })).present,
+        true,
+      );
+      assert.equal(
+        await page.evaluate(() => localStorage.getItem('saves')),
+        null,
+      );
+    } finally {
+      await context.close();
+    }
+  }
+});
 
 test('adds one member, preserves existing members, and verifies after reload', async () => {
   const { context, page, initial } = await fixture();

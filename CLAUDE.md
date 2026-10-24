@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 For an approved npm release, use the existing GitHub Actions workflow `.github/workflows/npm-package.yml`: `gh workflow run npm-package.yml --ref main -f publish=true -f version=X.Y.Z`. It supports npm trusted publishing through OIDC. Ordinary branch pushes do not trigger it; `npm-v*` tags and manual runs without `publish=true` only check packages. Read the [release runbook](npm/README.md#building-a-release) and [automation handoff](docs/release-automation-handoff.md) for setup and verified status.
 
-Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and pending live test.
+Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and successful live test.
 
 For UI or Deck design work, read `docs/taste.md` and `docs/design.md`. Treat
 unconfirmed taste hypotheses as hypotheses. Use Lucidity's automation tools to

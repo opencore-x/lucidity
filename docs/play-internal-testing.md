@@ -35,18 +35,31 @@ Lucidity's internal track in the `opencore software` account and the selected
 `neucleosoft` email list. Google does not expose individual tester email lists
 through its public publishing API.
 
-Sign in once using the dedicated browser window:
+On macOS, sign in using regular Chrome with the dedicated profile:
 
 ```sh
-pnpm play:testers login
+open -na "Google Chrome" --args \
+  --user-data-dir="$HOME/.lucidity/browser/play-console" \
+  https://play.google.com/console/
 ```
 
-Use `dev@opencore.in` and select `opencore software`. The command verifies access
-to the internal tester list before closing the window. The private browser profile
-lives at `~/.lucidity/browser/play-console`, outside the checkout. Renew the login
-with the same command when Google expires the session. Node.js 20+ and Google Chrome
-are required; the first command installs the pinned dependency in this tool's own
-directory without changing the monorepo dependencies.
+Use `dev@opencore.in`, select `opencore software`, and open Lucidity's internal
+testers page. Quit that Chrome instance with **⌘Q**, without signing out, before
+running the CLI. Closing its last window can leave the profile locked by a
+background process. The private profile lives at `~/.lucidity/browser/play-console`,
+outside the checkout; signing into Chrome's default profile does not populate it.
+Repeat this manual login only when the saved session needs renewal.
+Other Google accounts can remain signed in. The CLI selects `dev@opencore.in` by
+email, so the company account does not need to be the first account in the profile.
+
+`pnpm play:testers login` also opens a browser and verifies access before closing
+it, but Google rejected automated sign-in during setup on this Mac. Use the regular
+Chrome command above in that case. The CLI must use Chrome's normal credential
+store: Playwright's default `--use-mock-keychain` and `--password-store=basic` flags
+are excluded so it can reuse a manual login. Do not reintroduce those flags when
+opening this profile. Node.js 20+ and Google Chrome are required; the first command
+installs the pinned dependency in this tool's own directory without changing the
+monorepo dependencies.
 
 Subsequent commands run headlessly:
 
@@ -67,9 +80,12 @@ fixture pages, without connecting to Play Console. A live `check` also verifies
 the saved login and current Console UI. Browser automation can need maintenance
 when Google changes that UI.
 
-The six fixture tests pass. A live addition through this CLI is still pending the
-initial sign-in to its dedicated profile; the earlier tester invitation used the
-existing signed-in browser. Do not treat fixture coverage as a verified live save.
+Live verification passed on 25 October 2026 with both personal and company accounts
+signed in. The CLI found `ankitsejwal@gmail.com` absent, added it while preserving
+existing members, and verified it after reloading. A separate CLI session confirmed
+the saved membership, and a repeated `add` returned `added: false`. The saved Google
+login worked across these restarts without another sign-in. No email was sent.
+The seven fixture tests also pass, including both Google account sign-in orders.
 
 ## Connect Google Play to Expo once
 

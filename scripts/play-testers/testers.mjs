@@ -1,7 +1,7 @@
 export const ACCOUNT = '6639382142002752974';
 export const APP = '4974178728832675580';
 export const LIST = 'neucleosoft';
-export const TRACK_URL = `https://play.google.com/console/u/0/developers/${ACCOUNT}/app/${APP}/tracks/internal-testing?tab=testers`;
+export const TRACK_URL = `https://play.google.com/console/developers/${ACCOUNT}/app/${APP}/tracks/internal-testing?tab=testers&authuser=dev%40opencore.in`;
 const REMOVE = 'Remove email address ';
 
 export function normalizeEmail(value) {
