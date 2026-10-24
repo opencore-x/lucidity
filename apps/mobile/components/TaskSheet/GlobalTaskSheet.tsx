@@ -1,5 +1,6 @@
 import { FocusedCommentView } from './FocusedCommentView';
 import { MentionCommentBody } from './MentionCommentBody';
+import { LucidCommentStatus } from './LucidCommentStatus';
 import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import { useTaskDetail } from '@/hooks/useLocalTasks';
 import { displayTaskDueDate } from '@lucidity/shared';
@@ -422,6 +423,7 @@ function CommentRow({
       </Text>
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}
+      {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
     </VStack>
   );
 }

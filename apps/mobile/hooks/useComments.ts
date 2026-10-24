@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { commentsApi } from '@/api/comments';
 import { useToastStore } from '@/stores/toastStore';
 import type { Comment } from '@lucidity/shared';
+import { hasActiveLucid } from '@/lib/lucidInvocationView';
 
 const UNDO_DELAY = 4000;
 
@@ -57,6 +58,7 @@ export function useComments(taskId: string) {
     queryKey: ['comments', taskId],
     queryFn: () => commentsApi.list(taskId),
     enabled: !!taskId,
+    refetchInterval: (query) => hasActiveLucid(query.state.data) ? 3000 : false,
   });
 }
 

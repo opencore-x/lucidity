@@ -53,3 +53,11 @@ test('model and host are displayed independently without guessing a logo', () =>
   assert.equal(commentAgent({ ...row, agentProvider: 'codex' })?.provider, 'codex');
   assert.equal(commentAuthorLabel({ ...row, authorKind: 'human' }, 'Unknown'), '@alex');
 });
+
+test('a shared Lucid reply keeps its invoking person and a human row cannot impersonate it', () => {
+  const row = { ...comment, lucidInvocation: { invokerId: 'alex' } } as Comment;
+  assert.equal(commentAuthorLabel(row, 'Unknown'), '@alex · via Lucid');
+  assert.equal(commentAgent(row)?.name, 'Lucid');
+  assert.equal(commentAuthorLabel({ ...row, authorKind: 'human' }, 'Unknown'), '@alex');
+  assert.equal(commentAgent({ ...row, authorKind: 'human' }), null);
+});

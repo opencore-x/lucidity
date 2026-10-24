@@ -9,6 +9,7 @@ import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { useQuickAdd, type QuickAddConfig } from '@/hooks/useQuickAdd';
 import type { QuickAddDraft } from '@/lib/quickAdd';
 import { QuickAddBar } from './QuickAddBar';
+import { useCommentMentionSuggestions, completeCommentMention } from '@/hooks/useCommentMentionSuggestions';
 
 const MUTED_GRAY = '#8E8E93';
 /** Stays a literal red on a greyscale app because it is not an accent: it means "this is
@@ -71,8 +72,12 @@ export function TaskComposer({
   bottomInset = 0,
   onChangeText,
   quickAdd,
+  mentionTaskId,
+  mentionLucid = false,
 }: {
   placeholder: string;
+  mentionTaskId?: string;
+  mentionLucid?: boolean;
   initialText?: string;
   /** With `quickAdd`, `text` is the first paragraph's title. `draft` carries the description
    *  and recognised due date and project. */
@@ -138,6 +143,7 @@ export function TaskComposer({
     [write]
   );
   const recognised = useQuickAdd(value, quickAdd, rewrite);
+  const mentions = useCommentMentionSuggestions(mentionTaskId, value, mentionLucid);
 
   React.useEffect(() => {
     const at = caretRef.current;
@@ -299,6 +305,15 @@ export function TaskComposer({
       ]}>
       {/* Stacked like the iOS file: the field owns the full width and grows upward, and the ✕ / ▲
           controls sit on their own row beneath it, so a wrapped title never runs behind them. */}
+      {mentions.visible ? <View>
+        {mentions.error ? <Pressable accessibilityRole="button" onPress={mentions.retry} style={{ minHeight: 48, justifyContent: 'center' }}>
+          <Text style={{ color: COLORS[scheme].foreground }}>Could not load mentions. Retry</Text>
+        </Pressable> : mentions.loading ? <ActivityIndicator /> : mentions.candidates.map((person) => (
+          <Pressable key={person.handle} accessibilityRole="button" style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => {
+            rewrite(completeCommentMention(valueRef.current, person.handle)); fieldRef.current?.focus();
+          }}><Text style={{ color: COLORS[scheme].foreground, fontSize: 16 }}>{`${person.name}${'kind' in person ? ' · assistant' : ''} · @${person.handle}`}</Text></Pressable>
+        ))}
+      </View> : null}
       <TextInput
         ref={fieldRef}
         value={value}
@@ -331,7 +346,7 @@ export function TaskComposer({
           // Android reaches this by fewer routes than iOS does: a `Pressable` is not focusable in
           // touch mode, so the ✕ and the mic do not blur the field, and the back key clearing the
           // IME does. Tapping the list behind the bar leaves it open rather than dismissing it.
-          if (!persistent && !busyRef.current && !pickerRef.current && !submittingRef.current) onClose?.();
+          if (!mentionTaskId && !mentionLucid && !persistent && !busyRef.current && !pickerRef.current && !submittingRef.current) onClose?.();
         }}
         style={[styles.field, { color: COLORS[scheme].foreground }]}
       />

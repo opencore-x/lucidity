@@ -5,6 +5,7 @@ import { useCommentMentionSuggestions, completeCommentMention } from '@/hooks/us
 import { CommentMentionSuggestions } from './CommentMentionSuggestions.android';
 import { FocusedCommentView } from './FocusedCommentView.android';
 import { MentionCommentBody } from './MentionCommentBody.android';
+import { LucidCommentStatus } from './LucidCommentStatus.android';
 import { taskTimeline } from '@/lib/taskActivity';
 import { TaskActivityRow } from './TaskActivityRow.android';
 import {
@@ -792,6 +793,7 @@ function CommentBody({
         {formatRelativeTime(comment.createdAt)}
       </Text>
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={dark} /> : <MarkdownBlock content={comment.content} dark={dark} />}
+      {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
     </Column>
   );
 }

@@ -7,10 +7,16 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Pressable,
   useWindowDimensions,
 } from 'react-native';
 import { MenuView } from '@expo/ui/community/menu';
 import { useHeaderHeight } from 'expo-router/react-navigation';
+import { useQuery } from '@tanstack/react-query';
+import { conversationsApi } from '@/api/social';
+import { ApiError } from '@/api/client';
+import { LucidInvocationStatus } from '@/components/LucidInvocationStatus';
+import { hasActiveLucid } from '@/lib/lucidInvocationView';
 import { useMessagingSafety } from '@/hooks/useMessagingSafety';
 import { Host } from '@expo/ui/swift-ui';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -58,6 +64,8 @@ function Bubble({
   mine,
   scheme,
   onReport,
+  onOpen,
+  focused,
 }: {
   message: ThreadMessage;
   mine: boolean;
@@ -65,6 +73,8 @@ function Bubble({
    *  wrong default here is invisible in light mode. */
   scheme: 'light' | 'dark';
   onReport?: () => void;
+  onOpen: (id: string) => void;
+  focused: boolean;
 }) {
   const { width } = useWindowDimensions();
   const dark = scheme === 'dark';
@@ -81,7 +91,9 @@ function Bubble({
         // The incoming fill has to be lifted in dark mode. At 0.20 alpha over a near-black
         // background the bubble was so close to the page that it stopped reading as a
         // bubble at all; the sender's blue was doing all the work of distinguishing sides.
-        backgroundColor: mine
+        borderWidth: focused ? 2 : 0,
+        borderColor: dark ? '#80BFFF' : '#003D80',
+        backgroundColor: mine && !message.lucidInvocation
           ? BLUE
           : dark
             ? 'rgba(120,120,128,0.36)'
@@ -97,11 +109,13 @@ function Bubble({
           looked perfect in light mode, which is why it shipped. */}
       <Text
         style={{
-          color: mine ? '#FFFFFF' : COLORS[scheme].foreground,
+          color: mine && !message.lucidInvocation ? '#FFFFFF' : COLORS[scheme].foreground,
           fontSize: 16,
         }}>
-        {message.content}
+        {message.senderKind === 'agent' ? `${message.authorHandle ? '@' + message.authorHandle : message.authorName || 'User'} · via ${message.lucidInvocation ? 'Lucid' : 'AI'}\n` : ''}{message.content}
       </Text>
+      {message.lucidInvocation ? <LucidInvocationStatus run={message.lucidInvocation} rowId={message.id} scheme={scheme} onOpen={onOpen}
+        author={message.authorHandle ? `@${message.authorHandle}` : message.authorName || (mine ? 'you' : 'the author')} /> : null}
     </View>
   );
   return onReport ? (
@@ -111,7 +125,9 @@ function Bubble({
 }
 
 export default function ThreadScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, messageId } = useLocalSearchParams<{ id: string; messageId?: string }>();
+  const [focusedId, setFocusedId] = React.useState(messageId);
+  React.useEffect(() => setFocusedId(messageId), [id, messageId]);
   const { colorScheme: scheme } = useColorScheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
@@ -144,8 +160,26 @@ export default function ThreadScreen() {
   );
 
   const listRef = React.useRef<FlatList<ThreadMessage>>(null);
-
-  const messages = (data ?? []) as ThreadMessage[];
+  const anchor = useQuery({ queryKey: ['conversations', id, 'message', focusedId],
+    queryFn: () => conversationsApi.message(id!, focusedId!), enabled: !!id && !!focusedId, retry: false,
+    refetchInterval: (query) => hasActiveLucid(query.state.data ? [query.state.data] : []) ? 3000 : false });
+  const messages = React.useMemo(() => {
+    const rows = new Map((data ?? []).map((item) => [item.id, item]));
+    if (anchor.data) rows.set(anchor.data.id, anchor.data);
+    if (focusedId && (anchor.data === null || (anchor.error instanceof ApiError && [403, 404].includes(anchor.error.status)))) rows.delete(focusedId);
+    return [...rows.values()].sort((a, b) => a.id.localeCompare(b.id)) as ThreadMessage[];
+  }, [data, anchor.data, anchor.error, focusedId]);
+  const focusedIndex = messages.findIndex((message) => message.id === focusedId);
+  const scrollAttempts = React.useRef(0);
+  const touched = React.useRef(false);
+  const scrollTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => { scrollAttempts.current = 0; touched.current = false; }, [focusedId]);
+  React.useEffect(() => {
+    if (focusedIndex < 0) return;
+    const frame = requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: focusedIndex, viewPosition: 0.3, animated: false }));
+    return () => cancelAnimationFrame(frame);
+  }, [focusedIndex]);
+  React.useEffect(() => () => clearTimeout(scrollTimer.current), []);
 
   // The thread is open, so anything in it has been seen. Keyed on the newest message
   // id rather than length so a replaced optimistic row doesn't re-trigger it.
@@ -192,6 +226,7 @@ export default function ThreadScreen() {
         pendingMessage.current = { content, id: newMessageId() };
       await send.mutateAsync(pendingMessage.current);
       pendingMessage.current = null;
+      setFocusedId(undefined);
     },
     [id, send],
   );
@@ -205,9 +240,9 @@ export default function ThreadScreen() {
 
   const renderItem = React.useCallback(
     ({ item }: { item: ThreadMessage }) => (
-      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} onReport={!isMine(item, myUserId) && !item.pending && otherId ? () => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '', messageId: item.id } }) : undefined} />
+      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} focused={item.id === focusedId} onOpen={setFocusedId} onReport={!isMine(item, myUserId) && !item.pending && otherId ? () => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '', messageId: item.id } }) : undefined} />
     ),
-    [myUserId, scheme, otherId, otherHandle, router],
+    [myUserId, scheme, focusedId, otherId, otherHandle, router],
   );
 
   return (
@@ -222,6 +257,14 @@ export default function ThreadScreen() {
         {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
           Could not load messages. Tap to retry.
         </Text>}
+        {focusedId && (anchor.isError || anchor.data === null) ? <Text accessibilityRole="alert"
+          style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void anchor.refetch(); }}>
+          {anchor.isError ? 'Could not load the linked message. Tap to retry.' : 'This message was deleted or is no longer available.'}
+        </Text> : null}
+        {focusedId ? <Pressable accessibilityRole="button" onPress={() => { setFocusedId(undefined); listRef.current?.scrollToEnd({ animated: false }); }}
+          style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 16 }}>
+          <Text style={{ color: COLORS[scheme].foreground, fontSize: 15 }}>Latest messages</Text>
+        </Pressable> : null}
         {isLoading ? (
           <View style={[layout.flex1, { justifyContent: 'center' }]}>
             <ActivityIndicator />
@@ -249,9 +292,17 @@ export default function ThreadScreen() {
               justifyContent: 'flex-end',
               paddingVertical: 12,
             }}
-            onContentSizeChange={() =>
-              listRef.current?.scrollToEnd({ animated: false })
-            }
+            onContentSizeChange={() => {
+              if (focusedIndex >= 0 && !touched.current) listRef.current?.scrollToIndex({ index: focusedIndex, viewPosition: 0.3, animated: false });
+              else if (!focusedId) listRef.current?.scrollToEnd({ animated: false });
+            }}
+            onScrollBeginDrag={() => { touched.current = true; }}
+            onScrollToIndexFailed={({ index, averageItemLength }) => {
+              if (scrollAttempts.current++ >= 3) return;
+              listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+              clearTimeout(scrollTimer.current);
+              scrollTimer.current = setTimeout(() => listRef.current?.scrollToIndex({ index, viewPosition: 0.3, animated: false }), 100);
+            }}
             ListEmptyComponent={
               <Text
                 style={{
@@ -284,6 +335,7 @@ export default function ThreadScreen() {
             colorScheme={scheme}>
             <TaskComposer
               persistent
+              mentionLucid
               placeholder="Message"
               onSubmit={onSubmit}
               onChangeText={onChangeText}

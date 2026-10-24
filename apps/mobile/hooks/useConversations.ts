@@ -5,6 +5,7 @@ import { conversationsApi } from '@/api/social';
 import type { ChatEvent } from '@/lib/roomClient';
 import { useChatTypingStore } from '@/stores/chatTypingStore';
 import type { ConversationSummary, MessageWithAuthor } from '@lucidity/shared';
+import { hasActiveLucid } from '@/lib/lucidInvocationView';
 
 const listKey = ['conversations'] as const;
 const threadKey = (id: string) => ['conversations', id, 'messages'] as const;
@@ -23,6 +24,7 @@ export function useMessages(conversationId: string | undefined) {
     queryKey: threadKey(conversationId ?? ''),
     queryFn: () => conversationsApi.messages(conversationId!),
     enabled: !!conversationId,
+    refetchInterval: (query) => hasActiveLucid(query.state.data) ? 3000 : false,
   });
 }
 

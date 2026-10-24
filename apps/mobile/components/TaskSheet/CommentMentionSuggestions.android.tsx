@@ -13,19 +13,19 @@ export function CommentMentionSuggestions({
     <Column modifiers={[fillMaxWidth()]}>
       {error ? (
         <TextButton onClick={retry}>
-          <Text>Could not load people. Retry</Text>
+          <Text>Could not load mentions. Retry</Text>
         </TextButton>
       ) : loading ? (
-        <Text>Finding people…</Text>
+        <Text>Finding mentions…</Text>
       ) : candidates.length === 0 ? (
-        <Text>No matching people with access to this task.</Text>
+        <Text>No matching mentions available here.</Text>
       ) : (
         candidates.map((person) => (
           <TextButton
-            key={person.userId}
+            key={'userId' in person ? person.userId : 'lucid'}
             onClick={() => onSelect(person.handle)}
           >
-            <Text>{`${person.name} · @${person.handle}`}</Text>
+            <Text>{`${person.name}${'kind' in person ? ' · assistant' : ''} · @${person.handle}`}</Text>
           </TextButton>
         ))
       )}

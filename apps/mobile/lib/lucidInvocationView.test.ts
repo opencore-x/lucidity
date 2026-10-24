@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { LucidInvocation } from '@lucidity/shared';
+import { hasActiveLucid, lucidInvocationView } from './lucidInvocationView';
+
+const run = {
+  invokerId: 'alice',
+  replyId: 'answer',
+  status: 'running',
+  detail: 'Working',
+  source: { kind: 'comment', taskId: 'task', commentId: 'request' },
+} as LucidInvocation;
+test('only the invoking account can stop active work; terminal runs cannot be stopped', () => {
+  assert.equal(lucidInvocationView(run, 'request', 'alice').canStop, true);
+  assert.equal(lucidInvocationView(run, 'request', 'bob').canStop, false);
+  assert.equal(lucidInvocationView(run, 'request', null).canStop, false);
+  for (const status of [
+    'completed',
+    'stopped',
+    'failed',
+    'invalidated',
+  ] as const)
+    assert.equal(
+      lucidInvocationView({ ...run, status }, 'request', 'alice').canStop,
+      false,
+    );
+});
+test('comments and DMs link to the exact original request and the completed reply', () => {
+  for (const source of [
+    run.source,
+    { kind: 'message' as const, conversationId: 'chat', messageId: 'request' },
+  ]) {
+    const pending = { ...run, source };
+    assert.equal(lucidInvocationView(pending, 'request', null).link, null);
+    assert.deepEqual(
+      lucidInvocationView({ ...pending, status: 'completed' }, 'request', null)
+        .link,
+      { id: 'answer', label: 'View Lucid reply' },
+    );
+    assert.deepEqual(lucidInvocationView(pending, 'answer', null).link, {
+      id: 'request',
+      label: 'View request',
+    });
+  }
+});
+test('only pending or running invocations request frequent refreshes', () => {
+  assert.equal(hasActiveLucid(), false);
+  assert.equal(hasActiveLucid([{}]), false);
+  assert.equal(hasActiveLucid([{ lucidInvocation: run }]), true);
+  assert.equal(
+    hasActiveLucid([{ lucidInvocation: { ...run, status: 'completed' } }]),
+    false,
+  );
+});

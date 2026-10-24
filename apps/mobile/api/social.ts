@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import { hasLucidMention } from '@lucidity/shared';
 import type {
   PublicUser,
   PublicProfile,
@@ -118,12 +119,15 @@ export const conversationsApi = {
       `/api/conversations/${conversationId}/messages${before ? `?before=${before}` : ''}`,
     ),
 
+  message: async (conversationId: string, messageId: string) =>
+    (await apiClient<MessageWithAuthor[]>(`/api/conversations/${conversationId}/messages?at=${encodeURIComponent(messageId)}`))[0] ?? null,
+
   /** `id` is a client-generated uuidv7 so the optimistic bubble keeps its identity
    *  and a retry after a lost response can't post the message twice. */
   send: (conversationId: string, content: string, id?: string) =>
     apiClient<SentMessage>(`/api/conversations/${conversationId}/messages`, {
       method: 'POST',
-      body: JSON.stringify(id ? { id, content } : { content }),
+      body: JSON.stringify({ id, content, invokeLucid: hasLucidMention(content) }),
     }),
 
   markRead: (conversationId: string, upTo?: string) =>
