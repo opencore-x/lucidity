@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { users } from './users.js';
 import { tasks } from './tasks.js';
 import { taskOccurrences } from './taskOccurrences.js';
+import { notifications } from './notifications.js';
 
 export const reminderDevices = pgTable('reminder_devices', {
   id: uuid('id').primaryKey(),
@@ -18,6 +19,8 @@ export const reminderDeliveries = pgTable('reminder_deliveries', {
   deviceId: uuid('device_id').notNull().references(() => reminderDevices.id, { onDelete: 'cascade' }),
   taskId: uuid('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
   occurrenceId: uuid('occurrence_id').references(() => taskOccurrences.id, { onDelete: 'cascade' }),
+  /** Mention alerts share the durable device queue; the chat copy never queues another push. */
+  notificationId: uuid('notification_id').references(() => notifications.id, { onDelete: 'cascade' }),
   deliveryKey: varchar('delivery_key', { length: 150 }).notNull(),
   scheduledAt: timestamp('scheduled_at', { withTimezone: true }).notNull(),
   state: varchar('state', { length: 16 }).notNull().default('pending'),

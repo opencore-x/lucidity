@@ -1,5 +1,5 @@
 import { uuidv7 } from 'uuidv7';
-import { comments, commentMentions, messages, messageReceipts, notifications, projects, users, tasks, and, eq, inArray, sql } from '@lucidity/db';
+import { comments, commentMentions, messages, messageReceipts, notifications, reminderDevices, reminderDeliveries, projects, users, tasks, and, eq, inArray, sql } from '@lucidity/db';
 import { commentMentionTokens, taskIdentifier } from '@lucidity/shared';
 import type { CommentMentionCandidate } from '@lucidity/shared';
 import { db, afterDatabaseCommit, withDatabaseTransaction } from './db.js';
@@ -74,8 +74,15 @@ export async function notifyCommentMentions(task: Task, comment: typeof comments
     const summary = `${actor.name} mentioned you in ${label}: ${comment.content.slice(0, 160)}`;
     // A newly added mention replaces an earlier ordinary comment notification.
     await db.delete(notifications).where(and(eq(notifications.userId, person.userId), eq(notifications.commentId, comment.id), eq(notifications.kind, 'commented')));
-    await db.insert(notifications).values({ id: uuidv7(), userId: person.userId, actorId: actor.id,
+    const notificationId = uuidv7();
+    await db.insert(notifications).values({ id: notificationId, userId: person.userId, actorId: actor.id,
       kind: 'mentioned', summary, targetType: 'task', targetId: task.id, commentId: comment.id });
+    const devices = await db.select({ id: reminderDevices.id }).from(reminderDevices)
+      .where(and(eq(reminderDevices.userId, person.userId), eq(reminderDevices.disabled, false)));
+    if (devices.length) await db.insert(reminderDeliveries).values(devices.map((device) => ({
+      deviceId: device.id, taskId: task.id, notificationId,
+      deliveryKey: `mention:${comment.id}`, scheduledAt: new Date(),
+    }))).onConflictDoNothing();
     if (!(await messagingState(actor.id, person.userId)).canMessage) continue;
     const { id: conversationId } = await findOrCreateDirectConversation(actor.id, person.userId);
     const [message] = await db.insert(messages).values({ id: uuidv7(), conversationId, senderUserId: actor.id,

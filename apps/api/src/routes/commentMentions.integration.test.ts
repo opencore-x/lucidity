@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { before, beforeEach, describe, test } from 'node:test';
 import { uuidv7 } from 'uuidv7';
-import { comments, projectMembers, notifications, messages, messageReceipts } from '@lucidity/db';
+import { comments, projectMembers, notifications, messages, messageReceipts, reminderDevices, reminderDeliveries, eq } from '@lucidity/db';
 import { hasDb, setTestEnv, resetDatabase, as, ALICE, BOB, CAROL } from '../test/harness.js';
 
 describe('comment mentions', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
@@ -112,5 +112,68 @@ describe('comment mentions', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => 
       await db.execute('DROP TRIGGER reject_mention ON message_receipts');
       await db.execute('DROP FUNCTION reject_mention()');
     }
+  });
+
+  const registerDevice = async () => {
+    const id = uuidv7();
+    await db.insert(reminderDevices).values({ id, userId: BOB.id, pushToken: 'ExpoPushToken[mention-test]', appId: 'com.lucidity.app' });
+    return id;
+  };
+  const sweep = async () => {
+    const sent: Record<string, unknown>[] = [];
+    const transport = { send: async (message: Record<string, unknown>) => {
+      sent.push(message); return { status: 'ok' as const, id: `ticket-${sent.length}` };
+    }, receipts: async () => ({}) };
+    const { runReminderSweep } = await import('../lib/reminderDelivery.js');
+    await Promise.all([runReminderSweep(transport), runReminderSweep(transport)]);
+    return sent;
+  };
+  test('one mention queues one push per device, with the exact anchor and no comment contents', async () => {
+    await registerDevice();
+    const id = uuidv7();
+    await post('@bob check the confidential measurements', id);
+    await post('@bob check the confidential measurements', id);
+    assert.equal((await db.select().from(reminderDeliveries)).length, 1);
+    assert.equal((await db.select().from(messages)).length, 1);
+    const sent = await sweep();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].channelId, 'task-mentions');
+    assert.equal((sent[0].data as { commentId: string }).commentId, id);
+    assert.equal((sent[0].data as { taskId: string }).taskId, taskId);
+    assert.ok(!JSON.stringify(sent).includes('confidential'));
+    assert.equal((await sweep()).length, 0);
+  });
+  test('reading the comment before delivery cancels the pending push', async () => {
+    await registerDevice();
+    const comment = await post('@bob check');
+    await bob('PATCH', '/api/notifications/read', { commentId: comment.body.id });
+    assert.equal((await sweep()).length, 0);
+    assert.equal((await db.select().from(reminderDeliveries))[0].state, 'cancelled');
+  });
+  test('removed mentions and deleted comments cancel their pending push', async () => {
+    await registerDevice();
+    const first = await post('@bob check');
+    const second = await post('@bob another question');
+    await alice('PATCH', `/api/tasks/${taskId}/comments/${first.body.id}`, { content: 'Never mind' });
+    await alice('DELETE', `/api/tasks/${taskId}/comments/${second.body.id}`);
+    assert.equal((await sweep()).length, 0);
+  });
+  test('losing task access cancels a queued mention alert', async () => {
+    await registerDevice();
+    await post('@bob check');
+    await db.delete(projectMembers).where(eq(projectMembers.userId, BOB.id));
+    assert.equal((await sweep()).length, 0);
+  });
+  test('a device account switch cannot deliver another person’s mention', async () => {
+    const deviceId = await registerDevice();
+    await post('@bob check');
+    await db.update(reminderDevices).set({ userId: ALICE.id }).where(eq(reminderDevices.id, deviceId));
+    assert.equal((await sweep()).length, 0);
+  });
+  test('a block after queuing cancels the mention push', async () => {
+    await registerDevice();
+    await post('@bob check');
+    await bob('PUT', `/api/messaging-safety/blocks/${ALICE.id}`);
+    assert.equal((await sweep()).length, 0);
   });
 });

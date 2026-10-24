@@ -1,8 +1,9 @@
-import { reminderDeliveries, reminderDevices, tasks, taskOccurrences, eq, and, sql } from '@lucidity/db';
+import { reminderDeliveries, reminderDevices, tasks, taskOccurrences, notifications, commentMentions, eq, and, sql } from '@lucidity/db';
 import { db } from './db.js';
 import { assertTaskAccess } from './authz.js';
 import { isAppError } from './errors.js';
 import { startTaskWorker } from './taskWorkers.js';
+import { assertSocialContact } from './messagingSafety.js';
 
 type Ticket = { status: 'ok'; id: string } | { status: 'error'; details?: { error?: string } };
 type Receipt = { status: 'ok' | 'error'; details?: { error?: string } };
@@ -59,6 +60,7 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
     if (!claimed.rows.length) break;
     const id = String(claimed.rows[0]!.id);
     const [job] = await db.select().from(reminderDeliveries).where(eq(reminderDeliveries.id, id));
+    if (!job) continue;
     const [device] = await db.select().from(reminderDevices).where(eq(reminderDevices.id, job.deviceId));
     const [task] = await db.select().from(tasks).where(eq(tasks.id, job.taskId));
     const [occurrence] = job.occurrenceId
@@ -69,7 +71,11 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
     }
     const at = task?.recurringFrequency ? occurrence?.reminderAt : task?.reminderAt;
     const changedAt = task?.recurringFrequency ? Math.max(occurrence?.reminderUpdatedAt.getTime() ?? Infinity, task.reminderUpdatedAt.getTime()) : task?.reminderUpdatedAt.getTime() ?? Infinity;
-    const eligible = authorized && device && !device.disabled && task && !task.deletedAt
+    const mention = job.notificationId && device && task && authorized
+      ? await unreadMention(job.notificationId, device.userId, task.id) : null;
+    const eligible = job.notificationId
+      ? mention && device && !device.disabled && task && !task.deletedAt && job.scheduledAt.getTime() > Date.now() - 3600_000
+      : authorized && device && !device.disabled && task && !task.deletedAt
       && device.userId === (task.assigneeId ?? task.userId)
       && at?.getTime() === job.scheduledAt.getTime() && changedAt <= job.scheduledAt.getTime()
       && (job.occurrenceId ? occurrence?.state === 'pending' && occurrence.version === task.recurrenceVersion && !!task.recurringFrequency : !task.recurringFrequency && task.status !== 'completed')
@@ -79,11 +85,13 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
       continue;
     }
     try {
-      const ticket = await transport.send({ to: device.pushToken, sound: 'default', title: 'Lucidity reminder',
+      const ticket = await transport.send({ to: device.pushToken, sound: 'default', title: mention ? 'Lucidity mention' : 'Lucidity reminder',
         // Keep task content out of a queued push after an offline sign-out/account switch.
-        body: 'You have a task reminder.', channelId: 'task-reminders',
+        body: mention ? 'Someone mentioned you in a task comment.' : 'You have a task reminder.',
+        channelId: mention ? 'task-mentions' : 'task-reminders',
         expiration: Math.floor(job.scheduledAt.getTime() / 1000) + 3600,
-        data: { taskId: task.id, occurrenceId: job.occurrenceId, deliveryId: id },
+        data: { taskId: task.id, occurrenceId: job.occurrenceId, deliveryId: id,
+          ...(mention ? { commentId: mention.commentId, notificationId: mention.id } : {}) },
       });
       if (ticket?.status === 'ok' && typeof ticket.id === 'string') {
         await db.update(reminderDeliveries).set({ state: 'sent', ticketId: ticket.id, tokenUsed: device.pushToken,
@@ -103,6 +111,23 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
     }
   }
   if (!signal?.aborted) await checkReminderReceipts(transport);
+}
+
+/** Opening the comment, deleting it, removing the mention, or losing access cancels an unsent alert. */
+async function unreadMention(notificationId: string, userId: string, taskId: string) {
+  const [notification] = await db.select().from(notifications).where(and(
+    eq(notifications.id, notificationId), eq(notifications.userId, userId),
+    eq(notifications.targetId, taskId), eq(notifications.targetType, 'task'),
+    eq(notifications.kind, 'mentioned'), sql`${notifications.readAt} IS NULL`,
+  ));
+  if (!notification?.commentId || !notification.actorId) return null;
+  const [mention] = await db.select({ id: commentMentions.id }).from(commentMentions).where(and(
+    eq(commentMentions.commentId, notification.commentId), eq(commentMentions.userId, userId), eq(commentMentions.active, true),
+  ));
+  if (!mention) return null;
+  try { await assertSocialContact(notification.actorId, userId); }
+  catch (error) { if (isAppError(error)) return null; throw error; }
+  return notification;
 }
 
 async function disableToken(id: string, token: string) {
