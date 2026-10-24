@@ -27,7 +27,7 @@ export function LoadFailed({ what, error }: { what: string; error: unknown }) {
 }
 
 const styles = StyleSheet.create({
-  root: { width: '100%', alignItems: 'center', paddingVertical: 32, gap: 6 },
+  root: { width: '100%', alignItems: 'center', paddingVertical: 32, paddingHorizontal: 24, gap: 6 },
   title: { color: ERROR_RED, fontSize: 14, textAlign: 'center' },
-  detail: { color: MUTED_GRAY, fontSize: 12, textAlign: 'center', paddingHorizontal: 24 },
+  detail: { color: MUTED_GRAY, fontSize: 12, textAlign: 'center' },
 });

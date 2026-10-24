@@ -55,6 +55,7 @@ function App() {
       setStatus(`${checks.length} checks complete: ${name}`);
     };
     try {
+      if (!native) throw new Error('Install an updated Android build to use on-device speech.');
       if (!kokoroOnly && !(await native.isInstalled())) throw new Error('Download Parakeet first.');
       await native.kokoroFiles();
       await refreshAndroidVoiceModels();

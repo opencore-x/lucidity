@@ -1,4 +1,4 @@
-import { NativeModule, requireNativeModule } from 'expo';
+import { NativeModule, requireOptionalNativeModule } from 'expo';
 
 import { ParakeetSttAndroidModuleEvents } from './ParakeetSttAndroid.types';
 
@@ -20,4 +20,4 @@ declare class ParakeetSttAndroidModule extends NativeModule<ParakeetSttAndroidMo
   remove(): Promise<void>;
 }
 
-export default requireNativeModule<ParakeetSttAndroidModule>('ParakeetSttAndroid');
+export default requireOptionalNativeModule<ParakeetSttAndroidModule>('ParakeetSttAndroid');

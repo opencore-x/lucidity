@@ -77,9 +77,14 @@ function NavRow({
           color={accent}
           modifiers={[frame({ width: 26, alignment: 'center' })]}
         />
-        <Text>{label}</Text>
-        <Spacer />
-        {detail ? (
+        {Platform.OS === 'android' && detail ? (
+          <VStack spacing={3} alignment="leading" modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+            <Text>{label}</Text>
+            <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY)]}>{detail}</Text>
+          </VStack>
+        ) : <Text>{label}</Text>}
+        {Platform.OS === 'android' && detail ? null : <Spacer />}
+        {detail && Platform.OS !== 'android' ? (
           <Text modifiers={[foregroundStyle(MUTED_GRAY), lineLimit(1)]}>{detail}</Text>
         ) : null}
         <Image systemName="chevron.right" size={13} color={chevron} />

@@ -30,7 +30,11 @@ const subscribe = (listener: () => void) => {
 };
 const snapshot = () => state;
 const emit = () => listeners.forEach((listener) => listener());
-const native = async () => (await import('@/modules/parakeet-stt-android')).default;
+const native = async () => {
+  const module = (await import('@/modules/parakeet-stt-android')).default;
+  if (!module) throw new Error('Install an updated Android build to use on-device speech.');
+  return module;
+};
 let checking: Promise<void> | null = null;
 const cancelled = { parakeet: false, kokoro: false };
 

@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
+import { FONTS } from '@/lib/fonts';
 
 const MUTED_GRAY = '#8E8E93';
 
@@ -86,9 +87,9 @@ export function SegmentTab({
 }
 
 const styles = StyleSheet.create({
-  /** Material's filter chip: 32dp tall, 8dp corners. */
-  chip: { height: 32, borderRadius: 8, paddingHorizontal: 12, justifyContent: 'center', overflow: 'hidden' },
+  /** Keep the 32dp minimum while allowing larger text to grow the chip. */
+  chip: { minHeight: 32, paddingVertical: 6, borderRadius: 8, paddingHorizontal: 12, justifyContent: 'center', overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  label: { fontSize: 14 },
-  count: { fontSize: 14, opacity: 0.55 },
+  label: { fontFamily: FONTS.regular, fontSize: 14 },
+  count: { fontFamily: FONTS.regular, fontSize: 14, opacity: 0.55 },
 });

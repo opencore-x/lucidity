@@ -10,6 +10,7 @@ import { useProjects } from '@/hooks/useProjects';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
 import { COLORS } from '@/lib/theme';
+import { FONTS } from '@/lib/fonts';
 import { formatRelativeTime } from '@/utils/helpers';
 import { taskNumberLabel } from '@/lib/taskNumberLabel';
 import type { Task } from '@lucidity/shared';
@@ -282,7 +283,7 @@ export function TaskRow({
         </Chip>
       );
     }
-    if (progress) {
+    if (progress && progress.total > 0) {
       meta.push(
         <Chip key="progress" background={chipBg}>
           <Text numberOfLines={1} style={[styles.metaText, { color: muted }]}>
@@ -351,7 +352,7 @@ export function TaskRow({
 }
 
 const styles = StyleSheet.create({
-  title: { fontSize: 16, lineHeight: 21 },
+  title: { fontFamily: FONTS.regular, fontSize: 16, lineHeight: 22 },
   meta: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -372,7 +373,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 999,
   },
-  metaText: { fontSize: META_FONT, lineHeight: 16, flexShrink: 1 },
+  metaText: { fontFamily: FONTS.regular, fontSize: META_FONT, lineHeight: 16, flexShrink: 1 },
   projectDot: { width: 7, height: 7, borderRadius: 3.5, flexShrink: 0 },
   statusDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
   menuAnchor: { position: 'absolute', left: 0, bottom: 0, width: 1, height: 1 },
