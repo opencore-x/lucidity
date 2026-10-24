@@ -27,6 +27,7 @@ import {
   foregroundStyle,
   shapes,
   disabled,
+  accessibilityLabel,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -91,9 +92,11 @@ export function TaskComposer({
   onChangeText,
   quickAdd,
   mentionTaskId,
+  mentionLucid = false,
 }: {
   placeholder: string;
   mentionTaskId?: string;
+  mentionLucid?: boolean;
   initialText?: string;
   /** With `quickAdd`, `text` is the first paragraph's title. `draft` carries the description
    *  and recognised due date and project. */
@@ -166,7 +169,7 @@ export function TaskComposer({
     [write]
   );
   const recognised = useQuickAdd(text, quickAdd, rewrite);
-  const mentions = useCommentMentionSuggestions(mentionTaskId, text);
+  const mentions = useCommentMentionSuggestions(mentionTaskId, text, mentionLucid);
 
   const voice = useVoiceInput({
     enabled: voiceMode,
@@ -339,7 +342,7 @@ export function TaskComposer({
             />
           </Button>
         ) : (
-          <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
+          <Button onPress={submit} modifiers={[buttonStyle('plain'), accessibilityLabel(persistent ? 'Send message' : mentionTaskId ? 'Send comment' : 'Save task')]}>
             {/* Muted when empty — only reachable with voice off or unavailable, where the row would
                 otherwise have no trailing control at all. */}
             <Image

@@ -7,6 +7,7 @@ import {
 } from '@lucidity/shared';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
 import {
   CodexRpc,
   initializeCodex,
@@ -122,6 +123,18 @@ export function codexRunConfig(
     ]),
   );
   if (input.noTools) config.web_search = 'disabled';
+  if (input.isolateContext) {
+    if (!input.noTools || input.resume || input.permissionMode)
+      throw new Error('Isolated context requires a fresh, tool-free session.');
+    Object.assign(config, {
+      project_doc_max_bytes: 0,
+      'memories.use_memories': false,
+      'memories.generate_memories': false,
+      'tools.view_image': false,
+      'features.apply_patch_freeform': false,
+      developer_instructions: input.systemPrompt ?? 'Answer using only the supplied context.',
+    });
+  }
   if (input.mcp && !input.noTools) {
     const servers = JSON.parse(readFileSync(input.mcp.configPath, 'utf8'))
       .mcpServers as Record<
@@ -473,6 +486,7 @@ export class CodexExecutor implements AgentExecutor {
         { includeLayers: false, cwd: input.cwd },
       );
       const params: ThreadStartParams = {
+        ...(input.isolateContext ? { ephemeral: true, baseInstructions: 'You are Lucid. Answer using only the supplied conversation context.' } : {}),
         cwd: input.cwd,
         model: input.model,
         modelProvider: 'openai',
@@ -495,6 +509,12 @@ export class CodexExecutor implements AgentExecutor {
         developerInstructions: input.systemPrompt,
         config: codexRunConfig(input, inherited.config),
       };
+      if (input.isolateContext) {
+        const catalog = await rpc.request<SkillsListResponse>('skills/list', { cwds: [input.cwd], forceReload: true });
+        params.config!['skills.config'] = catalog.data.flatMap((entry) => entry.skills.map((skill) => ({
+          path: dirname(skill.path), enabled: false,
+        })));
+      }
       fingerprint = codexBindingFingerprint(params);
       if (pooled && pooled.fingerprint !== fingerprint) {
         // Permissions, MCP tools, model, cwd or instructions changed. A new transport
@@ -731,7 +751,7 @@ export class CodexExecutor implements AgentExecutor {
       ended = true;
       owner.controller.signal.removeEventListener('abort', abort);
       try {
-        if (rpc && reusable && thread && !owner.controller.signal.aborted)
+        if (rpc && reusable && thread && !input.isolateContext && !owner.controller.signal.aborted)
           await this.sessions.keep({ rpc, thread, fingerprint });
         else await rpc?.close();
       } finally {

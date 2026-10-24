@@ -136,3 +136,23 @@ test('a worktree is archived once its pull request merged, unless it has moved o
     assert.equal(existsSync(path), false);
   } finally { f.close(); }
 });
+
+test('stopping setup kills its shell and child commands before returning', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'lucid-setup-stop-'));
+  try {
+    const { runSetupScript } = await import('./worktreeSetup.js');
+    const controller = new AbortController();
+    const run = runSetupScript(root, root, 'test', 'sleep 30 & echo $! > child-pid; wait', undefined, controller.signal);
+    const rejected = assert.rejects(run, /stopped/);
+    for (let attempt = 0; attempt < 100 && !existsSync(join(root, 'child-pid')); attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
+    const pid = Number(readFileSync(join(root, 'child-pid'), 'utf8').trim());
+    controller.abort(); await rejected;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try { process.kill(pid, 0); } catch (error) {
+        assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH'); return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail('Setup child process survived cancellation');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

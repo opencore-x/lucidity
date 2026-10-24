@@ -724,3 +724,13 @@ test('Claude declares the absence of native terminal history without opening a q
   assert.equal(executor.recoveryCapability, 'completion-receipt');
   assert.equal((await executor.inspect()).status, 'unsupported');
 });
+test('shared answers exclude private settings, memory, tools and resumed sessions', () => {
+  const options = claudeAgentOptions({ userPrompt: 'Shared question', systemPrompt: 'Shared instructions', noTools: true, isolateContext: true });
+  assert.equal(options.systemPrompt, 'Shared instructions');
+  assert.equal(options.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  assert.equal(options.persistSession, false);
+  assert.deepEqual(options.settingSources, []);
+  assert.deepEqual(options.tools, []);
+  assert.deepEqual(options.mcpServers, {});
+  assert.throws(() => claudeAgentOptions({ userPrompt: 'x', noTools: true, isolateContext: true, resume: 'private' }));
+});

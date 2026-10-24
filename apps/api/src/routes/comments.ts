@@ -9,9 +9,11 @@ import {
   sourceForAuthorKind,
   agentDetailsForAuthorKind,
 } from '../lib/attribution.js';
+import { assertSocialContact } from '../lib/messagingSafety.js';
 import { assertTaskAccess } from '../lib/authz.js';
 import { notifyAll } from '../lib/notify.js';
 import { commentMutation, mentionCandidates, notifyCommentMentions, withCommentMentions } from '../lib/commentMentions.js';
+import { enqueueLucid, lucidIdentityAvailable, withLucidInvocations } from '../lib/lucidInvocations.js';
 
 const router = new Hono();
 
@@ -43,6 +45,7 @@ router.get('/:taskId/comments', async (c) => {
       taskId: comments.taskId,
       userId: comments.userId,
       content: comments.content,
+      replyToId: comments.replyToId,
       source: comments.source,
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
@@ -62,7 +65,7 @@ router.get('/:taskId/comments', async (c) => {
     .orderBy(sql`${comments.createdAt} DESC`)
     .limit(limit);
 
-  return c.json(await withCommentMentions(result.reverse()));
+  return c.json(await withLucidInvocations(await withCommentMentions(result.reverse())));
 });
 
 // Only project participants who can read this particular task are suggested.
@@ -71,7 +74,10 @@ router.get('/:taskId/comment-mentions', async (c) => {
   const [task] = await db.select().from(tasks).where(eq(tasks.id, c.req.param('taskId')));
   if (!task) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, task, 'write');
-  return c.json(await mentionCandidates(task, user.id, (c.req.query('q') ?? '').slice(0, 100)));
+  const query = (c.req.query('q') ?? '').slice(0, 100);
+  const people = await mentionCandidates(task, user.id, query);
+  return c.json('lucid'.startsWith(query.toLowerCase()) && await lucidIdentityAvailable()
+    ? [{ kind: 'lucid', name: 'Lucid', handle: 'lucid' }, ...people] : people);
 });
 
 // Fetch an anchored comment even when it is older than the list's ceiling.
@@ -86,7 +92,7 @@ router.get('/:taskId/comments/:commentId', async (c) => {
     .where(and(eq(comments.id, c.req.param('commentId')), eq(comments.taskId, task.id)));
   if (!row) return c.json({ error: 'Comment not found' }, 404);
   const { comment, ...author } = row;
-  return c.json((await withCommentMentions([{ ...comment, ...author }]))[0]);
+  return c.json((await withLucidInvocations(await withCommentMentions([{ ...comment, ...author }])))[0]);
 });
 
 // POST /api/tasks/:taskId/comments
@@ -109,11 +115,17 @@ router.post('/:taskId/comments', commentMutation, async (c) => {
   if (parsed.data.id) {
     const [existing] = await db.select().from(comments).where(eq(comments.id, id));
     if (existing) {
-      if (existing.taskId !== task.id || existing.userId !== user.id || existing.content !== parsed.data.content)
+      if (existing.taskId !== task.id || existing.userId !== user.id || existing.content !== parsed.data.content || existing.replyToId !== (parsed.data.replyToId ?? null))
         return c.json({ error: 'Comment id already used' }, 409);
-      return c.json({ ...(await withCommentMentions([existing]))[0], authorName: user.name,
+      return c.json({ ...(await withLucidInvocations(await withCommentMentions([existing])))[0], authorName: user.name,
         authorHandle: user.handle, authorAvatarUrl: user.avatarUrl });
     }
+  }
+
+  if (parsed.data.replyToId) {
+    const [parent] = await db.select().from(comments).where(and(eq(comments.id, parsed.data.replyToId), eq(comments.taskId, taskId)));
+    if (!parent) return c.json({ error: 'Reply source not found' }, 404);
+    if (parent.userId !== user.id) await assertSocialContact(user.id, parent.userId);
   }
 
   // Attribution is DERIVED, never taken from the body. `{ ...parsed.data }` used to spread
@@ -134,11 +146,12 @@ router.post('/:taskId/comments', commentMutation, async (c) => {
     .insert(comments)
     .values({
       id, taskId, userId: user.id, content: parsed.data.content,
-      source, authorKind, ...agentDetails,
+      source, authorKind, ...agentDetails, replyToId: parsed.data.replyToId,
     })
     .returning();
 
   const mentions = await notifyCommentMentions(task, newComment, user);
+  const lucidInvocation = await enqueueLucid(newComment!, parsed.data.invokeLucid === true && parsed.data.source !== 'claude', parsed.data.invocationTimeZone);
 
   // The people this concerns: whoever raised it and whoever is doing it. `notify`
   // drops the actor's own row, so commenting on your own task tells nobody.
@@ -166,6 +179,7 @@ router.post('/:taskId/comments', commentMutation, async (c) => {
   return c.json(
     {
       ...newComment,
+      lucidInvocation,
       mentions,
       authorName: user.name,
       authorAvatarUrl: user.avatarUrl,
@@ -209,7 +223,7 @@ router.patch('/:taskId/comments/:commentId', commentMutation, async (c) => {
 });
 
 // DELETE /api/tasks/:taskId/comments/:commentId
-router.delete('/:taskId/comments/:commentId', async (c) => {
+router.delete('/:taskId/comments/:commentId', commentMutation, async (c) => {
   const user = await getCurrentUser(c);
   const taskId = c.req.param('taskId');
   const commentId = c.req.param('commentId');

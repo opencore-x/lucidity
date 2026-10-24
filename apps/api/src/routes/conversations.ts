@@ -28,6 +28,7 @@ import { notifyUser } from '../room/index.js';
 import { isObjectionableMessage } from '../lib/messageFilter.js';
 import { consumeRateLimit } from '../lib/rateLimit.js';
 import { findOrCreateDirectConversation } from '../lib/directMessages.js';
+import { enqueueLucid, withLucidInvocations } from '../lib/lucidInvocations.js';
 
 const router = new Hono();
 router.use('*', socialMutation);
@@ -256,6 +257,8 @@ router.get('/:id/messages', async (c) => {
   }
 
   const before = c.req.query('before');
+  const at = c.req.query('at');
+  if (at && !z.uuid().safeParse(at).success) return c.json({ error: 'Invalid message link' }, 400);
   const limit = Math.min(
     Number(c.req.query('limit')) || MESSAGE_PAGE_SIZE,
     MESSAGE_PAGE_SIZE,
@@ -268,6 +271,7 @@ router.get('/:id/messages', async (c) => {
       senderUserId: messages.senderUserId,
       senderKind: messages.senderKind,
       content: messages.content,
+      replyToId: messages.replyToId,
       createdAt: messages.createdAt,
       authorHandle: users.handle,
       taskId: messages.taskId,
@@ -278,7 +282,7 @@ router.get('/:id/messages', async (c) => {
     .from(messages)
     .innerJoin(users, eq(messages.senderUserId, users.id))
     .where(
-      before
+      at ? and(eq(messages.conversationId, conversationId), eq(messages.id, at)) : before
         ? and(
             eq(messages.conversationId, conversationId),
             sql`${messages.id} < ${before}`,
@@ -290,7 +294,7 @@ router.get('/:id/messages', async (c) => {
 
   // Fetched newest-first so the page is the newest `limit`; returned oldest-first
   // because that's the order a thread renders in.
-  return c.json(rows.reverse());
+  return c.json(await withLucidInvocations(rows.reverse()));
 });
 
 // POST /api/conversations/:id/messages { content, id? } — send.
@@ -319,10 +323,10 @@ router.post('/:id/messages', async (c) => {
     const [existing] = await db.select().from(messages).where(eq(messages.id, clientId));
     if (existing) {
       if (existing.conversationId !== conversationId || existing.senderUserId !== user.id ||
-          existing.content !== parsed.data.content || existing.taskId || existing.commentId) {
+          existing.content !== parsed.data.content || existing.replyToId !== (parsed.data.replyToId ?? null) || existing.taskId || existing.commentId) {
         return c.json({ error: 'Message ID is already in use' }, 409);
       }
-      return c.json(existing, 200);
+      return c.json((await withLucidInvocations([existing]))[0], 200);
     }
   }
 
@@ -331,6 +335,11 @@ router.post('/:id/messages', async (c) => {
   }
   if (!consumeRateLimit(`dm-send:${user.id}`, 60, 60_000)) {
     return c.json({ error: 'Too many messages. Please wait a minute.' }, 429);
+  }
+
+  if (parsed.data.replyToId) {
+    const [parent] = await db.select().from(messages).where(and(eq(messages.id, parsed.data.replyToId), eq(messages.conversationId, conversationId)));
+    if (!parent) return c.json({ error: 'Reply source not found' }, 404);
   }
 
   const messageId = clientId ?? uuidv7();
@@ -342,8 +351,11 @@ router.post('/:id/messages', async (c) => {
       senderUserId: user.id,
       senderKind: 'human',
       content: parsed.data.content,
+      replyToId: parsed.data.replyToId,
     })
     .returning();
+
+  const lucidInvocation = await enqueueLucid(created!, parsed.data.invokeLucid === true && body?.senderKind !== 'agent', parsed.data.invocationTimeZone);
 
   // A receipt per OTHER participant. The sender gets none — their own message is
   // trivially read by them, and omitting it keeps unread counts a plain row count.
@@ -384,6 +396,7 @@ router.post('/:id/messages', async (c) => {
         conversationId,
         message: {
           ...created,
+          lucidInvocation,
           authorHandle: user.handle,
           authorName: user.name,
           authorAvatarUrl: user.avatarUrl,
@@ -395,9 +408,9 @@ router.post('/:id/messages', async (c) => {
     // Where #363 hooks in: these recipients had no phone attached, so they need a push
     // notification instead. Returned rather than logged so the caller (and a test) can
     // see the socket-or-push decision that was actually made.
-    c.res = c.json({ ...created, undelivered }, 201);
+    c.res = c.json({ ...created, lucidInvocation, undelivered }, 201);
   });
-  return c.json(created, 201);
+  return c.json({ ...created, lucidInvocation }, 201);
 });
 
 // POST /api/conversations/:id/typing — ephemeral, fans out to the other participants

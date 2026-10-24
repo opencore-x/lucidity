@@ -5,6 +5,7 @@ import { conversationsApi } from '@/api/social';
 import type { ChatEvent } from '@/lib/roomClient';
 import { useChatTypingStore } from '@/stores/chatTypingStore';
 import type { ConversationSummary, MessageWithAuthor } from '@lucidity/shared';
+import { hasActiveLucid } from '@/lib/lucidInvocationView';
 
 const listKey = ['conversations'] as const;
 const threadKey = (id: string) => ['conversations', id, 'messages'] as const;
@@ -23,6 +24,7 @@ export function useMessages(conversationId: string | undefined) {
     queryKey: threadKey(conversationId ?? ''),
     queryFn: () => conversationsApi.messages(conversationId!),
     enabled: !!conversationId,
+    refetchInterval: (query) => hasActiveLucid(query.state.data) ? 3000 : false,
   });
 }
 
@@ -49,10 +51,10 @@ export function useOpenConversation() {
 export function useSendMessage(conversationId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ content, id }: { content: string; id: string }) =>
-      conversationsApi.send(conversationId, content, id),
+    mutationFn: ({ content, id, replyToId }: { content: string; id: string; replyToId?: string }) =>
+      conversationsApi.send(conversationId, content, id, replyToId),
 
-    onMutate: async ({ content, id }) => {
+    onMutate: async ({ content, id, replyToId }) => {
       await queryClient.cancelQueries({ queryKey: threadKey(conversationId) });
       const previous = queryClient.getQueryData<MessageWithAuthor[]>(
         threadKey(conversationId),
@@ -66,6 +68,7 @@ export function useSendMessage(conversationId: string) {
         senderUserId: 'me',
         senderKind: 'human' as const,
         content,
+        replyToId,
         createdAt: new Date(),
         authorHandle: null,
         authorName: 'You',

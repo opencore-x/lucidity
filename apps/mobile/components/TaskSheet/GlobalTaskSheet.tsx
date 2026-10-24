@@ -1,5 +1,6 @@
 import { FocusedCommentView } from './FocusedCommentView';
 import { MentionCommentBody } from './MentionCommentBody';
+import { LucidCommentStatus } from './LucidCommentStatus';
 import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import { useTaskDetail } from '@/hooks/useLocalTasks';
 import { displayTaskDueDate } from '@lucidity/shared';
@@ -420,8 +421,10 @@ function CommentRow({
       <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), padding({ bottom: 8 })]}>
         {formatRelativeTime(comment.createdAt)}
       </Text>
+      {comment.replyToId ? <Button label="View replied comment" onPress={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} /> : null}
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}
+      {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
     </VStack>
   );
 }
@@ -533,11 +536,13 @@ function ActivitySection({
  * is set.
  */
 function Composer({
+  replyToId,
   mode,
   task,
   onClose,
 }: {
   mode: 'subtask' | 'comment';
+  replyToId?: string;
   task: Task;
   onClose: () => void;
 }) {
@@ -554,13 +559,13 @@ function Composer({
         priority: 500,
       });
     } else {
-      await createComment.mutateAsync({ taskId: task.id, content: v });
+      await createComment.mutateAsync({ taskId: task.id, content: v, replyToId });
     }
   };
 
   return (
     <TaskComposer
-      placeholder={mode === 'subtask' ? 'Add subtask…' : 'Add comment…'}
+      placeholder={mode === 'subtask' ? 'Add subtask…' : replyToId ? 'Reply to this comment…' : 'Add comment…'}
       mentionTaskId={mode === 'comment' ? task.id : undefined}
       onSubmit={handleSubmit}
       onClose={onClose}
@@ -1182,7 +1187,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
         <NativeUndoBar />
 
         {task && composeMode ? (
-          <Composer key={composeMode} mode={composeMode} task={task} onClose={closeComposer} />
+          <Composer key={composeMode} replyToId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined} mode={composeMode} task={task} onClose={closeComposer} />
         ) : null}
       </ZStack>
     </VStack>

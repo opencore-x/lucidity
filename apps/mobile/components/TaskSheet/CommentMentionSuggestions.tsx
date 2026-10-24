@@ -23,19 +23,19 @@ export function CommentMentionSuggestions({
       modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}
     >
       {error ? (
-        <Button label="Could not load people. Retry" onPress={retry} />
+        <Button label="Could not load mentions. Retry" onPress={retry} />
       ) : loading ? (
         <Text modifiers={[font({ size: 13 }), foregroundStyle('#8E8E93')]}>
-          Finding people…
+          Finding mentions…
         </Text>
       ) : candidates.length === 0 ? (
         <Text modifiers={[font({ size: 13 }), foregroundStyle('#8E8E93')]}>
-          No matching people with access to this task.
+          No matching mentions available here.
         </Text>
       ) : (
         candidates.map((person) => (
           <Button
-            key={person.userId}
+            key={'userId' in person ? person.userId : 'lucid'}
             onPress={() => onSelect(person.handle)}
             modifiers={[buttonStyle('borderless')]}
           >
@@ -49,7 +49,7 @@ export function CommentMentionSuggestions({
                 contentShape(shapes.rectangle()),
               ]}
             >
-              {`${person.name} · @${person.handle}`}
+              {`${person.name}${'kind' in person ? ' · assistant' : ''} · @${person.handle}`}
             </Text>
           </Button>
         ))

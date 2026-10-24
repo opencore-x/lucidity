@@ -1,3 +1,4 @@
+import { useSheetStore } from '@/stores/sheetStore';
 import { TaskRecurrenceSection } from './TaskRecurrenceSection.android';
 import { formatCapturedDueDate, displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
@@ -5,6 +6,7 @@ import { useCommentMentionSuggestions, completeCommentMention } from '@/hooks/us
 import { CommentMentionSuggestions } from './CommentMentionSuggestions.android';
 import { FocusedCommentView } from './FocusedCommentView.android';
 import { MentionCommentBody } from './MentionCommentBody.android';
+import { LucidCommentStatus } from './LucidCommentStatus.android';
 import { taskTimeline } from '@/lib/taskActivity';
 import { TaskActivityRow } from './TaskActivityRow.android';
 import {
@@ -265,7 +267,7 @@ export type TaskSheetContentProps = {
   hasParent: boolean;
   undoMessage: string | null;
   onUpdate: (data: UpdateTask) => Promise<boolean>;
-  onCreate: (mode: 'subtask' | 'comment', text: string) => Promise<boolean>;
+  onCreate: (mode: 'subtask' | 'comment', text: string, replyToId?: string) => Promise<boolean>;
   onToggleSubtask: (id: string) => void;
   onMoveSubtask: (id: string, direction: -1 | 1) => void;
   onDeleteSubtask: (id: string) => void;
@@ -669,7 +671,6 @@ function TextEditor({
 }) {
   const colors = useMaterialColors();
   const text = useNativeState(initial);
-  const textBinding = React.useRef(text);
   const [draft, setDraft] = React.useState(initial);
   const mentions = useCommentMentionSuggestions(mode === 'comment' ? taskId : undefined, draft);
   const field = React.useRef<React.ComponentRef<typeof OutlinedTextField>>(null);
@@ -679,6 +680,7 @@ function TextEditor({
     subtask: 'Add subtask',
     comment: 'Add comment',
   };
+  const canSave = !busy && (mode === 'description' || !!draft.trim());
   const save = async () => {
     if (await onSave(text.value)) {
       await field.current?.blur();
@@ -722,16 +724,21 @@ function TextEditor({
       </OutlinedTextField>
       {mentions.visible ? <CommentMentionSuggestions {...mentions} onSelect={(handle) => {
         const next = completeCommentMention(text.value, handle);
-        textBinding.current.value = next; setDraft(next); void field.current?.focus();
+        setDraft(next);
+        // Native setText updates text and its selection together before focus returns.
+        void field.current?.setText(next).then(() => field.current?.focus());
       }} /> : null}
       <Row horizontalArrangement="end" modifiers={[fillMaxWidth()]}>
-        <TextButton enabled={!busy} onClick={onCancel}>
+        <TextButton
+          enabled={!busy}
+          onClick={onCancel}
+          contentPadding={{ start: 12, end: 12, top: 8, bottom: 8 }}>
           <Text>Cancel</Text>
         </TextButton>
         <Button
-          enabled={!busy && (mode === 'description' || !!draft.trim())}
+          enabled={canSave}
           onClick={() => void save()}>
-          <Text>
+          <Text color={canSave ? colors.onPrimary : colors.onSurfaceVariant}>
             {busy
               ? 'Saving…'
               : mode === 'comment'
@@ -791,7 +798,9 @@ function CommentBody({
       <Text color={colors.onSurfaceVariant} style={{ typography: 'labelSmall' }}>
         {formatRelativeTime(comment.createdAt)}
       </Text>
+      {comment.replyToId ? <TextButton onClick={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })}><Text>View replied comment</Text></TextButton> : null}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={dark} /> : <MarkdownBlock content={comment.content} dark={dark} />}
+      {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
     </Column>
   );
 }
@@ -823,7 +832,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
     if (!canEdit) return Promise.resolve(false);
     if (editor === 'title') return onUpdate({ title: text.trim() });
     if (editor === 'description') return onUpdate({ description: text.trim() ? text : null });
-    const saved = await props.onCreate(editor === 'comment' ? 'comment' : 'subtask', text.trim());
+    const saved = await props.onCreate(editor === 'comment' ? 'comment' : 'subtask', text.trim(), editor === 'comment' ? props.focusCommentId : undefined);
     if (saved && editor === 'comment') setCommentsExpanded(true);
     return saved;
   };

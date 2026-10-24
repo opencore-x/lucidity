@@ -75,6 +75,8 @@ export function claudeAgentOptions(
   input: ExecutorRunInput,
   oauthToken?: string,
 ): Options {
+  if (input.isolateContext && (!input.noTools || input.resume || input.permissionMode))
+    throw new Error('Isolated context requires a fresh, tool-free session.');
   if (
     input.effort &&
     !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)
@@ -89,13 +91,14 @@ export function claudeAgentOptions(
     : {};
   return {
     cwd: input.cwd,
-    env: { ...claudeSubscriptionEnv(oauthToken), ...input.env },
+    env: { ...claudeSubscriptionEnv(oauthToken), ...input.env,
+      ...(input.isolateContext ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}) },
     model: input.model,
     effort: input.effort as Options['effort'],
     outputFormat: input.outputSchema ? { type: 'json_schema', schema: input.outputSchema } : undefined,
     resume: input.resume,
     sessionId: input.resume ? undefined : input.sessionId,
-    systemPrompt: input.systemPrompt
+    systemPrompt: input.isolateContext ? (input.systemPrompt ?? 'Answer using only the supplied context.') : input.systemPrompt
       ? { type: 'preset', preset: 'claude_code', append: input.systemPrompt }
       : { type: 'preset', preset: 'claude_code' },
     includePartialMessages: true,
@@ -151,6 +154,7 @@ export function claudeAgentOptions(
         : { behavior: 'deny', message: 'Permission was not granted.' };
     },
     ...(input.noTools ? { tools: [], allowedTools: [], mcpServers: {}, settingSources: [] } : {}),
+    ...(input.isolateContext ? { persistSession: false } : {}),
   };
 }
 

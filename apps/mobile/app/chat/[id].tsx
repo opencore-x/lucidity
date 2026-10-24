@@ -7,9 +7,16 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Pressable,
   useWindowDimensions,
 } from 'react-native';
 import { MenuView } from '@expo/ui/community/menu';
+import { useHeaderHeight } from 'expo-router/react-navigation';
+import { useQuery } from '@tanstack/react-query';
+import { conversationsApi } from '@/api/social';
+import { ApiError } from '@/api/client';
+import { LucidInvocationStatus } from '@/components/LucidInvocationStatus';
+import { hasActiveLucid } from '@/lib/lucidInvocationView';
 import { useMessagingSafety } from '@/hooks/useMessagingSafety';
 import { Host } from '@expo/ui/swift-ui';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -57,6 +64,9 @@ function Bubble({
   mine,
   scheme,
   onReport,
+  onReply,
+  onOpen,
+  focused,
 }: {
   message: ThreadMessage;
   mine: boolean;
@@ -64,9 +74,14 @@ function Bubble({
    *  wrong default here is invisible in light mode. */
   scheme: 'light' | 'dark';
   onReport?: () => void;
+  onReply?: () => void;
+  onOpen: (id: string) => void;
+  focused: boolean;
 }) {
   const { width } = useWindowDimensions();
   const dark = scheme === 'dark';
+  // Android's native context menu consumes touches on nested reply and Lucid actions.
+  const inlineActions = Platform.OS === 'android' && !!(message.lucidInvocation || message.replyToId);
   const bubble = message.taskId ? <TaskAssignmentNotice message={message} scheme={scheme} /> : (
     <View
       style={{
@@ -80,7 +95,9 @@ function Bubble({
         // The incoming fill has to be lifted in dark mode. At 0.20 alpha over a near-black
         // background the bubble was so close to the page that it stopped reading as a
         // bubble at all; the sender's blue was doing all the work of distinguishing sides.
-        backgroundColor: mine
+        borderWidth: focused ? 2 : 0,
+        borderColor: dark ? '#80BFFF' : '#003D80',
+        backgroundColor: mine && !message.lucidInvocation
           ? BLUE
           : dark
             ? 'rgba(120,120,128,0.36)'
@@ -90,29 +107,43 @@ function Bubble({
         // extra layout that would shift when the ack arrives.
         opacity: message.pending ? 0.55 : 1,
       }}>
+      {message.replyToId ? <Pressable accessibilityRole="button" accessibilityLabel="View replied message"
+        onPress={() => onOpen(message.replyToId!)} style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Text style={{ color: mine && !message.lucidInvocation ? '#fff' : COLORS[scheme].foreground, fontWeight: '600' }}>Reply to a message</Text>
+      </Pressable> : null}
       {/* An explicit colour on BOTH branches. This used to be `mine ? '#fff' : undefined`,
           and RN's default Text colour is flat black rather than the adaptive label colour —
           so every incoming message rendered black on dark grey and was unreadable. It
           looked perfect in light mode, which is why it shipped. */}
       <Text
         style={{
-          color: mine ? '#FFFFFF' : COLORS[scheme].foreground,
+          color: mine && !message.lucidInvocation ? '#FFFFFF' : COLORS[scheme].foreground,
           fontSize: 16,
         }}>
-        {message.content}
+        {message.senderKind === 'agent' ? `${message.authorHandle ? '@' + message.authorHandle : message.authorName || 'User'} · via ${message.lucidInvocation ? 'Lucid' : 'AI'}\n` : ''}{message.content}
       </Text>
+      {message.lucidInvocation ? <LucidInvocationStatus run={message.lucidInvocation} rowId={message.id} scheme={scheme} onOpen={onOpen}
+        author={message.authorHandle ? `@${message.authorHandle}` : message.authorName || (mine ? 'you' : 'the author')} /> : null}
+      {inlineActions ? [{ label: 'Reply', action: onReply }, { label: 'Report message', action: onReport }].filter(item => item.action).map(item => (
+        <Pressable key={item.label} accessibilityRole="button" onPress={item.action} style={{ minHeight: 48, justifyContent: 'center' }}>
+          <Text style={{ color: mine && !message.lucidInvocation ? '#fff' : COLORS[scheme].foreground }}>{item.label}</Text>
+        </Pressable>
+      )) : null}
     </View>
   );
-  return onReport ? (
-    <MenuView shouldOpenOnLongPress actions={[{ id: 'report', title: 'Report message' }]}
-      onPressAction={() => onReport()}><View style={{ width }}>{bubble}</View></MenuView>
+  return !inlineActions && (onReport || onReply) ? (
+    <MenuView shouldOpenOnLongPress actions={[...(onReply ? [{ id: 'reply', title: 'Reply' }] : []), ...(onReport ? [{ id: 'report', title: 'Report message' }] : [])]}
+      onPressAction={({ nativeEvent }) => nativeEvent.event === 'reply' ? onReply?.() : onReport?.()}><View style={{ width }}>{bubble}</View></MenuView>
   ) : bubble;
 }
 
 export default function ThreadScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, messageId } = useLocalSearchParams<{ id: string; messageId?: string }>();
+  const [focusedId, setFocusedId] = React.useState(messageId);
+  React.useEffect(() => setFocusedId(messageId), [id, messageId]);
   const { colorScheme: scheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
   const router = useRouter();
 
   const myUserId = useMyUserId();
@@ -142,8 +173,26 @@ export default function ThreadScreen() {
   );
 
   const listRef = React.useRef<FlatList<ThreadMessage>>(null);
-
-  const messages = (data ?? []) as ThreadMessage[];
+  const anchor = useQuery({ queryKey: ['conversations', id, 'message', focusedId],
+    queryFn: () => conversationsApi.message(id!, focusedId!), enabled: !!id && !!focusedId, retry: false,
+    refetchInterval: (query) => hasActiveLucid(query.state.data ? [query.state.data] : []) ? 3000 : false });
+  const messages = React.useMemo(() => {
+    const rows = new Map((data ?? []).map((item) => [item.id, item]));
+    if (anchor.data) rows.set(anchor.data.id, anchor.data);
+    if (focusedId && (anchor.data === null || (anchor.error instanceof ApiError && [403, 404].includes(anchor.error.status)))) rows.delete(focusedId);
+    return [...rows.values()].sort((a, b) => a.id.localeCompare(b.id)) as ThreadMessage[];
+  }, [data, anchor.data, anchor.error, focusedId]);
+  const focusedIndex = messages.findIndex((message) => message.id === focusedId);
+  const scrollAttempts = React.useRef(0);
+  const touched = React.useRef(false);
+  const scrollTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => { scrollAttempts.current = 0; touched.current = false; }, [focusedId]);
+  React.useEffect(() => {
+    if (focusedIndex < 0) return;
+    const frame = requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: focusedIndex, viewPosition: 0.3, animated: false }));
+    return () => cancelAnimationFrame(frame);
+  }, [focusedIndex]);
+  React.useEffect(() => () => clearTimeout(scrollTimer.current), []);
 
   // The thread is open, so anything in it has been seen. Keyed on the newest message
   // id rather than length so a replaced optimistic row doesn't re-trigger it.
@@ -182,16 +231,20 @@ export default function ThreadScreen() {
     };
   }, []);
 
-  const pendingMessage = React.useRef<{ id: string; content: string } | null>(null);
+  const [replyTo, setReplyTo] = React.useState<ThreadMessage | null>(null);
+  const replyToId = replyTo?.id;
+  const pendingMessage = React.useRef<{ id: string; content: string; replyToId?: string } | null>(null);
   const onSubmit = React.useCallback(
     async (content: string) => {
       if (!id) throw new Error('Conversation is unavailable.');
-      if (!pendingMessage.current || pendingMessage.current.content !== content)
-        pendingMessage.current = { content, id: newMessageId() };
+      if (!pendingMessage.current || pendingMessage.current.content !== content || pendingMessage.current.replyToId !== replyToId)
+        pendingMessage.current = { content, replyToId, id: newMessageId() };
       await send.mutateAsync(pendingMessage.current);
       pendingMessage.current = null;
+      setReplyTo(null);
+      setFocusedId(undefined);
     },
-    [id, send],
+    [id, send, replyToId],
   );
 
   const onChangeText = React.useCallback(
@@ -203,9 +256,9 @@ export default function ThreadScreen() {
 
   const renderItem = React.useCallback(
     ({ item }: { item: ThreadMessage }) => (
-      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} onReport={!isMine(item, myUserId) && !item.pending && otherId ? () => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '', messageId: item.id } }) : undefined} />
+      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} focused={item.id === focusedId} onOpen={setFocusedId} onReply={safety.data?.canMessage && !item.pending && !item.taskId ? () => setReplyTo(item) : undefined} onReport={!isMine(item, myUserId) && !item.pending && otherId ? () => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '', messageId: item.id } }) : undefined} />
     ),
-    [myUserId, scheme, otherId, otherHandle, router],
+    [myUserId, scheme, focusedId, otherId, otherHandle, router, safety.data?.canMessage],
   );
 
   return (
@@ -215,10 +268,19 @@ export default function ThreadScreen() {
       />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={headerHeight}
         style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
           Could not load messages. Tap to retry.
         </Text>}
+        {focusedId && (anchor.isError || anchor.data === null) ? <Text accessibilityRole="alert"
+          style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void anchor.refetch(); }}>
+          {anchor.isError ? 'Could not load the linked message. Tap to retry.' : 'This message was deleted or is no longer available.'}
+        </Text> : null}
+        {focusedId ? <Pressable accessibilityRole="button" onPress={() => { setFocusedId(undefined); listRef.current?.scrollToEnd({ animated: false }); }}
+          style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 16 }}>
+          <Text style={{ color: COLORS[scheme].foreground, fontSize: 15 }}>Latest messages</Text>
+        </Pressable> : null}
         {isLoading ? (
           <View style={[layout.flex1, { justifyContent: 'center' }]}>
             <ActivityIndicator />
@@ -246,9 +308,17 @@ export default function ThreadScreen() {
               justifyContent: 'flex-end',
               paddingVertical: 12,
             }}
-            onContentSizeChange={() =>
-              listRef.current?.scrollToEnd({ animated: false })
-            }
+            onContentSizeChange={() => {
+              if (focusedIndex >= 0 && !touched.current) listRef.current?.scrollToIndex({ index: focusedIndex, viewPosition: 0.3, animated: false });
+              else if (!focusedId) listRef.current?.scrollToEnd({ animated: false });
+            }}
+            onScrollBeginDrag={() => { touched.current = true; }}
+            onScrollToIndexFailed={({ index, averageItemLength }) => {
+              if (scrollAttempts.current++ >= 3) return;
+              listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+              clearTimeout(scrollTimer.current);
+              scrollTimer.current = setTimeout(() => listRef.current?.scrollToIndex({ index, viewPosition: 0.3, animated: false }), 100);
+            }}
             ListEmptyComponent={
               <Text
                 style={{
@@ -275,12 +345,19 @@ export default function ThreadScreen() {
             above the keys. Left to itself SwiftUI would apply its OWN keyboard avoidance on
             top of that and the composer would ride a whole keyboard too high. */}
         <View style={{ paddingBottom: keyboardUp ? 0 : insets.bottom }}>
+          {replyTo ? <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+            <Text style={{ color: COLORS[scheme].foreground, fontSize: 15 }} numberOfLines={2}>Replying to {replyTo.authorName}: {replyTo.content}</Text>
+            <Pressable accessibilityRole="button" onPress={() => setReplyTo(null)} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: COLORS[scheme].foreground }}>Cancel reply</Text>
+            </Pressable>
+          </View> : null}
           {safety.data?.canMessage ? <Host
             matchContents={{ vertical: true }}
             ignoreSafeArea="keyboard"
             colorScheme={scheme}>
             <TaskComposer
               persistent
+              mentionLucid
               placeholder="Message"
               onSubmit={onSubmit}
               onChangeText={onChangeText}

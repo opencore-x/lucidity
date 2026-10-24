@@ -1,7 +1,7 @@
-import type { CommentMentionCandidate } from '@lucidity/shared';
+import type { CommentMentionCandidate, LucidMentionCandidate } from '@lucidity/shared';
 
 export type MentionSuggestionProps = {
-  candidates: CommentMentionCandidate[];
+  candidates: (CommentMentionCandidate | LucidMentionCandidate)[];
   loading: boolean;
   error: boolean;
   retry: () => void;
