@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { RNHostView, VStack } from '@expo/ui/swift-ui';
 import { frame, onGeometryChange } from '@/lib/ui/modifiers';
 import type { Comment } from '@lucidity/shared';
@@ -12,6 +12,7 @@ export function MentionCommentBody({
   comment: Comment;
   dark: boolean;
 }) {
+  const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   return (
     <VStack
@@ -21,7 +22,7 @@ export function MentionCommentBody({
       ]}
     >
       {width > 0 ? (
-        <RNHostView matchContents>
+        <RNHostView key={fontScale} matchContents>
           <View style={{ width }}>
             <CommentMarkdown
               comment={comment}

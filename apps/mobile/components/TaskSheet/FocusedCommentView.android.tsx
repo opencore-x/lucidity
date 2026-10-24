@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from 'react';
-import { View } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { Column, RNHostView } from '@expo/ui/jetpack-compose';
 import {
   fillMaxWidth,
@@ -11,6 +11,9 @@ import { FocusedCommentThread } from './FocusedCommentThread';
 export function FocusedCommentView(
   props: ComponentProps<typeof FocusedCommentThread>,
 ) {
+  // Reset anchor/read state for a new destination and remeasure embedded text
+  // when Dynamic Type changes; the native host otherwise retains old row sizes.
+  const { fontScale } = useWindowDimensions();
   const [size, setSize] = useState({ width: 0, height: 0 });
   return (
     <Column
@@ -27,7 +30,10 @@ export function FocusedCommentView(
       ]}
     >
       {size.width > 0 && size.height > 0 ? (
-        <RNHostView modifiers={[fillMaxWidth(), weight(1)]}>
+        <RNHostView
+          key={`${props.taskId}:${props.commentId}:${fontScale}`}
+          modifiers={[fillMaxWidth(), weight(1)]}
+        >
           <View style={size}>
             <FocusedCommentThread {...props} />
           </View>

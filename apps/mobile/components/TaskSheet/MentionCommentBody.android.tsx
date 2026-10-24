@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { Column, RNHostView } from '@expo/ui/jetpack-compose';
 import {
   fillMaxWidth,
@@ -15,6 +15,7 @@ export function MentionCommentBody({
   comment: Comment;
   dark: boolean;
 }) {
+  const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   return (
     <Column
@@ -24,7 +25,11 @@ export function MentionCommentBody({
       ]}
     >
       {width > 0 ? (
-        <RNHostView matchContents style={{ position: 'absolute' }}>
+        <RNHostView
+          key={fontScale}
+          matchContents
+          style={{ position: 'absolute' }}
+        >
           <View style={{ width }}>
             <CommentMarkdown
               comment={comment}

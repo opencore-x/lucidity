@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from 'react';
-import { View } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { RNHostView, VStack } from '@expo/ui/swift-ui';
 import { frame, onGeometryChange } from '@/lib/ui/modifiers';
 import { FocusedCommentThread } from './FocusedCommentThread';
@@ -9,6 +9,9 @@ import { FocusedCommentThread } from './FocusedCommentThread';
 export function FocusedCommentView(
   props: ComponentProps<typeof FocusedCommentThread>,
 ) {
+  // Reset anchor/read state for a new destination and remeasure embedded text
+  // when Dynamic Type changes; the native host otherwise retains old row sizes.
+  const { fontScale } = useWindowDimensions();
   const [size, setSize] = useState({ width: 0, height: 0 });
   return (
     <VStack
@@ -24,7 +27,7 @@ export function FocusedCommentView(
       ]}
     >
       {size.width > 0 && size.height > 0 ? (
-        <RNHostView>
+        <RNHostView key={`${props.taskId}:${props.commentId}:${fontScale}`}>
           <View style={size}>
             <FocusedCommentThread {...props} />
           </View>
