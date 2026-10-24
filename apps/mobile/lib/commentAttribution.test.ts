@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Comment } from '@lucidity/shared';
-import { commentAgent, commentAuthorLabel } from './commentAttribution';
+import { commentAgent, commentAuthorLabel, commentLucidRequester } from './commentAttribution';
 
 const comment = {
   authorKind: 'agent',
@@ -58,6 +58,11 @@ test('a shared Lucid reply keeps its invoking person and a human row cannot impe
   const row = { ...comment, lucidInvocation: { invokerId: 'alex' } } as Comment;
   assert.equal(commentAuthorLabel(row, 'Unknown'), '@alex · via Lucid');
   assert.equal(commentAgent(row)?.name, 'Lucid');
+  assert.equal(commentLucidRequester(row, 'alex'), 'Requested by you');
+  assert.equal(commentLucidRequester(row, 'someone-else'), 'Requested by @alex');
+  assert.equal(commentLucidRequester({ ...row, authorHandle: null, authorName: 'Alex' }, null), 'Requested by Alex');
   assert.equal(commentAuthorLabel({ ...row, authorKind: 'human' }, 'Unknown'), '@alex');
   assert.equal(commentAgent({ ...row, authorKind: 'human' }), null);
+  assert.equal(commentLucidRequester({ ...row, authorKind: 'human' }, 'alex'), null);
+  assert.equal(commentLucidRequester(comment, 'alex'), null);
 });

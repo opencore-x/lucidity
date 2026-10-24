@@ -85,7 +85,7 @@ def compose(kind, suffix=''):
 
 wait('Chat queued', seconds=60)
 if os.environ.get('LUCID_CHECK_COMPOSERS_ONLY'):
-    menu('Comment running'); wait('Stop Lucid'); tap('Stop Lucid'); wait('Stopped.', partial=True); compose('comment'); home()
+    menu('Comment running'); wait('Stop Lucid'); tap('Stop Lucid'); wait('Lucid stopped', partial=True); compose('comment'); home()
     menu('Chat queued'); compose('message'); home()
     print('Both mention composers passed.', flush=True)
     sys.exit(0)
@@ -97,7 +97,7 @@ if not os.environ.get('LUCID_CHECK_FROM_COMPOSERS'):
     menu('Older request link'); wait('Later site discussion', partial=True); scrolltap('View request'); wait('View Lucid reply'); shot('chat-old-source'); home()
     menu("Other person's request"); wait('Requested by @ankit', partial=True); assert find('Stop Lucid', tree()) is None; home()
     print('Attribution, source links and invoker controls passed.', flush=True)
-menu('Comment running'); wait('Stop Lucid'); tap('Stop Lucid'); wait('Stopped.', partial=True); compose('comment'); home()
+menu('Comment running'); wait('Stop Lucid'); tap('Stop Lucid'); wait('Lucid stopped', partial=True); compose('comment'); home()
 menu('Chat queued'); compose('message'); home()
 print('Comment Stop and both mention composers passed.', flush=True)
 original = run('shell', 'settings', 'get', 'system', 'font_scale').decode().strip()
@@ -105,7 +105,7 @@ try:
     run('shell', 'settings', 'put', 'system', 'font_scale', '1.4')
     for appearance in ['first', 'second']:
         menu('Chat completed'); wait('Requested by you', partial=True); shot('chat-large-'+appearance); home()
-        menu('Comment completed'); scrolltap('View Lucid reply'); wait('via Lucid', partial=True); shot('comment-large-'+appearance); home()
+        menu('Comment completed'); scrolltap('View Lucid reply'); wait('Requested by you', partial=True); shot('comment-large-'+appearance); home()
         menu('Comment running'); compose('comment', '-large-'+appearance); home()
         menu('Appearance')
     print('Both appearances at 1.4 text scale passed.', flush=True)

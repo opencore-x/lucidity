@@ -1,3 +1,4 @@
+import { useMyUserId } from '@/hooks/useMe';
 import { useSheetStore } from '@/stores/sheetStore';
 import { TaskRecurrenceSection } from './TaskRecurrenceSection.android';
 import { formatCapturedDueDate, displayTaskDueDate } from '@lucidity/shared';
@@ -87,7 +88,7 @@ import { useTaskGoals } from '@/hooks/useTaskGoals';
 import { taskNumberLabel } from '@/lib/taskNumberLabel';
 import { TASK_SHEET_COLORS } from './taskSheetTheme.android';
 import { commentAgentAsset } from './commentAgentAssets';
-import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
+import { commentAgent, commentAuthorLabel, commentLucidRequester } from '@/lib/commentAttribution';
 import type { Assignee } from '@/hooks/useAssignees';
 import { MarkdownView } from '@/components/native/MarkdownView.android';
 import { SmartCaptureSection } from './SmartCaptureSection.android';
@@ -764,7 +765,9 @@ function CommentBody({
 }) {
   const colors = useMaterialColors();
   const agent = commentAgent(comment);
-  const agentAsset = agent ? commentAgentAsset(agent.provider, dark) : null;
+  const requester = commentLucidRequester(comment, useMyUserId());
+  const agentAsset = requester ? dark ? require('@/assets/images/lucidity-mark-chalk.png') : require('@/assets/images/lucidity-mark-ink.png')
+    : agent ? commentAgentAsset(agent.provider, dark) : null;
   return (
     <Column verticalArrangement={{ spacedBy: 6 }} modifiers={[fillMaxWidth()]}>
       <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 8 }}>
@@ -786,17 +789,17 @@ function CommentBody({
             />
           </RNHostView>
         ) : null}
-        <TextButton
+        {requester ? <Text modifiers={[weight(1)]}>Lucid</Text> : <TextButton
           enabled={!!comment.authorHandle}
           onClick={() => comment.authorHandle && onOpenAuthor(comment.authorHandle)}
           modifiers={[weight(1)]}>
           <Text maxLines={2} overflow="ellipsis" modifiers={[fillMaxWidth()]}>
             {commentAuthorLabel(comment, 'Unknown author')}
           </Text>
-        </TextButton>
+        </TextButton>}
       </Row>
       <Text color={colors.onSurfaceVariant} style={{ typography: 'labelSmall' }}>
-        {formatRelativeTime(comment.createdAt)}
+        {requester ? `${requester} · ` : ''}{formatRelativeTime(comment.createdAt)}
       </Text>
       {comment.replyToId ? <TextButton onClick={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })}><Text>View replied comment</Text></TextButton> : null}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={dark} /> : <MarkdownBlock content={comment.content} dark={dark} />}

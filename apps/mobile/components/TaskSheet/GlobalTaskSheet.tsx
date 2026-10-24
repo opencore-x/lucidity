@@ -37,6 +37,7 @@ import {
   datePickerStyle,
   labelsHidden,
   lineLimit,
+  fixedSize,
   truncationMode,
   multilineTextAlignment,
   foregroundStyle,
@@ -70,7 +71,7 @@ import { useTaskGoals } from '@/hooks/useTaskGoals';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks/useComments';
 import { useTaskActivity } from '@/hooks/useTaskActivity';
-import { useMe } from '@/hooks/useMe';
+import { useMe, useMyUserId } from '@/hooks/useMe';
 import { taskTimeline } from '@/lib/taskActivity';
 import { TaskActivityRow } from './TaskActivityRow';
 import { useUser } from '@clerk/clerk-expo';
@@ -90,7 +91,7 @@ import {
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
 import { formatCapturedDueDate } from '@lucidity/shared';
 import { taskNumberLabel } from '@/lib/taskNumberLabel';
-import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
+import { commentAgent, commentAuthorLabel, commentLucidRequester } from '@/lib/commentAttribution';
 import { commentAgentAsset } from './commentAgentAssets';
 
 // Match the tinted, larger SF Symbols that Picker rows render automatically.
@@ -372,9 +373,11 @@ function CommentRow({
   // Branch on authorKind, not `source`. `source` is the legacy field and the server now
   // keeps the two in lockstep, but authorKind is the one that means what it says.
   const agent = commentAgent(comment);
+  const requester = commentLucidRequester(comment, useMyUserId());
   const { colorScheme } = useColorScheme();
   const agentLogoUri = useBundledImageUri(
-    agent ? commentAgentAsset(agent.provider, colorScheme === 'dark') : null,
+    requester ? colorScheme === 'dark' ? require('@/assets/images/lucidity-mark-chalk.png') : require('@/assets/images/lucidity-mark-ink.png')
+      : agent ? commentAgentAsset(agent.provider, colorScheme === 'dark') : null,
   );
   const avatarLocalUri = useRemoteImageUri(agent ? null : avatarUrl);
   return (
@@ -411,15 +414,16 @@ function CommentRow({
             font({ size: 16, weight: 'medium' }),
             lineLimit(3),
             frame({ maxWidth: Infinity, alignment: 'leading' }),
-            ...(onPressAuthor
+            ...(onPressAuthor && !requester
               ? [contentShape(shapes.rectangle()), onTapGesture(onPressAuthor)]
               : []),
           ]}>
-          {displayName}
+          {requester ? 'Lucid' : displayName}
         </Text>
       </HStack>
-      <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), padding({ bottom: 8 })]}>
-        {formatRelativeTime(comment.createdAt)}
+      <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(),
+        fixedSize({ horizontal: false, vertical: true }), padding({ bottom: 8 })]}>
+        {requester ? `${requester} · ` : ''}{formatRelativeTime(comment.createdAt)}
       </Text>
       {comment.replyToId ? <Button label="View replied comment" onPress={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} /> : null}
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
