@@ -1,5 +1,5 @@
 import { compactDiff } from './diffChanges';
-import type { HarnessStreamEvent } from '@lucidity/shared';
+import { withArtifact, type HarnessStreamEvent } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 /** Passive output is history, never a new prompt or a resumable local conversation. */
@@ -13,6 +13,7 @@ export function observeTurn(
       'delta',
       'session',
       'tool_call',
+      'artifact',
       'done',
       'error',
       'cancelled',
@@ -39,6 +40,7 @@ export function observeTurn(
     note: 'Work started on another device. This view does not resend it.',
   };
   if (event.type === 'delta') message.text += event.text;
+  if (event.type === 'artifact') message.artifacts = withArtifact(message.artifacts, event.artifact);
   if (event.type === 'done')
     message = { ...message, text: event.text || message.text, state: 'done', approvals: undefined };
   if (event.type === 'error')

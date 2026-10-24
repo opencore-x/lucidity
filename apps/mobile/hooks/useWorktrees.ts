@@ -1,7 +1,7 @@
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
-import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
+import { sessionProvider, withArtifact, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
 import { canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
@@ -229,6 +229,14 @@ export function useWorktrees() {
           patch((m) => ({
             ...m,
             text: m.text + text,
+            state: 'streaming',
+            note: undefined,
+            lastSeq: seq ?? m.lastSeq,
+          })),
+        onArtifact: (artifact, seq) =>
+          patch((m) => ({
+            ...m,
+            artifacts: withArtifact(m.artifacts, artifact),
             state: 'streaming',
             note: undefined,
             lastSeq: seq ?? m.lastSeq,
