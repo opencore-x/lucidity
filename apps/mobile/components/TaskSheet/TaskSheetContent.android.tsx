@@ -670,7 +670,6 @@ function TextEditor({
 }) {
   const colors = useMaterialColors();
   const text = useNativeState(initial);
-  const textBinding = React.useRef(text);
   const [draft, setDraft] = React.useState(initial);
   const mentions = useCommentMentionSuggestions(mode === 'comment' ? taskId : undefined, draft);
   const field = React.useRef<React.ComponentRef<typeof OutlinedTextField>>(null);
@@ -724,10 +723,9 @@ function TextEditor({
       </OutlinedTextField>
       {mentions.visible ? <CommentMentionSuggestions {...mentions} onSelect={(handle) => {
         const next = completeCommentMention(text.value, handle);
-        textBinding.current.value = next;
         setDraft(next);
-        void field.current?.setSelection(next.length, next.length);
-        void field.current?.focus();
+        // Native setText updates text and its selection together before focus returns.
+        void field.current?.setText(next).then(() => field.current?.focus());
       }} /> : null}
       <Row horizontalArrangement="end" modifiers={[fillMaxWidth()]}>
         <TextButton enabled={!busy} onClick={onCancel}>
