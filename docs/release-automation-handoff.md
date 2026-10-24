@@ -1,6 +1,6 @@
-# Release automation handoff, 24 October 2026
+# Release automation handoff, 25 October 2026
 
-The code is merged; account setup and live acceptance remain. I want future tester additions and npm releases to work from the terminal without repeating browser operations. This checkpoint records that work, not a request to publish a new package.
+The original CLI and npm workflow are merged; account setup and live acceptance remain. The 25 October credential-store correction below is currently local to this checkout. I want future tester additions and npm releases to work from the terminal without repeating browser operations. This checkpoint records that work, not a request to publish a new package.
 
 [PR #476](https://github.com/opencore-x/lucidity/pull/476) added the Playwright tester CLI in `b4367890`, merged as `1ff7ff87`. [PR #477](https://github.com/opencore-x/lucidity/pull/477) added npm trusted publishing in `c8ca5a4f`, merged as `b446058d`. Both preserve commit history. Do not recreate these changes.
 
@@ -8,9 +8,9 @@ The code is merged; account setup and live acceptance remain. I want future test
 
 Himanshu (`hy897433@gmail.com`) was added to the selected `neucleosoft` internal-testing list on 23 October. The list was reloaded and verified, and the invitation email was verified in Gmail Sent. That used the existing signed-in Chrome session, not the new Playwright CLI. Do not resend the invitation. The verified opt-in URL was <https://play.google.com/apps/internaltest/4701680750401863998>.
 
-The pending live test is already authorized for `ankitsejwal@gmail.com`. This CLI has not added that address. Its dedicated profile was still signed out at the last check on 24 October; signing into regular Chrome does not sign into this profile.
+The pending live test is already authorized for `ankitsejwal@gmail.com`. This CLI has not added that address. On 25 October, the user signed into regular Chrome with `--user-data-dir="$HOME/.lucidity/browser/play-console"`, which is the correct profile. The first headless check still reached Google's sign-in page. Playwright's default `--use-mock-keychain` and `--password-store=basic` flags conflicted with regular Chrome's credential storage; the CLI now excludes both. A disposable-profile check reproduced cookie loss with the old flags and verified that the corrected settings preserved a synthetic cookie across two restarts. The six tester fixture tests also passed.
 
-Start with `pnpm play:testers check ankitsejwal@gmail.com`. If it requires login, run `pnpm play:testers login`, sign in as `dev@opencore.in`, and select `opencore software`. The command waits up to ten minutes and verifies access before closing Chrome. Rerun it if an earlier window timed out. The session lives at `~/.lucidity/browser/play-console` outside the checkout, and subsequent commands run headlessly. Only one command can use the profile at a time.
+The real Google session was still unavailable after correcting the flags. Regular Chrome was reopened for a fresh manual sign-in; that sign-in and the live test remain pending. Follow the [manual Chrome login instructions](play-internal-testing.md#manage-testers-from-the-terminal), sign in as `dev@opencore.in`, and select `opencore software`. Quit that instance with **⌘Q** without signing out before running `pnpm play:testers check ankitsejwal@gmail.com`. Closing only its window left Chrome holding the profile on this Mac. The session lives at `~/.lucidity/browser/play-console` outside the checkout, and subsequent commands run headlessly. Only one command can use the profile at a time. Google previously rejected the automated `login` command, so do not send the user through that same attempt again.
 
 After login, complete the authorized test:
 
