@@ -14,5 +14,5 @@ export const fastAiUsage = pgTable('fast_ai_usage', {
 }, t => [
   index('fast_ai_usage_week').on(t.userId, t.reservedAt),
   check('fast_ai_usage_amounts', sql`${t.reservedMicros} > 0 and (${t.costMicros} is null or ${t.costMicros} >= 0)`),
-  check('fast_ai_usage_source', sql`${t.source} in ('command', 'capture', 'day_plan')`),
+  check('fast_ai_usage_source', sql`${t.source} in ('command', 'capture', 'day_plan', 'repository_routing')`),
 ]);
