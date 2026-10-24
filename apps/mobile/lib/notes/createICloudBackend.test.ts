@@ -90,6 +90,10 @@ test('chat attachments require the native verifier, including on older installed
   f.native.presentArtifact = async () => { throw new Error('account changed'); };
   assert.equal((await backend.prepareArtifact!(artifact)).path, 'Moved/screen.png');
   await assert.rejects(backend.presentArtifact!(artifact, 'preview'), /account changed/);
+  f.native.prepareArtifact = async () => {
+    throw new Error('ICloudVaultException: Let iCloud finish syncing. (at ICloudVault/ICloudVaultModule.swift:8)');
+  };
+  await assert.rejects(backend.prepareArtifact!(artifact), { message: 'Let iCloud finish syncing.' });
 });
 
 test('read retains frontmatter, full content and revision for safe editing', async () => {
