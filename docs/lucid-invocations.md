@@ -14,6 +14,8 @@ Local audit evidence is `/private/tmp/lucid-integration-migrations.mjs`, its `-r
 
 The integration review fixed alternative repository README symlinks escaping their allowlisted root in `1b60f533`. Seven routing tests, daemon types and the daemon build pass. The [real Codex repository-to-Code check](repository-routing-learning.md#real-repository-to-code-check-24-october) passes with one verified worktree and one Code turn; it does not establish Jev selection accuracy. The rejected synthetic replay gate and unavailable Claude subscription authentication remain explicit limits. No source was pushed, merged or deployed, and the user's daemon was not restarted.
 
+The [physical iPhone follow-up check](contextual-followups.md#physical-iphone-delivery-24-october) confirms actual delivery through Expo while Lucidity Dev was closed. Exact-source opening remains pending because the test needs a cold-launch fixture address and an unlocked phone. A physical Android device and current signed release binaries remain outstanding.
+
 ### Release sequence
 
 1. Preserve the focused commit history when publication and merge are authorized. Refresh main again and repeat the migration comparison if it has changed. Build release artifacts from the final merged source; local source checks are not signed mobile release artifacts.

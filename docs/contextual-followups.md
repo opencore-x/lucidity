@@ -88,7 +88,39 @@ rollout rather than treating them as compatible follow-up clients. The daemon
 prompt change points general discussion answers to the private controls but does
 not grant general discussion sessions scheduling tools.
 
-No hosted migrations, push delivery, release, daemon restart or deployment was
-performed for this implementation. Before release, verify the final reconciled
-migration order and run a synthetic closed-app push/tap check through the actual
-provider on current iOS and Android binaries.
+No hosted migrations, release, daemon restart or deployment was performed for
+this implementation. The [integration checkpoint](lucid-invocations.md#current-integration-checkpoint-24-october-2026)
+records the passing migration audit and coordinated API/worker rollout sequence.
+Current iOS and Android release binaries still need physical delivery and
+exact-source opening acceptance before production sending is enabled.
+
+## Physical iPhone delivery, 24 October
+
+At approximately 20:41 IST, the real reminder outbox sent one synthetic private
+follow-up through Expo after Lucidity Dev was terminated on the paired iPhone 14
+Pro. Expo accepted the send, and the notification arrived, confirmed in the
+session. The installed development app was `com.lucidity.app.dev`, version 0.10.3
+(2140); the separate Lucidity release app was left unchanged.
+
+This check used the real API handlers, disposable PostgreSQL on port 54429,
+temporary API/Metro ports 4240/4241, synthetic accounts and an explicitly
+registered test device. It exercised actual native notification registration and
+delivery. The fixture imports the production notification-opening hook but
+records its chosen route in a test screen rather than rendering the full app.
+No real task, message or production push setting was changed.
+
+Exact-source opening is not yet verified. The first cold launch did not return
+to the fixture because its bundler address was supplied only as a launch
+argument; the saved address remained `mac-mini.local:8090`. Preparing a second
+check revealed the phone was locked, so iOS refused to relaunch the test app.
+Resume with the phone unlocked, temporarily preserve the fixture bundler address
+across the notification launch, then restore the saved address. A confirmed
+notification delivery is not evidence that this opening check passed. No Android
+device was attached.
+
+The temporary services and disposable database were stopped, test push
+registrations were removed and the original bundler setting was read back
+unchanged. The unfinished local fixture and resume instructions are retained
+outside tracked source in `.context/lucid-followup-phone/`. The first-send log is
+`/private/tmp/lucid-integration-phone-api-first.log`; its registration token is
+not logged. No production sending was enabled.
