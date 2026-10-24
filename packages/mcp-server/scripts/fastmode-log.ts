@@ -1,5 +1,5 @@
 /**
- * What was said to Fast mode lately, read back through the same API and formatter the review
+ * What was said to Fast AI lately, read back through the same API and formatter the review
  * automation uses: `pnpm fastmode:log --since 6h` (or 30m, 2d, an ISO time), `--limit 500`.
  *
  * Uses LUCIDITY_API_KEY and LUCIDITY_API_URL, or else the daemon's ~/.lucidity/config.json, so it

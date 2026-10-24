@@ -2,15 +2,15 @@
 
 ## What we are trying
 
-For the first three days of actual use, remove the need to choose a model before speaking. An ordinary tap starts Fast mode for a new interaction. The phone handles familiar commands locally; uncertain parsing still goes to Jev. When Jev explicitly selects `lucid`, the computer agent receives the remaining request automatically. The pill says “Continuing with Codex…” or “Continuing with Claude…”, uses the existing conversation, and provides Stop.
+For the first three days of actual use, remove the need to choose a model before speaking. An ordinary tap starts Fast AI for a new interaction. The phone handles familiar commands locally; uncertain parsing still goes to Jev. When Jev explicitly selects `lucid`, the computer agent receives the remaining request automatically. The pill says “Continuing with Codex…” or “Continuing with Claude…”, uses the existing conversation, and provides Stop.
 
-Clarifications stay in Fast mode. An unclear classification or a failed action still offers a manual transfer; it does not silently retry a possibly completed mutation. This first trial measures explicit reasoning handoffs before expanding the routing rule.
+Clarifications stay in Fast AI. An unclear classification or a failed action still offers a manual transfer; it does not silently retry a possibly completed mutation. This first trial measures explicit reasoning handoffs before expanding the routing rule.
 
 Replies after a transfer stay with that agent while the pill is open. For example, “make the second one shorter” continues the plan the agent just wrote. Closing the pill ends that button interaction, so the next ordinary tap starts Fast again. The transcript and computer conversation are retained. Long-pressing the navigation button opens Chat directly.
 
 ## Enable and undo
 
-In Voice settings, enable **Automatic handoff trial**. Development builds default to on; release builds default to off. The choice is saved on that device. Turning it off keeps the saved mode preference and requires an explicit transfer to Chat. The extra Chat icon beside Fast mode is removed in both settings; long-press the navigation button for direct Chat. There is no automatic expiry or account-wide rollout.
+In Voice settings, enable **Automatic handoff trial**. Development builds default to on; release builds default to off. The choice is saved on that device. Turning it off keeps the saved mode preference and requires an explicit transfer to Chat. The extra Chat icon beside Fast AI is removed in both settings; long-press the navigation button for direct Chat. There is no automatic expiry or account-wide rollout.
 
 The trial uses the conversation's current agent, otherwise the computer's Chat default. If that provider is unavailable and the other is ready, the next send uses the available provider without replaying an older failed request. A disconnected or unpaired computer leaves the request in the pill with an availability explanation; Retry becomes available when it can send. Closing the pill discards that unsent retry. Agent errors and incomplete replies retain the existing explicit option to continue with the other provider.
 
@@ -22,7 +22,7 @@ Each automatic transfer claims its source event before dispatch so React effect 
 
 ## Diagnostics and the next day's changes
 
-Use the existing **Fast mode review** builtin. The live setup inspected on 27 September 2026 had the old six-hour agent job disabled and the builtin enabled on a two-hour schedule. Do not create a second reviewer. The updated builtin also reviews a small nonempty sample once its oldest pending update is 24 hours old, so low-volume use still gets feedback within the following scheduled checks.
+Use the existing **Fast AI review** builtin. The live setup inspected on 27 September 2026 had the old six-hour agent job disabled and the builtin enabled on a two-hour schedule. Do not create a second reviewer. The updated builtin also reviews a small nonempty sample once its oldest pending update is 24 hours old, so low-volume use still gets feedback within the following scheduled checks.
 
 The command log records:
 

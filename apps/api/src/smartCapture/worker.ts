@@ -2,6 +2,7 @@ import { JevDecisionClient, analyzeCapture, type DecisionClient } from '@lucidit
 import { CaptureContextSchema } from '@lucidity/shared';
 import { captureJobs, captureAttempts, captureServiceState, featureGrants, tasks, projects, and, eq, inArray, isNull, desc, sql } from '@lucidity/db';
 import { db } from '../lib/db.js';
+import { FastAiLimitError, meteredDecisionClient } from '../lib/fastAiUsage.js';
 import { accessibleProjectIds, assertTaskAccess, taskAccessCondition } from '../lib/authz.js';
 import { smartCaptureConfig } from './config.js';
 import { startTaskWorker } from '../lib/taskWorkers.js';
@@ -86,9 +87,9 @@ export async function processNextCapture(options: {
     if (!(eligible as unknown as { rows: { allowed: boolean }[] }).rows[0]?.allowed) {
       await finishFailure('access_changed'); return true;
     }
-    await db.update(captureAttempts).set({ startedAt: new Date() }).where(eq(captureAttempts.id, token));
-    providerStarted = true;
-    const { result, suggestions } = await analyzeCapture(options.client, {
+    const client = meteredDecisionClient(options.client, { userId: job.userId, source: 'capture',
+      dailyLimit: options.dailyLimit, attemptId: token, onStart: () => { providerStarted = true; } });
+    const { result, suggestions } = await analyzeCapture(client, {
       text: task.title,
       capturedAt: capture?.capturedAt ?? task.createdAt!.toISOString(),
       timeZone: capture?.timeZone,
@@ -135,7 +136,21 @@ export async function processNextCapture(options: {
         AND j.status = 'processing' AND t.id = j.task_id
     `);
     if (outage) return false;
-  } catch {
+  } catch (error) {
+    if (error instanceof FastAiLimitError && !providerStarted) {
+      if (error.code === 'duplicate') return true;
+      if (error.code === 'service_paused') {
+        await db.execute(sql`update capture_jobs set status = 'pending', reason = 'service_limit', charged = false,
+          token = null, lease_until = null, available_at = (select paused_until from capture_service_state where id = 'jev')
+          where id = ${id}::uuid and token = ${token}::uuid`);
+        await db.delete(captureAttempts).where(eq(captureAttempts.id, token));
+        return false;
+      }
+      await db.update(captureJobs).set({ status: 'skipped', reason: error.code === 'weekly_limit' ? 'quota_exhausted' : 'service_limit',
+        charged: false, finishedAt: new Date(), token: null }).where(and(eq(captureJobs.id, id), eq(captureJobs.token, token)));
+      await db.delete(captureAttempts).where(eq(captureAttempts.id, token));
+      return true;
+    }
     // No raw provider exceptions, task text, SQL bindings, or credentials in logs.
     await finishFailure('processing_failed');
     if (providerStarted && !options.signal?.aborted) {

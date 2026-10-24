@@ -45,7 +45,7 @@ router.get('/', async (c) => {
   const dueAfter = c.req.query('due_after');
   const createdAfter = c.req.query('created_after');
   const createdBefore = c.req.query('created_before');
-  // Tasks made by voice in Fast mode, which carry the words they were heard as.
+  // Tasks made by voice in Fast AI, which carry the words they were heard as.
   const spokenOnly = c.req.query('spoken') === 'true';
   const sortBy = c.req.query('sort_by');
   const limit = Math.min(

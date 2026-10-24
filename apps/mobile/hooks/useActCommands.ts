@@ -100,7 +100,7 @@ type Heard = { heard: string; readBy: 'phone' | 'jev' };
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** After "add a new task" asks what the task should say, how long the next words count as the answer. */
 const TITLE_WINDOW_MS = 120_000;
-/** What Fast mode asks when an edit leaves out its detail, and the step recorded for the review. */
+/** What Fast AI asks when an edit leaves out its detail, and the step recorded for the review. */
 const QUESTIONS: Record<TaskEditQuestion, { ask: string; did: CommandExecutableStep['kind'] }> = {
   due: { ask: 'When is it due?', did: 'reschedule' },
   comment: { ask: 'What should the comment say?', did: 'comment' },
@@ -130,7 +130,7 @@ function reminderTime(words: string): Date | null {
   }
   return at;
 }
-/** How long a task Fast mode acted on still counts as "it" when nothing is open. */
+/** How long a task Fast AI acted on still counts as "it" when nothing is open. */
 const RECENT_MS = 10 * 60_000;
 /** How long a delete is held back so Undo can bring the task back. As long as the pill stays up. */
 const DELETE_UNDO_MS = 120_000;
@@ -227,7 +227,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const clause = React.useRef<Pick<CommandEvent, 'turnId' | 'step' | 'replyTo' | 'rule' | 'context' | 'jev'>>({});
   /** The last row that asked something ("Which task?", "What should the comment say?"). */
   const lastQuestion = React.useRef<string | null>(null);
-  /** Records one instruction for the Fast mode review. Returns its id for what happens next. */
+  /** Records one instruction for the Fast AI review. Returns its id for what happens next. */
   const note = React.useCallback(
     (heard: string, handledBy: 'phone' | 'jev', outcome: CommandEvent['outcome'], extra: Partial<CommandEvent> = {}) => {
       const id = uuidv7();
@@ -328,7 +328,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       edit: TaskEdit,
       given: Task
     ): { step: CommandExecutableStep; reply?: string } | { ask: TaskEditQuestion } | { fail: string } | null => {
-      // The sheet keeps the task as it was opened; Fast mode's own changes land in the cache.
+      // The sheet keeps the task as it was opened; Fast AI's own changes land in the cache.
       const task = findTask(queryClient, given.id) ?? given;
       const ref = { id: task.id, title: task.title };
       switch (edit.kind) {
@@ -521,7 +521,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     [queryClient]
   );
   /**
-   * Tasks Fast mode acted on lately, newest first, for "Which task?" when an edit that needs one
+   * Tasks Fast AI acted on lately, newest first, for "Which task?" when an edit that needs one
    * is said with no task open. Fetched when no list holds them: the Dashboard loads none.
    */
   const recentTasks = React.useCallback(

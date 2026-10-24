@@ -276,7 +276,7 @@ export function VoiceSettingsSection(_props: { accent: string }) {
 
   return (
     <>
-      <Group title="Lucid button" footer="Start with Quick actions, then continue on your computer when more thinking is needed. Long-press for Chat. Manual restores mode selection." scheme={scheme}>
+      <Group title="Lucid button" footer="Start with Fast AI, then continue on your computer when more thinking is needed. Long-press for Chat. Manual restores mode selection." scheme={scheme}>
         <ChoiceRow label="Automatic handoff trial" value={trial ? 'auto' : 'manual'} choices={[{ id: 'auto', label: 'On' }, { id: 'manual', label: 'Manual' }]} onChange={(value) => setTrial(value === 'auto')} scheme={scheme} />
       </Group>
       <Group

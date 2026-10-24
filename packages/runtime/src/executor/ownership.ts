@@ -76,6 +76,7 @@ export class OwnedExecutor implements AgentExecutor {
     } finally { release(); }
   }
   models() { return this.executor.models?.() ?? Promise.resolve([]); }
+  usage() { return this.executor.usage?.() ?? Promise.reject(new Error('Usage is unavailable.')); }
   commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) { return this.executor.commands?.(input) ?? Promise.resolve([]); }
   steer(id: string, text: string) { return this.executor.steer?.(id, text) ?? Promise.reject(new Error('Steering is unavailable.')); }
   interrupt(id: string) { return this.executor.interrupt?.(id) ?? Promise.resolve(false); }

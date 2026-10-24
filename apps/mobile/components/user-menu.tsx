@@ -9,6 +9,7 @@ import { useMe } from '@/hooks/useMe';
 import { useUnreadCount } from '@/hooks/useNotifications';
 import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
 import { taskSyncLabel } from '@/lib/local-sync/task-status';
+import { useUsageSheetStore } from '@/stores/usageSheetStore';
 
 const AVATAR_SIZE = 36;
 
@@ -135,6 +136,7 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
               onPress={onTaskSync}
             />
           ) : null}
+          <Button label="Usage" systemImage="chart.bar" onPress={() => useUsageSheetStore.getState().open()} />
           <Button
             label={dark ? 'Light Mode' : 'Dark Mode'}
             systemImage={dark ? 'sun.max.fill' : 'moon.fill'}

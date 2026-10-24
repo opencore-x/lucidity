@@ -84,7 +84,12 @@ export class AutomationService {
   ) {
     const previous = this.deps.store.jobs().find((job) => job.id === id);
     const configSignature = JSON.stringify({ schedule, enabled });
-    if (previous?.configSignature === configSignature) return;
+    if (previous?.configSignature === configSignature) {
+      if (previous.name !== name) {
+        this.deps.store.saveJob({ ...previous, name, updatedAt: this.now().toISOString() });
+      }
+      return;
+    }
     const now = this.now().toISOString();
     this.deps.store.saveJob({
       id,

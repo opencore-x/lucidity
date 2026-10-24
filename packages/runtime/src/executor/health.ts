@@ -89,6 +89,10 @@ export class HealthAwareExecutor implements AgentExecutor {
   async commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
     return (await this.executor.commands?.(input)) ?? [];
   }
+  async usage() {
+    if (!this.executor.usage) throw new Error('Usage is unavailable.');
+    return this.executor.usage();
+  }
   withOwnership<T>(input: ExecutorRunInput, action: () => Promise<T>): Promise<T> {
     return this.executor.withOwnership ? this.executor.withOwnership(input, action) : action();
   }

@@ -1,6 +1,6 @@
 {
-  "id": "ce524382-f8ed-46e4-9378-cd1131a640d6",
-  "prevId": "f5c35ec4-8e36-4839-abf7-3f4ad2d6692f",
+  "id": "beda922d-6285-4ea0-9581-4bdbb38e748d",
+  "prevId": "24db2dc9-3be1-4c0c-bfd0-b8b04dffddf8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -796,86 +796,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.comment_mentions": {
-      "name": "comment_mentions",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "comment_id": {
-          "name": "comment_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "handle": {
-          "name": "handle",
-          "type": "varchar(30)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "active": {
-          "name": "active",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "comment_mentions_comment_id_comments_id_fk": {
-          "name": "comment_mentions_comment_id_comments_id_fk",
-          "tableFrom": "comment_mentions",
-          "tableTo": "comments",
-          "columnsFrom": [
-            "comment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "comment_mentions_user_id_users_id_fk": {
-          "name": "comment_mentions_user_id_users_id_fk",
-          "tableFrom": "comment_mentions",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "comment_mentions_comment_user_unique": {
-          "name": "comment_mentions_comment_user_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "comment_id",
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.comments": {
       "name": "comments",
       "schema": "",
@@ -1613,12 +1533,6 @@
         },
         "task_id": {
           "name": "task_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "comment_id": {
-          "name": "comment_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -3659,12 +3573,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "notification_id": {
-          "name": "notification_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "delivery_key": {
           "name": "delivery_key",
           "type": "varchar(150)",
@@ -3797,19 +3705,6 @@
           "tableTo": "task_occurrences",
           "columnsFrom": [
             "occurrence_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "reminder_deliveries_notification_id_notifications_id_fk": {
-          "name": "reminder_deliveries_notification_id_notifications_id_fk",
-          "tableFrom": "reminder_deliveries",
-          "tableTo": "notifications",
-          "columnsFrom": [
-            "notification_id"
           ],
           "columnsTo": [
             "id"
@@ -4908,12 +4803,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
-        },
-        "comment_id": {
-          "name": "comment_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         },
         "actor_id": {
           "name": "actor_id",
@@ -7429,6 +7318,107 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "public.fast_ai_usage": {
+      "name": "fast_ai_usage",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "varchar(24)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved_micros": {
+          "name": "reserved_micros",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cost_micros": {
+          "name": "cost_micros",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reserved_at": {
+          "name": "reserved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "fast_ai_usage_week": {
+          "name": "fast_ai_usage_week",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "reserved_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "fast_ai_usage_user_id_users_id_fk": {
+          "name": "fast_ai_usage_user_id_users_id_fk",
+          "tableFrom": "fast_ai_usage",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "fast_ai_usage_amounts": {
+          "name": "fast_ai_usage_amounts",
+          "value": "\"fast_ai_usage\".\"reserved_micros\" > 0 and (\"fast_ai_usage\".\"cost_micros\" is null or \"fast_ai_usage\".\"cost_micros\" >= 0)"
+        },
+        "fast_ai_usage_source": {
+          "name": "fast_ai_usage_source",
+          "value": "\"fast_ai_usage\".\"source\" in ('command', 'capture', 'day_plan')"
+        }
+      },
+      "isRLSEnabled": false
     }
   },
   "enums": {
@@ -7538,8 +7528,7 @@
         "assigned",
         "commented",
         "stale",
-        "digest",
-        "mentioned"
+        "digest"
       ]
     },
     "public.notification_target": {

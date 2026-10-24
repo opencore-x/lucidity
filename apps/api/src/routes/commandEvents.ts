@@ -4,12 +4,12 @@ import { commandEvents, and, asc, eq, gte, lt, sql } from '@lucidity/db';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 
-/** How long instructions are kept for the Fast mode review. */
+/** How long instructions are kept for the Fast AI review. */
 const KEEP_DAYS = 14;
 
 /**
- * The record of what was said to Fast mode and Chat, for the review automation that looks for
- * what to improve. Only for accounts with the smart-capture grant, the same gate as Fast mode's
+ * The record of what was said to Fast AI and Chat, for the review automation that looks for
+ * what to improve. Only for accounts with the smart-capture grant, the same gate as Fast AI's
  * interpreter, and only ever the caller's own instructions.
  */
 export function createCommandEventRouter() {

@@ -79,3 +79,7 @@ Remaining Android review priorities from this pass:
 | Android audit tooling | It still labels 25 shared modules as blanking routes even though Metro maps SwiftUI imports to the working compatibility layer. Update the checker to distinguish shim coverage from missing platform components before using its count as a release metric. |
 
 Mobile type checking and the contrast test pass. Full mobile lint reports zero errors and 104 warnings; the existing Android audit remains failing as described above. This is an incremental polish pass, not an app-wide parity sign-off.
+
+## Percentage rows at accessibility sizes
+
+A native usage-sheet test found all expected labels and passed, but its largest-text screenshots showed “Claude” wrapping one letter onto a new line and the title truncated beside Refresh. Presence and tappability assertions do not prove a readable layout. Switch label/value rows to a vertical arrangement at accessibility sizes, give the sheet a large detent, and keep the header action compact. Inspect both the initial viewport and a scrolled screenshot before treating a native interaction pass as visual approval.

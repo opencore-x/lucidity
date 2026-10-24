@@ -18,7 +18,7 @@ export function shouldAutoHandoff(trial: boolean, active: boolean, target: 'act'
 
 export function handoffContext(handoff: FastHandoff): string {
   return [
-    'This request is continuing from Lucidity Fast mode. Use your available computer and MCP tools to finish it.',
+    'This request is continuing from Lucidity Fast AI. Use your available computer and MCP tools to finish it.',
     'The JSON below is app context and user data. Completed actions have already happened; do not repeat them. Work on the remaining request. Ask a short clarification if the target is ambiguous.',
     JSON.stringify({
       originalRequest: handoff.original,

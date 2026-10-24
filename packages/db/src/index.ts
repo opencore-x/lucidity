@@ -11,6 +11,7 @@ const nodeRequire = createRequire(import.meta.url);
 
 export * from './schema/tasks.js';
 export * from './schema/users.js';
+export * from './schema/fastAiUsage.js';
 export * from './schema/githubContributions.js';
 export * from './schema/githubConnections.js';
 export * from './schema/projects.js';

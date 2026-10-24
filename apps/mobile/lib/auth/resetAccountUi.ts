@@ -3,10 +3,12 @@ import { useProjectSheetStore } from '../../stores/projectSheetStore';
 import { useRequestSheetStore } from '../../stores/requestSheetStore';
 import { useTeamsStore } from '../../stores/teamsStore';
 import { useNoteSearchSelection } from '../vault-search/selection';
+import { useUsageSheetStore } from '../../stores/usageSheetStore';
 import { useToastStore } from '../../stores/toastStore';
 
 /** Sheets keep copies of API records outside React Query. */
 export function resetAccountUi(): void {
+  useUsageSheetStore.getState().close();
   useToastStore.getState().hideToast();
   useSheetStore.getState().resetState();
   useProjectSheetStore.setState({ project: null, isPresented: false });

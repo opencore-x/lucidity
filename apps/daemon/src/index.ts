@@ -75,7 +75,7 @@ const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
  *  tomorrow while staying well inside a day's worth of model calls. */
 const EXTRACTION_INTERVAL_HOURS = 4;
 
-/** The checkout the Fast mode review reads to make its proposals exact. */
+/** The checkout the Fast AI review reads to make its proposals exact. */
 const LUCIDITY_REPO = 'opencore/lucidity';
 
 /** Delay between acking a restart-inducing `setConfig` and exiting, so the reply flushes
@@ -374,15 +374,15 @@ async function main(): Promise<void> {
     frequency: 'interval',
     everyHours: EXTRACTION_INTERVAL_HOURS,
   });
-  // Rewords tasks made by voice in Fast mode against what was actually said.
+  // Rewords tasks made by voice in Fast AI against what was actually said.
   automations.registerBuiltin('builtin:voice-review', 'Voice task review', {
     ...daily('00:00'),
     frequency: 'interval',
     everyHours: 4,
   });
-  // Files what Fast mode should read better as Lucidity tasks. Checks every two hours; a check with
+  // Files what Fast AI should read better as Lucidity tasks. Checks every two hours; a check with
   // too little new to learn from costs one API call and no model run.
-  automations.registerBuiltin('builtin:fastmode-review', 'Fast mode review', {
+  automations.registerBuiltin('builtin:fastmode-review', 'Fast AI review', {
     ...daily('00:00'),
     frequency: 'interval',
     everyHours: 2,
@@ -449,6 +449,7 @@ async function main(): Promise<void> {
     harness,
     controls,
     models: (provider) => providers[provider].models(),
+    usage: (provider) => providers[provider].usage(),
     commands: async (provider, context) => {
       const commands = await providers[provider].commands({
         ...commandContext(context, config), mcp: context ? codingMcp : mcp,

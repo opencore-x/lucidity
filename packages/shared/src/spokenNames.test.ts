@@ -31,7 +31,7 @@ test('anything that is not certainly a name stays as heard', () => {
     'do the chores',
     'open the lucid city project', // Lucidity has four sounds: too few
     'open notes and add a task to finance',
-    // Said to Fast mode on 2026-09-25, against the real names.
+    // Said to Fast AI on 2026-09-25, against the real names.
     'Open voice setting',
     'Open vacation in Goa',
     'Add go to the railway station at 6 PM on Sunday',

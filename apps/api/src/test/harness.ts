@@ -80,7 +80,7 @@ const MIGRATIONS_DIR = join(
  */
 export async function resetDatabase(db: {
   execute: (q: string) => Promise<unknown>;
-}): Promise<void> {
+}, options: { betaAccess?: boolean } = {}): Promise<void> {
   // Track what has run rather than probing for one table from one migration. The
   // old guard was `to_regclass('public.organizations')`, which meant that once the
   // database existed no LATER migration ever applied — so adding a table left the
@@ -133,6 +133,7 @@ export async function resetDatabase(db: {
       `INSERT INTO ai_consents (user_id, granted, disclosure_version) VALUES ('${u.id}', true, 'harness')`,
     );
   }
+  if (options.betaAccess === false) await db.execute(`DELETE FROM feature_grants WHERE reason = 'Fast AI beta'`);
 }
 
 export type ApiResponse = { status: number; body: any };

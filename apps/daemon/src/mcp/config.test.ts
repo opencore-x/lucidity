@@ -1,10 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { DaemonConfig } from '../config.js';
-import { buildLucidityMcpConfig } from './config.js';
+import { buildCodingMcpConfig, buildLucidityMcpConfig } from './config.js';
+
+test('coding exposes the Lucidity tool catalog even when companion tasks are off', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-coding-mcp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const memory of [false, true]) {
+    const config = {
+      apiKey: 'test', apiUrl: 'https://api.example.test',
+      notesPath: join(dir, 'notes'), vaultPath: join(dir, 'memory'),
+      capabilities: { tasks: false, memory, connected: false, automations: false },
+    } as DaemonConfig;
+    const wiring = buildCodingMcpConfig(config, dir);
+    assert.deepEqual(wiring.allowedTools, ['mcp__lucidity__*']);
+    const { lucidity } = JSON.parse(readFileSync(wiring.configPath, 'utf8')).mcpServers;
+    assert.equal(lucidity.env.LUCIDITY_API_KEY, config.apiKey);
+    assert.equal(lucidity.env.LUCIDITY_NOTES_PATH, config.notesPath);
+    assert.equal(lucidity.env.LUCIDITY_VAULT_PATH, memory ? config.vaultPath : undefined);
+    assert.ok(lucidity.env.LUCIDITY_DAEMON_CONFIG_PATH);
+    assert.equal(statSync(wiring.configPath).mode & 0o777, 0o600);
+    if (!memory) assert.equal(buildLucidityMcpConfig(config, dir), undefined);
+  }
+});
 
 test('automation tools require their own companion capability even when Tasks is enabled', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-capabilities-'));

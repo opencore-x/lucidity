@@ -36,6 +36,18 @@ function tmpStore() {
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
+test('usage replies are read-only and provider failures do not expose raw diagnostics', async () => {
+  const { deps, sent } = harness({});
+  const usage = { provider: 'codex' as const, status: 'available' as const, sampledAt: new Date().toISOString(), windows: [] };
+  deps.usage = async (provider) => { assert.equal(provider, 'codex'); return usage; };
+  await dispatchRequest(JSON.stringify({ id: rid(990), kind: 'usage', provider: 'codex' }), deps);
+  assert.deepEqual(sent, [{ kind: 'usage', requestId: rid(990), usage }]);
+  deps.usage = async () => { throw new Error('private provider credentials'); };
+  await dispatchRequest(JSON.stringify({ id: rid(991), kind: 'usage', provider: 'codex' }), deps);
+  assert.equal(JSON.stringify(sent).includes('private provider credentials'), false);
+  assert.equal((sent.at(-1) as unknown as { type: string }).type, 'error');
+});
+
 test('legacy worker starts share ownership with pulls and follow-ups until teardown completes', async () => {
   const store = tmpStore();
   const { deps, sent } = harness({}, store);

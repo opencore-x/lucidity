@@ -27,7 +27,7 @@ export function taskSyncLabel(sync: Status) {
       : 'Connect to download tasks';
   if (!sync.status.connected) return 'Tasks saved on this device';
   if (sync.status.downloading || sync.status.uploading) return 'Syncing tasks…';
-  return 'Up to date';
+  return 'Sync';
 }
 
 export function taskSyncNeedsSignIn(sync: Status) {

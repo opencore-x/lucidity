@@ -51,6 +51,33 @@ test('explicit remote design MCP maps HTTP auth and tool scopes without enabling
   }
 });
 
+test('a coding MCP wildcard exposes the full server catalog without inheriting its old tool filter', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-coding-mcp-'));
+  try {
+    const configPath = join(dir, 'mcp.json');
+    writeFileSync(configPath, JSON.stringify({ mcpServers: {
+      lucidity: { command: process.execPath, args: ['/fixture/mcp.js'], env: { LUCIDITY_API_KEY: 'test' } },
+    } }));
+    const inherited = { mcp_servers: {
+      lucidity: { command: 'old-server', enabled_tools: ['get_automations'], disabled_tools: ['create_task'] },
+      personal: { command: 'other-server' },
+    } };
+    const mcp = { configPath, allowedTools: ['mcp__lucidity__*'] };
+    const config = codexRunConfig({ userPrompt: 'Create a follow-up task', permissionMode: 'auto', mcp }, inherited);
+    assert.deepEqual(config.mcp_servers, {
+      personal: { command: 'other-server', enabled: false },
+      lucidity: {
+        command: process.execPath, args: ['/fixture/mcp.js'], env: { LUCIDITY_API_KEY: 'test' },
+        enabled: true, required: true, default_tools_approval_mode: 'approve',
+      },
+    });
+    const noTools = codexRunConfig({ userPrompt: 'Interpret only', noTools: true, mcp }, inherited);
+    assert.equal((noTools.mcp_servers as Record<string, { enabled: boolean }>).lucidity!.enabled, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 class FakeCodex implements CodexConnection {
   events = new AsyncQueue<RpcMessage>();
   calls: { method: string; params: any }[] = [];
@@ -108,6 +135,23 @@ class FakeCodex implements CodexConnection {
     this.events.end();
   }
 }
+
+test('usage reads account limits without creating a thread or starting inference, and closes on failure', async () => {
+  for (const fail of [false, true]) {
+    const rpc = new FakeCodex();
+    const original = rpc.request.bind(rpc);
+    rpc.request = async <T>(method: string, params: unknown): Promise<T> => {
+      if (method !== 'account/rateLimits/read') return original(method, params);
+      if (fail) throw new Error('unavailable');
+      return { rateLimits: { secondary: { usedPercent: 42, windowDurationMins: 10080 } } } as T;
+    };
+    const executor = new CodexExecutor({ connect: () => rpc });
+    if (fail) await assert.rejects(executor.usage(), /unavailable/);
+    else assert.equal((await executor.usage()).windows[0]?.usedPercent, 42);
+    assert.ok(rpc.closed);
+    assert.ok(!rpc.calls.some(c => /^(thread|turn)\//.test(c.method)));
+  }
+});
 
 test('Codex keeps request ownership until connection teardown finishes', async () => {
   const connection = new FakeCodex();

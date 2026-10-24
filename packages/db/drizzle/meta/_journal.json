@@ -474,22 +474,36 @@
     {
       "idx": 67,
       "version": "7",
-      "when": 1792791371649,
-      "tag": "0067_chat_task_links",
+      "when": 1792789275403,
+      "tag": "0067_fast_ai_weekly_usage",
       "breakpoints": true
     },
     {
       "idx": 68,
       "version": "7",
-      "when": 1792808296962,
-      "tag": "0068_comment_mentions",
+      "when": 1792791085990,
+      "tag": "0068_fast_ai_one_dollar_weekly",
       "breakpoints": true
     },
     {
       "idx": 69,
       "version": "7",
+      "when": 1792791371649,
+      "tag": "0069_chat_task_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1792808296962,
+      "tag": "0070_comment_mentions",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
       "when": 1792810122226,
-      "tag": "0069_mention_push_delivery",
+      "tag": "0071_mention_push_delivery",
       "breakpoints": true
     }
   ]

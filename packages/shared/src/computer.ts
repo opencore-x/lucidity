@@ -62,6 +62,7 @@ export type ComputerFeature =
   | 'briefing'
   | 'attention'
   | 'models'
+  | 'usage'
   | 'commands'
   | 'steer'
   | 'permission'
@@ -151,6 +152,7 @@ export function computerAvailability(
       'getConfig',
       'getAutomations',
       'models',
+      'usage',
       'commands',
       'repos',
       'prs',

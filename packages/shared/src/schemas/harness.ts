@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AiUsageSchema } from '../aiUsage.js';
 import { WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
 import {
   VoiceCaptureAudioSchema,
@@ -409,6 +410,11 @@ export const ModelsRequestSchema = HarnessRequestBase.extend({
   provider: AgentProviderSchema,
 });
 
+export const UsageRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('usage'),
+  provider: AgentProviderSchema,
+});
+
 export const CommandsRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('commands'),
   provider: AgentProviderSchema,
@@ -473,6 +479,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   SteerRequestSchema,
   PermissionRequestSchema,
   ModelsRequestSchema,
+  UsageRequestSchema,
   CommandsRequestSchema,
   AskRequestSchema,
   BriefingRequestSchema,
@@ -716,6 +723,11 @@ export const ModelsResponseSchema = HarnessResponseBase.extend({
   models: z.array(AgentModelOptionSchema),
 });
 
+export const UsageResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('usage'),
+  usage: AiUsageSchema,
+});
+
 export const CommandsResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('commands'),
   provider: AgentProviderSchema,
@@ -748,6 +760,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   }),
   ControlResponseSchema,
   ModelsResponseSchema,
+  UsageResponseSchema,
   CommandsResponseSchema,
   AskResponseSchema,
   BriefingResponseSchema,

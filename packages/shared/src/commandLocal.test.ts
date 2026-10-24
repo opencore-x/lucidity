@@ -193,7 +193,7 @@ test('going back, and only when that is all it says', () => {
   for (const said of ['Go back', 'back', 'take me back', 'go back to the previous screen', 'previous page', 'Go back please'])
     assert.deepEqual(resolveLocalCommand(said, context), { kind: 'back' }, said);
   assert.deepEqual(resolveLocalCommand('go back to projects', context), go('projects'));
-  assert.deepEqual(resolveLocalCommand('Back to home', context), go('dash'), 'said to Fast mode on 2026-09-25');
+  assert.deepEqual(resolveLocalCommand('Back to home', context), go('dash'), 'said to Fast AI on 2026-09-25');
   assert.equal(resolveLocalCommand('back up the database', context), null);
   assert.equal(describeLocalStep({ kind: 'back' }), 'Going back.');
 });
@@ -270,7 +270,7 @@ test('the title and description of the open task', () => {
   assert.deepEqual(answerTo('title', 'pack for goa'), { kind: 'rename', title: 'Pack for goa' });
   assert.deepEqual(answerTo('newDescription', 'meet at gate 2'), { kind: 'describe', text: 'Meet at gate 2', mode: 'set' });
   assert.equal(taskEdit('call mom', []), null, 'a call, not a rename');
-  assert.equal(addedTaskWords('Add a description Segovia one day Bharat train'), null, 'said to Fast mode on 2026-09-25');
+  assert.equal(addedTaskWords('Add a description Segovia one day Bharat train'), null, 'said to Fast AI on 2026-09-25');
 });
 
 test('status and priority of the open task', () => {
@@ -402,6 +402,6 @@ test('"second mile" is the second milestone, as speech recognition cuts it', () 
     { kind: 'milestone', id: 'm1', title: 'M9: iPad' },
     { kind: 'milestone', id: 'm2', title: 'M10: Journal' },
   ] as const;
-  assert.deepEqual(resolveLocalCommand('Open second Mile', { ...context, onScreen }), open('milestone', 'm2', 'M10: Journal'), 'said to Fast mode on 2026-09-26');
+  assert.deepEqual(resolveLocalCommand('Open second Mile', { ...context, onScreen }), open('milestone', 'm2', 'M10: Journal'), 'said to Fast AI on 2026-09-26');
   assert.deepEqual(ordinalReference('the first mile'), { position: 1, kind: 'milestone' });
 });
