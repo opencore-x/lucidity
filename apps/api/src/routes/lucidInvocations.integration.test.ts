@@ -147,9 +147,29 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
       await action(run.id, 'claim', token);
       await alice(remove ? 'DELETE' : 'PATCH', `/api/tasks/${taskId}/comments/${sent.body.id}`, remove ? undefined : { content: 'Changed request' });
       const result = await action(run.id, 'complete', token, { content: 'Outdated answer' });
-      assert.equal(remove ? result.status : result.body.invocation.status, remove ? 404 : 'invalidated');
+      assert.equal(result.body.invocation.status, 'invalidated');
       assert.equal((await db.select().from(comments).where(eq(comments.id, run.replyId))).length, 0);
     }
+  });
+  test('deleting a completed source preserves attribution and prevents replay', async () => {
+    for (const kind of ['comment', 'message']) {
+      const sent = await (kind === 'comment' ? comment() : message());
+      const run = sent.body.lucidInvocation, token = uuidv7();
+      await action(run.id, 'claim', token);
+      const done = await action(run.id, 'complete', token, { content: 'A shared answer.' });
+      if (kind === 'comment') {
+        await alice('DELETE', `/api/tasks/${taskId}/comments/${sent.body.id}`);
+        assert.equal((await alice('GET', `/api/tasks/${taskId}/comments/${sent.body.id}`)).status, 404);
+        assert.equal((await comment({ id: sent.body.id })).status, 409);
+        assert.equal((await bob('GET', `/api/tasks/${taskId}/comments/${done.body.invocation.replyId}`)).body.lucidInvocation.id, run.id);
+      } else {
+        await db.delete(messages).where(eq(messages.id, sent.body.id));
+        assert.equal((await message({ id: sent.body.id })).status, 409);
+        const reply = (await bob('GET', `/api/conversations/${conversationId}/messages?at=${done.body.invocation.replyId}`)).body[0];
+        assert.equal(reply.lucidInvocation.id, run.id);
+      }
+    }
+    assert.equal((await db.select().from(lucidInvocations)).length, 2);
   });
   test('editing earlier context invalidates a running answer', async () => {
     const previous = await comment({ invokeLucid: false, content: 'An old measurement' });

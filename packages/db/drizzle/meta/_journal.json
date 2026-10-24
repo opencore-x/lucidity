@@ -512,6 +512,13 @@
       "when": 1792829227682,
       "tag": "0072_lucid_invocations",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1792833129331,
+      "tag": "0073_retain_lucid_source_receipts",
+      "breakpoints": true
     }
   ]
 }

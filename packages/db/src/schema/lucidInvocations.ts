@@ -2,16 +2,16 @@ import { pgTable, uuid, text, timestamp, unique, index, check } from 'drizzle-or
 import { sql } from 'drizzle-orm';
 import { users } from './users.js';
 import { tasks } from './tasks.js';
-import { comments } from './comments.js';
-import { conversations, messages } from './conversations.js';
+import { conversations } from './conversations.js';
 
 export const lucidInvocations = pgTable('lucid_invocations', {
   id: uuid('id').primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
-  commentId: uuid('comment_id').references(() => comments.id, { onDelete: 'cascade' }),
+  // Keep source identities after deletion to prevent replay and retain reply attribution.
+  commentId: uuid('comment_id'),
   conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
-  messageId: uuid('message_id').references(() => messages.id, { onDelete: 'cascade' }),
+  messageId: uuid('message_id'),
   sourceRevision: text('source_revision').notNull(),
   contextHash: text('context_hash'),
   status: text('status').$type<'queued' | 'running' | 'completed' | 'stopped' | 'failed' | 'invalidated'>().notNull().default('queued'),

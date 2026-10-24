@@ -70,7 +70,7 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
   }
   const [source] = await db.select().from(messages).where(and(eq(messages.id, row.messageId!), eq(messages.conversationId, row.conversationId!)));
   if (!source || source.senderUserId !== row.userId || source.senderKind !== 'human' || source.taskId || source.commentId || isObjectionableMessage(source.content) ||
-    hash(source.content) !== row.sourceRevision) throw unavailable();
+    hash([source.content, source.createdAt]) !== row.sourceRevision) throw unavailable();
   const history = await db.select({ id: messages.id, author: users.name, kind: messages.senderKind, content: messages.content })
     .from(messages).innerJoin(users, eq(users.id, messages.senderUserId))
     .where(and(eq(messages.conversationId, row.conversationId!), sql`${messages.id} < ${source.id}::uuid`)).orderBy(desc(messages.id)).limit(30);
@@ -88,10 +88,11 @@ export async function enqueueLucid(source: typeof comments.$inferSelect | typeof
     userId: comment ? source.userId : source.senderUserId,
     taskId: comment ? source.taskId : null, commentId: comment ? source.id : null,
     conversationId: comment ? null : source.conversationId, messageId: comment ? null : source.id,
-    sourceRevision: hash(comment ? [source.content, source.updatedAt] : source.content), detail: waitingDetail,
-  }).returning();
-  await invocationContext(row!);
-  return publicInvocation(row!);
+    sourceRevision: hash([source.content, comment ? source.updatedAt : source.createdAt]), detail: waitingDetail,
+  }).onConflictDoNothing().returning();
+  if (!row) throw createError('INVOCATION_SOURCE_USED', 'This request was already handled. Send a new message to start another run.', 409);
+  await invocationContext(row);
+  return publicInvocation(row);
 }
 
 export async function withLucidInvocations<T extends { id: string }>(rows: T[]) {
