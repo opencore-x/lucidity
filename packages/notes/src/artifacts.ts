@@ -17,7 +17,9 @@ function contained(root: string, path: string) {
   return !!rel && !rel.startsWith('..' + sep) && rel !== '..' && !isAbsolute(rel);
 }
 function segment(value: string) {
-  return value.normalize('NFC').replace(/[\/\\\u0000-\u001f:]/g, '-').replace(/^\.+/, '').trim().slice(0, 120) || 'Untitled';
+  let name = value.normalize('NFC').replace(/[\/\\\u0000-\u001f:]/g, '-').replace(/^\.+/, '').trim().slice(0, 120);
+  while (Buffer.byteLength(name) > 180) name = Array.from(name).slice(0, -1).join('');
+  return name || 'Untitled';
 }
 async function directory(root: string, parts: string[]) {
   let current = root;
@@ -66,7 +68,11 @@ export async function saveArtifact(root: string, source: string, options: {
     const id = hash.digest('hex');
     // A fresh directory makes publication atomic without ever replacing a user-edited copy.
     const destination = await directory(folder, [randomUUID()]);
-    const name = segment(basename(source));
+    const original = basename(source);
+    const extension = extname(original);
+    const name = /^\.[a-z0-9]{1,16}$/i.test(extension)
+      ? segment(original.slice(0, -extension.length)) + extension
+      : segment(original);
     const path = relative(vault, join(destination, name)).split(sep).join('/');
     const artifact = ArtifactSchema.parse({ id, path, name, size,
       mediaType: mediaTypes[extname(name).toLowerCase()] ?? 'application/octet-stream',
