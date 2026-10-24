@@ -451,3 +451,5 @@ export * from './commentMentions.js';
 
 export { AiUsageSchema, AiUsageWindowSchema } from './aiUsage.js';
 export type { AiUsage, AiUsageWindow } from './aiUsage.js';
+
+export * from './artifacts.js';
