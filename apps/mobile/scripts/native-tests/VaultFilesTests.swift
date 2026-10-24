@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 @main
 enum VaultFilesTests {
@@ -101,6 +102,20 @@ enum VaultFilesTests {
     precondition(remainingAttachment == document)
     precondition(remainingNote["content"] as? String == "Both edits\n")
     checks += 1
+    let artifactID = SHA256.hash(data: document).map { String(format: "%02x", $0) }.joined()
+    let prepared = try vault.artifactSnapshot("Travel/ticket.pdf", id: artifactID, size: document.count, metadataURLs: [], cacheRoot: sources)
+    precondition(prepared.path == "Travel/ticket.pdf")
+    let preparedBytes = try Data(contentsOf: prepared.url)
+    precondition(preparedBytes == document)
+    try manager.moveItem(at: root.appendingPathComponent("Travel/ticket.pdf"), to: root.appendingPathComponent("Travel/Renamed.pdf"))
+    try manager.removeItem(at: root.appendingPathComponent("Travel/ticket (2).pdf"))
+    let moved = try vault.artifactSnapshot("Travel/ticket.pdf", id: artifactID, size: document.count, metadataURLs: [], cacheRoot: sources)
+    precondition(moved.path == "Travel/Renamed.pdf")
+    try Data("edited output".utf8).write(to: root.appendingPathComponent("Travel/Renamed.pdf"))
+    try expect(.artifactUnavailable) { _ = try vault.artifactSnapshot("Travel/ticket.pdf", id: artifactID, size: document.count, metadataURLs: [], cacheRoot: sources) }
+    try expect(.invalidPath) { _ = try vault.artifactSnapshot("../outside", id: artifactID, size: document.count, metadataURLs: [], cacheRoot: sources) }
+    try expect(.changed) { _ = try changingAccount.artifactSnapshot("Travel/ticket.pdf", id: artifactID, size: document.count, metadataURLs: [], cacheRoot: sources) }
+    checks += 2
     print("VaultFiles: \(checks) safety checks passed")
   }
 }

@@ -132,7 +132,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   runtimeVersion: '7-android-performance',
   ios: {
     // Preserve the iCloud variant while adding the diagnostic module.
-    runtimeVersion: iCloudVaultEnabled ? '9-icloud-journal-watch-performance' : '7-watch-performance',
+    runtimeVersion: iCloudVaultEnabled ? '10-icloud-chat-artifacts' : '7-watch-performance',
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,

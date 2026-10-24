@@ -18,3 +18,5 @@ export type VaultNote = VaultEntry & {
   content: string;
   revision: string;
 };
+
+export type ArtifactPreview = { path: string; uri: string; thumbnailUri?: string };

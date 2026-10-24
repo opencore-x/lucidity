@@ -46,6 +46,9 @@ export interface SearchHit {
  * coordinated (iCloud) backend fits the same shape.
  */
 export interface NotesBackend {
+  prepareArtifact?(artifact: import('@lucidity/shared').Artifact): Promise<import('../../modules/icloud-vault/src/ICloudVault.types').ArtifactPreview>;
+  presentArtifact?(artifact: import('@lucidity/shared').Artifact, action: 'preview' | 'export'): Promise<void>;
+  releaseArtifact?(uri: string): Promise<void>;
   storage?: 'icloud' | 'device';
   scope?(): Promise<string>;
   requestDownloads?(paths: string[]): Promise<void>;

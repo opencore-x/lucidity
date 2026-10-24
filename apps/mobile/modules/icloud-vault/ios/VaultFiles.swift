@@ -3,7 +3,7 @@ import CryptoKit
 import Darwin
 
 enum VaultFailure: String, Error, LocalizedError {
-  case unavailable, invalidPath, missing, exists, changed, conflict, downloading, invalidText, tooLarge, tooLargeDocument, previewUnavailable, busy, io
+  case unavailable, invalidPath, missing, exists, changed, conflict, downloading, invalidText, tooLarge, tooLargeDocument, previewUnavailable, busy, io, artifactUnavailable
 
   var errorDescription: String? {
     switch self {
@@ -18,6 +18,7 @@ enum VaultFailure: String, Error, LocalizedError {
     case .tooLarge: return "This note is too large to edit on this device. Open it on your computer."
     case .tooLargeDocument: return "This file is larger than 100 MB. Open it in Files or on your computer."
     case .previewUnavailable: return "A preview isn't available for this file. You can still export it."
+    case .artifactUnavailable: return "This attachment isn't in this device's Notes vault yet. Check that your computer and phone use the same vault and let iCloud finish syncing. If the file was removed or edited, attach it again."
     case .busy: return "Finish the current file action and try again."
     case .io: return "The file could not be saved or opened. Check your iCloud storage and try again."
     }
@@ -270,6 +271,65 @@ struct VaultFiles {
     }
   }
 
+  /// The chat path is a hint. Verify the bytes and recover moves within the vault.
+  /// Only the requested file and size-matching candidates are considered for hydration.
+  func artifactSnapshot(_ path: String, id: String, size: Int, metadataURLs: [URL], cacheRoot: URL) throws -> (path: String, url: URL) {
+    _ = try resolve(path, markdownOnly: false)
+    guard id.count == 64, id.allSatisfy({ "0123456789abcdef".contains($0) }),
+          size >= 0, size <= Self.maxDocumentBytes else { throw VaultFailure.invalidPath }
+    let entries = try list(metadataURLs: metadataURLs, limit: Int.max, markdownOnly: false)
+    let candidates = entries.filter { ($0["path"] as? String) == path || ($0["size"] as? Int) == size }.sorted {
+      (($0["path"] as? String) == path ? 0 : 1) < (($1["path"] as? String) == path ? 0 : 1)
+    }
+    var downloads = 0
+    for item in candidates {
+      guard let candidate = item["path"] as? String else { continue }
+      try validateSession()
+      if item["downloaded"] as? Bool == false {
+        if downloads < 4 { try requestDownload(candidate, markdownOnly: false); downloads += 1 }
+        continue
+      }
+      let url = try resolve(candidate, markdownOnly: false)
+      let matches = try coordinate(url, writing: false) { readable in
+        _ = try resolve(candidate, markdownOnly: false)
+        let values = try readable.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .ubiquitousItemHasUnresolvedConflictsKey])
+        guard values.isRegularFile == true, values.fileSize == size else { return false }
+        if values.ubiquitousItemHasUnresolvedConflicts == true {
+          if candidate == path { throw VaultFailure.conflict }
+          return false
+        }
+        return try fingerprint(readable) == id
+      }
+      if !matches { continue }
+      let copy = try snapshot(candidate, cacheRoot: cacheRoot)
+      do {
+        // An external edit between lookup and copy must not change the attachment.
+        guard try fingerprint(copy) == id else { throw VaultFailure.artifactUnavailable }
+        try validateSession()
+        return (candidate, copy)
+      } catch {
+        try? manager.removeItem(at: copy.deletingLastPathComponent())
+        throw error
+      }
+    }
+    if downloads > 0 { throw VaultFailure.downloading }
+    throw VaultFailure.artifactUnavailable
+  }
+
+  private func fingerprint(_ url: URL) throws -> String {
+    let file = try FileHandle(forReadingFrom: url)
+    defer { try? file.close() }
+    var hash = SHA256()
+    var bytes = 0
+    while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty {
+      bytes += data.count
+      guard bytes <= Self.maxDocumentBytes else { throw VaultFailure.tooLargeDocument }
+      try validateSession()
+      hash.update(data: data)
+    }
+    return hash.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+
   private func noteData(_ url: URL) throws -> Data {
     let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
     guard values.isRegularFile == true else { throw VaultFailure.invalidPath }
@@ -298,9 +358,9 @@ struct VaultFiles {
 
   /// Start transport only. Search must not occupy the serial file queue while
   /// waiting for a cloud-only document; metadata events report its arrival.
-  func requestDownload(_ path: String) throws {
+  func requestDownload(_ path: String, markdownOnly: Bool = true) throws {
     try validateSession()
-    let url = try resolve(path)
+    let url = try resolve(path, markdownOnly: markdownOnly)
     let values = try url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
     if values.isUbiquitousItem == true && values.ubiquitousItemDownloadingStatus == .notDownloaded {
       try manager.startDownloadingUbiquitousItem(at: url)
