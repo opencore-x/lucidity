@@ -298,3 +298,27 @@ test('invalid timing, cost and policies are rejected instead of entering metrics
   );
   assert.equal(summarizeRepositoryReplay([]).costCoverage, 0);
 });
+
+test('claimed success cannot conceal missing routes or an incorrect final correction', async () => {
+  const abstains = await replayRepositoryRouting(cases, {
+    baseline: confirmed,
+    proposed: { version, create: () => async () => result(null) },
+  });
+  assert.equal(abstains.proposed.heldOut.unresolved, 6);
+  assert.ok(
+    assessRepositoryReplay(abstains, limits).reasons.includes(
+      'unresolved_or_failed_regression',
+    ),
+  );
+  const corrected = summarizeRepositoryReplay([
+    {
+      caseId: 'bad-correction',
+      partition: 'held_out',
+      order: 'original',
+      expectedRepositoryId: 'app',
+      allowedRepositoryIds: ['app', 'docs'],
+      result: result('app', { correctedRepositoryId: 'docs' }),
+    },
+  ]);
+  assert.equal(corrected.wrongSelections, 1);
+});

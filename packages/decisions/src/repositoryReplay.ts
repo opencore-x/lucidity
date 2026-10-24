@@ -102,9 +102,14 @@ export function summarizeRepositoryReplay(
   for (const row of rows) {
     const value = row.result;
     validateObservation(value);
+    const finalRepositoryId =
+      value.correctedRepositoryId === undefined
+        ? value.selectedRepositoryId
+        : value.correctedRepositoryId;
     if (
-      value.selectedRepositoryId !== null &&
-      value.selectedRepositoryId !== row.expectedRepositoryId
+      [value.selectedRepositoryId, finalRepositoryId].some(
+        (id) => id !== null && id !== row.expectedRepositoryId,
+      )
     )
       wrongSelections++;
     if (
@@ -128,7 +133,12 @@ export function summarizeRepositoryReplay(
       value.correctedRepositoryId !== value.selectedRepositoryId
     )
       corrections++;
-    if (value.outcome === 'unresolved') unresolved++;
+    // A contender cannot claim success by abstaining from every repository request.
+    if (
+      value.outcome === 'unresolved' ||
+      (row.expectedRepositoryId !== null && finalRepositoryId === null)
+    )
+      unresolved++;
     if (value.outcome === 'failed') failed++;
     if (value.costUsd !== undefined) {
       knownCostUsd += value.costUsd;
