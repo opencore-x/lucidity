@@ -99,6 +99,30 @@ final class LucidInvocationUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Stop Lucid"].exists)
     capture(app, "chat-new-request")
   }
+  func testMessageKeyboardGap() {
+    let app = launch()
+    for index in 1...2 {
+      app.buttons["Appearance"].tap()
+      app.buttons["Chat queued"].tap()
+      let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 10))
+      field.tap(); field.typeText("@lucid are you here")
+      let keyboard = app.keyboards.firstMatch
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      let send = app.buttons["Send message"]
+      XCTAssertTrue(send.isHittable)
+      let gap = keyboard.frame.minY - send.frame.maxY
+      capture(app, "chat-keyboard-\(index)")
+      XCTAssertGreaterThanOrEqual(gap, 0, "Send overlaps the keyboard")
+      // iOS excludes the prediction strip from Keyboard.frame. Allow that strip
+      // plus the composer's padding, but never an additional navigation header.
+      XCTAssertLessThanOrEqual(gap, 64, "Composer is floating \(gap) points above the keyboard")
+      send.tap()
+      XCTAssertTrue(text(app, "@lucid are you here").waitForExistence(timeout: 10))
+      XCTAssertFalse(String(describing: field.value).contains("@lucid"))
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+  }
   func testLinkedMessageReply() {
     let app = launch()
     app.buttons["Chat queued"].tap()

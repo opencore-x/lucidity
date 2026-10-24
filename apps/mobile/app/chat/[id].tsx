@@ -11,7 +11,6 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { MenuView } from '@expo/ui/community/menu';
-import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useQuery } from '@tanstack/react-query';
 import { conversationsApi } from '@/api/social';
 import { ApiError } from '@/api/client';
@@ -143,7 +142,6 @@ export default function ThreadScreen() {
   React.useEffect(() => setFocusedId(messageId), [id, messageId]);
   const { colorScheme: scheme } = useColorScheme();
   const insets = useSafeAreaInsets();
-  const headerHeight = useHeaderHeight();
   const router = useRouter();
 
   const myUserId = useMyUserId();
@@ -268,7 +266,8 @@ export default function ThreadScreen() {
       />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={headerHeight}
+        // The transparent header overlays this full-window screen, so its origin
+        // already matches keyboard coordinates. A header offset adds a blank gap.
         style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
           Could not load messages. Tap to retry.
