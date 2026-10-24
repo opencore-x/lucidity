@@ -2,7 +2,7 @@ import * as React from 'react';
 import { registerRootComponent } from 'expo';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
-import { View, ScrollView, Button } from 'react-native';
+import { View, ScrollView, Button, Text, Platform } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from 'expo-router/react-navigation';
@@ -17,6 +17,21 @@ import { navigationRef } from '../mentions-preview/mocks';
 import { scenario, tasks, sourceId, collide } from './api';
 import type { LucidInvocation } from '@lucidity/shared';
 const Stack = createNativeStackNavigator();
+const fonts =
+  Platform.OS === 'android'
+    ? Object.fromEntries(
+        [
+          '400Regular',
+          '500Medium',
+          '600SemiBold',
+          '700Bold',
+          '800ExtraBold',
+        ].map((weight) => [
+          `DMSans_${weight}`,
+          `http://10.0.2.2:4231/__preview/font/${weight}`,
+        ]),
+      )
+    : FONT_ASSETS;
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 });
@@ -76,11 +91,20 @@ function Menu() {
 }
 function Preview() {
   const { colorScheme } = useColorScheme();
-  const [loaded] = useFonts(FONT_ASSETS);
+  const [loaded, fontError] = useFonts(fonts);
   React.useEffect(() => {
-    if (loaded) void SplashScreen.hideAsync();
-  }, [loaded]);
-  if (!loaded) return null;
+    if (loaded || fontError) void SplashScreen.hideAsync();
+  }, [loaded, fontError]);
+  if (!loaded)
+    return (
+      <View style={{ padding: 40, backgroundColor: 'white', flex: 1 }}>
+        <Text style={{ color: 'black' }}>
+          {fontError
+            ? `Preview fonts failed: ${fontError.message}`
+            : 'Loading preview fonts...'}
+        </Text>
+      </View>
+    );
   return (
     <SafeAreaProvider>
       <NavigationContainer ref={navigationRef} theme={NAV_THEME[colorScheme]}>

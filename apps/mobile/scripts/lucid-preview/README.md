@@ -24,4 +24,20 @@ xcodebuild test -project /tmp/lucid-ui/LucidInvocationUITests.xcodeproj \
 
 On 24 October 2026, all five tests passed on iPhone 17 Pro / iOS 26.5, native debug client 1455, 1206×2622. The final run used `accessibility-large` text and the software keyboard. It checked Stop, source/reply navigation including an older source, other-invoker controls, both appearances, comment mention selection, and sending a new DM request. Earlier normal-text checks also passed. Visual review confirmed wrapping, attribution, contrast and reachable controls. This exposed and fixed the iOS chat composer sitting behind the keyboard (`9ab8d137`). Product UI source is `bbcaa222`; final captures were taken at 14:24–14:25 IST and are linked from the [native reference](../../../../docs/design-references/lucidity-ui.md).
 
-Both iOS and Android JavaScript exports, mobile types and 11 focused mobile tests passed. Android native acceptance remains open: the existing API 36.1 emulator repeatedly showed System UI/app ANRs; a separate temporary data image booted but did not produce a working preview before the session was interrupted. The original emulator data was not wiped. Android appearance, large text and interaction are **not verified** by the bundle export. Physical devices, production builds, live provider execution and hosted message delivery were not tested.
+### Android
+
+Use a disposable emulator data image and a compatible installed debug client. Set its React Native debug server host to `10.0.2.2:4231`, then cold-start `com.lucidity.app/.MainActivity`. The Android fixture serves its installed DM Sans fonts through the bounded `/__preview/font/WEIGHT` route because Android normalizes the parent-directory segments in pnpm asset URLs. Font-loading errors are visible in the preview. These overrides apply only to this fixture.
+
+From the repository root, with the preview menu open:
+
+```sh
+ADB="$HOME/Library/Android/sdk/platform-tools/adb" python3 \
+  apps/mobile/scripts/lucid-preview/android-check.py \
+  emulator-5554 .context/lucid-android
+```
+
+The runner checks Stop, invoker attribution and controls, exact source/reply links including an older source, comment mention selection followed by more typing, and DM send/clear. It also captures comments and chat in both appearances at 1.4 text scale, then restores the previous scale. It requires fresh accessibility dumps rather than reusing a stale tree after an Android transition. Set `LUCID_CHECK_FROM_COMPOSERS=1` to resume from the composer checks or `LUCID_CHECK_COMPOSERS_ONLY=1` for those checks alone.
+
+On 24 October 2026 these phases passed on Medium Phone / Android 16 API 36.1, 1080×2400, native debug client 0.2.6 (1338), using a separate temporary data image with 4 GB RAM and four cores. The original emulator data was not wiped. The review found and fixed mention caret placement and the editor action's foreground color. A subsequent visual check at 1.4 text scale found cramped Cancel/Post comment spacing; the final padding change was checked in both appearances. Captures and exact source revisions are in the [native reference](../../../../docs/design-references/lucidity-ui.md).
+
+Both iOS and Android JavaScript exports, mobile types and 11 focused mobile tests passed; the Android editor changes also passed targeted lint and native checks. Physical devices, production native builds and hosted message delivery remain untested. The separate [live-provider smoke check](../../../../docs/lucid-invocations.md) passed with Codex for comments and DMs; Claude could not run because subscription authentication was unavailable.
