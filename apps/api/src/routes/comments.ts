@@ -9,6 +9,7 @@ import {
   sourceForAuthorKind,
   agentDetailsForAuthorKind,
 } from '../lib/attribution.js';
+import { assertSocialContact } from '../lib/messagingSafety.js';
 import { assertTaskAccess } from '../lib/authz.js';
 import { notifyAll } from '../lib/notify.js';
 import { commentMutation, mentionCandidates, notifyCommentMentions, withCommentMentions } from '../lib/commentMentions.js';
@@ -44,6 +45,7 @@ router.get('/:taskId/comments', async (c) => {
       taskId: comments.taskId,
       userId: comments.userId,
       content: comments.content,
+      replyToId: comments.replyToId,
       source: comments.source,
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
@@ -113,11 +115,17 @@ router.post('/:taskId/comments', commentMutation, async (c) => {
   if (parsed.data.id) {
     const [existing] = await db.select().from(comments).where(eq(comments.id, id));
     if (existing) {
-      if (existing.taskId !== task.id || existing.userId !== user.id || existing.content !== parsed.data.content)
+      if (existing.taskId !== task.id || existing.userId !== user.id || existing.content !== parsed.data.content || existing.replyToId !== (parsed.data.replyToId ?? null))
         return c.json({ error: 'Comment id already used' }, 409);
       return c.json({ ...(await withLucidInvocations(await withCommentMentions([existing])))[0], authorName: user.name,
         authorHandle: user.handle, authorAvatarUrl: user.avatarUrl });
     }
+  }
+
+  if (parsed.data.replyToId) {
+    const [parent] = await db.select().from(comments).where(and(eq(comments.id, parsed.data.replyToId), eq(comments.taskId, taskId)));
+    if (!parent) return c.json({ error: 'Reply source not found' }, 404);
+    if (parent.userId !== user.id) await assertSocialContact(user.id, parent.userId);
   }
 
   // Attribution is DERIVED, never taken from the body. `{ ...parsed.data }` used to spread
@@ -138,7 +146,7 @@ router.post('/:taskId/comments', commentMutation, async (c) => {
     .insert(comments)
     .values({
       id, taskId, userId: user.id, content: parsed.data.content,
-      source, authorKind, ...agentDetails,
+      source, authorKind, ...agentDetails, replyToId: parsed.data.replyToId,
     })
     .returning();
 

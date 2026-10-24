@@ -271,6 +271,7 @@ router.get('/:id/messages', async (c) => {
       senderUserId: messages.senderUserId,
       senderKind: messages.senderKind,
       content: messages.content,
+      replyToId: messages.replyToId,
       createdAt: messages.createdAt,
       authorHandle: users.handle,
       taskId: messages.taskId,
@@ -322,7 +323,7 @@ router.post('/:id/messages', async (c) => {
     const [existing] = await db.select().from(messages).where(eq(messages.id, clientId));
     if (existing) {
       if (existing.conversationId !== conversationId || existing.senderUserId !== user.id ||
-          existing.content !== parsed.data.content || existing.taskId || existing.commentId) {
+          existing.content !== parsed.data.content || existing.replyToId !== (parsed.data.replyToId ?? null) || existing.taskId || existing.commentId) {
         return c.json({ error: 'Message ID is already in use' }, 409);
       }
       return c.json((await withLucidInvocations([existing]))[0], 200);
@@ -336,6 +337,11 @@ router.post('/:id/messages', async (c) => {
     return c.json({ error: 'Too many messages. Please wait a minute.' }, 429);
   }
 
+  if (parsed.data.replyToId) {
+    const [parent] = await db.select().from(messages).where(and(eq(messages.id, parsed.data.replyToId), eq(messages.conversationId, conversationId)));
+    if (!parent) return c.json({ error: 'Reply source not found' }, 404);
+  }
+
   const messageId = clientId ?? uuidv7();
   const [created] = await db
     .insert(messages)
@@ -345,6 +351,7 @@ router.post('/:id/messages', async (c) => {
       senderUserId: user.id,
       senderKind: 'human',
       content: parsed.data.content,
+      replyToId: parsed.data.replyToId,
     })
     .returning();
 

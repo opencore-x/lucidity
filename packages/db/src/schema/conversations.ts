@@ -97,6 +97,7 @@ export const messages = pgTable(
     // mediated turn will be, and exists now so that doesn't need a migration.
     senderKind: senderKindEnum('sender_kind').default('human').notNull(),
     content: text('content').notNull(),
+    replyToId: uuid('reply_to_id'),
     taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
     commentId: uuid('comment_id'),
     createdAt: timestamp('created_at').defaultNow(),

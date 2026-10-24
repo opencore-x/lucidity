@@ -8,6 +8,7 @@ export const CreateCommentSchema = z.object({
   content: z.string().min(1),
   /** New composer submissions opt in; imports and historical retries never launch work. */
   invokeLucid: z.boolean().optional(),
+  replyToId: z.uuid().nullish(),
   /**
    * A REQUEST, not a fact. The server decides the stored value and only honours a
    * 'claude' claim from an API-key caller — a Clerk-authenticated app session is a person

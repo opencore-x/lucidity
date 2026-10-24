@@ -27,6 +27,24 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
   const message = (extra = {}) => alice('POST', `/api/conversations/${conversationId}/messages`, { id: uuidv7(), content: '@lucid summarize this', invokeLucid: true, ...extra });
   const action = (id: string, action: string, claimToken: string, extra = {}) => alice('POST', `/api/lucid/invocations/${id}`, { action, claimToken, ...extra });
 
+  test('explicit reply links stay in their source and are part of retry identity', async () => {
+    const parentComment = await comment({ content: 'Please confirm', invokeLucid: false });
+    const parentMessage = await message({ content: 'Please confirm', invokeLucid: false });
+    for (const [path, parent, foreign] of [
+      [`/api/tasks/${taskId}/comments`, parentComment.body.id, parentMessage.body.id],
+      [`/api/conversations/${conversationId}/messages`, parentMessage.body.id, parentComment.body.id],
+    ]) {
+      const body = { id: uuidv7(), content: 'Confirmed', replyToId: parent };
+      const reply = await bob('POST', path!, body);
+      assert.equal(reply.status, 201);
+      assert.equal(reply.body.replyToId, parent);
+      assert.equal((await bob('POST', path!, body)).status, 200);
+      assert.equal((await bob('POST', path!, { ...body, replyToId: null })).status, 409);
+      assert.equal((await bob('POST', path!, { ...body, id: uuidv7(), replyToId: foreign })).status, 404);
+      const listed = await alice('GET', path!);
+      assert.equal(listed.body.find((row: { id: string }) => row.id === body.id).replyToId, parent);
+    }
+  });
   test('Lucid identity is distinct, and a legacy collision preserves the person', async () => {
     const candidates = (await alice('GET', `/api/tasks/${taskId}/comment-mentions?q=lu`)).body;
     assert.deepEqual(candidates, [{ kind: 'lucid', name: 'Lucid', handle: 'lucid' }]);

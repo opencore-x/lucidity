@@ -28,6 +28,7 @@ export const MessageSchema = z.object({
   // migration when it arrives.
   senderKind: z.enum(SENDER_KINDS),
   content: z.string(),
+  replyToId: z.uuid().nullish(),
   // Present on assignment notices. Older APIs and ordinary messages may omit it.
   taskId: z.uuidv7().nullish(),
   commentId: z.uuidv7().nullish(),
@@ -39,6 +40,7 @@ export const MessageSchema = z.object({
 // clear the min, and rejected if empty — an empty bubble is never intentional.
 export const CreateMessageSchema = z.object({
   invokeLucid: z.boolean().optional(),
+  replyToId: z.uuid().nullish(),
   content: z
     .string()
     .transform((s) => s.trim())
