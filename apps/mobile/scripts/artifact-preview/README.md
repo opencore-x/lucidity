@@ -1,0 +1,13 @@
+# Attachment preview
+
+Run `APP_ENV=development EXPO_PUBLIC_API_URL=http://127.0.0.1:4240 node scripts/artifact-preview/metro.config.cjs` from `apps/mobile`. Metro listens on 4241. Build the iOS app with `LUCIDITY_ICLOUD_VAULT=1`, install it on a disposable simulator, and set `ARTIFACT_SIMULATOR_UDID` to that simulator's identifier. Launch with `SIMCTL_CHILD_LUCIDITY_ARTIFACT_PREVIEW=1 xcrun simctl launch --terminate-running-process "$ARTIFACT_SIMULATOR_UDID" com.lucidity.app.dev -RCT_jsLocation 127.0.0.1:4241`.
+
+The production ChatSurface, attachment cards, Notes browser, Swift file lookup, Quick Look thumbnails/viewer and share sheet are real. The simulator-only debug flag substitutes `Documents/ArtifactPreview` for the cloud folder and uses an empty cloud metadata feed. No Apple account, personal vault, API or computer relay is used. This flag has no effect in release builds or on physical devices.
+
+The unsigned simulator uses an in-memory SecureStore substitute for unrelated UI preferences. Fixture downloads use foreground sessions, and Metro serves font files explicitly. These substitutions avoid unsigned background-session, Keychain and workspace asset-resolution failures; vault reads still use the production Swift implementation.
+
+The fixture downloads one previously captured synthetic project screenshot and a small generated PDF into that disposable folder. The screenshot is stored as `Renamed.png` while chat references `Project.png`, exercising recovery after a rename. Menu choices cover images, PDF, missing files and long names. Appearance switches stay on the menu. Check Open, Share and Show in Notes, then repeat at larger system text size and in both appearances. Missing-file retry must preserve the chat card.
+
+Foundation file checks run with `bash apps/mobile/scripts/test-icloud-native.sh`. On macOS this needs access to NSFileCoordinator's system service. Provider, relay-client and history tests run under `node --import tsx --test` from `apps/mobile`, including `../../packages/runtime/src/executor/codex.test.ts`, `../../packages/runtime/src/executor/claudeAgent.test.ts`, `lib/roomClient.test.ts` and `lib/workerHistory.test.ts`.
+
+On 24 October 2026, iPhone 17 Pro / iOS 26.5, native client 2238, source `aa5b1b2a`: image/PDF thumbnails, repeated Open/Done, native Share presentation, renamed-file selection in Notes, missing-file retry, light/dark appearance and live Dynamic Type growth/restoration passed. Actions retained 44-point targets. See the [inspected captures](../../../../docs/design-references/lucidity-ui.md). Physical iCloud propagation, authenticated provider-to-phone delivery, external share delivery and Android native interaction remain unverified.
