@@ -40,3 +40,4 @@ export * from './goals.js';
 export * from './taskSyncProjection.js';
 
 export * from './messagingSafety.js';
+export * from './lucidInvocations.js';
