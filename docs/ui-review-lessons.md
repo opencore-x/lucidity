@@ -2,6 +2,18 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Keep local failures in their original history position
+
+A physical iPhone attachment test exposed an old “computer is not connected” reply
+returning below the current conversation on every workspace refresh. The daemon
+was healthy: the rejected request existed only on the phone, and history merging
+appended all local-only messages after the computer's saved runs. Merge missing
+turns at their original position, keeping each prompt, provider notice and reply
+together. Check repeated refreshes and a cache already saved in the wrong order;
+an idempotent merge alone can preserve an incorrect order indefinitely. Compare
+request IDs and the live connection timeline before treating a visible old error
+as evidence of a new disconnect.
+
 ## Make the next decision easy to find
 
 I initially put the original prompt, response, tool evidence and workspace details ahead of the instruction field. A long interrupted run pushed the useful action far down the screen. The corrected review opens with what happened and what needs checking, groups supporting evidence into expandable rows, then offers one new instruction. Keep blocking errors and the reason an action needs care visible outside collapsed details. Put a failed save beside the field or action that failed; leave connection and loading errors with the screen's availability state.
@@ -31,6 +43,10 @@ For the affected flow, check both platform implementations in light and dark, th
 
 The preview itself can mislead a review. Android initially showed a blank fixture because font asset loading failed; the recovery fixture now exposes loading failures and serves its fonts through a local route. Changing Android font scale recreated the activity and returned to the preview menu, so a screenshot taken immediately afterward showed the wrong screen. Fast automated iOS typing also dropped characters during this session. Check the visible field and persisted value, and retry with deliberate native input before diagnosing a product bug. Keep fixture setup fixes in the fixture; the README holds the device-specific setup details. The 24 October repository-flow check also initially treated an offscreen SwiftUI List action as missing because its lazy row was absent from the accessibility tree. Scroll toward the action before asserting that it exists, then verify it is hittable; the [Lucid native test](../apps/mobile/scripts/lucid-preview/LucidInvocationUITests.swift) now follows that order.
 
+The 24 October attachment preview opened an image successfully but provided no way back: presenting a bare full-screen `QLPreviewController` did not supply a Done control. [VaultDocumentUI](../apps/mobile/modules/icloud-vault/ios/VaultDocumentUI.swift) now embeds it in a navigation controller with an explicit Done action. Check dismissal and reopening for images and PDFs, including larger text, before accepting a preview flow. The [attachment fixture](../apps/mobile/scripts/artifact-preview/README.md) exercises these production controls. The physical iPhone check on iOS 26.5.2 presented Share as a popover with a dismiss region instead of the simulator’s Close button. Inspect the actual native hierarchy before interpreting a missing test selector as a product failure, and verify dismissal returns the card to an enabled state.
+
+The same review showed an Expo exception class and Swift source location inside a missing-file card. A native error's message can contain diagnostic decoration as well as the actionable reason. Strip only the known bridge wrapper, preserve the actual reason and test both wrapped and plain errors. The waiting-state capture now shows readable sync guidance and a working Retry action. Selecting an exact file in Notes also must not start an unrelated content-index search; that search had exposed an index error above the correctly selected file.
+
 ## Keep evidence that the next review can trust
 
 I accidentally named light captures “dark” and dark captures “light” while switching themes. Open every retained image before naming or indexing it. Wait for navigation, appearance changes and keyboard dismissal to settle, then confirm the actual screen, theme and state. A filename or successful screenshot command is not evidence of what was rendered.
@@ -43,9 +59,13 @@ The 13 October report for #504 had 121,776 transcript-subtree profiler callbacks
 
 The 24 October chat preview rendered an incoming task notice as a narrow grey strip with no readable text. The long-press `MenuView` measures its React Native label inside a native host, so the notice's percentage width had no parent width to resolve against. Giving the label wrapper the window width restored the card and its 44-point task link. The same preview exposed an unnamed header popup despite an accessibility label on the React Native child; put that label on the SwiftUI `Menu` itself. The header also retained its original measured width when Dynamic Type grew the label, truncating even `@alice`. Keying its host by `fontScale` made it remeasure, verified at 92, 149 and 92 points while changing text size and restoring it. Check the native accessibility tree as well as pixels. The [chat preview](../apps/mobile/scripts/chat-preview/README.md) exercises these cases with synthetic messages.
 
+The project-header review later that day found that an unsized animated wrapper around a title `Host` measured to zero width. Keep the native host at the root and animate the label inside `RNHostView`. A two-line title also needs an explicit 44-point host height and bounded text scaling; remeasuring width alone let accessibility text spill above and below the navigation bar. The [project preview](../apps/mobile/scripts/project-preview/README.md) checks the compact title, organization subtitle and native settings button, including changing text size and restoring it. The expanded project name remains the system large title.
+
 The comment-link review on 24 October found two related `RNHostView` sizing failures. A cold task-sheet opening scrolled correctly, but a cached opening measured the entire discussion as a 6,732-point viewport and never reached its anchor. Measure the native sheet's available space first and give the embedded React Native view those explicit dimensions; the corrected viewport was 558–578 points. Changing Dynamic Type then enlarged the glyphs while retaining the old row heights, clipping the comments. Key the embedded host by `fontScale` to remeasure its text, and by the comment destination to reset its scroll/read state. Verify cached reopenings and live text-size changes in both directions, not just a fresh launch. See [FocusedCommentView](../apps/mobile/components/TaskSheet/FocusedCommentView.tsx) and its Android twin; the native observations here were on iOS.
 
 ## Check who supplies list-row spacing on Android
+
+The 24 October project-header preview found that a transparent iOS grouped-list row still clips its contents to the section's rounded corners. Zero row insets cut the organization avatar and selected filter diagonally even though the card background was clear. Keep inner row insets around external controls, then check the first and last controls in a native screenshot. Removing the fill does not remove the clipping shape.
 
 The 23 October Android project screenshot showed task titles against the screen edge, separate touching row backgrounds and no separators. The iOS screen relied on an implicit SwiftUI list section, while Android's compatibility layer only supplies the grouped surface and row insets through an explicit `Section`. Wrapping the project header and task rows in one section restores that layout on Android and preserves iOS. Avoid automatically wrapping every list child: components such as `ListBottomInset` also occupy that position and must not become padded cards. Honor the header's hidden-separator modifier when drawing section dividers, and give the Android row and filter text the shared font explicitly. Verify both the active `List.ForEach` and completed fragment branches, view-only rows, themes and larger text. The [23 October captures](design-references/lucidity-ui.md) use synthetic tasks; they also confirm that zero-subtask counts are hidden while `0/1` stays visible.
 

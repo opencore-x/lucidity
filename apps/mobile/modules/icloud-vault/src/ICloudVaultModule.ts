@@ -5,9 +5,13 @@ import type {
   VaultEntry,
   VaultNote,
   VaultImportResult,
+  ArtifactPreview,
 } from './ICloudVault.types';
 
 declare class ICloudVaultModule extends NativeModule<ICloudVaultModuleEvents> {
+  prepareArtifact?(path: string, id: string, size: number): Promise<ArtifactPreview>;
+  presentArtifact?(path: string, id: string, size: number, share: boolean): Promise<void>;
+  releaseArtifact?(uri: string): Promise<void>;
   list(limit: number): Promise<VaultEntry[]>;
   listDocuments(): Promise<VaultEntry[]>;
   scope(): Promise<string>;

@@ -14,6 +14,21 @@ import {
   requireClaudeSubscription,
 } from './claudeAgent.js';
 
+test('Claude publishes attachment receipts only from successful matching tool results', async () => {
+  const artifact = { id: 'b'.repeat(64), path: 'Artifacts/report.pdf', name: 'report.pdf', size: 9, mediaType: 'application/pdf' };
+  const fake = (() => Object.assign((async function* () {
+    for (const [name, failed] of [['Read', false], ['mcp__lucidity__attach_file', true], ['mcp__lucidity__attach_file', false]] as const) {
+      yield { type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', name, id: 'tool' } } } as SDKMessage;
+      yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tool', is_error: failed,
+        content: [{ type: 'text', text: JSON.stringify({ type: 'lucidity.artifact', artifact }) }] }] } } as SDKMessage;
+    }
+    yield { type: 'result', subtype: 'success', result: 'Attached.', session_id: 's', total_cost_usd: 0 } as SDKMessage;
+  })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as unknown as typeof query;
+  const events = [];
+  for await (const event of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Show report' })) events.push(event);
+  assert.deepEqual(events.filter((event) => event.type === 'artifact'), [{ type: 'artifact', artifact }]);
+});
+
 test('usage reads Claude control data without an inference prompt or transcript scan', async () => {
   for (const available of [false, true]) {
     let closed = false;

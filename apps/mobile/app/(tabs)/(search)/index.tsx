@@ -308,7 +308,7 @@ export default function TasksScreen() {
         id: 'inbox',
         label: 'Inbox',
         icon: 'tray.fill',
-        href: `/project/${INBOX_PROJECT_ID}`,
+        href: `/(tabs)/(search)/project/${INBOX_PROJECT_ID}`,
         count: inboxCount,
       },
     ];
@@ -484,7 +484,7 @@ export default function TasksScreen() {
                           key={project.id}
                           project={project}
                           taskCount={projectTaskCounts.get(project.id) ?? 0}
-                          onPress={() => router.push(`/project/${project.id}`)}
+                          onPress={() => router.push(`/(tabs)/(search)/project/${project.id}`)}
                         />
                       ))}
                     </Section>

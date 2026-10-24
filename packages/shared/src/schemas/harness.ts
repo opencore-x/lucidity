@@ -1,3 +1,4 @@
+import { ArtifactSchema } from '../artifacts.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
 import { WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
@@ -786,6 +787,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // kept OUT of this schema (the relay forwards frames verbatim and never validates them
 // through here), so it isn't a member below.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('artifact'), requestId: z.uuidv7(), artifact: ArtifactSchema }),
   z.object({
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),

@@ -1,3 +1,4 @@
+import { ArtifactSchema, type Artifact } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
@@ -191,6 +192,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string }) => void;
@@ -346,6 +348,7 @@ type RNWebSocketCtor = new (
 
 function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
+  if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
     typeof m.requestId === 'string' &&
     (t === 'accepted' ||
@@ -357,6 +360,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'done' ||
       t === 'error' ||
       t === 'tool_call' ||
+      t === 'artifact' ||
       t === 'code_result' ||
       t === 'clone_result' ||
       t === 'cancelled')
@@ -1592,6 +1596,7 @@ export class LucidRoomClient {
     if (
       ev.type === 'delta' ||
       ev.type === 'tool_call' ||
+      ev.type === 'artifact' ||
       ev.type === 'code_result' ||
       ev.type === 'clone_result'
     )
@@ -1614,6 +1619,9 @@ export class LucidRoomClient {
       this.clearTimeout(ev.requestId); // first/any token → not unreachable
       this.buffers.set(ev.requestId, (this.buffers.get(ev.requestId) ?? '') + ev.text);
       cb.onDelta(ev.text, seq);
+    } else if (ev.type === 'artifact') {
+      this.clearTimeout(ev.requestId);
+      cb.onArtifact?.(ev.artifact, seq);
     } else if (ev.type === 'tool_call') {
       this.clearTimeout(ev.requestId);
       cb.onToolCall?.(ev.name, ev.phase, seq);

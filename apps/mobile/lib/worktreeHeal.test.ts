@@ -120,6 +120,17 @@ test('a bubble with only tool calls is a body too', () => {
   assert.equal(out['w-1']!.messages[0]!.state, 'incomplete');
 });
 
+test('an attachment-only interrupted reply remains visible after relaunch', () => {
+  const artifact = { id: 'a'.repeat(64), path: 'Artifacts/output.pdf', name: 'output.pdf', size: 20, mediaType: 'application/pdf' };
+  const out = healLanes({ 'w-1': lane({ messages: [
+    { id: 'file', role: 'lucid', text: '', state: 'streaming', artifacts: [artifact] },
+  ] }) });
+  const visible = transcriptMessages(out['w-1']!.messages);
+  assert.equal(visible.length, 1);
+  assert.deepEqual(visible[0]!.artifacts, [artifact]);
+  assert.equal(visible[0]!.state, 'incomplete');
+});
+
 test('settled bubbles are left exactly as they were', () => {
   const messages: WorkerLane['messages'] = [
     { id: 'a', role: 'user', text: 'add the export' },

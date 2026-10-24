@@ -6,7 +6,7 @@ import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { LoadFailed } from '@/components/native/LoadFailed';
 import * as React from 'react';
 import { View, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
-import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
+import { Stack, useRouter, useLocalSearchParams, useSegments } from 'expo-router';
 import {
   Host,
   ZStack,
@@ -107,6 +107,9 @@ function ProjectRow({ row, onPress }: { row: ProjectRowData; onPress: () => void
 export default function ProjectsScreen() {
   const composerBottomInset = useBarReserve();
   const router = useRouter();
+  const projectPath = useSegments().includes('(search)')
+    ? '/(tabs)/(search)/project/[id]' as const
+    : '/(tabs)/(projects)/project/[id]' as const;
   const params = useLocalSearchParams<{ compose?: string; organizationId?: string }>();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -401,7 +404,7 @@ export default function ProjectsScreen() {
                   ) : null}
                   {section.rows.map((r) => {
                     const isInbox = r.project.id === INBOX_PROJECT_ID;
-                    const open = () => router.push(`/project/${r.project.id}`);
+                    const open = () => router.push({ pathname: projectPath, params: { id: r.project.id } });
 
                     // Inbox can't be edited or deleted — render it without swipe actions.
                     if (isInbox) {

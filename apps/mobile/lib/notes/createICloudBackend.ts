@@ -3,10 +3,14 @@ import type {
   VaultEntry,
   VaultNote,
   VaultImportResult,
+  ArtifactPreview,
 } from '../../modules/icloud-vault/src/ICloudVault.types';
 import type { NotesBackend, SearchHit, VaultFile } from './types';
 
 export interface NativeVault {
+  prepareArtifact?(path: string, id: string, size: number): Promise<ArtifactPreview>;
+  presentArtifact?(path: string, id: string, size: number, share: boolean): Promise<void>;
+  releaseArtifact?(uri: string): Promise<void>;
   scope?(): Promise<string>;
   requestDownloads?(paths: string[]): Promise<boolean>;
   list(limit: number): Promise<VaultEntry[]>;
@@ -43,6 +47,14 @@ function asFile(entry: VaultEntry): VaultFile {
   };
 }
 
+function attachmentFailure(error: unknown): never {
+  // Expo adds the Swift exception name and source location to its message.
+  // Keep the actionable vault reason on the card, without native diagnostics.
+  if (error instanceof Error && error.message.startsWith('ICloudVaultException: '))
+    throw new Error(error.message.replace(/^ICloudVaultException: /, '').replace(/\s+\(at ICloudVault\/[^)]+\)$/, ''));
+  throw error;
+}
+
 /** No network client here: iOS owns file transport. Keep the bridge injectable
  * so concurrent-write and unavailable-backend behavior can be tested in Node. */
 export function createICloudBackend(native: NativeVault | null): NotesBackend {
@@ -57,6 +69,17 @@ export function createICloudBackend(native: NativeVault | null): NotesBackend {
 
   const backend: NotesBackend = {
     storage: 'icloud',
+    async prepareArtifact(artifact) {
+      const vault = module();
+      if (!vault.prepareArtifact) throw new Error('Install the latest native Lucidity build to open chat attachments.');
+      return vault.prepareArtifact(artifact.path, artifact.id, artifact.size).catch(attachmentFailure);
+    },
+    async presentArtifact(artifact, action) {
+      const vault = module();
+      if (!vault.presentArtifact) throw new Error('Install the latest native Lucidity build to open chat attachments.');
+      await vault.presentArtifact(artifact.path, artifact.id, artifact.size, action === 'export').catch(attachmentFailure);
+    },
+    async releaseArtifact(uri) { await module().releaseArtifact?.(uri); },
     async scope() {
       if (module().scope) return 'icloud:' + (await module().scope!());
       // A legacy binary rebuilds on launch and verifies iCloud availability

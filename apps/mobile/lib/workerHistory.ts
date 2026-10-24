@@ -1,3 +1,4 @@
+import { ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
@@ -30,6 +31,10 @@ export function workerRunMessages(
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
     message.lastSeq = seq;
+    if (frame.type === 'artifact') {
+      const parsed = ArtifactSchema.safeParse(frame.artifact);
+      if (parsed.success) message.artifacts = withArtifact(message.artifacts, parsed.data);
+    }
     if (frame.type === 'queue_state') {
       message.state = frame.state === 'running' ? 'streaming' : 'queued';
       message.blockedBy = typeof frame.blockedBy === 'string' ? frame.blockedBy : undefined;
@@ -97,6 +102,20 @@ export function workerRunMessages(
   ];
 }
 
+/** Include the prompt and provider notice when locating a turn's position. */
+function turnRequestId(messages: AskMessage[], index: number): string | undefined {
+  const message = messages[index];
+  if (message?.requestId) return message.requestId;
+  if (message?.role === 'user' && messages[index + 1]?.role === 'lucid')
+    return messages[index + 1]?.requestId;
+  if (message?.role === 'notice' && message.handoff)
+    return messages.slice(index + 1).find((next) => next.requestId)?.requestId;
+  return undefined;
+}
+
+const timedRequestId = (id: string | undefined): id is string =>
+  !!id && /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(id);
+
 export function workerHistory(
   snapshot: WorkspaceSnapshot,
   cached: AskMessage[],
@@ -120,7 +139,22 @@ export function workerHistory(
       (m.role === 'user' && covered.has(cached[i + 1]?.requestId ?? ''))
     )
       continue;
-    messages.push(m);
+    // Rejected sends have no daemon run. Appending them after all durable runs makes
+    // an old offline warning look like a new failure on every history refresh.
+    // UUIDv7 request IDs also repair caches already saved in that incorrect order.
+    // Keep daemon ordering intact, and keep each prompt/notice with its reply.
+    const requestId = turnRequestId(cached, i);
+    let before = timedRequestId(requestId) ? messages.findIndex((_, index) => {
+      const candidate = turnRequestId(messages, index);
+      return timedRequestId(candidate) && candidate.toLowerCase() > requestId.toLowerCase();
+    }) : -1;
+    if (before < 0 && !timedRequestId(requestId)) {
+      // Older message IDs do not encode time. Use their next surviving neighbor.
+      const next = cached.slice(i + 1).find((message) => known.has(message.id));
+      if (next) before = messages.findIndex((message) => message.id === next.id);
+    }
+    messages.splice(before < 0 ? messages.length : before, 0, m);
+    known.add(m.id);
   }
   return messages;
 }

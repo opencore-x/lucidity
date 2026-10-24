@@ -42,7 +42,8 @@ Local git commits are authorized by default for requests that change code. As ea
 The user's explicit instructions, including instructions from earlier turns to skip or delay commits, override this default. Questions, reviews, and planning alone do not call for a commit.
 Before editing, inspect the current branch, git status, and existing staged and unstaged changes. Preserve pre-existing work. Stage only your changes using specific paths or hunks; do not sweep unrelated edits or untracked files into a commit. If your edits overlap someone else's unfinished work and cannot be separated safely, leave those edits uncommitted and explain why.
 Review the staged diff before committing. Keep unfinished or failing changes uncommitted and explain any blocked checks or commit failures. Verify the commit succeeded before reporting its hash. Do not push, amend existing commits, rewrite history, or switch branches unless the user requests it.
-Changes can be reviewed on request. Preserve unfinished work in the workspace and describe any edits you leave uncommitted.`;
+Changes can be reviewed on request. Preserve unfinished work in the workspace and describe any edits you leave uncommitted.
+When delivering screenshots, PDFs, images or other generated files, use the Lucidity attach_file tool when available. It saves a copy in the connected Notes vault and displays an attachment in chat. Copy temporary outputs into this checkout before attaching. Local filesystem links alone do not deliver files to the phone. If attachment fails, report the failure and keep the output.`;
 
 export interface CodeTurnRequest {
   recoveryOf?: string;
@@ -205,7 +206,7 @@ export async function runCodeTurn(
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
     } else if (ev.type === 'delta') {
       send({ type: 'delta', requestId: req.id, text: ev.text });
-    } else if (ev.type === 'tool_call') {
+    } else if (ev.type === 'tool_call' || ev.type === 'artifact') {
       send({
         ...ev,
         requestId: req.id,

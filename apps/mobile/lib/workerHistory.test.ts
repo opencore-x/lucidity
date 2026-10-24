@@ -1,6 +1,71 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workerHistory, workerRunMessages } from './workerHistory';
+import type { AskMessage } from '@/hooks/useLucidAsk';
+
+test('history refresh keeps a locally rejected attachment request before later replies', () => {
+  const rejected = '01900000-0001-7000-8000-000000000001';
+  const completed = '01900000-0002-7000-8000-000000000001';
+  const active = '01900000-0003-7000-8000-000000000001';
+  const artifact = { id: 'b'.repeat(64), path: 'Artifacts/Test.png', name: 'Test.png', size: 3, mediaType: 'image/png' };
+  const snapshot = { workers: [], runs: [
+    { requestId: completed, prompt: 'attach it', terminated: true, frames: [
+      { seq: 1, type: 'artifact', artifact }, { seq: 2, type: 'done', text: 'Attached.' },
+    ] },
+    { requestId: active, prompt: 'continue', terminated: false, frames: [{ seq: 1, type: 'delta', text: 'Working' }] },
+  ] };
+  const failed: AskMessage[] = [
+    { id: 'failed-user', requestId: rejected, role: 'user', text: 'attach it' },
+    { id: 'failed-reply', requestId: rejected, role: 'lucid', text: '', state: 'error', note: 'Your computer is not connected.' },
+  ];
+  const durable = snapshot.runs.flatMap((run) => workerRunMessages(run));
+  // Repair the order already saved by the old append-only merge as well as preserving
+  // a correctly ordered cache. A rejected request has no daemon run to replace it.
+  for (let cached of [[...failed, ...durable], [...durable, ...failed]]) {
+    for (let refresh = 0; refresh < 3; refresh++) {
+      cached = workerHistory(snapshot, cached);
+      assert.deepEqual(cached.map((m) => m.requestId), [rejected, rejected, completed, completed, active, active]);
+      assert.equal(cached.filter((m) => m.state === 'error').length, 1);
+      assert.deepEqual(cached.flatMap((m) => m.artifacts ?? []), [artifact]);
+      assert.equal(cached.at(-1)?.text, 'Working');
+    }
+  }
+});
+
+test('local history stays between its neighboring turns when request IDs are not time ordered', () => {
+  const run = { requestId: 'later', prompt: 'continue', terminated: true, frames: [{ seq: 1, type: 'done', text: 'Done' }] };
+  const local: AskMessage[] = [
+    { id: 'local-user', role: 'user', text: 'offline attempt' },
+    { id: 'local-reply', requestId: 'local', role: 'lucid', text: '', state: 'error' },
+  ];
+  const cached = [...local, ...workerRunMessages(run), { id: 'draft', role: 'user' as const, text: 'next' }];
+  assert.deepEqual(workerHistory({ workers: [], runs: [run] }, cached), cached);
+});
+
+test('local rejected turns do not split a durable handoff from its question and answer', () => {
+  const rejected = '01900000-0001-7000-8000-000000000001';
+  const run = { requestId: '01900000-0002-7000-8000-000000000001', prompt: 'continue', terminated: true,
+    handoff: { from: 'codex' as const, to: 'claude' as const }, frames: [{ seq: 1, type: 'done', text: 'Continued' }] };
+  const local: AskMessage[] = [
+    { id: 'local-user', role: 'user', text: 'offline attempt' },
+    { id: 'local-reply', requestId: rejected, role: 'lucid', text: '', state: 'error' },
+  ];
+  const durable = workerRunMessages(run);
+  assert.deepEqual(workerHistory({ workers: [], runs: [run] }, [...durable, ...local]), [...local, ...durable]);
+});
+
+test('attachments survive history reconstruction and replay without duplicates', () => {
+  const artifact = { id: 'a'.repeat(64), path: 'Artifacts/Screen.png', name: 'Screen.png', size: 3, mediaType: 'image/png' };
+  const run = { requestId: 'artifact-run', prompt: 'show it', terminated: true, frames: [
+    { seq: 1, type: 'artifact', artifact },
+    { seq: 2, type: 'artifact', artifact },
+    { seq: 3, type: 'artifact', artifact: { ...artifact, path: '../../outside' } },
+    { seq: 4, type: 'done', text: 'Attached.' },
+  ] };
+  const messages = workerRunMessages(run);
+  assert.deepEqual(messages[1]?.artifacts, [artifact]);
+  assert.deepEqual(workerHistory({ workers: [], runs: [run] }, JSON.parse(JSON.stringify(messages))), messages);
+});
 
 test('replayed worker history preserves tools, final output and what changed without duplicating the prompt', () => {
   const run = {

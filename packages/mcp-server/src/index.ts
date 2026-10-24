@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { registerArtifactTools } from './tools/artifacts.js';
 
 import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -47,6 +48,7 @@ registerQueryTools(server);
 registerMilestoneTools(server);
 registerCommentTools(server);
 registerNoteTools(server);
+if (process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS) registerArtifactTools(server);
 registerJournalTools(server);
 registerCommandEventTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);

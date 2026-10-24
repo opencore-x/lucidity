@@ -15,3 +15,5 @@ export type {
   SearchHit,
   WriteMode,
 } from './vault.js';
+
+export { saveArtifact } from './artifacts.js';

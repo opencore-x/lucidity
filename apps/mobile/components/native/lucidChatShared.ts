@@ -177,7 +177,7 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
     // Skip an in-flight / cut-off placeholder with nothing to show yet.
     const inflightOrCutOff =
       msg.state === 'streaming' || msg.state === 'interrupted' || msg.state === 'incomplete';
-    if (inflightOrCutOff && !msg.text && !hasTools) continue;
+    if (inflightOrCutOff && !msg.text && !hasTools && !msg.artifacts?.length) continue;
 
     // A seam, not a turn. Blocks are already joined by a rule below, so this is just the line
     // that says what the break was, and whoever pastes the log knows the halves were separate
@@ -213,6 +213,10 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
       }
     }
 
+    for (const artifact of msg.artifacts ?? []) {
+      lines.push(`Attachment: ${artifact.name}${artifact.caption ? ` (${artifact.caption})` : ''}`,
+        `Notes: ${artifact.path}`, `SHA-256: ${artifact.id}`, '');
+    }
     if (msg.changes) {
       lines.push(
         `_${turnOutcome(msg.mode, msg.branch)} +${msg.changes.added} -${msg.changes.removed}${msg.changes.files.length ? ` in ${msg.changes.files.join(', ')}` : ''}_`,

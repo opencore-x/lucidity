@@ -1,3 +1,4 @@
+import { useRNBarReserve } from '@/components/tabbar/chrome';
 import { useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,13 +11,15 @@ export function ProjectTaskList({ header, tasks, renderTask, emptyContent, foote
   const { colorScheme } = useColorScheme();
   const colors = SURFACES[colorScheme];
   const insets = useSafeAreaInsets();
+  const barReserve = useRNBarReserve();
   const [refreshing, setRefreshing] = useState(false);
   const bottomCorners = { borderBottomLeftRadius: 16, borderBottomRightRadius: 16 };
+  const topCorners = { borderTopLeftRadius: 16, borderTopRightRadius: 16 };
   const surface = { backgroundColor: colors.card };
   return (
     <FlatList
       style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 30, paddingBottom: Math.max(24, insets.bottom) }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 30, paddingBottom: Math.max(24, insets.bottom, barReserve) }}
       data={tasks}
       keyExtractor={(task) => task.id}
       initialNumToRender={8}
@@ -31,17 +34,17 @@ export function ProjectTaskList({ header, tasks, renderTask, emptyContent, foote
         void onRefresh().catch(() => {}).finally(() => setRefreshing(false));
       }}
       ListHeaderComponent={
-        <View style={[surface, styles.row, { borderTopLeftRadius: 16, borderTopRightRadius: 16 }]}>
+        <View style={{ paddingBottom: 16 }}>
           {header}
         </View>
       }
       renderItem={({ item, index }) => (
-        <View style={[surface, index === tasks.length - 1 && !footer && bottomCorners]}>
+        <View style={[surface, index === 0 && topCorners, index === tasks.length - 1 && !footer && bottomCorners]}>
           {index > 0 ? <View style={{ marginLeft: 16, height: StyleSheet.hairlineWidth, backgroundColor: colors.separator }} /> : null}
           <View style={styles.row}>{renderTask(item)}</View>
         </View>
       )}
-      ListEmptyComponent={<View style={[surface, styles.row, !footer && bottomCorners]}>{emptyContent}</View>}
+      ListEmptyComponent={<View style={[surface, styles.row, topCorners, !footer && bottomCorners]}>{emptyContent}</View>}
       ListFooterComponent={footer ? <View style={[surface, styles.row, bottomCorners]}>{footer}</View> : null}
     />
   );

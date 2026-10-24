@@ -33,13 +33,11 @@ test('switching accounts remounts consumers with no previous identity, organizat
     return null;
   }
   const tokens = { alice: async () => 'alice-token', bob: async () => 'bob-token' };
-  const tree = (account: keyof typeof tokens) =>
-    React.createElement(AccountSessionProvider, {
-      sessionKey: account,
-      getToken: tokens[account],
-      resetUi: resetAccountUi,
-      children: React.createElement(Screen),
-    });
+  const tree = (account: keyof typeof tokens) => (
+    <AccountSessionProvider sessionKey={account} getToken={tokens[account]} resetUi={resetAccountUi}>
+      <Screen />
+    </AccountSessionProvider>
+  );
   let root!: ReactTestRenderer;
   await act(async () => {
     root = create(tree('alice'));
@@ -92,12 +90,9 @@ test('a new getToken for the same account keeps requests in flight and uses the 
     if (calls.length === 1) return new Promise<Response>((resolve) => (release = resolve));
     return Response.json({ ok: true });
   });
-  const tree = (getToken: () => Promise<string>) =>
-    React.createElement(AccountSessionProvider, {
-      sessionKey: 'alice',
-      getToken,
-      children: null,
-    });
+  const tree = (getToken: () => Promise<string>) => (
+    <AccountSessionProvider sessionKey="alice" getToken={getToken}>{null}</AccountSessionProvider>
+  );
   let root!: ReactTestRenderer;
   await act(async () => {
     root = create(tree(async () => 'first-token'));

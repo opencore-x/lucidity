@@ -1,6 +1,7 @@
 import ExpoModulesCore
 import Foundation
 import CryptoKit
+import QuickLookThumbnailing
 
 private final class ICloudVaultException: Exception, @unchecked Sendable {
   let failure: VaultFailure
@@ -38,7 +39,10 @@ public class ICloudVaultModule: Module {
         guard let self else { return }
         self.metadata.invalidate()
         self.documents.invalidate()
-        self.filesQueue.async { self.identity = nil; self.session = UUID().uuidString }
+        self.filesQueue.async {
+          self.identity = nil; self.session = UUID().uuidString
+          try? FileManager.default.removeItem(at: self.previewRoot)
+        }
         self.sendEvent("onChange", ["reason": "account"])
       }
     }
@@ -64,6 +68,9 @@ public class ICloudVaultModule: Module {
       self.filesQueue.async {
         do {
           let files = try self.context()
+          #if DEBUG && targetEnvironment(simulator)
+          if files.session == "artifact-preview" { promise.resolve(files.session); return }
+          #endif
           guard let identity = self.identity else { throw VaultFailure.unavailable }
           let data = try NSKeyedArchiver.archivedData(withRootObject: identity, requiringSecureCoding: false)
           try files.validateSession()
@@ -126,6 +133,24 @@ public class ICloudVaultModule: Module {
       }
     }
 
+    AsyncFunction("prepareArtifact") { (path: String, id: String, size: Int, promise: Promise) in
+      self.artifact(path, id: id, size: size, action: "prepare", promise: promise)
+    }
+
+    AsyncFunction("presentArtifact") { (path: String, id: String, size: Int, share: Bool, promise: Promise) in
+      self.artifact(path, id: id, size: size, action: share ? "export" : "preview", promise: promise)
+    }
+
+    AsyncFunction("releaseArtifact") { (uri: String, promise: Promise) in
+      self.filesQueue.async {
+        if let url = URL(string: uri), url.isFileURL,
+           url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL == self.previewRoot.standardizedFileURL {
+          try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        }
+        promise.resolve(nil)
+      }
+    }
+
     AsyncFunction("read") { (path: String, promise: Promise) in
       self.perform(promise) { try $0.read(path) }
     }
@@ -160,12 +185,64 @@ public class ICloudVaultModule: Module {
     }
   }
 
+  private var previewRoot: URL {
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("LucidityVaultPreviews", isDirectory: true)
+  }
+
+  private func artifact(_ path: String, id: String, size: Int, action: String, promise: Promise) {
+    filesQueue.async {
+      do {
+        let files = try self.context()
+        DispatchQueue.main.async {
+          self.loadMetadata(files) { result in
+            self.filesQueue.async {
+              do {
+                let saved = try files.artifactSnapshot(path, id: id, size: size, metadataURLs: result.get(), cacheRoot: self.previewRoot)
+                DispatchQueue.main.async {
+                  do {
+                    try files.validateSession()
+                    if action == "prepare" {
+                      let request = QLThumbnailGenerator.Request(fileAt: saved.url, size: CGSize(width: 600, height: 600), scale: 1, representationTypes: .thumbnail)
+                      QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
+                        self.filesQueue.async {
+                          do {
+                            try files.validateSession()
+                            var value = ["path": saved.path, "uri": saved.url.absoluteString]
+                            if let data = representation?.uiImage.pngData() {
+                              let thumbnail = saved.url.deletingLastPathComponent().appendingPathComponent(".thumbnail.png")
+                              try data.write(to: thumbnail, options: .atomic)
+                              value["thumbnailUri"] = thumbnail.absoluteString
+                            }
+                            promise.resolve(value)
+                          } catch {
+                            try? FileManager.default.removeItem(at: saved.url.deletingLastPathComponent())
+                            self.reject(promise, error)
+                          }
+                        }
+                      }
+                    } else {
+                      guard let presenter = self.appContext?.utilities?.currentViewController() else { throw VaultFailure.busy }
+                      try self.documents.present(saved.url, share: action == "export", from: presenter) { promise.resolve(nil) }
+                    }
+                  } catch {
+                    try? FileManager.default.removeItem(at: saved.url.deletingLastPathComponent())
+                    self.reject(promise, error)
+                  }
+                }
+              } catch { self.reject(promise, error) }
+            }
+          }
+        }
+      } catch { self.reject(promise, error) }
+    }
+  }
+
   private func list(_ promise: Promise, limit: Int, markdownOnly: Bool) {
     filesQueue.async {
       do {
         let files = try self.context()
         DispatchQueue.main.async {
-          self.metadata.load(root: files.root, session: files.session) { result in
+          self.loadMetadata(files) { result in
             self.filesQueue.async {
               do { promise.resolve(try files.list(metadataURLs: result.get(), limit: limit, markdownOnly: markdownOnly)) }
               catch { self.reject(promise, error) }
@@ -183,6 +260,13 @@ public class ICloudVaultModule: Module {
     }
   }
 
+  private func loadMetadata(_ files: VaultFiles, completion: @escaping (Result<[URL], Error>) -> Void) {
+    #if DEBUG && targetEnvironment(simulator)
+    if files.session == "artifact-preview" { completion(.success([])); return }
+    #endif
+    metadata.load(root: files.root, session: files.session, completion: completion)
+  }
+
   private func validateScope(_ expected: String, files: VaultFiles) throws {
     guard let identity else { throw VaultFailure.unavailable }
     let data = try NSKeyedArchiver.archivedData(withRootObject: identity, requiringSecureCoding: false)
@@ -193,6 +277,13 @@ public class ICloudVaultModule: Module {
 
   private func context() throws -> VaultFiles {
     let manager = FileManager.default
+    #if DEBUG && targetEnvironment(simulator)
+    if ProcessInfo.processInfo.environment["LUCIDITY_ARTIFACT_PREVIEW"] == "1" {
+      let root = manager.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ArtifactPreview", isDirectory: true)
+      try manager.createDirectory(at: root, withIntermediateDirectories: true)
+      return VaultFiles(root: root, session: "artifact-preview")
+    }
+    #endif
     guard let current = manager.ubiquityIdentityToken else { throw VaultFailure.unavailable }
     if identity?.isEqual(current) != true { identity = current; session = UUID().uuidString }
     guard let container = manager.url(forUbiquityContainerIdentifier: Self.container) else { throw VaultFailure.unavailable }

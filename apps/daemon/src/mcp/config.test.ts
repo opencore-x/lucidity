@@ -13,6 +13,7 @@ test('coding exposes the Lucidity tool catalog even when companion tasks are off
     const config = {
       apiKey: 'test', apiUrl: 'https://api.example.test',
       notesPath: join(dir, 'notes'), vaultPath: join(dir, 'memory'),
+      repos: [{ id: 'app', path: join(dir, 'app') }], repoRoots: [join(dir, 'repos')],
       capabilities: { tasks: false, memory, connected: false, automations: false },
     } as DaemonConfig;
     const wiring = buildCodingMcpConfig(config, dir);
@@ -22,6 +23,7 @@ test('coding exposes the Lucidity tool catalog even when companion tasks are off
     assert.equal(lucidity.env.LUCIDITY_NOTES_PATH, config.notesPath);
     assert.equal(lucidity.env.LUCIDITY_VAULT_PATH, memory ? config.vaultPath : undefined);
     assert.ok(lucidity.env.LUCIDITY_DAEMON_CONFIG_PATH);
+    assert.deepEqual(JSON.parse(lucidity.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS).slice(0, 2), [join(dir, 'app'), join(dir, 'repos')]);
     assert.equal(statSync(wiring.configPath).mode & 0o777, 0o600);
     if (!memory) assert.equal(buildLucidityMcpConfig(config, dir), undefined);
   }

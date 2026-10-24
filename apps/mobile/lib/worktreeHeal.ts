@@ -58,7 +58,7 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
       if (m.state !== 'streaming' && m.state !== 'interrupted') return [m];
       // Nothing was ever streamed into it, so there's no partial answer worth keeping and an
       // empty bubble would just sit there looking broken. The user turn above it stays.
-      const hasBody = !!m.text || !!m.tools?.length;
+      const hasBody = !!m.text || !!m.tools?.length || !!m.artifacts?.length;
       if (!hasBody) return [];
       return [{ ...m, state: 'incomplete' as const, note: CUT_OFF_NOTE }];
     });

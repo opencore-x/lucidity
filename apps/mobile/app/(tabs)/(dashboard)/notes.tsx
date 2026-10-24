@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Alert } from 'react-native';
-import { Stack, useRouter, type Href } from 'expo-router';
+import { Stack, useRouter, useLocalSearchParams, type Href } from 'expo-router';
 import { NotesHeaderActions } from '@/components/native/notes-header-actions';
 import { VaultFileDrawer } from '@/components/native/vault-file-drawer';
 import { useChromeInsets } from '@/components/tabbar/chrome';
@@ -13,6 +13,7 @@ import { selectNoteSearchMatch } from '@/lib/vault-search/selection';
 
 export default function NotesScreen() {
   const router = useRouter();
+  const { file } = useLocalSearchParams<{ file?: string }>();
   const files = useVaultFiles();
   const importer = useImportVaultFiles();
   const writer = useWriteNote();
@@ -84,6 +85,8 @@ export default function NotesScreen() {
         }}
       />
       <VaultBrowser
+        key={typeof file === 'string' ? file : 'all'}
+        focusPath={typeof file === 'string' ? file : undefined}
         searchSource={notesSearch}
         files={files.data ?? []}
         cloud={notesBackend.storage === 'icloud'}

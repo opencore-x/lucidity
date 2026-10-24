@@ -1,6 +1,7 @@
 import { chmodSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { CONFIG_DIR, CONFIG_PATH, type DaemonConfig } from '../config.js';
 
 const require = createRequire(import.meta.url);
@@ -98,6 +99,10 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
             LUCIDITY_API_KEY: config.apiKey,
             LUCIDITY_API_URL: config.apiUrl,
             LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
+            LUCIDITY_ARTIFACT_SOURCE_ROOTS: JSON.stringify([
+              ...config.repos.map((repo) => repo.path), ...config.repoRoots,
+              join(homedir(), '.lucidity', 'worktrees'),
+            ]),
             ...(config.notesPath ? { LUCIDITY_NOTES_PATH: config.notesPath } : {}),
             ...(config.capabilities.memory ? { LUCIDITY_VAULT_PATH: config.vaultPath } : {}),
           },

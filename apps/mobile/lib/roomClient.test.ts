@@ -19,6 +19,20 @@ import type { FlightRecorderStore } from './flightRecorder';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('attachment delivery validates paths and deduplicates replayed frames', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const received: unknown[] = [];
+  const id = client.ask('show it', { ...NOOP, onArtifact: (artifact) => received.push(artifact) });
+  const artifact = { id: 'a'.repeat(64), path: 'Artifacts/Screen.png', name: 'Screen.png', size: 3, mediaType: 'image/png' };
+  socket().message({ type: 'artifact', requestId: id, seq: 1, artifact });
+  socket().message({ type: 'artifact', requestId: id, seq: 1, artifact });
+  socket().message({ type: 'artifact', requestId: id, seq: 2, artifact: { ...artifact, path: '../outside' } });
+  socket().message({ type: 'done', requestId: id, seq: 3, text: 'Attached.' });
+  assert.deepEqual(received, [artifact]);
+});
+
 test('workspace creation is a metadata request and never starts a conductor or code turn', async (t) => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());

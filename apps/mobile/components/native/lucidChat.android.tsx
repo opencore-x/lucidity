@@ -1,3 +1,4 @@
+import { ArtifactCards } from '@/components/code/artifact-cards';
 import type { DiffChanges } from '@/lib/diffChanges';
 import { noteChatRender, perf } from '@/lib/perfMeter';
 import { watchFrames } from '@/lib/perfMonitor';
@@ -736,7 +737,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onTap?: () => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -824,6 +825,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </Text>
         ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {msg.artifacts?.length ? <ArtifactCards artifacts={msg.artifacts} dark={dark} /> : null}
         {!isActiveTurn(msg) ? (
           <ToolLine tools={msg.tools ?? []} working={false} elapsed={elapsed} />
         ) : null}

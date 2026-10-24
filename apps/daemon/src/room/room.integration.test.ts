@@ -31,6 +31,57 @@ function tmpTurnStore(): TurnLogStore {
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
+test('coding attachments are saved before delivery and replay after reconnect', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const store = tmpTurnStore();
+  const artifacts = [
+    { id: 'a'.repeat(64), path: 'Artifacts/test/image.png', name: 'image.png', mediaType: 'image/png', size: 10, caption: 'PNG test' },
+    { id: 'b'.repeat(64), path: 'Artifacts/test/report.pdf', name: 'report.pdf', mediaType: 'application/pdf', size: 20, caption: 'PDF test' },
+  ];
+  const live: Record<string, unknown>[] = [], replay: Record<string, unknown>[] = [];
+  let connections = 0, executions = 0;
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  wss.on('connection', ws => {
+    const first = ++connections === 1;
+    ws.on('message', raw => {
+      const frame = JSON.parse(raw.toString());
+      if (frame.requestId !== rid(902)) return;
+      if (frame.type === 'artifact') (first ? live : replay).push(frame);
+      if (frame.type === 'done') {
+        if (first) ws.terminate();
+        else finish();
+      }
+    });
+    ws.send(JSON.stringify(first
+      ? { id: rid(902), kind: 'code', repoId: 'fixture', prompt: 'Attach PNG and PDF', stream: true }
+      : { id: rid(903), kind: 'pull', targetId: rid(902), sinceSeq: 0 }));
+  });
+  const client = startRoomClient({
+    computerId: 'attachment-fixture', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: store, logger: () => {},
+    async codeHandler(req, { send }) {
+      executions++;
+      for (const artifact of artifacts) send({ type: 'artifact', requestId: req.id, artifact });
+      send({ type: 'done', requestId: req.id, text: 'Attached both files.' });
+    },
+  });
+  try {
+    await finished;
+    assert.equal(executions, 1, 'reopening the chat never reruns the file saves');
+    assert.deepEqual(live.map(frame => frame.artifact), artifacts);
+    assert.ok(live.every(frame => Number.isInteger(frame.seq)), 'live attachments carry durable sequence numbers');
+    assert.ok(Number(live[1]!.seq) > Number(live[0]!.seq));
+    assert.deepEqual(store.read(rid(902)).frames.filter(frame => frame.type === 'artifact'), live);
+    assert.deepEqual(replay, live, 'reconnected phone receives the same saved references and sequence numbers');
+  } finally {
+    client.stop();
+    await client.drain();
+    wss.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test('shutdown waits for provider cleanup and records cancellation before the ledger can close', { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();
   const store = tmpTurnStore();

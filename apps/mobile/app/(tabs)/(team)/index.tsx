@@ -89,7 +89,7 @@ export default function TeamsScreen() {
           onRetryProjects={() => {
             void projects.refetch();
           }}
-          onProject={(id) => router.push(`/project/${id}`)}
+          onProject={(id) => router.push(`/(tabs)/(team)/project/${id}`)}
           onOrganization={() => {
             if (org) router.push(`/org/${org.handle}`);
           }}

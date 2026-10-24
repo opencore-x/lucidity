@@ -77,6 +77,25 @@ test('missing native module fails explicitly without a local fallback', async ()
   await assert.rejects(backend.write('Trip.md', 'Draft'), /native Lucidity build/);
 });
 
+test('chat attachments require the native verifier, including on older installed builds', async () => {
+  const f = fixture();
+  const artifact = { id: 'a'.repeat(64), path: 'Artifacts/screen.png', name: 'screen.png', size: 20, mediaType: 'image/png' };
+  const backend = createICloudBackend(f.native);
+  await assert.rejects(backend.prepareArtifact!(artifact), /latest native Lucidity build/);
+  await assert.rejects(backend.presentArtifact!(artifact, 'export'), /latest native Lucidity build/);
+  f.native.prepareArtifact = async (path, id, size) => {
+    assert.deepEqual([path, id, size], [artifact.path, artifact.id, artifact.size]);
+    return { path: 'Moved/screen.png', uri: 'file:///cache/screen.png' };
+  };
+  f.native.presentArtifact = async () => { throw new Error('account changed'); };
+  assert.equal((await backend.prepareArtifact!(artifact)).path, 'Moved/screen.png');
+  await assert.rejects(backend.presentArtifact!(artifact, 'preview'), /account changed/);
+  f.native.prepareArtifact = async () => {
+    throw new Error('ICloudVaultException: Let iCloud finish syncing. (at ICloudVault/ICloudVaultModule.swift:8)');
+  };
+  await assert.rejects(backend.prepareArtifact!(artifact), { message: 'Let iCloud finish syncing.' });
+});
+
 test('read retains frontmatter, full content and revision for safe editing', async () => {
   const f = fixture();
   const note = await createICloudBackend(f.native).read('Trips/Japan.md');

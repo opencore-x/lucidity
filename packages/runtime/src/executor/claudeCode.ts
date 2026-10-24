@@ -1,3 +1,4 @@
+import { artifactFromToolResult } from '@lucidity/shared';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type {
@@ -181,8 +182,9 @@ interface StreamLine {
   event?: {
     type?: string;
     delta?: { text?: string };
-    content_block?: { type?: string; name?: string };
+    content_block?: { type?: string; name?: string; id?: string };
   };
+  message?: { content?: Array<{ type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown }> };
   result?: string;
   session_id?: string;
   total_cost_usd?: number;
@@ -357,6 +359,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       if (!child.stdout)
         throw new Error('Claude Code produced no stdout stream.');
       const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+      const toolNames = new Map<string, string>();
       for await (const line of rl) {
         const trimmed = line.trim();
         if (!trimmed) continue;
@@ -381,8 +384,19 @@ export class ClaudeCodeExecutor implements AgentExecutor {
           // Agentic (coding) runs: surface each tool call so the phone can show a
           // tool-use timeline. `phase:'end'` (via tool_result correlation) is a follow-up.
           const name = evt.event.content_block.name;
+          if (name && evt.event.content_block.id) toolNames.set(evt.event.content_block.id, name);
           if (typeof name === 'string' && name.length > 0)
             yield { type: 'tool_call', name, phase: 'start' };
+        } else if (evt.type === 'user' && Array.isArray(evt.message?.content)) {
+          for (const block of evt.message.content) {
+            if (block.type !== 'tool_result' || !block.tool_use_id) continue;
+            const name = toolNames.get(block.tool_use_id);
+            if (name === 'mcp__lucidity__attach_file' && !block.is_error) {
+              const artifact = artifactFromToolResult(block.content);
+              if (artifact) yield { type: 'artifact', artifact };
+            }
+            toolNames.delete(block.tool_use_id);
+          }
         } else if (evt.type === 'result') {
           if (evt.is_error) {
             throw new Error(

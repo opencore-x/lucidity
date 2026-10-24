@@ -1,3 +1,4 @@
+import { withArtifact, type Artifact } from '@lucidity/shared';
 import { compactDiff, compactDiffs, type DiffChanges } from '@/lib/diffChanges';
 import { perf } from '@/lib/perfMeter';
 import { observeTurn } from '@/lib/observedTurn';
@@ -41,6 +42,7 @@ import {
 } from '@/lib/providerHandoff';
 
 export interface AskMessage {
+  artifacts?: Artifact[];
   observed?: boolean;
   approvals?: {
     id: string;
@@ -183,7 +185,7 @@ function healOrphanedTurns(
   for (const [key, msgs] of Object.entries(sessions)) {
     out[key] = msgs.flatMap((m) => {
       if (m.role !== 'lucid') return [m];
-      const hasBody = !!m.text || !!(m.tools && m.tools.length);
+      const hasBody = !!m.text || !!m.artifacts?.length || !!(m.tools && m.tools.length);
       // A queued turn never reached the wire, and the closure that would have sent it died with
       // the process — so there's nothing to recover and nothing to pull. Settle it as a failure
       // that says so, rather than leaving a bubble that waits forever for a turn no one will run.
@@ -599,7 +601,7 @@ function useLucidAskState() {
             : m;
         if (!cleared) {
           cleared = true;
-          r = { ...r, text: '', tools: [] };
+          r = { ...r, text: '', tools: [], artifacts: [] };
         }
         return r;
       };
@@ -638,6 +640,14 @@ function useLucidAskState() {
         onDelta: (t, seq) => {
           buffered.push({ text: t, seq });
           if (!flushTimer) flushTimer = setTimeout(flush, DELTA_FLUSH_MS);
+        },
+        onArtifact: (artifact, seq) => {
+          flush();
+          patch((m) => {
+            const r = prep(m);
+            return { ...r, artifacts: withArtifact(r.artifacts, artifact), state: 'streaming',
+              ...(seq !== undefined ? { lastSeq: seq } : {}) };
+          });
         },
         onToolCall: (name, phase, seq) => {
           if (phase === 'start') {
@@ -847,7 +857,7 @@ function useLucidAskState() {
         if (m.observed) continue;
         if (m.role !== 'lucid' || !m.requestId) continue;
         if (onlyMissing && client.hasSubscription(m.requestId)) continue;
-        const hasBody = !!m.text || !!(m.tools && m.tools.length);
+        const hasBody = !!m.text || !!m.artifacts?.length || !!(m.tools && m.tools.length);
         // Ankit's principle — if the user can SEE a turn with no answer, so can the code, and it
         // should pull the reply without being asked. That's an 'interrupted' turn still recovering,
         // or a SETTLED turn showing nothing: a body-less 'done' (the reply vanished under a green
@@ -1098,7 +1108,7 @@ function useLucidAskState() {
         : stoppableTurn(messages, runningRef.current[session]);
       if (!running?.requestId) return;
       const sinceSeq = running.lastSeq ?? 0;
-      const hasBody = !!running.text || !!running.tools?.length;
+      const hasBody = !!running.text || !!running.tools?.length || !!running.artifacts?.length;
       client.stop(running.requestId, {
         sinceSeq,
         cb: makeCallbacks(session, running.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody }),

@@ -1,7 +1,7 @@
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
-import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
+import { computerAvailability, sessionProvider, withArtifact, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
 import { canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
@@ -84,6 +84,9 @@ export function useWorktrees() {
   const { userId: accountId } = useAuth();
   const computerPresence = useComputerStore((s) => s.presence);
   const roomStatus = useComputerStore((s) => s.status);
+  const computerId = computerPresence?.computer?.id;
+  const canRecover = computerAvailability(computerPresence,
+    roomStatus === 'open' ? 'online' : roomStatus === 'idle' ? 'checking' : 'offline', 'pull').canSend;
   const [state, setState] = React.useState<WorktreesState>(INITIAL);
   const submittedRef = React.useRef<
     Record<string, { requestId: string; messageId: string }>
@@ -233,6 +236,14 @@ export function useWorktrees() {
             note: undefined,
             lastSeq: seq ?? m.lastSeq,
           })),
+        onArtifact: (artifact, seq) =>
+          patch((m) => ({
+            ...m,
+            artifacts: withArtifact(m.artifacts, artifact),
+            state: 'streaming',
+            note: undefined,
+            lastSeq: seq ?? m.lastSeq,
+          })),
         onToolCall: (name, phase, seq) => {
           if (phase === 'start')
             patch((m) => ({
@@ -331,9 +342,12 @@ export function useWorktrees() {
       }
     }
   }, [workerTurnCallbacks]);
+  // Runtime/usage heartbeats replace the presence object even while connected.
+  // Only a connection or computer change needs to recover existing subscriptions;
+  // pulling on every heartbeat falsely marks a healthy reply as interrupted.
   React.useEffect(() => {
-    recoverWorkerTurns();
-  }, [computerPresence, roomStatus, hydrated, recoverWorkerTurns]);
+    if (hydrated && canRecover) recoverWorkerTurns();
+  }, [computerId, canRecover, hydrated, recoverWorkerTurns]);
   // Same once-a-minute look as the main chat, for a worktree turn nothing is subscribed to.
   React.useEffect(() => {
     if (!hydrated || roomStatus !== 'open') return;
@@ -779,7 +793,6 @@ export function useWorktrees() {
     submittedRef.current = {};
     setState(INITIAL);
   }, []);
-  const computerId = computerPresence?.computer?.id;
   const visible = Object.fromEntries(
     Object.entries(state.workers).filter(
       ([, lane]) => !lane.computerId || lane.computerId === computerId,
