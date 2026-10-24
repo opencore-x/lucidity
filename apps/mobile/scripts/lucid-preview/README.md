@@ -57,3 +57,56 @@ ADB="$HOME/Library/Android/sdk/platform-tools/adb" python3 \
 The iOS flow passed on 24 October at 18:03–18:04 IST with default text, then again at 18:10–18:12 at accessibility-large text, in light and dark appearance on the same iPhone 17 Pro / iOS 26.5 client. It confirms that changing saved choices leaves the stopped request and both worktrees intact. Android passed the same actions in both appearances at 1.4 text scale, with captures at 18:06–18:08 IST. Native list rows can be absent from the accessibility tree until scrolled into view; the iOS test scrolls before asserting offscreen actions. Allow a cold Android emulator to finish startup and dismiss any System UI startup warning before running its accessibility checks.
 
 Mobile types, focused view tests, targeted lint and full Expo lint passed; the latter has 105 existing warnings and zero errors. Native checks use synthetic services and do not establish live Jev selection quality, provider verification or real Code execution. See the [routing/learning handoff](../../../../docs/repository-routing-learning.md) for migration, replay and rollout limits.
+
+## Private contextual follow-ups
+
+The reminder scenarios mount the production private editor and list. The API fixture
+can return an unavailable source or fail the first save; it retains subsequent writes
+so navigation back to the editor verifies the saved text. The saved-notification
+scenarios mount `useReminderLifecycle` with a synthetic OS response already present.
+They never register a device, schedule a real notification or contact a push provider.
+
+Run these iOS methods individually with `-only-testing`:
+
+- `testPrivateFollowupSaveCancelAndSource`: condition selection, native time picker,
+  save, exact-message navigation and cancellation in both appearances.
+- `testPrivateFollowupFailedSavePreservesEdits`: failed save, retained edits, retry
+  and reopen with the persisted value.
+- `testSavedFollowupNotificationResponse`: a retained notification opens the exact
+  source, inaccessible content opens the private unavailable state, and the wrong
+  account is rejected before navigation.
+
+These checks passed on 24 October 2026 with the iOS 26.5 / client 1455 setup above.
+The editor flow passed at default and accessibility-large text; recovery and saved
+notification checks passed at accessibility-large. The initial recovery test's
+screen swipe hit the software keyboard; targeting the list corrected the test
+gesture. A fresh test project/DerivedData directory was needed after Xcode's old
+test discovery reported zero tests for a newly added method. Zero discovered tests
+are not a passing acceptance result.
+
+The Android equivalent is:
+
+```sh
+ADB="$HOME/Library/Android/sdk/platform-tools/adb" python3 \
+  apps/mobile/scripts/lucid-preview/android-followup-check.py \
+  emulator-5554 .context/followups/android
+```
+
+The Android flow passed at 19:54–19:57 IST on 24 October with the API 36.1 /
+client 0.2.6 (1338) setup above, both appearances and 1.4 text scale. It checked
+the native time dialog, explicit reply condition, save, exact source, cancellation
+and redacted unavailable state. Startup System UI hangs were recovered before the
+passing run. Accessibility dumps retry transient null roots. The test now selects
+the clickable condition control rather than its separate same-text label. Avoid
+editing preview modules during a run: Metro reloads reset the fixture's navigation
+and can falsely fail a source-link assertion.
+
+Product source is `55aaa65f`, including the Android interactive-bubble fix
+`0f98d385`. [Inspected captures](../../../../docs/design-references/lucidity-ui.md)
+record device, text size and fixture limits. Eight focused mobile tests, mobile
+types and full Expo lint passed (105 existing warnings, zero errors). Saved OS
+response handling was exercised natively on iOS; actual APNs/FCM delivery,
+physical phones and current production native builds remain release checks.
+
+See the [follow-up handoff](../../../../docs/contextual-followups.md) for backend
+checks, migration prerequisites, reply-resolution semantics and live-delivery limits.

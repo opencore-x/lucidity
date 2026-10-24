@@ -90,6 +90,16 @@ The Lucid invocation preview exposed the DM composer behind the iOS software key
 
 ## Continue typing after a completed mention
 
+The 24 October follow-up preview exposed an Android chat button that appeared in
+the accessibility tree but did not navigate. Wrapping the whole interactive
+bubble in a native long-press `MenuView` intercepted taps on its Lucid actions.
+Keep bubbles containing Lucid controls or an explicit reply link outside that
+wrapper on Android, with separate Reply/Report actions. The corrected preview
+opened the production private editor. Also distinguish a menu's visible text label
+from its separately accessible button: the first matching label is not always the
+tap target. The [follow-up runner](../apps/mobile/scripts/lucid-preview/android-followup-check.py)
+prioritizes clickable controls when labels match.
+
 The Android comment editor replaced `@lu` with `@lucid ` but retained the old native caret position. Continued typing produced `@lusummarize thiscid `, so the apparent successful selection did not produce a valid mention. Separate binding and selection writes also raced during a later check. Use the field's native `setText` method, which updates text and the end selection together, then restore focus when it resolves. Native verification must wait for the inserted mention and type more text, not merely assert that the suggestion disappeared. The Lucid preview verified `@lucid summarize this` with the Android software keyboard after this correction.
 
 The same review found an accessible but visually blank Post comment button. The task sheet's Text wrapper explicitly applies the surface foreground, overriding Compose Button's inherited content color. Pass the action's `onPrimary` color to its child text, with the disabled foreground when unavailable. Checking the accessibility label alone missed white text on a white fill; inspect the native screenshot too. At 1.4 text scale, Cancel also touched the adjacent action because its shared wrapper removes horizontal padding. Restore padding on that editor action; both appearances then kept the labels visibly separated with the keyboard open.
