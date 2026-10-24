@@ -80,6 +80,8 @@ function Bubble({
 }) {
   const { width } = useWindowDimensions();
   const dark = scheme === 'dark';
+  // Android's native context menu consumes touches on nested reply and Lucid actions.
+  const inlineActions = Platform.OS === 'android' && !!(message.lucidInvocation || message.replyToId);
   const bubble = message.taskId ? <TaskAssignmentNotice message={message} scheme={scheme} /> : (
     <View
       style={{
@@ -122,9 +124,14 @@ function Bubble({
       </Text>
       {message.lucidInvocation ? <LucidInvocationStatus run={message.lucidInvocation} rowId={message.id} scheme={scheme} onOpen={onOpen}
         author={message.authorHandle ? `@${message.authorHandle}` : message.authorName || (mine ? 'you' : 'the author')} /> : null}
+      {inlineActions ? [{ label: 'Reply', action: onReply }, { label: 'Report message', action: onReport }].filter(item => item.action).map(item => (
+        <Pressable key={item.label} accessibilityRole="button" onPress={item.action} style={{ minHeight: 48, justifyContent: 'center' }}>
+          <Text style={{ color: mine && !message.lucidInvocation ? '#fff' : COLORS[scheme].foreground }}>{item.label}</Text>
+        </Pressable>
+      )) : null}
     </View>
   );
-  return onReport || onReply ? (
+  return !inlineActions && (onReport || onReply) ? (
     <MenuView shouldOpenOnLongPress actions={[...(onReply ? [{ id: 'reply', title: 'Reply' }] : []), ...(onReport ? [{ id: 'report', title: 'Report message' }] : [])]}
       onPressAction={({ nativeEvent }) => nativeEvent.event === 'reply' ? onReply?.() : onReport?.()}><View style={{ width }}>{bubble}</View></MenuView>
   ) : bubble;
