@@ -1,6 +1,6 @@
 # Mobile tasks: session handoff
 
-For Play tester invitations and npm publishing, the [24 October automation handoff](release-automation-handoff.md) records the merged commands and remaining account setup. Its pending live checks are separate from mobile build and store-submission status below.
+For Play tester invitations and npm publishing, the [automation handoff](release-automation-handoff.md) records the completed Play CLI live test and remaining npm trusted-publisher setup. These are separate from mobile build and store-submission status below.
 
 ## Mobile beta 0.12.0, 24 October 2026
 
