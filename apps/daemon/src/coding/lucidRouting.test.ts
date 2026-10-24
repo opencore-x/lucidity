@@ -157,3 +157,20 @@ test('repository evidence rejects escapes, symlinks and fabricated snippets', as
     assert.notEqual(before[0]!.metadataRevision, after[0]!.metadataRevision);
   } finally { f.close(); }
 });
+
+test('alternative repository context excludes README links outside its root', async () => {
+  const f = await fixture();
+  try {
+    const outside = join(f.root, 'private-reference');
+    writeFileSync(outside, 'OUTSIDE_REPOSITORY_PRIVATE_CONTENT');
+    rmSync(join(f.other, 'README.md'));
+    symlinkSync(outside, join(f.other, 'README.md'));
+    writeFileSync(join(f.other, 'README'), 'Safe alternative repository reference.');
+    const worker = f.worker();
+    await worker.handle(f.input());
+    await worker.drain();
+    assert.equal(f.inputs.length, 1);
+    assert.ok(!f.inputs[0]!.userPrompt.includes('OUTSIDE_REPOSITORY_PRIVATE_CONTENT'));
+    assert.ok(f.inputs[0]!.userPrompt.includes('Safe alternative repository reference.'));
+  } finally { f.close(); }
+});

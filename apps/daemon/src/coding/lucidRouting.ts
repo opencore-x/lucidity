@@ -141,11 +141,13 @@ export class LucidRepositoryWorker implements InvocationCoding {
       const alternatives = await Promise.all(routing.candidates.filter((repo) => repo.id !== run.repositoryId).map(async (candidate) => {
         const repo = resolveRepo(candidate.id, this.options.repos());
         if (!repo) return { id: candidate.id };
+        const root = await realpath(repo.root);
         // Small local index for a grounded correction. No checkout path or README goes to Jev.
         for (const name of ['README.md', 'README']) {
-          const file = join(repo.root, name);
-          const size = await stat(file).then((info) => info.size).catch(() => Infinity);
-          const quote = size <= 200_000 ? await readFile(file, 'utf8').catch(() => '') : '';
+          const file = await realpath(join(root, name)).catch(() => '');
+          if (!file || !isPathInside(root, file) || file === root) continue;
+          const info = await stat(file).catch(() => undefined);
+          const quote = info?.isFile() && info.size <= 200_000 ? await readFile(file, 'utf8').catch(() => '') : '';
           if (quote) return { id: candidate.id, path: name, excerpt: quote.slice(0, 4000) };
         }
         return { id: candidate.id };
