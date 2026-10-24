@@ -9,7 +9,10 @@ import {
 } from '@/components/automations/controls';
 import { ROUTING_CONSENT_DISCLOSURE } from '@lucidity/shared';
 import { useRepositoryRouting } from './use-routing';
-import { repositoryRunLabel } from '@/lib/repositoryRoutingView';
+import {
+  repositoryRunLabel,
+  repositoryScopeLabel,
+} from '@/lib/repositoryRoutingView';
 
 export default function RepositoryRoutingScreen() {
   const state = useRepositoryRouting(),
@@ -94,6 +97,53 @@ export default function RepositoryRoutingScreen() {
               onPress={() => state.choose()}
               disabled={state.saving}
             />
+          </Panel>
+        ) : null}
+        {state.learning ? (
+          <Panel>
+            <Copy title>Saved repository choices</Copy>
+            <Copy>
+              These choices are private to you on this computer. Changing a
+              saved choice affects future requests and leaves existing worktrees
+              intact.
+            </Copy>
+            {!state.learning.associations.length ? (
+              <Copy>No saved choices for this request.</Copy>
+            ) : null}
+            {state.learning.associations.map((association) => {
+              const repo = state.routing?.candidates.find(
+                (item) => item.id === association.repositoryId,
+              );
+              const label = `${association.kind === 'link' ? 'Linked' : 'Learned from your choice'}: ${repo?.name ?? association.repositoryId} for ${repositoryScopeLabel(association.scope)}`;
+              return (
+                <Action
+                  key={`${association.scope}:${association.kind}`}
+                  label={`Forget ${label}`}
+                  onPress={() => state.forget(association)}
+                  disabled={state.saving}
+                />
+              );
+            })}
+            {state.currentRepository
+              ? state.learning.scopes
+                  .filter(
+                    (scope) =>
+                      !state.learning!.associations.some(
+                        (item) =>
+                          item.scope === scope &&
+                          item.kind === 'link' &&
+                          item.repositoryId === state.currentRepository!.id,
+                      ),
+                  )
+                  .map((scope) => (
+                    <Action
+                      key={scope}
+                      label={`Use ${state.currentRepository!.name} for ${repositoryScopeLabel(scope)}`}
+                      onPress={() => state.link(scope)}
+                      disabled={state.saving}
+                    />
+                  ))
+              : null}
           </Panel>
         ) : null}
         {state.data ? (

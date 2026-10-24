@@ -86,6 +86,14 @@ try:
         touch(to_top('Synthetic documentation'))
         touch(to_top('Stop Lucid'))
         wait('Stopped.', partial=True)
+        scrolltap('Use Synthetic documentation for this conversation')
+        wait('Forget Linked: Synthetic documentation for this conversation')
+        shot('routing-saved-choices-' + appearance)
+        tap('Forget Linked: Synthetic documentation for this conversation')
+        wait('Use Synthetic documentation for this conversation')
+        tap('Forget Learned from your choice: Synthetic documentation for this conversation')
+        wait('No saved choices for this request.')
+        to_top('Stopped. Lucid will not publish a reply.')
         shot('routing-stopped-' + appearance)
         assert find('Stop Lucid', tree()) is None
         for _ in range(6):
@@ -94,6 +102,6 @@ try:
             run('shell', 'input', 'swipe', '540', '1800', '540', '600', '400')
         wait('Saved Code worktree')
         home(); menu('Appearance')
-    print('Android routing: consent, revoke, change, Stop and Code navigation passed in both appearances at 1.4 text scale.', flush=True)
+    print('Android routing: consent, revoke, change, Stop, saved choices, forgetting and Code navigation passed in both appearances at 1.4 text scale.', flush=True)
 finally:
     run('shell', 'settings', 'put', 'system', 'font_scale', original)

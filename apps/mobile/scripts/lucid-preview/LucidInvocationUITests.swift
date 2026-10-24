@@ -101,26 +101,46 @@ final class LucidInvocationUITests: XCTestCase {
   }
   func testRepositoryConsentChangeStopAndWorktree() {
     let app = launch()
-    app.buttons["Repository request"].tap()
-    XCTAssertTrue(app.buttons["Repository and worktree"].waitForExistence(timeout: 15), app.debugDescription)
-    app.buttons["Repository and worktree"].tap()
-    XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 15), app.debugDescription)
-    for _ in 0..<6 { if app.buttons["Allow repository routing"].isHittable { break }; app.swipeUp() }
-    capture(app, "repository-consent")
-    app.buttons["Allow repository routing"].tap()
-    for _ in 0..<6 { if app.buttons["Turn off repository routing"].isHittable { break }; app.swipeUp() }
-    XCTAssertTrue(app.buttons["Turn off repository routing"].exists, app.debugDescription)
-    for _ in 0..<6 { if app.buttons["Synthetic documentation"].isHittable { break }; app.swipeDown() }
-    app.buttons["Synthetic documentation"].tap()
-    for _ in 0..<6 { if app.buttons["Stop Lucid"].isHittable { break }; app.swipeDown() }
-    XCTAssertTrue(text(app, "Previous destination").waitForExistence(timeout: 15), app.debugDescription)
-    capture(app, "repository-corrected")
-    app.buttons["Stop Lucid"].tap()
-    XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 15), app.debugDescription)
-    XCTAssertFalse(app.buttons["Stop Lucid"].exists)
-    capture(app, "repository-stopped")
-    let worktree = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic documentation")).firstMatch
-    XCTAssertTrue(worktree.exists, app.debugDescription); worktree.tap()
-    XCTAssertTrue(text(app, "Saved Code worktree").waitForExistence(timeout: 15), app.debugDescription)
+    for appearance in 1...2 {
+      app.buttons["Repository request"].tap()
+      XCTAssertTrue(app.buttons["Repository and worktree"].waitForExistence(timeout: 15), app.debugDescription)
+      app.buttons["Repository and worktree"].tap()
+      XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 15), app.debugDescription)
+      for _ in 0..<8 { if app.buttons["Allow repository routing"].isHittable { break }; app.swipeUp() }
+      capture(app, "repository-consent-\(appearance)")
+      app.buttons["Allow repository routing"].tap()
+      for _ in 0..<8 { if app.buttons["Turn off repository routing"].isHittable { break }; app.swipeUp() }
+      XCTAssertTrue(app.buttons["Turn off repository routing"].exists, app.debugDescription)
+      app.buttons["Turn off repository routing"].tap()
+      XCTAssertTrue(app.buttons["Allow repository routing"].waitForExistence(timeout: 15))
+      for _ in 0..<8 { if app.buttons["Synthetic documentation"].isHittable { break }; app.swipeDown() }
+      app.buttons["Synthetic documentation"].tap()
+      for _ in 0..<8 { if app.buttons["Stop Lucid"].isHittable { break }; app.swipeDown() }
+      XCTAssertTrue(text(app, "Previous destination").waitForExistence(timeout: 15), app.debugDescription)
+      app.buttons["Stop Lucid"].tap()
+      XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+      let link = "Use Synthetic documentation for this conversation"
+      let forgetLink = "Forget Linked: Synthetic documentation for this conversation"
+      let forgetLearned = "Forget Learned from your choice: Synthetic documentation for this conversation"
+      for _ in 0..<8 { if app.buttons[link].isHittable { break }; app.swipeUp() }
+      app.buttons[link].tap()
+      XCTAssertTrue(app.buttons[forgetLink].waitForExistence(timeout: 15), app.debugDescription)
+      capture(app, "repository-saved-choices-\(appearance)")
+      app.buttons[forgetLink].tap()
+      XCTAssertTrue(app.buttons[link].waitForExistence(timeout: 15))
+      app.buttons[forgetLearned].tap()
+      XCTAssertTrue(text(app, "No saved choices").waitForExistence(timeout: 15), app.debugDescription)
+      for _ in 0..<8 { if text(app, "Stopped.").isHittable { break }; app.swipeDown() }
+      XCTAssertTrue(text(app, "Previous destination").exists, app.debugDescription)
+      XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+      capture(app, "repository-stopped-\(appearance)")
+      let worktree = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic documentation")).firstMatch
+      XCTAssertTrue(worktree.exists, app.debugDescription); worktree.tap()
+      XCTAssertTrue(text(app, "Saved Code worktree").waitForExistence(timeout: 15), app.debugDescription)
+      for _ in 0..<3 { app.navigationBars.buttons.firstMatch.tap() }
+      for _ in 0..<4 { if app.buttons["Appearance"].isHittable { break }; app.swipeDown() }
+      app.buttons["Appearance"].tap()
+    }
   }
 }

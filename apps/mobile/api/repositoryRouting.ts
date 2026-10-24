@@ -4,12 +4,30 @@ import {
   type InvocationRouting,
   type LucidInvocation,
 } from '@lucidity/shared';
+export type RepositoryAssociation = {
+  scope: string;
+  kind: 'link' | 'learned';
+  repositoryId: string;
+};
+export type RepositoryLearning = {
+  scopes: string[];
+  associations: RepositoryAssociation[];
+};
 export const repositoryRoutingApi = {
   get: (id: string) =>
     apiClient<{
       invocation: LucidInvocation;
       routing: InvocationRouting | null;
+      learning: RepositoryLearning | null;
     }>(`/api/repository-routing/${id}`),
+  association: (
+    id: string,
+    body: RepositoryAssociation & { revision: number; remove?: boolean },
+  ) =>
+    apiClient(`/api/repository-routing/${id}/association`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   consent: () =>
     apiClient<{ granted: boolean }>('/api/repository-routing/consent'),
   setConsent: (granted: boolean) =>

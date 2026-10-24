@@ -9,6 +9,7 @@ import type {
   LucidInvocation,
   MessageWithAuthor,
 } from '@lucidity/shared';
+import type { RepositoryLearning } from '../../api/repositoryRouting';
 export { ApiError } from '../mentions-preview/api';
 export { tasks, me, actor };
 const uid = (n: number) =>
@@ -22,6 +23,7 @@ let comments: Comment[] = [],
 let collision = false;
 let routing: any = null,
   routingConsent = false;
+let learning: RepositoryLearning | null = null;
 export const writes: { path: string; body: unknown }[] = [];
 
 export function scenario(
@@ -32,6 +34,7 @@ export function scenario(
 ) {
   collision = false;
   routing = null;
+  learning = null;
   const author = other ? actor : me;
   run = {
     id: uid(700),
@@ -126,6 +129,7 @@ export const collide = () => {
 export function routingScenario() {
   scenario('running', 'message');
   routingConsent = false;
+  learning = { scopes: ['conversation:thread'], associations: [] };
   run.routingState = 'needs_consent';
   run.detail = 'Allow repository routing or choose a repository to continue.';
   routing = {
@@ -155,6 +159,22 @@ export async function apiClient<T>(
     return { granted: routingConsent } as T;
   }
   if (url.pathname.startsWith('/api/repository-routing/')) {
+    if (url.pathname.endsWith('/association')) {
+      if (
+        routing.revision !== body.revision ||
+        !learning?.scopes.includes(body.scope)
+      )
+        throw new Error('stale');
+      learning.associations = learning.associations.filter(
+        (item) => item.scope !== body.scope || item.kind !== body.kind,
+      );
+      if (!body.remove)
+        learning.associations.push({
+          scope: body.scope,
+          kind: body.kind,
+          repositoryId: body.repositoryId,
+        });
+    }
     if (url.pathname.endsWith('/change')) {
       if (routing.revision !== body.revision) throw new Error('stale');
       const repo =
@@ -171,9 +191,20 @@ export async function apiClient<T>(
         workerId: uid(900 + routing.revision),
         runId: uid(950 + routing.revision),
       });
+      if (body.repositoryId && learning)
+        learning.associations = [
+          ...learning.associations.filter((item) => item.kind !== 'learned'),
+          {
+            scope: 'conversation:thread',
+            kind: 'learned',
+            repositoryId: repo.id,
+          },
+        ];
       run.detail = 'Lucid is working in Code. Open the worktree for progress.';
     }
-    return { invocation: { ...run }, routing } as T;
+    return JSON.parse(
+      JSON.stringify({ invocation: run, routing, learning }),
+    ) as T;
   }
   if (url.pathname === '/api/lucid/identity')
     return { available: !collision } as T;

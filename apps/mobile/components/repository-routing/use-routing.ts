@@ -3,7 +3,10 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
 import type { RepositoryRun } from '@lucidity/shared';
-import { repositoryRoutingApi as api } from '@/api/repositoryRouting';
+import {
+  repositoryRoutingApi as api,
+  type RepositoryAssociation,
+} from '@/api/repositoryRouting';
 import { lucidApi } from '@/api/lucid';
 import { useMyUserId } from '@/hooks/useMe';
 import { useLucid } from '@/hooks/useLucidAsk';
@@ -33,6 +36,10 @@ export function useRepositoryRouting() {
   });
   const data = query.isError ? undefined : query.data;
   const routing = data?.routing;
+  const latestRun = routing?.runs.at(-1);
+  const currentRepository = routing?.candidates.find(
+    (repo) => repo.id === latestRun?.repositoryId,
+  );
   const active =
     !!data && ['queued', 'running'].includes(data.invocation.status);
   const perform = async (action: () => Promise<unknown>) => {
@@ -70,6 +77,8 @@ export function useRepositoryRouting() {
   return {
     data,
     routing,
+    learning: data?.learning,
+    currentRepository,
     consent: consent.data,
     saving,
     active,
@@ -91,6 +100,27 @@ export function useRepositoryRouting() {
       }),
     revoke: () => void perform(() => api.setConsent(false)),
     stop: () => void perform(() => lucidApi.stop(id)),
+    link: (scope: string) =>
+      void perform(async () => {
+        if (!routing || !currentRepository) return;
+        await api.association(id, {
+          revision: routing.revision,
+          scope,
+          kind: 'link',
+          repositoryId: currentRepository.id,
+        });
+      }),
+    forget: (association: RepositoryAssociation) =>
+      void perform(async () => {
+        if (!routing) return;
+        await api.association(id, {
+          scope: association.scope,
+          kind: association.kind,
+          repositoryId: association.repositoryId,
+          revision: routing.revision,
+          remove: true,
+        });
+      }),
     open: (run: RepositoryRun) => {
       const computer = useComputerStore.getState();
       if (

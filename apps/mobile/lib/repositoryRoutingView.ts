@@ -1,4 +1,10 @@
 import type { RepositoryRun } from '@lucidity/shared';
+export const repositoryScopeLabel = (scope: string) =>
+  scope.startsWith('project:')
+    ? 'this project'
+    : scope.startsWith('task:')
+      ? 'this task'
+      : 'this conversation';
 export const repositoryRunLabel = (state: RepositoryRun['state']) =>
   ({
     selected: 'Starting',
