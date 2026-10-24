@@ -70,6 +70,7 @@ const STREAM_EVENT_TYPES = new Set([
   'approval_resolved',
   'delta',
   'tool_call',
+  'artifact',
   'done',
   'code_result',
   'clone_result',
