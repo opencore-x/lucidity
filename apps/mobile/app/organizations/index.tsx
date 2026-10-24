@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform, Keyboard } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import {
   Host,
@@ -11,6 +11,7 @@ import {
   Image,
   Spacer,
   Button,
+  TextField,
 } from '@expo/ui/swift-ui';
 import {
   listStyle,
@@ -21,6 +22,7 @@ import {
   font,
   foregroundStyle,
   refreshable,
+  disabled,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -83,6 +85,10 @@ export default function OrganizationsScreen() {
   const { data: discoverable = [], refetch: refetchDiscover } =
     useDiscoverableOrganizations();
   const createOrg = useCreateOrganization();
+  const [creating, setCreating] = React.useState(false);
+  const [name, setName] = React.useState('');
+  const [createError, setCreateError] = React.useState<string | null>(null);
+  const saving = React.useRef(false);
   const { join, pending: joinPending } = useJoinDiscoverable();
 
   const onRefresh = React.useCallback(async () => {
@@ -92,6 +98,12 @@ export default function OrganizationsScreen() {
   // One question. The handle is derived from the name server-side and can be
   // edited after — asking for both up front is the step Linear removed.
   const handleCreate = React.useCallback(() => {
+    if (Platform.OS === 'android') {
+      setName('');
+      setCreateError(null);
+      setCreating(true);
+      return;
+    }
     Alert.prompt(
       'New organization',
       'What is it called?',
@@ -121,6 +133,22 @@ export default function OrganizationsScreen() {
       'plain-text'
     );
   }, [createOrg]);
+
+  const saveAndroidOrganization = async () => {
+    const trimmed = name.trim();
+    if (!trimmed || saving.current) return;
+    saving.current = true;
+    setCreateError(null);
+    try {
+      await createOrg.mutateAsync({ name: trimmed });
+      setCreating(false);
+      Keyboard.dismiss();
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : 'Could not create it. Please try again.');
+    } finally {
+      saving.current = false;
+    }
+  };
 
   return (
     <>
@@ -160,7 +188,20 @@ export default function OrganizationsScreen() {
             </Section>
           ) : null}
 
-          <Section
+          {creating ? (
+            <Section title="New organization" footer={createError ? <Text>{createError}</Text> : undefined}>
+              <TextField
+                placeholder="Organization name"
+                onTextChange={setName}
+                modifiers={[frame({ maxWidth: Infinity }), disabled(createOrg.isPending)]}
+              />
+              <Button label={createOrg.isPending ? 'Creating…' : 'Create organization'}
+                onPress={() => void saveAndroidOrganization()}
+                modifiers={[buttonStyle('plain'), disabled(!name.trim() || createOrg.isPending)]} />
+              <Button label="Cancel" onPress={() => { setCreating(false); Keyboard.dismiss(); }}
+                modifiers={[buttonStyle('plain'), disabled(createOrg.isPending)]} />
+            </Section>
+          ) : <Section
             footer={
               <Text>
                 An organization holds shared projects. Your inbox, journal and notes stay
@@ -179,7 +220,7 @@ export default function OrganizationsScreen() {
                 <Spacer />
               </HStack>
             </Button>
-          </Section>
+          </Section>}
         </List>
       </Host>
     </>

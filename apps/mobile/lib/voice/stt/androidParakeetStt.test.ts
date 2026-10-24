@@ -124,3 +124,12 @@ test('dispose waits for preparation and releases the model; a subsequent start w
   assert.equal(f.starts.length, 1);
   await engine.abort();
 });
+
+test('a build without the optional native module stays unavailable and can be disposed', async () => {
+  const engine = new AndroidParakeetStt(async () => null);
+  assert.equal(await engine.isAvailable(), false);
+  assert.equal(await engine.prewarm(), false);
+  await assert.rejects(engine.start({ onFinal: () => assert.fail('No transcript without a module') }), /does not include Parakeet/);
+  await engine.abort();
+  await engine.dispose();
+});

@@ -1,7 +1,8 @@
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { Hono } from 'hono';
-import computerApprovalRouter from './computerApproval.js';
+import computerApprovalRouter, { approvalScript } from './computerApproval.js';
 
 const originalKey = process.env.CLERK_PUBLISHABLE_KEY;
 before(() => {
@@ -35,3 +36,28 @@ it('serves public and local approval pages without a redirect loop', async () =>
     assert.match(await response.text(), /Clerk\.mountSignIn/);
   }
 });
+
+it('includes install, pairing, MCP and update instructions for direct visitors', async () => {
+  const response = await app.request('https://lucidity.my/connect-computer');
+  const html = await response.text();
+  assert.match(html, /id="setup-guide"/);
+  assert.match(html, /npm install -g @opencorelabs\/lucidity@latest\nlucidity setup/);
+  assert.match(html, /Node\.js 22\.13 or newer/);
+  assert.match(html, /Git for Windows/);
+  assert.match(html, /includes the code in the link automatically/);
+  assert.match(html, /Claude Code or Codex/);
+  assert.match(html, /lucidity --deliver stdout/);
+});
+
+for (const [hash, hidden] of [['', false], ['#code=ABCDEF123456', true]] as const) {
+  it(`keeps installation guidance ${hidden ? 'hidden during pairing' : 'visible without a pairing code'}`, () => {
+    const guide = { hidden: true };
+    runInNewContext(approvalScript, {
+      URLSearchParams,
+      location: { hash },
+      document: { getElementById: (id: string) => id === 'setup-guide' ? guide : {} },
+      window: { addEventListener: () => {} },
+    });
+    assert.equal(guide.hidden, hidden);
+  });
+}

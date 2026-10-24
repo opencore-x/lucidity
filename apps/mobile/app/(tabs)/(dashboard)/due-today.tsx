@@ -5,6 +5,7 @@ import { Stack } from 'expo-router';
 import { Host, ZStack, HStack, List, Section, Text as UIText } from '@expo/ui/swift-ui';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
+  multilineTextAlignment,
   listStyle,
   refreshable,
   frame,
@@ -216,7 +217,8 @@ export default function DueTasksScreen() {
                   modifiers={[
                     foregroundStyle(MUTED_GRAY),
                     frame({ maxWidth: Infinity, alignment: 'center' }),
-                    padding({ vertical: 56 }),
+                    padding({ vertical: 56, horizontal: 24 }),
+                    multilineTextAlignment('center'),
                   ]}>
                   {horizon === 'week'
                     ? '🎉 All caught up — nothing due this week.'

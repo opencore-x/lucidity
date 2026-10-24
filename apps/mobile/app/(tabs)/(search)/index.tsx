@@ -22,6 +22,7 @@ import {
 } from '@expo/ui/swift-ui';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
+  multilineTextAlignment,
   listStyle,
   refreshable,
   frame,
@@ -353,6 +354,10 @@ export default function TasksScreen() {
   const searchBarOptions = React.useMemo(
     () => ({
       placeholder: 'Search tasks, projects, orgs',
+      textColor: COLORS[scheme].foreground,
+      hintTextColor: COLORS[scheme].mutedForeground,
+      headerIconColor: COLORS[scheme].foreground,
+      tintColor: COLORS[scheme].foreground,
       placement: 'stacked' as const,
       hideWhenScrolling: false,
       onChangeText: (e: NativeSyntheticEvent<TextInputChangeEventData>) => {
@@ -365,7 +370,7 @@ export default function TasksScreen() {
         setQuery('');
       },
     }),
-    []
+    [scheme]
   );
 
   const quickAddProjects = useQuickAddProjects();
@@ -507,7 +512,8 @@ export default function TasksScreen() {
                       modifiers={[
                         foregroundStyle(MUTED_GRAY),
                         frame({ maxWidth: Infinity, alignment: 'center' }),
-                        padding({ vertical: 32 }),
+                        padding({ vertical: 32, horizontal: 24 }),
+                        multilineTextAlignment('center'),
                       ]}>
                       {`No results for "${trimmedQuery}"`}
                     </UIText>
