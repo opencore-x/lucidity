@@ -447,3 +447,5 @@ export * from './goals.js';
 export * from './goalNotes.js';
 
 export * from './messagingSafety.js';
+export { AiUsageSchema, AiUsageWindowSchema } from './aiUsage.js';
+export type { AiUsage, AiUsageWindow } from './aiUsage.js';

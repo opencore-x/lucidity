@@ -73,6 +73,7 @@ describe(
     beforeEach(async () => {
       await resetDatabase(
         db as unknown as { execute: (query: string) => Promise<unknown> },
+        { betaAccess: false },
       );
       for (const [user, name] of [
         [ALICE, 'alice'],

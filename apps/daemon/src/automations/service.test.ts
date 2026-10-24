@@ -178,6 +178,20 @@ test('missed runs skip or coalesce once; pause and restart retain edited schedul
   );
 });
 
+test('a builtin rename preserves its saved schedule and pause state', async (t) => {
+  const f = fixture(t);
+  const id = 'builtin:fastmode-review';
+  f.service.registerBuiltin(id, 'Fast mode review', input().schedule);
+  await f.service.command({ action: 'schedule', jobId: id, schedule: { ...input().schedule, time: '11:00' } });
+  await f.service.command({ action: 'enable', jobId: id, enabled: false });
+  const previous = f.store.jobs().find((job) => job.id === id)!;
+  f.advance('2026-09-19T12:00:00Z');
+  f.service.registerBuiltin(id, 'Fast AI review', input().schedule);
+  assert.deepEqual(f.store.jobs().find((job) => job.id === id), {
+    ...previous, name: 'Fast AI review', updatedAt: '2026-09-19T12:00:00.000Z',
+  });
+});
+
 test('restart marks unfinished runs interrupted, without replaying external writes', async (t) => {
   const f = fixture(t);
   const { jobId } = await f.service.command({ action: 'save', input: input() });

@@ -56,7 +56,7 @@ export interface AskMessage {
    *  export) need to know it exists. */
   role: 'user' | 'lucid' | 'notice';
   text: string;
-  /** App context carried with a Fast-mode request, retained for retries and provider switches. */
+  /** App context carried with a Fast AI request, retained for retries and provider switches. */
   handoffContext?: string;
   /** Notices only: this conversation moves to another provider from here (see providerHandoff). */
   handoff?: { to: 'claude' | 'codex'; from: 'claude' | 'codex' };

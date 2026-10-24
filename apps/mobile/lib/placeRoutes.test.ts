@@ -18,7 +18,7 @@ function screens(dir = APP): string[] {
   });
 }
 
-test('every screen is a place Fast mode can open, or says why it is not', () => {
+test('every screen is a place Fast AI can open, or says why it is not', () => {
   const places = new Set(Object.values(PLACE_ROUTES));
   const missing = screens().filter((route) => !places.has(route) && !(route in NOT_PLACES));
   assert.deepEqual(missing, [], 'add these to PLACE_ROUTES (and COMMAND_DESTINATIONS) or to NOT_PLACES');

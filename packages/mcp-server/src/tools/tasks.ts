@@ -24,7 +24,7 @@ interface Task {
   parentTaskId: string | null;
   createdAt: string;
   updatedAt: string;
-  /** Set on tasks made by voice in Fast mode. */
+  /** Set on tasks made by voice in Fast AI. */
   captureContext?: { heard?: string; readBy?: 'phone' | 'jev' } | null;
 }
 
@@ -207,7 +207,7 @@ export function registerTaskTools(server: McpServer) {
       spoken_only: z
         .boolean()
         .optional()
-        .describe('Only tasks made by voice in Fast mode. Each row then shows what was heard, to compare with the title.'),
+        .describe('Only tasks made by voice in Fast AI. Each row then shows what was heard, to compare with the title.'),
       sort_by: z
         .enum(['created_desc', 'created_asc'])
         .optional()

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
-import type { AgentExecutor, ExecutorRunInput } from '@lucidity/runtime';
+import { HealthAwareExecutor, OwnedExecutor, ExecutionOwnership, type AgentExecutor, type ExecutorRunInput } from '@lucidity/runtime';
 import { TurnLogStore } from './turnLog.js';
 import { RecoveryExecutor, recoverProviderRuns, type SavedProviderRun } from './providerRecovery.js';
 import { DurableTurnQueue } from './room/turnQueue.js';
@@ -20,6 +20,12 @@ function fixture(t: test.TestContext) {
   return { dir, request, get logs() { return logs; }, reopen() { logs.close(); logs = new TurnLogStore({ dir }); } };
 }
 const neverRun: AgentExecutor = { name: 'test', run: async () => { throw new Error('must not run inference'); } };
+
+test('usage reaches the provider through the production executor wrappers without inference', async () => {
+  const usage = { provider: 'codex' as const, status: 'available' as const, sampledAt: new Date().toISOString(), windows: [] };
+  const executor = new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor({ ...neverRun, usage: async () => usage }, 'codex'), 'codex', new ExecutionOwnership()));
+  assert.deepEqual(await executor.usage(), usage);
+});
 
 for (const provider of ['claude', 'codex'] as const) for (const boundary of ['native-complete', 'receipt-committed'])
   test(`${provider} SIGKILL at ${boundary} recovers only retained evidence`, async (t) => {

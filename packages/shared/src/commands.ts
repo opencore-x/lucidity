@@ -219,7 +219,7 @@ export const COMMAND_EVENT_OUTCOMES = [
 ] as const;
 const Outcome = z.enum(COMMAND_EVENT_OUTCOMES);
 
-/** One instruction said to Fast mode or Chat, recorded for the Fast mode review. */
+/** One instruction said to Fast AI or Chat, recorded for the Fast AI review. */
 export const CommandEventSchema = z.object({
   id: z.uuid(),
   mode: z.enum(['fast', 'chat']),

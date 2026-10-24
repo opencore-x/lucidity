@@ -470,6 +470,20 @@
       "when": 1791819117234,
       "tag": "0066_ai_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1792789275403,
+      "tag": "0067_fast_ai_weekly_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1792791085990,
+      "tag": "0068_fast_ai_one_dollar_weekly",
+      "breakpoints": true
     }
   ]
 }

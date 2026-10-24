@@ -2,7 +2,7 @@ import type { CommandDestination } from '@lucidity/shared';
 import { INBOX_PROJECT_ID } from '@/utils/helpers';
 
 /**
- * Where each place Fast mode can go to lives in the app. Typed as a full record, so a place added
+ * Where each place Fast AI can go to lives in the app. Typed as a full record, so a place added
  * to `COMMAND_DESTINATIONS` doesn't compile until it has a route here. The other direction is
  * `placeRoutes.test.ts`: a screen added under `app/` fails it until it is either a place here or
  * listed in `NOT_PLACES` with the reason.
@@ -53,7 +53,7 @@ export const NOT_PLACES: Record<string, string> = {
   '/task-sync': 'saved-change recovery, opened from Tasks or Settings when local sync is enabled',
   '/(tabs)/(code)/task-handoff': 'an explicit handoff for one task, opened from its sheet',
   '/goal': 'one goal and its creation flow, opened from a Deck card',
-  '/goals': 'goal browser opened from Dashboard or Tasks; no Fast mode phrase yet',
+  '/goals': 'goal browser opened from Dashboard or Tasks; no Fast AI phrase yet',
   '/account/delete': 'deliberate account deletion flow opened from Settings',
   '/ai-features': 'the consent switch for hosted AI, opened from Settings; never reached by an AI instruction',
   '/messaging-safety': 'blocking and reporting for one person, opened from their chat, their profile or Settings',

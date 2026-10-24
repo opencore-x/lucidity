@@ -1249,3 +1249,21 @@ test('pull preserves a durable execution error instead of replacing it with a de
   assert.equal(turn(client, id)!.state, 'error');
   assert.equal(socket().sent.filter((raw) => JSON.parse(raw).kind === 'ask').length, 1);
 });
+test('usage reads settle through the room and reject malformed or mismatched snapshots', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, runtime: { ...current.runtime, features: [...current.runtime!.features, 'usage'] } });
+  const valid = { provider: 'codex', status: 'available', sampledAt: new Date().toISOString(), windows: [
+    { id: 'weekly', label: 'Weekly', usedPercent: 42, windowMinutes: 10080, resetsAt: null },
+  ] };
+  for (const usage of [valid, { ...valid, provider: 'claude' }, { ...valid, windows: [{ ...valid.windows[0], usedPercent: -1 }] }]) {
+    const pending = client.readUsage('codex');
+    const sent = JSON.parse(socket().sent.at(-1)!);
+    assert.equal(sent.kind, 'usage');
+    socket().message({ kind: 'usage', requestId: sent.id, usage });
+    if (usage === valid) assert.deepEqual(await pending, valid);
+    else await assert.rejects(pending, /unavailable/);
+  }
+});

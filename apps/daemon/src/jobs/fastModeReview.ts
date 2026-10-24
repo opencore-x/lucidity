@@ -4,7 +4,7 @@ import { formatCommandEvents, summarizeCommandEvents, type CommandEvent } from '
 import type { JobResult } from './runner.js';
 
 /**
- * The Fast mode review: read what was said to Fast mode since the last review, and file what
+ * The Fast AI review: read what was said to Fast AI since the last review, and file what
  * should change in the code that reads it as Lucidity tasks, each with the sentences that show it.
  *
  * It replaces an agent automation that wrote a report every six hours whatever had happened and
@@ -22,8 +22,10 @@ const MAX_PROPOSALS = 5;
 const MODEL = 'sonnet';
 const TIMEOUT_MS = 10 * 60_000;
 /** Every task this files starts with this, which is how open ones are found again. */
-export const TASK_PREFIX = 'Fast mode: ';
-/** Outcomes that mean Fast mode didn't simply do what was asked. */
+export const TASK_PREFIX = 'Fast AI: ';
+/** Keep finding tasks filed before the display name changed. */
+const LEGACY_TASK_PREFIX = 'Fast mode: ';
+/** Outcomes that mean Fast AI didn't simply do what was asked. */
 const PROBLEMS = new Set(['failed', 'unclear', 'undone', 'blocked', 'incomplete']);
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -36,7 +38,7 @@ type Task = { id: string; title: string; description?: string | null; status?: s
 type Project = { id: string; name: string };
 export type Proposal = { key: string; title: string; evidence: string[]; change: string; risk: string };
 
-const SYSTEM_PROMPT = `You review how Fast mode, the quick voice actions of the Lucidity app, read what people said, and propose changes to the code that reads it.
+const SYSTEM_PROMPT = `You review how Fast AI, the quick voice actions of the Lucidity app, read what people said, and propose changes to the code that reads it.
 
 You get a summary line, then what was said, grouped by sentence. Each group starts with when, the screen, and whether a task was open. Each row says what was heard, who read it (the phone, with the rule that read it such as taskEdit:comment or resolveLocalCommand:open, or Jev with its answers and their confidences), what it did and to what, the outcome, the time taken, the reply, and which earlier question it answers.
 
@@ -46,7 +48,7 @@ Look for, in order of value:
 3. Speech-recognition mistakes, especially names of projects, milestones and organizations.
 4. Slow turns.
 
-The automatic handoff trial starts new interactions in Fast mode and transfers explicit lucid results to the computer agent. Chat rows marked handoff:auto:v1 or handoff:manual:v1 share the original turnId and name the source Fast row in replyTo. Their ms is time from the original request to the agent result; target names the provider. chat:followup:v1 rows answer the previous chat row. A successful handoff is expected behavior, not a defect. answered means a reply arrived, not that the task was verified complete. Look for repeated requests, missing screen/task context, duplicate actions, unnecessary transfers, blocked computers, cancellations and unsuccessful agent replies. Quote the evidence and distinguish a suspected failure from a confirmed one; Undo alone does not establish a wrong task match. Never change task status merely to reopen a closed task sheet. Propose at most one or two changes for the next day's trial when evidence is small.
+The automatic handoff trial starts new interactions in Fast AI and transfers explicit lucid results to the computer agent. Chat rows marked handoff:auto:v1 or handoff:manual:v1 share the original turnId and name the source Fast row in replyTo. Their ms is time from the original request to the agent result; target names the provider. chat:followup:v1 rows answer the previous chat row. A successful handoff is expected behavior, not a defect. answered means a reply arrived, not that the task was verified complete. Look for repeated requests, missing screen/task context, duplicate actions, unnecessary transfers, blocked computers, cancellations and unsuccessful agent replies. Quote the evidence and distinguish a suspected failure from a confirmed one; Undo alone does not establish a wrong task match. Never change task status merely to reopen a closed task sheet. Propose at most one or two changes for the next day's trial when evidence is small.
 
 You may read the repository to make each change exact: the file, the function, and what to add. Phone rules live in packages/shared/src/commandLocal.ts and are carried out in apps/mobile/hooks/useActCommands.ts; Jev's side is packages/decisions/src/command.ts and apps/api/src/routes/commands.ts; docs/fast-mode.md lists what is understood today. Never modify anything.
 
@@ -92,7 +94,7 @@ export async function runFastModeReview(deps: {
   const filed = home
     ? (await deps.api.request<{ tasks: Task[] }>(
         `/api/tasks?${new URLSearchParams({ project_id: home.id, open: 'true', limit: '200' })}`,
-      )).tasks.filter((t) => t.title.startsWith(TASK_PREFIX))
+      )).tasks.filter((t) => t.title.startsWith(TASK_PREFIX) || t.title.startsWith(LEGACY_TASK_PREFIX))
     : [];
   const openIssues = filed.map((t) => ({ id: t.id, title: t.title, key: keyOf(t.description) ?? keyFor(saved.keys, t.id) }));
 
@@ -154,7 +156,7 @@ export async function runFastModeReview(deps: {
 /** The task's description: where it came from, the sentences, the change, the risk, and its key. */
 function describe(p: Proposal, date: string): string {
   return [
-    `Found by the Fast mode review on ${date}.`,
+    `Found by the Fast AI review on ${date}.`,
     `**Evidence**\n${p.evidence.map((e) => `- ${e}`).join('\n')}`,
     `**Change:** ${p.change}`,
     p.risk ? `**Could get wrong:** ${p.risk}` : '',
@@ -163,7 +165,7 @@ function describe(p: Proposal, date: string): string {
 }
 
 function evidenceComment(p: Proposal, date: string): string {
-  return [`Seen again in the Fast mode review on ${date}:`, p.evidence.map((e) => `- ${e}`).join('\n'), p.change ? `Suggested change: ${p.change}` : '']
+  return [`Seen again in the Fast AI review on ${date}:`, p.evidence.map((e) => `- ${e}`).join('\n'), p.change ? `Suggested change: ${p.change}` : '']
     .filter(Boolean).join('\n\n');
 }
 

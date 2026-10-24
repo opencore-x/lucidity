@@ -10,7 +10,7 @@ export const CaptureContextSchema = z.object({
   lockedFields: z.array(z.enum(['project', 'date'])).max(2).optional(),
   // Automated producers must explicitly request analysis of an unstructured capture.
   analyze: z.boolean().optional(),
-  // A task made by voice in Fast mode: the words heard, and whether the phone or Jev read them.
+  // A task made by voice in Fast AI: the words heard, and whether the phone or Jev read them.
   // Lets a later review compare the title with what was actually said.
   heard: z.string().trim().min(1).max(500).optional(),
   readBy: z.enum(['phone', 'jev']).optional(),

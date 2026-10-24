@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import { uuidv7 } from 'uuidv7';
 import {
   JevDecisionClient,
   friendlyDate,
@@ -20,8 +19,9 @@ import {
   type CommandStep,
   type CommandTrace,
 } from '@lucidity/shared';
-import { captureAttempts, milestones, projects, tasks, and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from '@lucidity/db';
+import { milestones, projects, tasks, and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from '@lucidity/db';
 import { db } from '../lib/db.js';
+import { FastAiLimitError, meteredDecisionClient } from '../lib/fastAiUsage.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { consentRequired } from '../lib/aiConsent.js';
 import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
@@ -82,22 +82,19 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     const input = parsed.data;
 
     const config = smartCaptureConfig();
-    if (!config.enabled && !options.client) return c.json({ error: 'Quick actions is switched off right now.' }, 503);
+    if (!config.enabled && !options.client) return c.json({ error: 'Fast AI is switched off right now.' }, 503);
     // Every query here is a round trip to the database, so none waits on another it doesn't need:
     // one after another, gathering took 2.3 of the 3.5 seconds "open projects" took from a laptop.
-    const [grant, [{ used } = { used: 0 }], readable, writable] = await Promise.all([
+    const [grant, readable, writable] = await Promise.all([
       db.execute(sql`SELECT 1 FROM feature_grants g WHERE capture_grant_matches(g.id, ${user.id}::uuid, NULL) LIMIT 1`),
-      db.select({ used: sql<number>`count(*)::int` }).from(captureAttempts)
-        .where(gte(captureAttempts.reservedAt, sql`date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`)),
       accessibleProjectIds(user.id, 'read'),
       accessibleProjectIds(user.id, 'write'),
     ]);
     if (!(grant as unknown as { rows: unknown[] }).rows.length)
-      return c.json(await consentRequired(user.id, 'Allow AI features in Settings to use quick actions.')
-        ?? { error: 'Quick actions isn’t available on this account.' }, 403);
+      return c.json(await consentRequired(user.id, 'Allow AI features in Settings to use Fast AI.')
+        ?? { error: 'Fast AI isn’t available on this account.' }, 403);
     // Commands share the service-wide daily provider cap with smart capture.
-    const dailyLimit = config.enabled ? config.dailyLimit : Number.POSITIVE_INFINITY;
-    if (used >= dailyLimit) return c.json({ error: 'Quick actions has reached today’s limit. It resets at midnight UTC.' }, 429);
+    const dailyLimit = config.enabled ? config.dailyLimit : 2_147_483_647;
 
     const { timeZone, capturedAt } = input;
     const access = taskAccessCondition(user.id, readable);
@@ -177,21 +174,22 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     // The gateway answers a quick burst of requests with 503 or 429, and a multi-step instruction
     // is exactly that. Nothing ran and a command changes nothing on the server, so retrying twice
     // with a short backoff is safe here, where the capture worker's retries are not.
-    const base = clientFor(config.enabled ? config.apiKey : 'test');
     let attempts = 0;
+    const base = meteredDecisionClient(clientFor(config.enabled ? config.apiKey : 'test'), {
+      userId: user.id, source: 'command', dailyLimit, onStart: () => { attempts++; },
+    });
     const client: DecisionClient = {
       async evaluate(request) {
         for (const pause of [600, 1500]) {
-          attempts++;
           const result = await base.evaluate(request);
           if (result.ok || (result.reason !== 'unavailable' && result.reason !== 'rate_limit')) return result;
           await new Promise((r) => setTimeout(r, options.client ? 0 : pause));
         }
-        attempts++;
         return base.evaluate(request);
       },
     };
-    const { plan, rest, results } = await interpretCommand(client, {
+    let interpretation: Awaited<ReturnType<typeof interpretCommand>>;
+    try { interpretation = await interpretCommand(client, {
       text: input.text,
       capturedAt,
       timeZone,
@@ -201,8 +199,11 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
       projects: projectOptions.map((p) => ({ ...p, onScreen: position('project', p.id) })),
       milestones: milestoneOptions.map((m) => ({ ...m, onScreen: position('milestone', m.id) })),
       allowSplit: !input.single,
-    });
-    if (attempts) await db.insert(captureAttempts).values(Array.from({ length: attempts }, () => ({ id: uuidv7(), startedAt: new Date(started) })));
+    }, c.req.raw.signal); } catch (error) {
+      if (error instanceof FastAiLimitError) return c.json({ error: error.message, code: error.code }, error.status);
+      throw error;
+    }
+    const { plan, rest, results } = interpretation;
     if (process.env.JEV_COMMAND_DEBUG === 'true')
       console.log('Jev command', `gather=${gatherMs}ms jev=${Date.now() - started}ms calls=${results.length} attempts=${attempts}`, JSON.stringify(input.text), JSON.stringify(results.map((r) => r.ok
         ? Object.fromEntries(Object.entries(r.answers).map(([k, a]) => [k, 'choice' in a ? `${a.choice}@${a.confidence?.toFixed(2)}` : a]))
@@ -220,7 +221,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     const failure = results.find((r) => !r.ok);
     if (failure && !failure.ok && results.every((r) => !r.ok)) {
       console.error(`Jev command failed: ${failure.reason}${failure.status ? ` (${failure.status})` : ''}.`);
-      return c.json({ error: failure.reason === 'timeout' ? 'That took too long. Try again.' : 'Quick actions is unavailable right now. Try again in a moment.' }, 503);
+      return c.json({ error: failure.reason === 'timeout' ? 'That took too long. Try again.' : 'Fast AI is unavailable right now. Try again in a moment.' }, 503);
     }
 
     const response = await respond(plan, rest);
@@ -235,7 +236,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
       const recurringReminder = plan.kind === 'remind_recurring'
         || plan.kind === 'clarify' && plan.options.some((option) => option.step.kind === 'remind_recurring');
       if (recurringReminder && !input.supportsRecurringReminders) {
-        return { step: { kind: 'unclear' }, reply: 'Update Lucidity to set repeating reminders with Quick actions.', rest: [] };
+        return { step: { kind: 'unclear' }, reply: 'Update Lucidity to set repeating reminders with Fast AI.', rest: [] };
       }
       // Jev sees milestones by name only; a task can only join one in its own project, as in the sheet.
       if (plan.kind === 'set_milestone' && plan.milestoneId) {

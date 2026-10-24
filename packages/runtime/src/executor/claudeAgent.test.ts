@@ -14,6 +14,28 @@ import {
   requireClaudeSubscription,
 } from './claudeAgent.js';
 
+test('usage reads Claude control data without an inference prompt or transcript scan', async () => {
+  for (const available of [false, true]) {
+    let closed = false;
+    let prompt: AsyncIterable<SDKUserMessage> | undefined;
+    const fake = ((args: Parameters<typeof query>[0]) => {
+      prompt = args.prompt as AsyncIterable<SDKUserMessage>;
+      return Object.assign((async function* () {})(), {
+        accountInfo: async () => ({ apiProvider: 'firstParty', subscriptionType: 'max', tokenSource: 'oauth' }),
+        ...(available ? { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async (opts: unknown) => {
+          assert.deepEqual(opts, { skipBehaviors: true });
+          return { rate_limits_available: true, rate_limits: { seven_day: { utilization: 25 } } };
+        } } : {}),
+        close: () => { closed = true; },
+      });
+    }) as unknown as typeof query;
+    const result = await new ClaudeAgentExecutor({ query: fake }).usage();
+    assert.equal(result.status, available ? 'available' : 'unavailable');
+    assert.ok(closed);
+    assert.equal((await prompt![Symbol.asyncIterator]().next()).done, true);
+  }
+});
+
 test('remote design MCP retains HTTP configuration and read-only resource tools', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'lucid-claude-design-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

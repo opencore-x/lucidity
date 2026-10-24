@@ -7,6 +7,7 @@ import { captureJobs, captureServiceState, featureGrants, tasks, projects, users
 import type { CaptureSuggestions } from '@lucidity/decisions';
 import { AiConsentInputSchema, type SmartCaptureReview } from '@lucidity/shared';
 import { db } from '../lib/db.js';
+import { fastAiUsage, fastAiUsageState } from '../lib/fastAiUsage.js';
 import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { smartCaptureConfig } from '../smartCapture/config.js';
@@ -55,7 +56,7 @@ captureReviewRouter.get('/:id/analysis', async c => {
     if (suggestions.notices?.includes('needs_clarification')) review.message = 'This may contain several tasks or an unclear instruction. You can edit it directly.';
     else if (suggestions.notices?.some(n => n !== 'missing_timezone')) review.message = 'The date or time needs clarification. You can set it directly.';
   }
-  if (review.status === 'skipped' && job.reason === 'quota_exhausted') review.message = 'Your smart capture allowance is used up. Your task is saved.';
+  if (review.status === 'skipped' && job.reason === 'quota_exhausted') review.message = 'Your Fast AI allowance is used up. Your task is saved.';
   if (review.status === 'stale') review.message = 'This task changed after analysis. Your edits have been kept.';
   if (review.status === 'failed') review.message = 'Smart capture was unavailable. Your task is saved.';
   return c.json(review);
@@ -100,6 +101,7 @@ const GrantInput = z.object({
 }).strict().refine(x => Boolean(x.userId) !== Boolean(x.organizationId), 'Choose one recipient');
 
 export const smartCaptureRouter = new Hono();
+smartCaptureRouter.get('/usage', async c => c.json(await fastAiUsage((await getCurrentUser(c)).id)));
 smartCaptureRouter.get('/access', async c => {
   const user = await getCurrentUser(c);
   const projectId = c.req.query('project_id');
@@ -117,12 +119,14 @@ smartCaptureRouter.get('/access', async c => {
     ORDER BY (g.organization_id IS NOT NULL) DESC, g.created_at, g.id LIMIT 1
   `);
   const grant = (result as unknown as { rows: { id: string; source: string; monthly_limit: number; member_limit: number | null; used: number; member_used: number }[] }).rows[0];
+  const { usage, canReserve } = await fastAiUsageState(user.id);
+  const weeklyExhausted = !canReserve;
   const now = new Date();
   const resetsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
   return c.json({ enabled: smartCaptureConfig().enabled, eligible: Boolean(grant),
-    remaining: grant ? Math.max(0, Math.min(grant.monthly_limit - grant.used,
+    remaining: grant && !weeklyExhausted ? Math.max(0, Math.min(grant.monthly_limit - grant.used,
       grant.member_limit === null ? Infinity : grant.member_limit - grant.member_used)) : 0,
-    resetsAt });
+    resetsAt: weeklyExhausted ? usage.windows[0]!.resetsAt : resetsAt });
 });
 
 // The person's own answer to "may task text go to the AI provider". An API key is an

@@ -1,6 +1,8 @@
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
+  AiUsageSchema,
+  type AiUsage,
   type AgentCommandOption,
   ComputerPresenceSchema,
   SpeechAudioSchema,
@@ -194,6 +196,7 @@ export interface AskCallbacks {
   onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
+  onUsage?: (usage: AiUsage) => void;
   onCommands?: (commands: AgentCommandOption[]) => void;
   onSession?: (sessionId: string, seq?: number) => void;
   onApproval?: (
@@ -372,6 +375,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
     typeof m.requestId === 'string' &&
     (k === 'control' ||
       k === 'models' ||
+      k === 'usage' ||
       k === 'commands' ||
       k === 'ask' ||
       k === 'briefing' ||
@@ -1139,6 +1143,24 @@ export class LucidRoomClient {
     });
   }
 
+  readUsage(provider: 'claude' | 'codex'): Promise<AiUsage> {
+    const available = this.availability('usage', provider);
+    if (!available.canSend)
+      return Promise.reject(new Error(available.detail || 'Connect to Lucid to load usage.'));
+    return new Promise((resolve, reject) => {
+      this.enqueue({ kind: 'usage', provider }, {
+        onDelta: () => {}, onDone: () => {},
+        onError: (message) => reject(new Error(message)),
+        onUsage: (value) => {
+          const parsed = AiUsageSchema.safeParse(value);
+          if (!parsed.success || parsed.data.provider !== provider)
+            reject(new Error('Usage is unavailable.'));
+          else resolve(parsed.data);
+        },
+      });
+    });
+  }
+
   listModels(provider: 'claude' | 'codex'): Promise<AgentModelOption[]> {
     if (this.status !== 'open')
       return Promise.reject(new Error('Connect to Lucid to load models.'));
@@ -1673,6 +1695,8 @@ export class LucidRoomClient {
       cb.onControl?.(resp);
     } else if (resp.kind === 'commands') {
       cb.onCommands?.(resp.commands);
+    } else if (resp.kind === 'usage') {
+      cb.onUsage?.(resp.usage);
     } else if (resp.kind === 'models') {
       cb.onModels?.(resp.models);
     } else if (resp.kind === 'transcription') {
