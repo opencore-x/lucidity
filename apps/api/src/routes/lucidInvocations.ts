@@ -28,7 +28,7 @@ router.get('/invocations', async (c) => {
   if (c.req.query('pending') === '1') {
     if (!callerUsedApiKey(c)) return c.json({ error: 'Computer authentication required' }, 403);
     const rows = await db.select().from(lucidInvocations).where(and(eq(lucidInvocations.userId, user.id),
-      inArray(lucidInvocations.status, ['queued', 'running']))).orderBy(lucidInvocations.id).limit(20);
+      inArray(lucidInvocations.status, ['queued', 'running']))).orderBy(lucidInvocations.status, lucidInvocations.id).limit(20);
     return c.json(rows.map(publicInvocation));
   }
   const taskId = c.req.query('taskId');

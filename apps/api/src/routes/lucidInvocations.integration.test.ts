@@ -131,6 +131,15 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
       assert.equal((await db.select().from(comments).where(eq(comments.id, run.replyId))).length, 0);
     }
   });
+  test('old claims on another computer cannot hide newly queued work', async () => {
+    for (let index = 0; index < 20; index++) {
+      const run = (await comment()).body.lucidInvocation;
+      await action(run.id, 'claim', uuidv7());
+    }
+    const queued = (await comment()).body.lucidInvocation;
+    const pending = (await alice('GET', '/api/lucid/invocations?pending=1')).body;
+    assert.equal(pending[0].id, queued.id); assert.equal(pending[0].status, 'queued');
+  });
   test('editing or deleting the source prevents stale output', async () => {
     for (const remove of [false, true]) {
       const sent = await comment();
