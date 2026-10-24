@@ -6,3 +6,4 @@ export * from './command.js';
 export * from './dayPlan.js';
 export * from './repositoryReplay.js';
 export * from './repositoryRouting.js';
+export * from './followup.js';
