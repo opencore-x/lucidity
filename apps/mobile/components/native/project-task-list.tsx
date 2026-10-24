@@ -1,5 +1,6 @@
 import { List, Section, VStack } from '@expo/ui/swift-ui';
 import { listRowBackground, listRowInsets, listRowSeparator, listSectionMargins, listStyle, refreshable, scrollDismissesKeyboard } from '@/lib/ui/modifiers';
+import { ListBottomInset } from './ListBottomInset';
 import { underTitle } from './ListScreen';
 import type { ProjectTaskListProps } from './project-task-list.types';
 
@@ -20,6 +21,7 @@ export function ProjectTaskList({ header, tasks, renderTask, emptyContent, foote
         ) : tasks.map(renderTask)}
         {footer}
       </Section>
+      <ListBottomInset />
     </List>
   );
 }
