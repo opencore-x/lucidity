@@ -42,6 +42,7 @@ const KIND_ICON = {
   commented: 'bubble.left',
   stale: 'clock.badge.exclamationmark',
   digest: 'sparkles',
+  mentioned: 'at',
 } as const satisfies Record<NotificationKind, string>;
 
 function ago(date: Date): string {

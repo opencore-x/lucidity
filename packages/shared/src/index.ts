@@ -447,3 +447,4 @@ export * from './goals.js';
 export * from './goalNotes.js';
 
 export * from './messagingSafety.js';
+export * from './commentMentions.js';

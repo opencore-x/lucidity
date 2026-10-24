@@ -98,6 +98,7 @@ export const messages = pgTable(
     senderKind: senderKindEnum('sender_kind').default('human').notNull(),
     content: text('content').notNull(),
     taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    commentId: uuid('comment_id'),
     createdAt: timestamp('created_at').defaultNow(),
   },
   (table) => [

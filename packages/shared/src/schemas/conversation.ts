@@ -29,6 +29,7 @@ export const MessageSchema = z.object({
   content: z.string(),
   // Present on assignment notices. Older APIs and ordinary messages may omit it.
   taskId: z.uuidv7().nullish(),
+  commentId: z.uuidv7().nullish(),
   createdAt: z.coerce.date(),
 });
 

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { COMMENT_SOURCE_VALUES, SENDER_KINDS } from '../constants.js';
 
 export const CreateCommentSchema = z.object({
+  /** Stable draft id makes retrying a lost response safe. */
+  id: z.uuidv7().optional(),
   content: z.string().min(1),
   /**
    * A REQUEST, not a fact. The server decides the stored value and only honours a
@@ -36,6 +38,7 @@ export const CommentSchema = CreateCommentSchema.extend({
   /** The author's @handle, joined. Null for a user who hasn't claimed one yet, so the
    *  display has to fall back to their name rather than rendering a bare '@'. */
   authorHandle: z.string().nullable().optional(),
+  mentions: z.array(z.object({ userId: z.uuidv7(), handle: z.string() })).optional(),
 });
 
 export const UpdateCommentSchema = z.object({

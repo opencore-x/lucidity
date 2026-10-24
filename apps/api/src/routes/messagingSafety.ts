@@ -98,7 +98,7 @@ router.post('/moderation/reports/:id', async c => {
   if (report.status !== 'open') return c.json({ error: 'This report has already been reviewed.' }, 409);
   const { action, note } = input.data;
   if (action !== 'dismiss' && report.messageId) {
-    await db.update(messages).set({ content: 'Message removed after review.', taskId: null }).where(eq(messages.id, report.messageId));
+    await db.update(messages).set({ content: 'Message removed after review.', taskId: null, commentId: null }).where(eq(messages.id, report.messageId));
   }
   if (action === 'restrict') {
     await db.insert(messagingRestrictions).values({ userId: report.reportedUserId, reviewerId: moderator.id, reason: note })

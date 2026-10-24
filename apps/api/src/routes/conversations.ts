@@ -271,6 +271,7 @@ router.get('/:id/messages', async (c) => {
       createdAt: messages.createdAt,
       authorHandle: users.handle,
       taskId: messages.taskId,
+      commentId: messages.commentId,
       authorName: users.name,
       authorAvatarUrl: users.avatarUrl,
     })
@@ -318,7 +319,7 @@ router.post('/:id/messages', async (c) => {
     const [existing] = await db.select().from(messages).where(eq(messages.id, clientId));
     if (existing) {
       if (existing.conversationId !== conversationId || existing.senderUserId !== user.id ||
-          existing.content !== parsed.data.content || existing.taskId) {
+          existing.content !== parsed.data.content || existing.taskId || existing.commentId) {
         return c.json({ error: 'Message ID is already in use' }, 409);
       }
       return c.json(existing, 200);
