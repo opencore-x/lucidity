@@ -47,6 +47,8 @@ The comment-link review on 24 October found two related `RNHostView` sizing fail
 
 ## Check who supplies list-row spacing on Android
 
+The 24 October project-header preview found that a transparent iOS grouped-list row still clips its contents to the section's rounded corners. Zero row insets cut the organization avatar and selected filter diagonally even though the card background was clear. Keep inner row insets around external controls, then check the first and last controls in a native screenshot. Removing the fill does not remove the clipping shape.
+
 The 23 October Android project screenshot showed task titles against the screen edge, separate touching row backgrounds and no separators. The iOS screen relied on an implicit SwiftUI list section, while Android's compatibility layer only supplies the grouped surface and row insets through an explicit `Section`. Wrapping the project header and task rows in one section restores that layout on Android and preserves iOS. Avoid automatically wrapping every list child: components such as `ListBottomInset` also occupy that position and must not become padded cards. Honor the header's hidden-separator modifier when drawing section dividers, and give the Android row and filter text the shared font explicitly. Verify both the active `List.ForEach` and completed fragment branches, view-only rows, themes and larger text. The [23 October captures](design-references/lucidity-ui.md) use synthetic tasks; they also confirm that zero-subtask counts are hidden while `0/1` stays visible.
 
 

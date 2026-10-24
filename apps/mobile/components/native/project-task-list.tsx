@@ -11,7 +11,7 @@ export function ProjectTaskList({ header, tasks, renderTask, emptyContent, foote
         <VStack alignment="leading" modifiers={[
           listRowBackground('#00000000'),
           listRowSeparator('hidden'),
-          listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
+          listRowInsets({ top: 8, bottom: 8, leading: 16, trailing: 16 }),
         ]}>{header}</VStack>
       </Section>
       <Section>
