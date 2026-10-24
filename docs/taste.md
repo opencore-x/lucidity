@@ -119,3 +119,5 @@ Confirmed: remove the personal time-of-day greeting from Today. Keep the date an
 ## Chat attachments, 25 October 2026
 
 Prefer compact attachment bubbles with a small thumbnail and Liquid Glass. The previous tall image, full caption and action row took too much room in the conversation. Keep the file easy to open and make the full caption and secondary actions available without expanding every attachment by default.
+
+Keep Lucid's head mark in comment author rows small, like a normal chat avatar. It should sit beside the author name without dominating the row.
