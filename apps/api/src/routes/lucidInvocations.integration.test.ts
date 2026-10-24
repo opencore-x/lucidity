@@ -32,9 +32,7 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     assert.deepEqual(candidates, [{ kind: 'lucid', name: 'Lucid', handle: 'lucid' }]);
     await db.update(users).set({ handle: 'lucid' }).where(eq(users.id, BOB.id));
     assert.equal((await alice('GET', '/api/lucid/identity')).body.available, false);
-    assert.equal((await comment()).status, 409);
-    assert.equal((await db.select().from(comments)).length, 0);
-    const person = await comment({ invokeLucid: false });
+    const person = await comment();
     assert.equal(person.status, 201);
     assert.equal(person.body.mentions[0].userId, BOB.id);
     assert.equal((await db.select().from(lucidInvocations)).length, 0);

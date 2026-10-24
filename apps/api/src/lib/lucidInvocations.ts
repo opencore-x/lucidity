@@ -81,8 +81,8 @@ export async function enqueueLucid(source: typeof comments.$inferSelect | typeof
   const comment = 'authorKind' in source;
   const human = comment ? source.authorKind === 'human' : source.senderKind === 'human';
   if (!requested || !human || !hasLucidMention(source.content)) return;
-  if (!(await lucidIdentityAvailable()))
-    throw createError('LUCID_HANDLE_COLLISION', '@lucid belongs to an existing person. Lucid invocation is unavailable until this is resolved.', 409);
+  // A legacy person's @lucid mention remains an ordinary message, even in new clients.
+  if (!(await lucidIdentityAvailable())) return;
   const [row] = await db.insert(lucidInvocations).values({ id: uuidv7(), replyId: uuidv7(),
     userId: comment ? source.userId : source.senderUserId,
     taskId: comment ? source.taskId : null, commentId: comment ? source.id : null,
