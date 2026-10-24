@@ -45,7 +45,7 @@ function ProjectEditor({ project }: { project: Project }) {
             remove.mutate(project.id, {
               onSuccess: () => {
                 close();
-                router.replace('/projects');
+                router.dismissTo('/(tabs)/(projects)/projects');
               },
               onError: failure,
             });

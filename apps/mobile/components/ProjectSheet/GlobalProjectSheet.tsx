@@ -148,9 +148,7 @@ export function GlobalProjectSheet() {
     [project, updateProject, setProject]
   );
 
-  // Confirm first, then delete and return to the landing. The editor is opened from
-  // the project's detail screen, so once the project is gone that screen behind the
-  // sheet is no longer valid — pop back to the list.
+  // Both project detail and settings may sit behind this sheet. Leave both after deletion.
   const handleDelete = React.useCallback(() => {
     if (!project) return;
     const count = taskCounts?.get(project.id)?.total ?? 0;
@@ -160,9 +158,13 @@ export function GlobalProjectSheet() {
         text: 'Delete',
         style: 'destructive',
         onPress: () => {
-          closeSheet();
-          deleteProject.mutate(project.id);
-          if (router.canGoBack()) router.back();
+          deleteProject.mutate(project.id, {
+            onSuccess: () => {
+              closeSheet();
+              router.dismissTo('/(tabs)/(projects)/projects');
+            },
+            onError: (error) => Alert.alert('Could not delete project', error.message),
+          });
         },
       },
     ]);
