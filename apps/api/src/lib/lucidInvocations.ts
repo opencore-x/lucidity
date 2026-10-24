@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { uuidv7 } from 'uuidv7';
 import { lucidInvocations, comments, tasks, users, conversations, conversationParticipants,
   messages, messageReceipts, eq, and, or, inArray, desc, sql } from '@lucidity/db';
-import { hasLucidMention, type LucidInvocation, type LucidInvocationContext, type LucidSource } from '@lucidity/shared';
+import { hasLucidMention, InvocationRoutingSchema, type LucidInvocation, type LucidInvocationContext, type LucidSource } from '@lucidity/shared';
 import { db, afterDatabaseCommit } from './db.js';
 import { assertTaskAccess } from './authz.js';
 import { assertSocialContact } from './messagingSafety.js';
@@ -29,7 +29,9 @@ export function invocationSource(row: InvocationRow): LucidSource {
 
 export function publicInvocation(row: InvocationRow): LucidInvocation {
   const stale = row.status === 'running' && Date.now() - (row.heartbeatAt?.getTime() ?? 0) > 45_000;
+  const routing = row.routing ? InvocationRoutingSchema.parse(row.routing) : undefined;
   return { id: row.id, source: invocationSource(row), invokerId: row.userId, status: row.status,
+    ...(routing ? { routingState: routing.state } : {}),
     replyId: row.replyId, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
     detail: stale ? 'Connection lost. Reconnect your computer to recover this run; it will not be started again.' : row.detail };
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { commentMentionTokens } from './commentMentions.js';
+import { InvocationRoutingSchema } from './repositoryRouting.js';
 
 /** An explicit agent address in new prose, never a quoted example or code sample. */
 export function hasLucidMention(content: string): boolean {
@@ -38,6 +39,7 @@ export const LucidInvocationSchema = z.object({
   updatedAt: z.string(),
   /** A fixed public explanation, never a provider error or private tool output. */
   detail: z.string(),
+  routingState: InvocationRoutingSchema.shape.state.optional(),
 });
 
 export type LucidSource = z.infer<typeof LucidSourceSchema>;

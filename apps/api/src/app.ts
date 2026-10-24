@@ -36,6 +36,7 @@ import messagingSafetyRouter from './routes/messagingSafety.js';
 import connectionRouter from './routes/connections.js';
 import conversationRouter from './routes/conversations.js';
 import lucidInvocationRouter from './routes/lucidInvocations.js';
+import { createRepositoryRoutingRouter } from './routes/repositoryRouting.js';
 import journalRouter from './routes/journal.js';
 import proposalRouter from './routes/proposals.js';
 import organizationRouter from './routes/organizations.js';
@@ -62,7 +63,7 @@ import type { DecisionClient } from '@lucidity/decisions';
  * the seam, and a unit test of the policy function can't tell you whether they
  * do. All three leaks fixed in #264 were in exactly that gap.
  */
-export function createApp(options: { commandClient?: DecisionClient; planningClient?: DecisionClient } = {}) {
+export function createApp(options: { commandClient?: DecisionClient; planningClient?: DecisionClient; repositoryClient?: DecisionClient } = {}) {
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
@@ -128,6 +129,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/connections', connectionRouter);
   app.route('/api/conversations', conversationRouter);
   app.route('/api/lucid', lucidInvocationRouter);
+  app.route('/api/repository-routing', createRepositoryRoutingRouter({ client: options.repositoryClient }));
   app.route('/api/journal', journalRouter);
   app.route('/api/proposals', proposalRouter);
   app.route('/api/requests', requestRouter);

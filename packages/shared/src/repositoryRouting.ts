@@ -77,6 +77,11 @@ export const InvocationRoutingSchema = z.object({
   candidates: z.array(RepositoryCandidateSchema).max(100),
   runs: z.array(RepositoryRunSchema).max(10),
   requestedRepositoryId: z.string().optional(),
+  requestedBy: z.enum(['user', 'agent']).optional(),
+  pendingDecisionId: z.uuid().optional(),
+  decisionStartedAt: z.string().optional(),
+  lastCommandId: z.uuid().optional(),
+  lastCommandHash: z.string().optional(),
 });
 export type InvocationRouting = z.infer<typeof InvocationRoutingSchema>;
 

@@ -6,6 +6,7 @@ import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { socialMutation } from '../lib/messagingSafety.js';
 import { assertInvocationAccess, contextHash, lucidIdentityAvailable, publicInvocation,
   publishInvocation, validInvocation } from '../lib/lucidInvocations.js';
+import { routingOf, saveRouting, writeRoutingEvent } from '../lib/repositoryRouting.js';
 
 const router = new Hono();
 router.use('*', async (c, next) => {
@@ -60,19 +61,30 @@ router.post('/invocations/:id', async (c) => {
   if (!row) return c.json({ error: 'Invocation not found' }, 404);
   // Stop remains available after access changes and cannot publish anything.
   if (action.action === 'stop') {
-    if (['queued', 'running'].includes(row.status)) await db.update(lucidInvocations)
-      .set({ status: 'stopped', detail: 'Stopped. Lucid will not publish a reply.', updatedAt: new Date() }).where(eq(lucidInvocations.id, id));
+    if (['queued', 'running'].includes(row.status)) {
+      const routing = routingOf(row), run = routing?.runs.at(-1);
+      if (routing && run && !['completed', 'failed', 'stopped', 'corrected'].includes(run.state)) {
+        run.state = 'stopped';
+        await writeRoutingEvent(row, routing, { decisionId: run.decisionId, kind: 'outcome', selectedRepositoryId: run.repositoryId,
+          reporter: 'user', verification: 'user_confirmed', reason: 'The invoking user stopped this request.', outcome: 'stopped' });
+        await saveRouting(row, routing, 'Stopped. Existing Code work is preserved.', 'stopped');
+      } else await db.update(lucidInvocations)
+        .set({ status: 'stopped', detail: 'Stopped. Lucid will not publish a reply.', updatedAt: new Date() }).where(eq(lucidInvocations.id, id));
+    }
   } else {
     if (!callerUsedApiKey(c)) return c.json({ error: 'Computer authentication required' }, 403);
     if (row.claimToken && row.claimToken !== action.claimToken) return c.json({ error: 'Another computer owns this invocation' }, 409);
+    if (action.action === 'complete' && row.routing && routingOf(row)?.state !== 'general')
+      return c.json({ error: 'Code results stay in the linked worktree.' }, 409);
     if (['queued', 'running'].includes(row.status)) {
       const context = await validInvocation(row);
       if (context) {
         if (action.action === 'claim') {
           if (row.status === 'queued') await db.update(lucidInvocations).set({ status: 'running', claimToken: action.claimToken,
             contextHash: contextHash(context), heartbeatAt: new Date(), updatedAt: new Date(), detail: 'Lucid is working on this request.' }).where(eq(lucidInvocations.id, id));
+          else await db.update(lucidInvocations).set({ heartbeatAt: new Date() }).where(eq(lucidInvocations.id, id));
           const [updated] = await db.select().from(lucidInvocations).where(eq(lucidInvocations.id, id));
-          return c.json({ invocation: publicInvocation(updated!), context });
+          return c.json({ invocation: publicInvocation(updated!), context, routing: routingOf(updated!) });
         }
         if (row.status !== 'running' || !row.claimToken) return c.json({ error: 'Claim this invocation first' }, 409);
         if (action.action === 'heartbeat') await db.update(lucidInvocations).set({ heartbeatAt: new Date() }).where(eq(lucidInvocations.id, id));
@@ -83,7 +95,7 @@ router.post('/invocations/:id', async (c) => {
     }
   }
   const [updated] = await db.select().from(lucidInvocations).where(eq(lucidInvocations.id, id));
-  return c.json({ invocation: publicInvocation(updated!) });
+  return c.json({ invocation: publicInvocation(updated!), routing: routingOf(updated!) });
 });
 
 export default router;

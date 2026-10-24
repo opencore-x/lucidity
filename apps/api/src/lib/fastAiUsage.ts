@@ -15,7 +15,7 @@ export class FastAiLimitError extends Error {
 
 /** Reserve before every attempt, including retries. Unknown billing is never free. */
 export function meteredDecisionClient(base: DecisionClient, options: {
-  userId: string; source: 'command' | 'capture' | 'day_plan'; dailyLimit: number;
+  userId: string; source: 'command' | 'capture' | 'day_plan' | 'repository_routing'; dailyLimit: number;
   attemptId?: string; onStart?: () => void;
 }): DecisionClient {
   return {
