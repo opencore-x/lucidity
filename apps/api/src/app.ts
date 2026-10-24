@@ -35,6 +35,7 @@ import inviteLandingRouter from './routes/inviteLanding.js';
 import messagingSafetyRouter from './routes/messagingSafety.js';
 import connectionRouter from './routes/connections.js';
 import conversationRouter from './routes/conversations.js';
+import lucidInvocationRouter from './routes/lucidInvocations.js';
 import journalRouter from './routes/journal.js';
 import proposalRouter from './routes/proposals.js';
 import organizationRouter from './routes/organizations.js';
@@ -126,6 +127,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/messaging-safety', messagingSafetyRouter);
   app.route('/api/connections', connectionRouter);
   app.route('/api/conversations', conversationRouter);
+  app.route('/api/lucid', lucidInvocationRouter);
   app.route('/api/journal', journalRouter);
   app.route('/api/proposals', proposalRouter);
   app.route('/api/requests', requestRouter);
