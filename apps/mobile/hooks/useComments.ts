@@ -1,3 +1,4 @@
+import { uuidv7 } from 'uuidv7';
 import { useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { commentsApi } from '@/api/comments';
@@ -61,11 +62,16 @@ export function useComments(taskId: string) {
 
 export function useCreateComment() {
   const queryClient = useQueryClient();
+  const draft = useRef<{ taskId: string; content: string; id: string } | null>(null);
 
   return useMutation({
-    mutationFn: ({ taskId, content }: { taskId: string; content: string }) =>
-      commentsApi.create(taskId, content),
-    onSuccess: (_data, { taskId }) => {
+    mutationFn: ({ taskId, content }: { taskId: string; content: string }) => {
+      if (draft.current?.taskId !== taskId || draft.current.content !== content)
+        draft.current = { taskId, content, id: uuidv7() };
+      return commentsApi.create(taskId, content, draft.current.id);
+    },
+    onSuccess: (data, { taskId }) => {
+      if (draft.current?.id === data.id) draft.current = null;
       queryClient.invalidateQueries({ queryKey: ['comments', taskId] });
     },
   });

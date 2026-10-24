@@ -34,6 +34,7 @@ export const notificationKindEnum = pgEnum('notification_kind', [
   'commented',
   'stale',
   'digest',
+  'mentioned',
 ]);
 
 /** What tapping the row should open. */
@@ -66,6 +67,8 @@ export const notifications = pgTable(
      * The client handles a dead target by saying so.
      */
     targetId: uuid('target_id').notNull(),
+    // Retain the anchor after deletion so clients can explain an unavailable comment.
+    commentId: uuid('comment_id'),
     /**
      * Who did it. Null when it was Lucid, which is also how the row knows to
      * show the mark instead of an avatar.

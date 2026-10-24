@@ -82,6 +82,10 @@ export async function ensureReminderDelivery(prompt: boolean, force = false): Pr
     const permitted = prompt ? await requestNotificationPermissions() : (await Notifications.getPermissionsAsync()).granted;
     if (scope !== generation) return 'denied';
     if (!permitted) { serverReady = false; return 'denied'; }
+    if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('task-mentions', {
+      name: 'Comment mentions', importance: Notifications.AndroidImportance.HIGH,
+    });
+    if (scope !== generation) return 'denied';
     if (await SecureStore.getItemAsync(OWNER_KEY) === owner && scope === generation) serverReady = true;
     if (await SecureStore.getItemAsync(PENDING_OWNER_KEY) === owner && scope === generation) remotePending = true;
     if (scope !== generation) return 'denied';

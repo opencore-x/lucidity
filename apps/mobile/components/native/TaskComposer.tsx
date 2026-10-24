@@ -1,3 +1,5 @@
+import { useCommentMentionSuggestions, completeCommentMention } from '@/hooks/useCommentMentionSuggestions';
+import { CommentMentionSuggestions } from '@/components/TaskSheet/CommentMentionSuggestions';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import * as React from 'react';
 import { Alert, Keyboard } from 'react-native';
@@ -88,8 +90,10 @@ export function TaskComposer({
   bottomInset = 0,
   onChangeText,
   quickAdd,
+  mentionTaskId,
 }: {
   placeholder: string;
+  mentionTaskId?: string;
   initialText?: string;
   /** With `quickAdd`, `text` is the first paragraph's title. `draft` carries the description
    *  and recognised due date and project. */
@@ -162,6 +166,7 @@ export function TaskComposer({
     [write]
   );
   const recognised = useQuickAdd(text, quickAdd, rewrite);
+  const mentions = useCommentMentionSuggestions(mentionTaskId, text);
 
   const voice = useVoiceInput({
     enabled: voiceMode,
@@ -273,6 +278,10 @@ export function TaskComposer({
       ]}>
       {/* Stacked like LucidComposer: the field owns the full width and grows upward, and the ✕ / ▲
           controls sit on their own row beneath it — so a wrapped title never runs behind them. */}
+      {mentions.visible ? <CommentMentionSuggestions {...mentions} onSelect={(handle) => {
+        rewrite(completeCommentMention(textState.get(), handle));
+        void fieldRef.current?.focus();
+      }} /> : null}
       <TextField
         ref={fieldRef}
         text={textState}
@@ -282,6 +291,7 @@ export function TaskComposer({
         placeholder={placeholder}
         axis="vertical"
         onFocusChange={(focused) => {
+          if (mentionTaskId) return;
           // Blur is "tapped away, abandon this" — EXCEPT while a capture is live, where the field
           // losing focus is at least as likely to be the mic button or the audio session as it is
           // to be the user. Closing on it would dismiss the composer, and the transcript with it,

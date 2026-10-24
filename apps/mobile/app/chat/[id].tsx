@@ -7,6 +7,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { MenuView } from '@expo/ui/community/menu';
 import { useMessagingSafety } from '@/hooks/useMessagingSafety';
@@ -25,8 +26,9 @@ import {
   newMessageId,
 } from '@/hooks/useConversations';
 import { useMyUserId } from '@/hooks/useMe';
-import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { TaskComposer } from '@/components/native/TaskComposer';
+import { TaskAssignmentNotice } from '@/components/chat/TaskAssignmentNotice';
+import { ChatSettingsMenu } from '@/components/chat/ChatSettingsMenu';
 import type { MessageWithAuthor } from '@lucidity/shared';
 
 const BLUE = '#0A84FF';
@@ -63,8 +65,9 @@ function Bubble({
   scheme: 'light' | 'dark';
   onReport?: () => void;
 }) {
+  const { width } = useWindowDimensions();
   const dark = scheme === 'dark';
-  const bubble = (
+  const bubble = message.taskId ? <TaskAssignmentNotice message={message} scheme={scheme} /> : (
     <View
       style={{
         alignSelf: mine ? 'flex-end' : 'flex-start',
@@ -102,7 +105,7 @@ function Bubble({
   );
   return onReport ? (
     <MenuView shouldOpenOnLongPress actions={[{ id: 'report', title: 'Report message' }]}
-      onPressAction={() => onReport()}>{bubble}</MenuView>
+      onPressAction={() => onReport()}><View style={{ width }}>{bubble}</View></MenuView>
   ) : bubble;
 }
 
@@ -128,19 +131,14 @@ export default function ThreadScreen() {
   const markRead = useMarkRead(id ?? '');
   const pingTyping = useTypingPing(id);
 
-  // Opening the other person's profile from inside the thread, which is where iOS users
-  // look for it (tap the name in Messages/WhatsApp). A header button rather than making
-  // the title tappable: a nav-bar title isn't a reliable hit target here, and the glass
-  // tray already exists for exactly this.
   const otherId = other?.id;
-  const headerRight = React.useCallback(
+  const headerTitle = React.useCallback(
     () => otherId ? (
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        {otherHandle && <HeaderGlassButton systemImage="person.crop.circle" accessibilityLabel="View profile" onPress={() => router.push(`/profile/${otherHandle}`)} />}
-        <HeaderGlassButton systemImage="hand.raised" accessibilityLabel="Messaging safety" onPress={() => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '' } })} />
-      </View>
-    ) : null,
-    [otherHandle, otherId, router],
+      <ChatSettingsMenu label={headerLabel} scheme={scheme}
+        onProfile={otherHandle ? () => router.push(`/profile/${otherHandle}`) : undefined}
+        onPrivacy={() => router.push({ pathname: '/messaging-safety', params: { userId: otherId, handle: otherHandle ?? '' } })} />
+    ) : <Text style={{ color: COLORS[scheme].foreground, fontSize: 17, fontWeight: '600' }}>{headerLabel}</Text>,
+    [headerLabel, otherHandle, otherId, router, scheme],
   );
 
   const listRef = React.useRef<FlatList<ThreadMessage>>(null);
@@ -213,7 +211,7 @@ export default function ThreadScreen() {
   return (
     <>
       <Stack.Screen
-        options={{ title: headerLabel, headerLargeTitle: false, headerRight }}
+        options={{ title: headerLabel, headerLargeTitle: false, headerTitle, headerTitleAlign: 'center' }}
       />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -288,7 +286,7 @@ export default function ThreadScreen() {
               onChangeText={onChangeText}
             />
           </Host> : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void safety.refetch(); }}>
-            {safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Open Messaging safety to unblock.' : 'Messaging is unavailable. You may need to reconnect.'}
+            {safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Tap their name above, then Privacy settings to unblock.' : 'Messaging is unavailable. You may need to reconnect.'}
           </Text>}
         </View>
       </KeyboardAvoidingView>

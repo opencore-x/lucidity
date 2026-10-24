@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { db } from '../lib/db.js';
 import { notifications, users, eq, and, isNull, desc, sql, inArray } from '@lucidity/db';
 import { getCurrentUser } from '../lib/auth.js';
+import { z } from 'zod';
 import { notFoundError } from '../lib/errors.js';
 
 const router = new Hono();
@@ -71,21 +72,18 @@ router.get('/unread', async (c) => {
 /** PATCH /api/notifications/read — mark some, or all, as read. */
 router.patch('/read', async (c) => {
   const user = await getCurrentUser(c);
-  const body = await c.req.json().catch(() => ({}));
-  const ids: unknown = body?.ids;
-
-  // Only ever forward: a row already read keeps its original timestamp, so
-  // re-opening the screen doesn't rewrite when you first saw something.
-  const onlyUnread = and(eq(notifications.userId, user.id), isNull(notifications.readAt));
-
-  if (Array.isArray(ids) && ids.length > 0) {
-    await db
-      .update(notifications)
-      .set({ readAt: new Date() })
-      .where(and(onlyUnread, inArray(notifications.id, ids as string[]))!);
-  } else {
-    await db.update(notifications).set({ readAt: new Date() }).where(onlyUnread!);
-  }
+  const parsed = z.object({
+    ids: z.array(z.uuid()).max(500).optional(),
+    commentId: z.uuid().optional(),
+    read: z.boolean().default(true),
+  }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Invalid notification selection' }, 400);
+  const { ids, commentId, read } = parsed.data;
+  const selection = and(eq(notifications.userId, user.id),
+    read ? isNull(notifications.readAt) : undefined,
+    ids !== undefined ? (ids.length ? inArray(notifications.id, ids) : sql`false`) : undefined,
+    commentId ? eq(notifications.commentId, commentId) : undefined);
+  await db.update(notifications).set({ readAt: read ? new Date() : null }).where(selection);
 
   const [row] = await db
     .select({ unread: sql<number>`count(*)::int` })

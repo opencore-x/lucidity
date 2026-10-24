@@ -27,6 +27,7 @@ import { socialMutation, assertSocialContact, notifySocialUser, afterSocialCommi
 import { notifyUser } from '../room/index.js';
 import { isObjectionableMessage } from '../lib/messageFilter.js';
 import { consumeRateLimit } from '../lib/rateLimit.js';
+import { findOrCreateDirectConversation } from '../lib/directMessages.js';
 
 const router = new Hono();
 router.use('*', socialMutation);
@@ -134,36 +135,8 @@ router.post('/', async (c) => {
     return c.json({ error: 'You are not connected to that user' }, 403);
   }
 
-  // An existing DM is a conversation both are in. With participants as rows rather
-  // than userA/userB columns, that's "conversations I'm in, intersected with
-  // conversations they're in" — no ordering to worry about.
-  const mine = await myConversationIds(user.id);
-  if (mine.length > 0) {
-    const [shared] = await db
-      .select({ id: conversationParticipants.conversationId })
-      .from(conversationParticipants)
-      .where(
-        and(
-          eq(conversationParticipants.userId, target.id),
-          inArray(conversationParticipants.conversationId, mine),
-        ),
-      );
-    if (shared) {
-      return c.json({ id: shared.id, otherUser: target, existing: true });
-    }
-  }
-
-  const conversationId = uuidv7();
-  await db.insert(conversations).values({ id: conversationId });
-  await db.insert(conversationParticipants).values([
-    { id: uuidv7(), conversationId, userId: user.id },
-    { id: uuidv7(), conversationId, userId: target.id },
-  ]);
-
-  return c.json(
-    { id: conversationId, otherUser: target, existing: false },
-    201,
-  );
+  const conversation = await findOrCreateDirectConversation(user.id, target.id);
+  return c.json({ ...conversation, otherUser: target }, conversation.existing ? 200 : 201);
 });
 
 // GET /api/conversations — list with last-message preview and unread count.
@@ -297,6 +270,8 @@ router.get('/:id/messages', async (c) => {
       content: messages.content,
       createdAt: messages.createdAt,
       authorHandle: users.handle,
+      taskId: messages.taskId,
+      commentId: messages.commentId,
       authorName: users.name,
       authorAvatarUrl: users.avatarUrl,
     })
@@ -344,7 +319,7 @@ router.post('/:id/messages', async (c) => {
     const [existing] = await db.select().from(messages).where(eq(messages.id, clientId));
     if (existing) {
       if (existing.conversationId !== conversationId || existing.senderUserId !== user.id ||
-          existing.content !== parsed.data.content) {
+          existing.content !== parsed.data.content || existing.taskId || existing.commentId) {
         return c.json({ error: 'Message ID is already in use' }, 409);
       }
       return c.json(existing, 200);

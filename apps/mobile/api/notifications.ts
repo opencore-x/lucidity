@@ -17,6 +17,16 @@ export const notificationsApi = {
       body: JSON.stringify(ids ? { ids } : {}),
     }),
 
+  markCommentRead: (commentId: string) =>
+    apiClient<{ unread: number }>('/api/notifications/read', {
+      method: 'PATCH', body: JSON.stringify({ commentId }),
+    }),
+
+  markUnread: (id: string) =>
+    apiClient<{ unread: number }>('/api/notifications/read', {
+      method: 'PATCH', body: JSON.stringify({ ids: [id], read: false }),
+    }),
+
   delete: (id: string) =>
     apiClient<void>(`/api/notifications/${id}`, { method: 'DELETE' }),
 };

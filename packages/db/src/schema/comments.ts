@@ -5,6 +5,8 @@ import {
   text,
   varchar,
   timestamp,
+  boolean,
+  unique,
 } from 'drizzle-orm/pg-core';
 import { users } from './users.js';
 import { tasks } from './tasks.js';
@@ -40,3 +42,12 @@ export const comments = pgTable('comments', {
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
+
+/** A recipient is notified once per comment, including edits that remove and re-add a mention. */
+export const commentMentions = pgTable('comment_mentions', {
+  id: uuid('id').primaryKey(),
+  commentId: uuid('comment_id').notNull().references(() => comments.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  handle: varchar('handle', { length: 30 }).notNull(),
+  active: boolean('active').notNull().default(true),
+}, (table) => [unique('comment_mentions_comment_user_unique').on(table.commentId, table.userId)]);

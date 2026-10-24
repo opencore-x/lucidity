@@ -4,11 +4,11 @@ import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { db } from '../lib/db.js';
-import { tasks, projects, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
-import { CreateTaskSchema, UpdateTaskSchema, taskIdentifier, TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
+import { tasks, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
+import { CreateTaskSchema, UpdateTaskSchema, TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
-import { notify } from '../lib/notify.js';
+import { notifyTaskAssignment, taskAssignmentMutation } from '../lib/taskAssignment.js';
 import { withAssignees } from '../lib/assignees.js';
 import { withSubtaskCounts } from '../lib/subtaskCounts.js';
 import { taskActor, withTaskActor } from '../lib/taskActivity.js';
@@ -146,7 +146,7 @@ router.get('/', async (c) => {
   });
 });
 
-router.post('/', async (c) => {
+router.post('/', taskAssignmentMutation, async (c) => {
   const body = await c.req.json();
   const user = await getCurrentUser(c);
   const parsed = CreateTaskSchema.safeParse(body);
@@ -187,6 +187,7 @@ router.post('/', async (c) => {
     .values({ ...parsed.data, id, userId: user.id, taskNumber })
     .returning());
   const [saved] = await db.select().from(tasks).where(eq(tasks.id, newTask.id));
+  await notifyTaskAssignment(saved, user);
   return c.json(saved, 201);
 });
 
@@ -236,7 +237,7 @@ router.get('/:id', async (c) => {
   return c.json(task);
 });
 
-router.patch('/:id', async (c) => {
+router.patch('/:id', taskAssignmentMutation, async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json();
   const parsed = UpdateTaskSchema.safeParse(body);
@@ -316,29 +317,8 @@ router.patch('/:id', async (c) => {
     .where(eq(tasks.id, id))
     .returning());
 
-  // Being put on something is the one change you can't find out about by looking
-  // at your own screens. Only on an actual change of hands — re-saving a task
-  // that was already yours is not news.
-  if (
-    parsed.data.assigneeId &&
-    parsed.data.assigneeId !== existingTask.assigneeId &&
-    updated
-  ) {
-    const [assignedProject] = updated.projectId
-      ? await db
-          .select({ key: projects.key })
-          .from(projects)
-          .where(eq(projects.id, updated.projectId))
-      : [];
-    const label = taskIdentifier(assignedProject?.key, updated.taskNumber);
-    await notify({
-      userId: parsed.data.assigneeId,
-      kind: 'assigned',
-      summary: label ? `${label} — ${updated.title}` : updated.title,
-      targetType: 'task',
-      targetId: updated.id,
-      actorId: user.id,
-    });
+  if (parsed.data.assigneeId && updated) {
+    await notifyTaskAssignment(updated, user, existingTask.assigneeId);
   }
 
   // Propagate dueDate to all descendants if it changed

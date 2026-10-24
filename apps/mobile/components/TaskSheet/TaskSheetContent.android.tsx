@@ -1,6 +1,10 @@
 import { TaskRecurrenceSection } from './TaskRecurrenceSection.android';
 import { formatCapturedDueDate, displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
+import { useCommentMentionSuggestions, completeCommentMention } from '@/hooks/useCommentMentionSuggestions';
+import { CommentMentionSuggestions } from './CommentMentionSuggestions.android';
+import { FocusedCommentView } from './FocusedCommentView.android';
+import { MentionCommentBody } from './MentionCommentBody.android';
 import { taskTimeline } from '@/lib/taskActivity';
 import { TaskActivityRow } from './TaskActivityRow.android';
 import {
@@ -229,6 +233,8 @@ const REPEAT_OPTIONS = [
 ];
 
 export type TaskSheetContentProps = {
+  focusCommentId?: string;
+  onCommentDetails?: () => void;
   task: Task;
   allTasks: Task[];
   projects: Project[];
@@ -647,12 +653,14 @@ function Priority({
 }
 
 function TextEditor({
+  taskId,
   mode,
   initial,
   busy,
   onSave,
   onCancel,
 }: {
+  taskId: string;
   mode: EditorMode;
   initial: string;
   busy: boolean;
@@ -661,7 +669,9 @@ function TextEditor({
 }) {
   const colors = useMaterialColors();
   const text = useNativeState(initial);
+  const textBinding = React.useRef(text);
   const [draft, setDraft] = React.useState(initial);
+  const mentions = useCommentMentionSuggestions(mode === 'comment' ? taskId : undefined, draft);
   const field = React.useRef<React.ComponentRef<typeof OutlinedTextField>>(null);
   const labels = {
     title: 'Edit title',
@@ -710,6 +720,10 @@ function TextEditor({
           </Text>
         </OutlinedTextField.Label>
       </OutlinedTextField>
+      {mentions.visible ? <CommentMentionSuggestions {...mentions} onSelect={(handle) => {
+        const next = completeCommentMention(text.value, handle);
+        textBinding.current.value = next; setDraft(next); void field.current?.focus();
+      }} /> : null}
       <Row horizontalArrangement="end" modifiers={[fillMaxWidth()]}>
         <TextButton enabled={!busy} onClick={onCancel}>
           <Text>Cancel</Text>
@@ -777,7 +791,7 @@ function CommentBody({
       <Text color={colors.onSurfaceVariant} style={{ typography: 'labelSmall' }}>
         {formatRelativeTime(comment.createdAt)}
       </Text>
-      <MarkdownBlock content={comment.content} dark={dark} />
+      {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={dark} /> : <MarkdownBlock content={comment.content} dark={dark} />}
     </Column>
   );
 }
@@ -871,6 +885,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
       ) : null}
       {editor ? (
         <TextEditor
+          taskId={task.id}
           key={editor}
           mode={editor}
           initial={
@@ -884,6 +899,10 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
           onSave={saveText}
           onCancel={() => setEditor(null)}
         />
+      ) : props.focusCommentId ? (
+        <FocusedCommentView key={props.focusCommentId} taskId={task.id} commentId={props.focusCommentId}
+            scheme={props.dark ? 'dark' : 'light'} onDetails={() => props.onCommentDetails?.()}
+            onReply={canEdit ? () => setEditor('comment') : undefined} />
       ) : (
         <LazyColumn
           contentPadding={{ start: 24, end: 24, top: 0, bottom: 24 }}

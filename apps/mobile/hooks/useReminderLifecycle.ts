@@ -31,10 +31,10 @@ export function useReminderLifecycle() {
         if (!alive || !reminderAccountIs(userId)) return;
         handled.add(key);
         cache.setQueryData(taskKey(task.id), task);
-        useSheetStore.getState().openSheet(task, occurrence);
+        useSheetStore.getState().openSheet(task, occurrence, typeof data.commentId === 'string' ? data.commentId : undefined);
         await Notifications.clearLastNotificationResponseAsync();
       } catch {
-        if (alive && reminderAccountIs(userId)) Alert.alert('Reminder unavailable', 'Connect to the account that can access this task. It may also have been deleted.');
+        if (alive && reminderAccountIs(userId)) Alert.alert('Task unavailable', 'Connect to the account that can access this task. It may also have been deleted.');
       }
     };
     refresh();

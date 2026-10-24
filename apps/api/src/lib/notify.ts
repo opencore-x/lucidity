@@ -10,6 +10,7 @@ type Notify = {
   summary: string;
   targetType: NotificationTarget;
   targetId: string;
+  commentId?: string;
   /** Who did it. Null for Lucid. */
   actorId?: string | null;
 };
@@ -36,6 +37,7 @@ export async function notify(input: Notify): Promise<void> {
       summary: input.summary,
       targetType: input.targetType,
       targetId: input.targetId,
+      commentId: input.commentId,
       actorId: input.actorId ?? null,
     });
   } catch (e) {

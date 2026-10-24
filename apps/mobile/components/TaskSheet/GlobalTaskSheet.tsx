@@ -1,3 +1,5 @@
+import { FocusedCommentView } from './FocusedCommentView';
+import { MentionCommentBody } from './MentionCommentBody';
 import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import { useTaskDetail } from '@/hooks/useLocalTasks';
 import { displayTaskDueDate } from '@lucidity/shared';
@@ -419,7 +421,7 @@ function CommentRow({
         {formatRelativeTime(comment.createdAt)}
       </Text>
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
-      <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />
+      {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}
     </VStack>
   );
 }
@@ -559,6 +561,7 @@ function Composer({
   return (
     <TaskComposer
       placeholder={mode === 'subtask' ? 'Add subtask…' : 'Add comment…'}
+      mentionTaskId={mode === 'comment' ? task.id : undefined}
       onSubmit={handleSubmit}
       onClose={onClose}
     />
@@ -597,6 +600,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
 
   const isPresented = useSheetStore((s) => s.isPresented);
   const taskStack = useSheetStore((s) => s.taskStack);
+  const commentFocus = useSheetStore((s) => s.commentFocus);
+  const clearCommentFocus = useSheetStore((s) => s.clearCommentFocus);
   const closeSheet = useSheetStore((s) => s.closeSheet);
   const onDismissed = useSheetStore((s) => s.onDismissed);
   const drillDown = useSheetStore((s) => s.drillDown);
@@ -794,7 +799,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   const sheetGroupModifiers = [
     frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
     padding({ top: 28, leading: 8, trailing: 8 }),
-    presentationDetents(['medium', 'large']),
+    presentationDetents(commentFocus?.taskId === task?.id ? ['large'] : ['medium', 'large']),
     presentationDragIndicator('visible'),
     interactiveDismissDisabled(updateTask.isPending),
   ];
@@ -917,7 +922,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           behind it to read transparent (a VStack sibling exposes the bare sheet → opaque).
           Mirrors the inline-composer pattern in app/project/[id].tsx. */}
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-        {task ? (
+        {task ? (commentFocus?.taskId === task.id ? (
+          <FocusedCommentView key={commentFocus.commentId} taskId={task.id} commentId={commentFocus.commentId}
+              scheme={colorScheme === 'dark' ? 'dark' : 'light'} onDetails={clearCommentFocus}
+              onReply={readOnly ? undefined : addComment} />
+        ) : (
           <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively')]}>
             {/* Description lives in the scrollable list (not pinned) so a long note
                     scrolls away instead of hogging the top of the sheet. Tap-to-edit: the
@@ -1168,7 +1177,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               </HStack>
             </Section>
           </List>
-        ) : null}
+        )) : null}
 
         <NativeUndoBar />
 

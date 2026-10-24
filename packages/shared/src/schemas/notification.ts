@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const NOTIFICATION_KINDS = ['assigned', 'commented', 'stale', 'digest'] as const;
+export const NOTIFICATION_KINDS = ['assigned', 'commented', 'stale', 'digest', 'mentioned'] as const;
 export const NOTIFICATION_TARGETS = ['task', 'request', 'organization', 'proposal'] as const;
 
 /**
@@ -21,6 +21,7 @@ export const NotificationSchema = z.object({
   summary: z.string(),
   targetType: z.enum(NOTIFICATION_TARGETS),
   targetId: z.uuidv7(),
+  commentId: z.uuidv7().nullish(),
   actorId: z.uuidv7().nullable(),
   actor: NotificationActorSchema.nullable().optional(),
   readAt: z.coerce.date().nullable(),
