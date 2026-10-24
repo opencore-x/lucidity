@@ -43,10 +43,27 @@ Task creation and the durable group receipt are atomic. Subsequent evidence can 
 The focused checks passed against disposable data and synthetic services:
 
 - 13 routing API integration tests with real migrations, including claims/retries, authorization, privacy, separate consent/revocation, associations, stale metadata, removal during inference, concurrent review deduplication and closed/self-generated review tasks.
-- Daemon tests for routing (6), invocation dispatch/recovery (6), worktree registry (16), Code execution (24), setup cancellation (7), and Fast-mode review (10).
+- Daemon tests for routing (7), invocation dispatch/recovery (6), worktree registry (16), Code execution (24), setup cancellation (7), and Fast-mode review (10). The seventh routing test reproduces an alternative README symlink escaping its allowlisted repository; `1b60f533` closes that boundary before sending verification context. Its routing suite, daemon types and build pass.
 - 15 selector/replay tests, relevant shared/database/decisions/API/daemon builds, mobile types, focused mobile view tests and lint. Full Expo lint has zero errors and existing warnings.
 - Native iOS and Android routing checks are recorded in the [preview README](../apps/mobile/scripts/lucid-preview/README.md), with explicit fixture limits.
 
 Implementation is committed locally in separate concerns: contracts `5b9efe26`, storage `92354ca6`, API `da95f6d2`, deferred setup `28cb8dd0`, daemon execution `3103662f`, learning storage `ace8ab23`, associations/retrieval `863a2071`, grouped review `fd6e6e06`, mobile routing `1aa10351`, and mobile saved-choice controls `a4576d0e`. This handoff records their verification. Earlier LUCI-259 and replay commits remain intact.
 
-No deployment, push or user-daemon restart was performed. For rollout, apply migrations 0074 and 0075 after LUCI-259's prerequisites, deploy the API, update/restart the daemon while retaining its local runtime store, and ship the mobile controls. Recheck a real provider-backed repository verification and Code execution after rollout. The earlier LUCI-259 Codex comment/DM smoke test does not establish this new routing path's live acceptance; Claude subscription authentication was unavailable during that earlier smoke check. Physical devices and production builds also remain untested.
+No deployment, push or user-daemon restart was performed. For rollout, apply migrations 0074 and 0075 after LUCI-259's prerequisites, deploy the API, update/restart the daemon while retaining its local runtime store, and ship the mobile controls. Recheck the deployed path after rollout. Claude subscription authentication was unavailable during the earlier LUCI-259 smoke check. Physical repository-routing interaction and production builds remain untested.
+
+## Real repository-to-Code check, 24 October
+
+The opt-in [routing smoke script](../apps/daemon/scripts/lucid-routing-smoke.mts) passed with the existing Codex subscription against production code at `1b60f533`. It uses real API handlers, PostgreSQL, invocation claims, the repository coordinator, workspace registry, provider verification, Code execution and SQLite history. Only the request transport and synthetic account/repository are supplied by the fixture.
+
+An explicitly named synthetic calculator repository was selected locally, verified read-only before setup, then fixed in one isolated worktree. The calculator tests passed with their original contents. The source checkout stayed clean at its original commit, the fix stayed uncommitted in the disposable worktree, and no private Code output appeared in the source discussion. Duplicate polls, including a new invocation consumer over the same receipts, did not repeat verification, Code execution or worktree creation. The passing run took 41.9 seconds with one verification and one Code turn. This does not measure Jev selection quality or full daemon restart recovery.
+
+From `apps/daemon`, against an already running disposable database:
+
+```sh
+TEST_DATABASE_URL=postgres://YOUR_USER@127.0.0.1:54429/luci259 \
+LUCID_SMOKE_DATABASE_URL=postgres://YOUR_USER@127.0.0.1:54429/luci259 \
+LUCID_SMOKE_PROVIDER=codex \
+node --import tsx scripts/lucid-routing-smoke.mts
+```
+
+Both database variables must match, and the script rejects remote hosts and any database name other than `luci259` before resetting its tables. It creates and removes its own synthetic repository, worktrees and runtime store; it does not touch configured repositories or real tasks.
