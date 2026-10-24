@@ -39,6 +39,7 @@ import { useVaultSearch } from '@/hooks/useVaultSearch';
 import type { NotesSearchController } from '@/lib/vault-search/notes-controller';
 
 export interface VaultBrowserProps {
+  focusPath?: string;
   searchSource?: NotesSearchController;
   files: VaultFile[];
   cloud: boolean;
@@ -82,7 +83,9 @@ export function VaultBrowser(props: VaultBrowserProps) {
   const accent = dark ? '#9CBFFF' : '#285DA8';
   const muted = colors.mutedForeground;
   const [folder, setFolder] = React.useState('');
-  const [query, setQuery] = React.useState('');
+  const focusName = props.focusPath?.split('/').pop() ?? '';
+  const [query, setQuery] = React.useState(focusName);
+  const focusing = !!props.focusPath && query === focusName;
   const [view, setView] = React.useState<'files' | 'recent'>('files');
   const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set());
   const [privacy, setPrivacy] = React.useState(false);
@@ -90,8 +93,10 @@ export function VaultBrowser(props: VaultBrowserProps) {
   const [name, setName] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [createError, setCreateError] = React.useState('');
-  const search = useVaultSearch(props.searchSource, query, files);
+  const search = useVaultSearch(props.searchSource, focusing ? '' : query, files, !focusing);
   const rows = React.useMemo<VaultTreeRow[]>(() => {
+    if (focusing)
+      return files.filter((file) => file.path === props.focusPath).map((file) => ({ ...file, depth: 0 }));
     if (query.trim())
       return (props.searchSource ? search.files : vaultRows(files, '', 'all', query)).map(
         (row) => ({ ...row, depth: 0 })
@@ -103,7 +108,7 @@ export function VaultBrowser(props: VaultBrowserProps) {
         .slice(0, 50)
         .map((file) => ({ ...file, depth: 0 }));
     return vaultTreeRows(files, expanded);
-  }, [files, expanded, query, view, props.searchSource, search.files]);
+  }, [files, expanded, query, view, props.searchSource, search.files, props.focusPath, focusing]);
   const noteCount = files.filter((file) => file.kind === 'note').length;
   const attachmentCount = files.length - noteCount;
   const noteCountLabel = `${noteCount} ${noteCount === 1 ? 'note' : 'notes'}`;
@@ -270,7 +275,7 @@ export function VaultBrowser(props: VaultBrowserProps) {
                 style={{ ...text, flex: 1, fontSize: 16, paddingVertical: 11 }}
               />
             </View>
-            {!!query.trim() &&
+            {!focusing && !!query.trim() &&
               !!props.searchSource &&
               (search.busy || search.pending > 0 || search.error) && (
                 <Text
@@ -390,7 +395,7 @@ export function VaultBrowser(props: VaultBrowserProps) {
                     lineHeight: 21,
                     textAlign: 'center',
                   }}>
-                  {query.trim()
+                  {focusing ? 'This file is no longer listed here. Return to chat and open the attachment again.' : query.trim()
                     ? search.error ||
                       (search.pending
                         ? 'More results may appear when the remaining notes are available.'
