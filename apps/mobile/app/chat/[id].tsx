@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { MenuView } from '@expo/ui/community/menu';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useMessagingSafety } from '@/hooks/useMessagingSafety';
 import { Host } from '@expo/ui/swift-ui';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -113,6 +114,7 @@ export default function ThreadScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colorScheme: scheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
   const router = useRouter();
 
   const myUserId = useMyUserId();
@@ -215,6 +217,7 @@ export default function ThreadScreen() {
       />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={headerHeight}
         style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
           Could not load messages. Tap to retry.

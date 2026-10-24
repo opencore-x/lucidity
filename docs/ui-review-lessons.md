@@ -83,3 +83,7 @@ Mobile type checking and the contrast test pass. Full mobile lint reports zero e
 ## Percentage rows at accessibility sizes
 
 A native usage-sheet test found all expected labels and passed, but its largest-text screenshots showed “Claude” wrapping one letter onto a new line and the title truncated beside Refresh. Presence and tappability assertions do not prove a readable layout. Switch label/value rows to a vertical arrangement at accessibility sizes, give the sheet a large detent, and keep the header action compact. Inspect both the initial viewport and a scrolled screenshot before treating a native interaction pass as visual approval.
+
+## Chat keyboard offsets
+
+The Lucid invocation preview exposed the DM composer behind the iOS software keyboard at accessibility text sizes. Its `KeyboardAvoidingView` measured inside a navigation screen, while keyboard coordinates were relative to the window. Pass the actual header height as `keyboardVerticalOffset`, using `useHeaderHeight` from `expo-router/react-navigation`. A larger Send hit area did not fix the underlying geometry and was discarded. Verify a complete type, suggestion, send and clear sequence with the software keyboard visible; an input field's accessibility frame alone does not prove that its Send button is reachable. The isolated iOS 26.5 test passed after the offset correction.
