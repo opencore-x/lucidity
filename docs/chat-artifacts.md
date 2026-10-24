@@ -16,6 +16,18 @@ Validation uses synthetic files and the [native preview](../apps/mobile/scripts/
 
 At source `aa5b1b2a`, focused storage, provider, history, worktree, backend and native Foundation checks passed, along with mobile type checking, both platform bundle exports and an iOS simulator build. A stdio MCP smoke check saved byte-identical content and retained it after deleting the synthetic checkout. Native iOS acceptance covered thumbnails, repeated preview dismissal, the share sheet, renamed-file navigation, missing-file retry and live text-size changes; [capture context and limits](design-references/lucidity-ui.md) are recorded separately.
 
-On 24 October 2026, source `0e69f50c`, physical acceptance used signed development build 0.12.0 (2238) on an iPhone 14 Pro running iOS 26.5.2. The real MCP tool saved a synthetic PNG and PDF into `iCloud.my.lucidity.dev`; both reached the phone and rendered in production chat cards. Quick Look opening/dismissal and native Share presentation/dismissal worked for both files. A temporary route supplied the real receipts to ChatSurface without sending a provider turn. After signing in, Show in Notes selected the exact PNG and PDF in the existing browser. Live project navigation is checked separately. Authenticated provider-to-phone delivery and external share delivery remain unverified. Private captures are retained in `.context/artifact-phone`.
+On 24 October 2026, source `0e69f50c`, physical acceptance used signed development build 0.12.0 (2238) on an iPhone 14 Pro running iOS 26.5.2. The real MCP tool saved a synthetic PNG and PDF into `iCloud.my.lucidity.dev`; both reached the phone and rendered in production chat cards. Quick Look opening/dismissal and native Share presentation/dismissal worked for both files. A temporary route supplied the real receipts to ChatSurface without sending a provider turn. After signing in, Show in Notes selected the exact PNG and PDF in the existing browser. Live project navigation is checked separately. Authenticated provider-to-phone delivery is covered below; external share delivery remains unverified. Private captures are retained in `.context/artifact-phone`.
 
-A subsequent live coding turn saved both files but exposed a missing daemon event classification: `artifact` bypassed the durable stream log. A fresh authenticated Codex test confirmed that the provider emitted the valid receipt. Attachment events now receive sequence numbers and persist before delivery. The socket regression covers PNG and PDF delivery, disconnect/reconnect and exact replay without repeating file saves; it fails on the original code. Phone acceptance after restarting the corrected daemon remains a separate check.
+A subsequent live coding turn saved both files but exposed a missing daemon event classification: `artifact` bypassed the durable stream log. A fresh authenticated Codex test confirmed that the provider emitted the valid receipt. Attachment events now receive sequence numbers and persist before delivery. The socket regression covers PNG and PDF delivery, disconnect/reconnect and exact replay without repeating file saves; it fails on the original code.
+
+With the corrected daemon, two user-requested coding turns each delivered a PNG
+and PDF into the live worktree chat. The user confirmed the old attachments were
+visible. At source `277956a4`, the physical phone retained both pairs through a
+JavaScript reload and history refresh, with no duplicate message IDs. The same
+check verified that an earlier locally rejected request stayed before the later
+successful replies instead of repeatedly appearing at the end as a new offline
+warning. A subsequent healthy presence update did not mark the current reply
+interrupted. No files were attached again during this diagnosis. The 96 targeted
+mobile tests and type checking passed; targeted lint had zero errors and four
+existing warnings. Opening and sharing these final live reply cards was not
+repeated, so the earlier native action checks retain their separate scope.
