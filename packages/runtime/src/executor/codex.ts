@@ -1,3 +1,4 @@
+import { artifactFromToolResult } from '@lucidity/shared';
 import { codexUsage } from './usage.js';
 import {
   parseAgentCommand,
@@ -646,6 +647,7 @@ export class CodexExecutor implements AgentExecutor {
             tool?: string;
             server?: string;
             review?: string;
+            result?: { content?: unknown; structuredContent?: unknown };
           };
           if (
             item.type === 'exitedReviewMode' &&
@@ -658,6 +660,11 @@ export class CodexExecutor implements AgentExecutor {
             item.phase !== 'commentary'
           )
             finalText = item.text ?? finalText;
+          if (event.method === 'item/completed' && item.type === 'mcpToolCall' &&
+              item.server === 'lucidity' && item.tool === 'attach_file' && item.status === 'completed') {
+            const artifact = artifactFromToolResult(item.result?.structuredContent) ?? artifactFromToolResult(item.result?.content);
+            if (artifact) yield { type: 'artifact', artifact };
+          }
           const name =
             item.type === 'commandExecution'
               ? 'Shell'

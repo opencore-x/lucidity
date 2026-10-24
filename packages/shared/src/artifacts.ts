@@ -25,6 +25,10 @@ export const ArtifactReceiptSchema = z.object({
 
 /** Only called for successful results from Lucidity's attach_file tool. */
 export function artifactFromToolResult(content: unknown): Artifact | undefined {
+  if (typeof content === 'string' && content.length <= 5000) {
+    try { return ArtifactReceiptSchema.parse(JSON.parse(content)).artifact; }
+    catch { return undefined; }
+  }
   const direct = ArtifactReceiptSchema.safeParse(content);
   if (direct.success) return direct.data.artifact;
   if (Array.isArray(content)) {

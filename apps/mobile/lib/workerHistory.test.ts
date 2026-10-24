@@ -2,6 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workerHistory, workerRunMessages } from './workerHistory';
 
+test('attachments survive history reconstruction and replay without duplicates', () => {
+  const artifact = { id: 'a'.repeat(64), path: 'Artifacts/Screen.png', name: 'Screen.png', size: 3, mediaType: 'image/png' };
+  const run = { requestId: 'artifact-run', prompt: 'show it', terminated: true, frames: [
+    { seq: 1, type: 'artifact', artifact },
+    { seq: 2, type: 'artifact', artifact },
+    { seq: 3, type: 'artifact', artifact: { ...artifact, path: '../../outside' } },
+    { seq: 4, type: 'done', text: 'Attached.' },
+  ] };
+  const messages = workerRunMessages(run);
+  assert.deepEqual(messages[1]?.artifacts, [artifact]);
+  assert.deepEqual(workerHistory({ workers: [], runs: [run] }, JSON.parse(JSON.stringify(messages))), messages);
+});
+
 test('replayed worker history preserves tools, final output and what changed without duplicating the prompt', () => {
   const run = {
     requestId: 'run',

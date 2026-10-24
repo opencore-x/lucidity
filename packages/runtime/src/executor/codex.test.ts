@@ -136,6 +136,24 @@ class FakeCodex implements CodexConnection {
   }
 }
 
+test('only a completed Lucidity attachment tool publishes an artifact event', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const artifact = { id: 'a'.repeat(64), path: 'Artifacts/screen.png', name: 'screen.png', size: 7, mediaType: 'image/png' };
+  const events = [];
+  for await (const event of executor.runStream({ requestId: 'attachment', userPrompt: 'Show the screenshot' })) {
+    events.push(event);
+    if (event.type !== 'delta') continue;
+    for (const [server, status] of [['other', 'completed'], ['lucidity', 'failed'], ['lucidity', 'completed']] as const) {
+      connection.events.push({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
+        item: { type: 'mcpToolCall', id: server + status, server, tool: 'attach_file', status,
+          result: { structuredContent: { type: 'lucidity.artifact', artifact } } } } });
+    }
+    await executor.steer('attachment', 'finish');
+  }
+  assert.deepEqual(events.filter((event) => event.type === 'artifact'), [{ type: 'artifact', artifact }]);
+});
+
 test('usage reads account limits without creating a thread or starting inference, and closes on failure', async () => {
   for (const fail of [false, true]) {
     const rpc = new FakeCodex();
