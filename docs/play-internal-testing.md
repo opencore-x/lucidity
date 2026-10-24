@@ -49,6 +49,8 @@ running the CLI. Closing its last window can leave the profile locked by a
 background process. The private profile lives at `~/.lucidity/browser/play-console`,
 outside the checkout; signing into Chrome's default profile does not populate it.
 Repeat this manual login only when the saved session needs renewal.
+Other Google accounts can remain signed in. The CLI selects `dev@opencore.in` by
+email, so the company account does not need to be the first account in the profile.
 
 `pnpm play:testers login` also opens a browser and verifies access before closing
 it, but Google rejected automated sign-in during setup on this Mac. Use the regular
@@ -78,12 +80,12 @@ fixture pages, without connecting to Play Console. A live `check` also verifies
 the saved login and current Console UI. Browser automation can need maintenance
 when Google changes that UI.
 
-The six fixture tests pass. On 25 October 2026, a disposable-profile check reproduced
-cookie loss with the previous launch settings and verified persistence across two
-restarts with the corrected settings. The real Google session still required a
-fresh manual sign-in; a live addition through this CLI remains pending. The earlier
-tester invitation used the existing signed-in browser. Do not treat fixture
-coverage or the synthetic cookie check as a verified live Console save.
+Live verification passed on 25 October 2026 with both personal and company accounts
+signed in. The CLI found `ankitsejwal@gmail.com` absent, added it while preserving
+existing members, and verified it after reloading. A separate CLI session confirmed
+the saved membership, and a repeated `add` returned `added: false`. The saved Google
+login worked across these restarts without another sign-in. No email was sent.
+The seven fixture tests also pass, including both Google account sign-in orders.
 
 ## Connect Google Play to Expo once
 

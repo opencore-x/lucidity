@@ -1,29 +1,27 @@
 # Release automation handoff, 25 October 2026
 
-The original CLI and npm workflow are merged; account setup and live acceptance remain. The 25 October credential-store correction below is currently local to this checkout. I want future tester additions and npm releases to work from the terminal without repeating browser operations. This checkpoint records that work, not a request to publish a new package.
+The Play tester CLI now passes live acceptance; npm trusted-publisher setup remains. The original CLI and npm workflow are merged. The 25 October credential-store and account-selection fixes below are currently local to this checkout. I want future tester additions and npm releases to work from the terminal without repeating browser operations. This checkpoint records that work, not a request to publish a new package.
 
 [PR #476](https://github.com/opencore-x/lucidity/pull/476) added the Playwright tester CLI in `b4367890`, merged as `1ff7ff87`. [PR #477](https://github.com/opencore-x/lucidity/pull/477) added npm trusted publishing in `c8ca5a4f`, merged as `b446058d`. Both preserve commit history. Do not recreate these changes.
 
-## Finish the Playwright live test
+## Playwright live test completed
 
 Himanshu (`hy897433@gmail.com`) was added to the selected `neucleosoft` internal-testing list on 23 October. The list was reloaded and verified, and the invitation email was verified in Gmail Sent. That used the existing signed-in Chrome session, not the new Playwright CLI. Do not resend the invitation. The verified opt-in URL was <https://play.google.com/apps/internaltest/4701680750401863998>.
 
-The pending live test is already authorized for `ankitsejwal@gmail.com`. This CLI has not added that address. On 25 October, the user signed into regular Chrome with `--user-data-dir="$HOME/.lucidity/browser/play-console"`, which is the correct profile. The first headless check still reached Google's sign-in page. Playwright's default `--use-mock-keychain` and `--password-store=basic` flags conflicted with regular Chrome's credential storage; the CLI now excludes both. A disposable-profile check reproduced cookie loss with the old flags and verified that the corrected settings preserved a synthetic cookie across two restarts. The six tester fixture tests also passed.
+The authorized live test for `ankitsejwal@gmail.com` passed on 25 October. The initial `check` returned `present: false`; `add` returned `present: true`, `added: true`, and `verified: true` after reloading and preserving the existing members. A separate `check` confirmed persistence, and another `add` returned `added: false`. Each command reopened the saved browser profile without another sign-in. All four commands returned the opt-in URL above. No email was sent to Ankit.
 
-The real Google session was still unavailable after correcting the flags. Regular Chrome was reopened for a fresh manual sign-in; that sign-in and the live test remain pending. Follow the [manual Chrome login instructions](play-internal-testing.md#manage-testers-from-the-terminal), sign in as `dev@opencore.in`, and select `opencore software`. Quit that instance with **⌘Q** without signing out before running `pnpm play:testers check ankitsejwal@gmail.com`. Closing only its window left Chrome holding the profile on this Mac. The session lives at `~/.lucidity/browser/play-console` outside the checkout, and subsequent commands run headlessly. Only one command can use the profile at a time. Google previously rejected the automated `login` command, so do not send the user through that same attempt again.
+Two setup fixes were needed. Playwright's default `--use-mock-keychain` and `--password-store=basic` flags conflicted with regular Chrome's credential storage; local commit `034c683b` excludes both. A disposable-profile check reproduced cookie loss with the old flags and verified persistence across two restarts with the corrected flags. The profile then contained both a personal Google account and `dev@opencore.in`. The previous `/console/u/0/` URL opened the personal account's terms page. The CLI now uses `authuser=dev%40opencore.in` without a fixed session index; Google resolved this to `/console/u/1/` for the successful live test. No personal-account terms were accepted.
 
-After login, complete the authorized test:
+For the next authorized tester addition:
 
 ```sh
-pnpm play:testers check ankitsejwal@gmail.com
-pnpm play:testers add ankitsejwal@gmail.com
-pnpm play:testers check ankitsejwal@gmail.com
-pnpm play:testers add ankitsejwal@gmail.com
+pnpm play:testers check tester@example.com
+pnpm play:testers add tester@example.com
 ```
 
-If initially absent, the first addition should return `present: true`, `added: true`, and `verified: true`; it already reloads the list and checks that existing members remain. The independent check should find the address, and the repeated addition should return `added: false`. If it is already present, record that only the no-op path was exercised. If saving is interrupted, use `check` before retrying. The command returns the opt-in link and does not send email.
+The live test invoked `bash scripts/play-testers/run.sh`, the wrapper behind the pnpm script. If saving is interrupted, use `check` before retrying. The command returns the opt-in link and does not send email. Seven Chrome fixture tests pass, including both Google sign-in orders, preservation of members, duplicate handling, and rejection of a save the server did not retain.
 
-Six Chrome fixture tests pass, including preservation of members, duplicate handling and rejection of a save the server did not retain. They do not prove a live Console save. Source is in [scripts/play-testers](../scripts/play-testers/); the [tester runbook](play-internal-testing.md#manage-testers-from-the-terminal) describes the commands. After live verification, update its pending-validation paragraph and this checkpoint with the result.
+The saved session lives at `~/.lucidity/browser/play-console` outside the checkout. Only one command or Chrome instance can use that profile at a time. When renewal is required, follow the [manual Chrome login instructions](play-internal-testing.md#manage-testers-from-the-terminal), sign in as `dev@opencore.in`, and select `opencore software`. Quit that instance with **⌘Q** without signing out before running the CLI. Closing only its window left Chrome holding the profile on this Mac. Google previously rejected the automated `login` command, so use regular Chrome for renewal. Other Google accounts can stay signed in. Source is in [scripts/play-testers](../scripts/play-testers/).
 
 ## Activate npm trusted publishing for the next approved release
 
