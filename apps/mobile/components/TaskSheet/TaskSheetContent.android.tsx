@@ -680,6 +680,7 @@ function TextEditor({
     subtask: 'Add subtask',
     comment: 'Add comment',
   };
+  const canSave = !busy && (mode === 'description' || !!draft.trim());
   const save = async () => {
     if (await onSave(text.value)) {
       await field.current?.blur();
@@ -733,9 +734,9 @@ function TextEditor({
           <Text>Cancel</Text>
         </TextButton>
         <Button
-          enabled={!busy && (mode === 'description' || !!draft.trim())}
+          enabled={canSave}
           onClick={() => void save()}>
-          <Text>
+          <Text color={canSave ? colors.onPrimary : colors.onSurfaceVariant}>
             {busy
               ? 'Saving…'
               : mode === 'comment'

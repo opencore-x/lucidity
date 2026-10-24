@@ -91,3 +91,5 @@ The Lucid invocation preview exposed the DM composer behind the iOS software key
 ## Continue typing after a completed mention
 
 The Android comment editor replaced `@lu` with `@lucid ` but retained the old native caret position. Continued typing produced `@lusummarize thiscid `, so the apparent successful selection did not produce a valid mention. After changing the native text binding, explicitly move the field's selection to the end of the completed mention before restoring focus. Native verification must type more text after selecting a suggestion, not merely assert that the suggestion disappeared. The Lucid preview verified `@lucid summarize this` with the Android software keyboard after this correction.
+
+The same review found an accessible but visually blank Post comment button. The task sheet's Text wrapper explicitly applies the surface foreground, overriding Compose Button's inherited content color. Pass the action's `onPrimary` color to its child text, with the disabled foreground when unavailable. Checking the accessibility label alone missed white text on a white fill; inspect the native screenshot too.
