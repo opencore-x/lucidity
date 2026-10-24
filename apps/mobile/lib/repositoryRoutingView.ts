@@ -1,0 +1,11 @@
+import type { RepositoryRun } from '@lucidity/shared';
+export const repositoryRunLabel = (state: RepositoryRun['state']) =>
+  ({
+    selected: 'Starting',
+    verifying: 'Checking repository',
+    working: 'Working in Code',
+    completed: 'Ready to review',
+    stopped: 'Stopped, work preserved',
+    failed: 'Needs review, work preserved',
+    corrected: 'Previous destination, work preserved',
+  })[state];

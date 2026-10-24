@@ -9,12 +9,15 @@ import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import ThreadScreen from '../../app/chat/[id]';
 import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet';
+import { useComputerStore } from '../../stores/computerStore';
+import { me } from './api';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
 import { FONT_ASSETS } from '../../lib/fonts';
 import { navigationRef } from '../mentions-preview/mocks';
-import { scenario, tasks, sourceId, collide } from './api';
+import RepositoryRoutingScreen from '../../components/repository-routing/screen';
+import { scenario, tasks, sourceId, collide, routingScenario } from './api';
 import type { LucidInvocation } from '@lucidity/shared';
 const Stack = createNativeStackNavigator();
 const fonts =
@@ -56,6 +59,26 @@ function Menu() {
         onPress={() =>
           setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')
         }
+      />
+      <Button
+        title="Repository request"
+        onPress={() => {
+          client.clear();
+          routingScenario();
+          useComputerStore.setState({
+            account: me.id,
+            presence: {
+              type: 'presence',
+              daemonConnected: true,
+              runtime: null,
+              computer: {
+                id: '01900000-0000-7000-8000-000000000800',
+                name: 'Fixture computer',
+              } as never,
+            },
+          });
+          navigationRef.navigate('chat', { id: 'thread' });
+        }}
       />
       {(
         ['queued', 'running', 'completed', 'failed', 'invalidated'] as const
@@ -115,6 +138,11 @@ function Preview() {
             options={{ title: 'Lucid preview' }}
           />
           <Stack.Screen name="chat" component={ThreadScreen} />
+          <Stack.Screen name="repository" component={RepositoryRoutingScreen} />
+          <Stack.Screen
+            name="destination"
+            component={() => <Text>Saved Code worktree</Text>}
+          />
         </Stack.Navigator>
         <GlobalTaskSheet />
       </NavigationContainer>

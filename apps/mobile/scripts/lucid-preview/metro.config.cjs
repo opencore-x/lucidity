@@ -31,6 +31,7 @@ config.server.rewriteRequestUrl = (url) =>
   );
 const resolve = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, name, platform) => {
+  if (name === 'expo-router' || name === '@/hooks/useLucidAsk') return { type: 'sourceFile', filePath: path.join(__dirname, 'routing-mocks.tsx') };
   const result = resolve(
     context,
     name === '@/hooks/useConversations'

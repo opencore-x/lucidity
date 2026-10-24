@@ -52,3 +52,22 @@ test('only pending or running invocations request frequent refreshes', () => {
     false,
   );
 });
+
+test('repository controls belong to the invoker and Code completion has no shared reply link', () => {
+  const code = {
+    ...run,
+    routingState: 'code' as const,
+    status: 'completed' as const,
+  };
+  assert.equal(lucidInvocationView(code, 'request', 'alice').canRoute, true);
+  assert.equal(lucidInvocationView(code, 'request', 'bob').canRoute, false);
+  assert.equal(lucidInvocationView(code, 'request', 'alice').link, null);
+  assert.equal(
+    lucidInvocationView(
+      { ...code, routingState: 'general' },
+      'request',
+      'alice',
+    ).canRoute,
+    false,
+  );
+});

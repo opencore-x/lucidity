@@ -20,6 +20,8 @@ let run: LucidInvocation;
 let comments: Comment[] = [],
   messages: MessageWithAuthor[] = [];
 let collision = false;
+let routing: any = null,
+  routingConsent = false;
 export const writes: { path: string; body: unknown }[] = [];
 
 export function scenario(
@@ -29,6 +31,7 @@ export function scenario(
   older = false,
 ) {
   collision = false;
+  routing = null;
   const author = other ? actor : me;
   run = {
     id: uid(700),
@@ -120,6 +123,26 @@ export const collide = () => {
   collision = true;
 };
 
+export function routingScenario() {
+  scenario('running', 'message');
+  routingConsent = false;
+  run.routingState = 'needs_consent';
+  run.detail = 'Allow repository routing or choose a repository to continue.';
+  routing = {
+    computerId: uid(800),
+    revision: 0,
+    state: 'needs_consent',
+    candidates: [
+      { id: 'app', name: 'Synthetic app', metadataRevision: '1' },
+      {
+        id: 'app-docs',
+        name: 'Synthetic documentation',
+        metadataRevision: '1',
+      },
+    ],
+    runs: [],
+  };
+}
 export async function apiClient<T>(
   path: string,
   options?: RequestInit,
@@ -127,10 +150,36 @@ export async function apiClient<T>(
   const url = new URL(path, 'https://preview.invalid');
   const body = options?.body ? JSON.parse(String(options.body)) : {};
   if (options?.method && options.method !== 'GET') writes.push({ path, body });
+  if (url.pathname === '/api/repository-routing/consent') {
+    if (options?.method === 'POST') routingConsent = body.granted;
+    return { granted: routingConsent } as T;
+  }
+  if (url.pathname.startsWith('/api/repository-routing/')) {
+    if (url.pathname.endsWith('/change')) {
+      if (routing.revision !== body.revision) throw new Error('stale');
+      const repo =
+        routing.candidates.find((repo: any) => repo.id === body.repositoryId) ??
+        routing.candidates[0];
+      if (routing.runs.length) routing.runs.at(-1).state = 'corrected';
+      routing.revision++;
+      routing.state = 'code';
+      run.routingState = 'code';
+      routing.runs.push({
+        repositoryId: repo.id,
+        repositoryName: repo.name,
+        state: 'working',
+        workerId: uid(900 + routing.revision),
+        runId: uid(950 + routing.revision),
+      });
+      run.detail = 'Lucid is working in Code. Open the worktree for progress.';
+    }
+    return { invocation: { ...run }, routing } as T;
+  }
   if (url.pathname === '/api/lucid/identity')
     return { available: !collision } as T;
   if (url.pathname.startsWith('/api/lucid/invocations/')) {
     run.status = 'stopped';
+    if (routing?.runs.length) routing.runs.at(-1).state = 'stopped';
     run.detail = 'Stopped. Lucid will not publish a reply.';
     return { invocation: { ...run } } as T;
   }

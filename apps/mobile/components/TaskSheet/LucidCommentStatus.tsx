@@ -34,6 +34,24 @@ export function LucidCommentStatus({ comment }: { comment: Comment }) {
           </Text>
         </Button>
       ) : null}
+      {state.canRoute ? (
+        <Button
+          onPress={state.onRouting}
+          modifiers={[buttonStyle('borderless')]}
+        >
+          <Text
+            modifiers={[
+              frame({
+                minHeight: 44,
+                maxWidth: Infinity,
+                alignment: 'leading',
+              }),
+            ]}
+          >
+            Repository and worktree
+          </Text>
+        </Button>
+      ) : null}
       {state.link ? (
         <Button
           onPress={() =>

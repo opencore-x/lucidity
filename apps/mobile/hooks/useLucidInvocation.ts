@@ -1,3 +1,5 @@
+import { useRouter, type Href } from 'expo-router';
+import { useSheetStore } from '@/stores/sheetStore';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { lucidApi } from '@/api/lucid';
 import { useMyUserId } from '@/hooks/useMe';
@@ -6,6 +8,7 @@ import type { LucidInvocation } from '@lucidity/shared';
 
 export function useLucidInvocation(run: LucidInvocation, rowId: string) {
   const client = useQueryClient();
+  const router = useRouter();
   const view = lucidInvocationView(run, rowId, useMyUserId());
   const stop = useMutation({
     mutationFn: () => lucidApi.stop(run.id),
@@ -20,6 +23,13 @@ export function useLucidInvocation(run: LucidInvocation, rowId: string) {
   });
   return {
     ...view,
+    onRouting: () => {
+      useSheetStore.getState().closeSheet();
+      router.push({
+        pathname: '/repository-routing/[id]',
+        params: { id: run.id },
+      } as Href);
+    },
     stopping: stop.isPending,
     onStop: () => stop.mutate(),
     error: stop.isError

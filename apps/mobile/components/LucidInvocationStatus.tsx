@@ -44,6 +44,9 @@ export function LucidInvocationStatus(props: LucidInvocationStatusProps) {
             state.stopping,
           )
         : null}
+      {state.canRoute
+        ? action('Repository and worktree', state.onRouting)
+        : null}
       {state.link
         ? action(state.link.label, () => props.onOpen(state.link!.id))
         : null}
