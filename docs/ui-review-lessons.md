@@ -2,6 +2,18 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Keep local failures in their original history position
+
+A physical iPhone attachment test exposed an old “computer is not connected” reply
+returning below the current conversation on every workspace refresh. The daemon
+was healthy: the rejected request existed only on the phone, and history merging
+appended all local-only messages after the computer's saved runs. Merge missing
+turns at their original position, keeping each prompt, provider notice and reply
+together. Check repeated refreshes and a cache already saved in the wrong order;
+an idempotent merge alone can preserve an incorrect order indefinitely. Compare
+request IDs and the live connection timeline before treating a visible old error
+as evidence of a new disconnect.
+
 ## Make the next decision easy to find
 
 I initially put the original prompt, response, tool evidence and workspace details ahead of the instruction field. A long interrupted run pushed the useful action far down the screen. The corrected review opens with what happened and what needs checking, groups supporting evidence into expandable rows, then offers one new instruction. Keep blocking errors and the reason an action needs care visible outside collapsed details. Put a failed save beside the field or action that failed; leave connection and loading errors with the screen's availability state.
