@@ -41,7 +41,7 @@ export async function routeRepository(
     model: 'local',
     promptVersion: REPOSITORY_PROMPT_VERSION,
     routingVersion: REPOSITORY_ROUTING_VERSION,
-    retrievalVersion: '1',
+    retrievalVersion: '2',
     scores: {},
     elapsedMs: Math.round(performance.now() - start),
     costUsd: 0,

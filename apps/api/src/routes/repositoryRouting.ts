@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import { JevDecisionClient, routeRepository, type DecisionClient } from '@lucidity/decisions';
 import { RepositoryCandidateSchema, ROUTING_CONSENT_VERSION, type InvocationRouting, type RepositoryRoutingResult } from '@lucidity/shared';
-import { repositoryRoutingConsents } from '@lucidity/db';
+import { repositoryLearning, repositoryScopes, saveRepositoryAssociation } from '../lib/repositoryLearning.js';
+import { repositoryAssociations, and, eq, repositoryRoutingConsents } from '@lucidity/db';
 import { db } from '../lib/db.js';
 import { callerUsedApiKey, getCurrentUser } from '../lib/auth.js';
 import { aiConsentState } from '../lib/aiConsent.js';
@@ -47,7 +48,29 @@ export function createRepositoryRoutingRouter(options: { client?: DecisionClient
     // Completed/stopped requests keep their history, but source access still applies.
     const { assertInvocationAccess } = await import('../lib/lucidInvocations.js');
     await assertInvocationAccess(row, row.userId);
-    return c.json({ invocation: publicInvocation(row), routing: routingOf(row) });
+    const routing = routingOf(row);
+    return c.json({ invocation: publicInvocation(row), routing, learning: routing ? await repositoryLearning(row, routing) : null });
+  });
+  router.post('/:id/association', async (c) => {
+    const user = await getCurrentUser(c), id = validated(z.uuid(), c.req.param('id'));
+    const input = validated(z.object({ revision: z.number().int().nonnegative(), scope: z.string(), kind: z.enum(['link', 'learned']),
+      repositoryId: z.string().optional(), remove: z.boolean().default(false) }).strict(), await c.req.json().catch(() => null));
+    return c.json(await routingTransaction(async () => {
+      const row = await ownedInvocation(user.id, id, true);
+      const { assertInvocationAccess } = await import('../lib/lucidInvocations.js');
+      await assertInvocationAccess(row, user.id);
+      const routing = routingOf(row), { scopes } = await repositoryScopes(row);
+      if (!routing || routing.revision !== input.revision || !scopes.includes(input.scope)) throw routingConflict();
+      if (input.remove) await db.update(repositoryAssociations).set({ removedAt: new Date(), updatedAt: new Date() }).where(and(
+        eq(repositoryAssociations.userId, user.id), eq(repositoryAssociations.computerId, routing.computerId),
+        eq(repositoryAssociations.scope, input.scope), eq(repositoryAssociations.kind, input.kind)));
+      else {
+        const repo = routing.candidates.find((repo) => repo.id === input.repositoryId), run = routing.runs.at(-1);
+        if (!repo || !run) throw routingConflict();
+        await saveRepositoryAssociation(row, routing, repo, run.decisionId, input.kind, input.scope);
+      }
+      return { learning: await repositoryLearning(row, routing) };
+    }));
   });
   router.post('/:id/decide', async (c) => {
     const user = await getCurrentUser(c);
@@ -74,7 +97,7 @@ export function createRepositoryRoutingRouter(options: { client?: DecisionClient
       routing.candidates = input.candidates;
       routing.pendingDecisionId = uuidv7(); routing.decisionStartedAt = new Date().toISOString();
       await saveRouting(row, routing, 'Choosing a repository for this request.');
-      return { row, routing, context, consent: await routingConsent(user.id) };
+      return { row, routing, context, learning: await repositoryLearning(row, routing), consent: await routingConsent(user.id) };
     });
     if (!started.context) return c.json({ routing: started.routing });
     const { routing, context } = started;
@@ -88,11 +111,12 @@ export function createRepositoryRoutingRouter(options: { client?: DecisionClient
     let result: RepositoryRoutingResult;
     try {
       result = await routeRepository(client, { instruction: context.instruction, task: context.task, candidates: routing.candidates,
-        selectedRepositoryId: routing.requestedRepositoryId, hostedConsent: started.consent === true }, c.req.raw.signal);
+        selectedRepositoryId: routing.requestedRepositoryId, linkedRepositoryId: started.learning?.linkedRepositoryId,
+        confirmedRepositoryId: started.learning?.confirmedRepositoryId, examples: started.learning?.examples, hostedConsent: started.consent === true }, c.req.raw.signal);
     } catch (error) {
       if (!(error instanceof FastAiLimitError)) throw error;
       result = { kind: 'unavailable', repositoryId: null, method: 'jev', model: 'typesafe-ai/jev',
-        promptVersion: '1', routingVersion: '1', retrievalVersion: '1', scores: {}, elapsedMs: 0 };
+        promptVersion: '1', routingVersion: '1', retrievalVersion: '2', scores: {}, elapsedMs: 0 };
     }
     return c.json(await routingTransaction(async () => {
       const row = await ownedInvocation(user.id, id, true);
@@ -103,10 +127,17 @@ export function createRepositoryRoutingRouter(options: { client?: DecisionClient
       if (started.consent && !(await routingConsent(user.id)) && result.model !== 'local') {
         result = { ...result, kind: 'needs_consent', repositoryId: null };
       }
+      if (result.model !== 'local' && started.learning) {
+        const fresh = await repositoryLearning(row, current);
+        const snapshot = (value: typeof fresh) => JSON.stringify([value.linkedRepositoryId, value.confirmedRepositoryId, value.examples]);
+        if (snapshot(fresh) !== snapshot(started.learning)) result = { ...result, kind: 'insufficient', repositoryId: null };
+      }
       await writeRoutingEvent(row, current, { id: current.pendingDecisionId, decisionId: current.pendingDecisionId!,
         kind: 'decision', selectedRepositoryId: result.repositoryId, reporter: 'router', verification: result.method === 'selected' && current.requestedBy === 'user' ? 'user_confirmed' : 'tentative',
         reason: result.kind, outcome: result.kind === 'code' ? 'selected' : result.kind === 'general' ? 'completed' : 'unresolved', result });
       const selected = current.candidates.find((repo) => repo.id === result.repositoryId);
+      if (selected && result.kind === 'code' && result.method === 'selected' && current.requestedBy === 'user')
+        await saveRepositoryAssociation(row, current, selected, current.pendingDecisionId!, 'learned');
       current.state = result.kind === 'code' && selected ? 'code' : result.kind === 'general' ? 'general' : result.kind === 'needs_consent' ? 'needs_consent' : 'needs_repository';
       if (current.state === 'code' && selected) current.runs.push({ decisionId: current.pendingDecisionId!, workerId: uuidv7(), runId: uuidv7(),
         repositoryId: selected.id, repositoryName: selected.name, metadataRevision: selected.metadataRevision, state: 'selected' });

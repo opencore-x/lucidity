@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { routeRepository } from './repositoryRouting.js';
 import assert from 'node:assert/strict';
 import {
   assessRepositoryReplay,
@@ -341,4 +342,30 @@ test('claimed success cannot conceal missing routes or an incorrect final correc
     },
   ]);
   assert.equal(corrected.wrongSelections, 1);
+});
+
+
+test('the implemented selector replays confirmed retrieval on held-out and reordered candidates', async (t) => {
+  const actual = (learn: boolean): RoutingReplayContender<Context> => ({
+    version: { model: 'synthetic-gateway', prompt: '1', retrieval: learn ? '2' : '1', ranking: '1' },
+    create: (training) => {
+      const mappings = new Map(training.map((item) => [item.context.project, item.expectedRepositoryId]));
+      return async ({ context, candidates }) => {
+        const selected = await routeRepository({ evaluate: async () => ({ ok: true, model: 'synthetic-gateway', elapsedMs: 10, costUsd: 0.001,
+          answers: { intent: { choice: context.project === 'general' ? 'general' : 'code', probabilities: {} }, repository: { choice: 'r0', probabilities: { r0: 1 } } },
+        } as never) }, { instruction: context.request, candidates, hostedConsent: true,
+          confirmedRepositoryId: learn ? mappings.get(context.project) ?? undefined : undefined });
+        return { selectedRepositoryId: selected.repositoryId, startedRepositoryId: selected.repositoryId,
+          outcome: selected.kind === 'code' || selected.kind === 'general' ? 'resolved' : 'unresolved',
+          elapsedMs: selected.elapsedMs, costUsd: selected.costUsd };
+      };
+    },
+  });
+  const report = await replayRepositoryRouting(cases, { baseline: actual(false), proposed: actual(true) });
+  assert.equal(report.proposed.heldOut.wrongRepositoryStarts, 0);
+  assert.equal(report.proposed.heldOut.orderSensitiveCases, 0);
+  assert.ok(report.baseline.heldOut.wrongRepositoryStarts > 0);
+  assert.equal(report.proposed.heldOut.costCoverage, 1);
+  assert.deepEqual(assessRepositoryReplay(report, limits), { eligibleForReview: false, reasons: ['unresolved_or_failed_regression'] });
+  t.diagnostic(JSON.stringify({ syntheticGateway: true, baseline: report.baseline.heldOut, proposed: report.proposed.heldOut }));
 });

@@ -10,10 +10,10 @@ export const RepositoryCandidateSchema = z
 export type RepositoryCandidate = z.infer<typeof RepositoryCandidateSchema>;
 
 export const REPOSITORY_ROUTING_VERSION = '1';
-export const ROUTING_CONSENT_VERSION = '2026-10-24';
+export const ROUTING_CONSENT_VERSION = '2026-10-24.1';
 export const ROUTING_CONSENT_DISCLOSURE = {
   title: 'Allow repository routing?',
-  body: 'To choose a repository for an explicit Lucid request, Lucidity sends that comment or message, the task title and description when present, and the names of repositories available on your computer to Vercel’s AI Gateway and TypeSafe’s Jev model. Confirmed repository choices may be reused on this computer for the same project. Other messages, notes and journal entries are not sent. You can turn this off from the request’s repository controls. This is separate from Fast AI consent.',
+  body: 'To choose a repository for an explicit Lucid request, Lucidity sends that comment or message, the task title and description when present, titles of related tasks with confirmed repository choices, and the names of repositories available on your computer to Vercel’s AI Gateway and TypeSafe’s Jev model. Confirmed repository choices may be reused on this computer for the same project. Other messages, notes and journal entries are not sent. You can turn this off from the request’s repository controls. This is separate from Fast AI consent.',
 } as const;
 
 export const RepositoryRoutingResultSchema = z.object({
