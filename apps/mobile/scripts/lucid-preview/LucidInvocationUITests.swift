@@ -20,16 +20,16 @@ final class LucidInvocationUITests: XCTestCase {
   func testChatStopAndReplyLinks() {
     let app = launch()
     app.buttons["Chat queued"].tap()
-    XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 10), app.debugDescription)
-    XCTAssertTrue(text(app, "Waiting for your computer").exists)
+    XCTAssertTrue(app.buttons["Cancel Lucid request"].waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(text(app, "Starts when your computer connects.").exists)
     capture(app, "chat-queued")
-    app.buttons["Stop Lucid"].tap()
-    XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 10))
-    XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+    app.buttons["Cancel Lucid request"].tap()
+    XCTAssertTrue(text(app, "Lucid stopped").waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Cancel Lucid request"].exists)
     capture(app, "chat-stopped")
     app.navigationBars.buttons.firstMatch.tap()
     app.buttons["Chat completed"].tap()
-    XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+    XCTAssertTrue(text(app, "Requested by you").waitForExistence(timeout: 10))
     app.buttons["View request"].tap()
     XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 10))
     capture(app, "chat-linked-request")
@@ -65,7 +65,7 @@ final class LucidInvocationUITests: XCTestCase {
     app.navigationBars.buttons.firstMatch.tap()
     for _ in 0..<3 { if app.buttons["Other person's request"].isHittable { break }; app.swipeUp() }
     app.buttons["Other person's request"].tap()
-    XCTAssertTrue(text(app, "for @ankit").waitForExistence(timeout: 10))
+    XCTAssertTrue(text(app, "Requested by @ankit").waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Stop Lucid"].exists)
     capture(app, "chat-other-invoker")
   }
@@ -74,7 +74,7 @@ final class LucidInvocationUITests: XCTestCase {
     for index in 1...2 {
       app.buttons["Appearance"].tap()
       app.buttons["Chat completed"].tap()
-      XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+      XCTAssertTrue(text(app, "Requested by you").waitForExistence(timeout: 10))
       capture(app, "chat-appearance-\(index)")
       app.navigationBars.buttons.firstMatch.tap()
       app.buttons["Comment completed"].tap()
@@ -96,8 +96,45 @@ final class LucidInvocationUITests: XCTestCase {
     suggestion.tap(); field.typeText(" summarize this")
     app.buttons["Send message"].tap()
     XCTAssertTrue(text(app, "summarize this").waitForExistence(timeout: 10), app.debugDescription)
-    XCTAssertTrue(app.buttons["Stop Lucid"].exists)
+    XCTAssertTrue(app.buttons["Cancel Lucid request"].exists)
     capture(app, "chat-new-request")
+  }
+  func testChatStatusHierarchy() {
+    let app = launch()
+    let sourceId = "01900000-0000-7000-8000-000000000500"
+    for appearance in 1...2 {
+      for _ in 0..<5 { if app.buttons["Appearance"].isHittable { break }; app.swipeDown() }
+      app.buttons["Appearance"].tap()
+      for status in ["queued", "running", "completed", "failed", "invalidated"] {
+        let scenario = app.buttons["Chat \(status)"]
+        for _ in 0..<5 { if scenario.isHittable { break }; app.swipeUp() }
+        scenario.tap()
+        let message = app.otherElements["message-content-\(sourceId)"]
+        let state = app.otherElements["lucid-status-\(sourceId)"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(state.frame.minY, message.frame.maxY,
+          "Lucid's state must be outside and below the message")
+        if status == "completed" {
+          XCTAssertTrue(text(app, "Requested by you").exists)
+          XCTAssertTrue(text(app, "Before placing the order").exists)
+          capture(app, "chat-hierarchy-completed-initial-\(appearance)")
+          for _ in 0..<5 { if app.buttons["View request"].isHittable { break }; app.swipeUp() }
+          XCTAssertTrue(app.buttons["View request"].isHittable)
+        } else if status == "queued" {
+          XCTAssertTrue(text(app, "Lucid is waiting").exists)
+          XCTAssertTrue(text(app, "Starts when your computer connects.").exists)
+          XCTAssertTrue(app.buttons["Cancel Lucid request"].isHittable)
+        }
+        capture(app, "chat-hierarchy-\(status)-\(appearance)")
+        if status == "queued" {
+          let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+          field.tap(); field.typeText("Thanks")
+          XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+          capture(app, "chat-hierarchy-keyboard-\(appearance)")
+        }
+        app.navigationBars.buttons.firstMatch.tap()
+      }
+    }
   }
   func testMessageKeyboardGap() {
     let app = launch()

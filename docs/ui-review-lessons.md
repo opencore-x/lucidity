@@ -108,13 +108,20 @@ A native usage-sheet test found all expected labels and passed, but its largest-
 
 The 24 October Lucid invocation preview exposed the DM composer behind the iOS software keyboard, but its opaque header differed from production. Adding `useHeaderHeight` fixed that fixture and introduced a header-sized gap in the real chat, whose transparent header overlays a full-window screen. The 25 October correction removes that offset and gives the fixture the production `LARGE_TITLE_SCREEN_OPTIONS`. Choose an offset from the screen's actual origin; a header's existence does not mean it displaces the screen. The regression reproduced 171 points between Send and the keyboard's accessibility frame before the fix and 55 afterward; iOS excludes the prediction strip from that frame, while the inspected screenshot shows the composer's normal six-point bottom spacing. Check pixels as well as frames, and verify type, suggestion, send and clear with the software keyboard visible.
 
+## Separate message content from Lucid's state
+
+The 25 October chat review found that request text, “Lucid · for …”, a waiting explanation and Stop inside one bubble looked like an assistant answer. Keep the human request in its normal outgoing bubble, with the run state, explanation and controls below it. Give the actual answer its own incoming bubble and a separate Lucid author label. A source-link action also belongs outside the answer text. Preserve specific server explanations for errors, routing and private follow-ups when shortening generic status copy. See the [chat status captures](design-references/lucidity-ui.md) and `testChatStatusHierarchy`, which checks that the state is below the message in both appearances; inspect the screenshots as well as the measured frames.
+
+In the same review, an explicit 23-point line height on the 17-point chat text clipped the answer's last line at accessibility-large, even though its accessible label contained the full answer. Using the font's natural line metrics restored the final sentence in both appearances. A successful label lookup does not prove complete rendering; inspect the end of long text after scrolling.
+
 ## Continue typing after a completed mention
 
 The 24 October follow-up preview exposed an Android chat button that appeared in
 the accessibility tree but did not navigate. Wrapping the whole interactive
 bubble in a native long-press `MenuView` intercepted taps on its Lucid actions.
-Keep bubbles containing Lucid controls or an explicit reply link outside that
-wrapper on Android, with separate Reply/Report actions. The corrected preview
+Keep interactive controls outside that wrapper on Android. The revised chat puts
+Lucid's controls below the message; bubbles containing an explicit reply link
+still bypass the wrapper, with separate Reply/Report actions. The corrected preview
 opened the production private editor. Also distinguish a menu's visible text label
 from its separately accessible button: the first matching label is not always the
 tap target. The [follow-up runner](../apps/mobile/scripts/lucid-preview/android-followup-check.py)
