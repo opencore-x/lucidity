@@ -349,4 +349,3 @@ export async function saveFollowup(row: FollowupRow, input: SaveLucidFollowup) {
     .returning();
   return saved!;
 }
-

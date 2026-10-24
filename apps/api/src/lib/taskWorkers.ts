@@ -8,7 +8,7 @@ export const wakeTaskWorkersAfterWrite: MiddlewareHandler = async (c, next) => {
   await next();
   if (c.res.status >= 200 && c.res.status < 300 &&
     ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) &&
-    /^\/api\/(tasks|quick-capture|commands|proposals|requests|reminder-devices|smart-capture|projects|organizations)(\/|$)/.test(c.req.path)) {
+    /^\/api\/(lucid\/followups|conversations|tasks|quick-capture|commands|proposals|requests|reminder-devices|smart-capture|projects|organizations)(\/|$)/.test(c.req.path)) {
     for (const wake of listeners) wake();
   }
 };
