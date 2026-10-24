@@ -24,6 +24,7 @@ import FollowupsScreen from '../../components/followups/list';
 import RepositoryRoutingScreen from '../../components/repository-routing/screen';
 import {
   scenario,
+  activityScenario,
   tasks,
   sourceId,
   collide,
@@ -73,6 +74,9 @@ function Menu() {
           setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')
         }
       />
+      {(['queued', 'completed'] as const).map(status => <Button key={status} title={`Activity ${status}`} onPress={() => {
+        client.clear(); activityScenario(status); useSheetStore.getState().openSheet(tasks[0]);
+      }} />)}
       <Button
         title="Private reminder request"
         onPress={() => {

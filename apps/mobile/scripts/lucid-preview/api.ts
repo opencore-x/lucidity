@@ -31,7 +31,16 @@ export const failNextFollowupSave = () => {
 let routing: any = null,
   routingConsent = false;
 let learning: RepositoryLearning | null = null;
+const defaultTask = { ...tasks[0] };
 export const writes: { path: string; body: unknown }[] = [];
+
+export function activityScenario(status: 'queued' | 'completed') {
+  scenario(status, 'comment');
+  Object.assign(tasks[0], { title: 'Let Lucid create reminders and follow-ups from messages',
+    description: null, status: 'pending', dueDate: null, reminderAt: null, recurringFrequency: null });
+  comments[0].content = '@lucid what’s the status?';
+  if (comments[1]) comments[1].content = 'The reminder editor is ready. Next, deploy the API and verify a reminder on your phone.';
+}
 
 export function scenario(
   status: LucidInvocation['status'],
@@ -39,6 +48,7 @@ export function scenario(
   other = false,
   older = false,
 ) {
+  Object.assign(tasks[0], defaultTask);
   collision = false;
   followup = null;
   routing = null;

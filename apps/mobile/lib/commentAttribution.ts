@@ -1,5 +1,13 @@
 import type { Comment } from '@lucidity/shared';
 
+/** Lucid is the speaker; the invoking person is secondary attribution. */
+export function commentLucidRequester(comment: Comment, myUserId: string | null): string | null {
+  if (comment.authorKind !== 'agent' || !comment.lucidInvocation) return null;
+  const who = comment.lucidInvocation.invokerId === myUserId ? 'you'
+    : comment.authorHandle ? `@${comment.authorHandle}` : comment.authorName || 'the author';
+  return `Requested by ${who}`;
+}
+
 /** Never treat legacy source='claude' as a provider: Codex used that value too. */
 export function commentAgent(comment: Pick<Comment, 'authorKind' | 'agentProvider' | 'lucidInvocation'>) {
   if (comment.authorKind !== 'agent') return null;

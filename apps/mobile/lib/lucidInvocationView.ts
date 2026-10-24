@@ -1,5 +1,22 @@
 import type { LucidInvocation } from '@lucidity/shared';
 
+export function lucidStatusText(run: LucidInvocation, detail: string | null,
+  mine: boolean, author: string, hasReplyLink: boolean) {
+  const titles = {
+    queued: 'Lucid is waiting', running: 'Lucid is working',
+    completed: hasReplyLink ? 'Lucid replied' : 'Lucid finished',
+    stopped: 'Lucid stopped', failed: 'Lucid couldn’t reply', invalidated: 'Lucid couldn’t continue',
+  };
+  const standardDetails: Record<string, string | null> = {
+    'Waiting for your computer. Lucid will start when it connects.': mine
+      ? 'Starts when your computer connects.' : `Starts when ${author}’s computer connects.`,
+    'Lucid is working on this request.': null,
+    'Lucid replied below.': null,
+    'Stopped. Lucid will not publish a reply.': null,
+  };
+  return { title: titles[run.status], detail: detail && Object.hasOwn(standardDetails, detail) ? standardDetails[detail] : detail };
+}
+
 export function lucidInvocationView(
   run: LucidInvocation,
   rowId: string,

@@ -36,13 +36,42 @@ final class LucidInvocationUITests: XCTestCase {
     app.buttons["View Lucid reply"].tap()
     capture(app, "chat-linked-reply")
   }
+  func testCommentActivityPresentation() {
+    let app = launch()
+    for appearance in 1...2 {
+      for _ in 0..<5 { if app.buttons["Appearance"].isHittable { break }; app.swipeDown() }
+      app.buttons["Appearance"].tap()
+      app.buttons["Activity queued"].tap()
+      let cancel = app.buttons["Cancel Lucid request"]
+      for _ in 0..<8 { if cancel.isHittable { break }; app.swipeUp() }
+      XCTAssertTrue(cancel.isHittable, app.debugDescription)
+      XCTAssertTrue(text(app, "Starts when your computer connects.").exists)
+      capture(app, "comment-activity-waiting-\(appearance)")
+      cancel.tap()
+      XCTAssertTrue(text(app, "Lucid stopped").waitForExistence(timeout: 10))
+      app.buttons["Close task"].tap()
+      app.buttons["Activity completed"].tap()
+      let request = app.buttons["View request"]
+      for _ in 0..<8 { if request.isHittable { break }; app.swipeUp() }
+      XCTAssertTrue(request.isHittable, app.debugDescription)
+      XCTAssertTrue(text(app, "Requested by you").exists)
+      XCTAssertTrue(text(app, "The reminder editor is ready").exists)
+      capture(app, "comment-activity-reply-\(appearance)")
+      request.tap()
+      XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 10))
+      app.buttons["View Lucid reply"].tap()
+      XCTAssertTrue(text(app, "Requested by you").waitForExistence(timeout: 10))
+      capture(app, "comment-focused-reply-\(appearance)")
+      app.buttons["Close task"].tap()
+    }
+  }
   func testCommentStopAndComposer() {
     let app = launch()
     app.buttons["Comment running"].tap()
     XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 20), app.debugDescription)
     capture(app, "comment-running")
     app.buttons["Stop Lucid"].tap()
-    XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 10))
+    XCTAssertTrue(text(app, "Lucid stopped").waitForExistence(timeout: 10))
     app.buttons["Reply"].tap()
     let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
@@ -80,7 +109,7 @@ final class LucidInvocationUITests: XCTestCase {
       app.buttons["Comment completed"].tap()
       XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 15))
       app.buttons["View Lucid reply"].tap()
-      XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+      XCTAssertTrue(text(app, "Requested by you").waitForExistence(timeout: 10))
       capture(app, "comment-appearance-\(index)")
       app.buttons["Close task"].tap()
     }

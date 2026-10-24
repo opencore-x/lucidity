@@ -13,11 +13,12 @@ import { ApiError } from '@/api/client';
 import { useComments } from '@/hooks/useComments';
 import { useMarkCommentRead } from '@/hooks/useNotifications';
 import { commentsWithAnchor } from '@/lib/commentLinks';
-import { commentAuthorLabel } from '@/lib/commentAttribution';
+import { commentAuthorLabel, commentLucidRequester } from '@/lib/commentAttribution';
 import { FONTS } from '@/lib/fonts';
 import { COLORS } from '@/lib/theme';
 import { CommentMarkdown } from './CommentMarkdown';
-import { LucidInvocationStatus } from '@/components/LucidInvocationStatus';
+import { LucidMessageStatus } from '@/components/chat/LucidMessageStatus';
+import { useMyUserId } from '@/hooks/useMe';
 import { hasActiveLucid } from '@/lib/lucidInvocationView';
 import { useSheetStore } from '@/stores/sheetStore';
 import { RNMonogram } from '@/components/native/RNMonogram';
@@ -39,6 +40,7 @@ export function FocusedCommentThread({
   onReply?: () => void;
 }) {
   const colors = COLORS[scheme];
+  const myUserId = useMyUserId();
   const { height: screenHeight } = useWindowDimensions();
   const comments = useComments(taskId);
   const anchor = useQuery({
@@ -243,11 +245,11 @@ export function FocusedCommentThread({
             <View
               style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
             >
-              <RNMonogram
+              {commentLucidRequester(comment, myUserId) ? null : <RNMonogram
                 name={comment.authorName}
                 handle={comment.authorHandle}
                 avatarUrl={comment.authorAvatarUrl}
-              />
+              />}
               <Text
                 style={{
                   flex: 1,
@@ -257,7 +259,7 @@ export function FocusedCommentThread({
                   fontWeight: '600',
                 }}
               >
-                {commentAuthorLabel(comment, 'Unknown author')}
+                {commentLucidRequester(comment, myUserId) ? 'Lucid' : commentAuthorLabel(comment, 'Unknown author')}
               </Text>
             </View>
             <Text
@@ -268,10 +270,10 @@ export function FocusedCommentThread({
                 marginVertical: 8,
               }}
             >
-              {formatRelativeTime(comment.createdAt)}
+              {commentLucidRequester(comment, myUserId) ? `${commentLucidRequester(comment, myUserId)} · ` : ''}{formatRelativeTime(comment.createdAt)}
             </Text>
             <CommentMarkdown comment={comment} scheme={scheme} />
-            {comment.lucidInvocation ? <LucidInvocationStatus run={comment.lucidInvocation} rowId={comment.id} scheme={scheme}
+            {comment.lucidInvocation ? <LucidMessageStatus mine={comment.lucidInvocation.invokerId === myUserId} run={comment.lucidInvocation} rowId={comment.id} scheme={scheme}
               author={comment.authorHandle ? `@${comment.authorHandle}` : comment.authorName || 'the author'}
               onOpen={(id) => useSheetStore.setState({ commentFocus: { taskId, commentId: id } })} /> : null}
           </View>

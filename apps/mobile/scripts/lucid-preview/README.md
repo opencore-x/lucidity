@@ -46,6 +46,26 @@ On 24 October 2026 these phases passed on Medium Phone / Android 16 API 36.1, 10
 
 Both iOS and Android JavaScript exports, mobile types and 11 focused mobile tests passed; the Android editor changes also passed targeted lint and native checks. Physical devices, production native builds and hosted message delivery remain untested. The separate [live-provider smoke check](../../../../docs/lucid-invocations.md) passed with Codex for comments and DMs; Claude could not run because subscription authentication was unavailable.
 
+## Task Activity comment design
+
+The 25 October `Activity queued` and `Activity completed` scenarios open the full
+native task sheet, matching the reported comment surface. Status and controls
+sit below the request; the answer is another comment headed “Lucid,” with the
+requesting person on the secondary metadata line. Focused comment links use the
+same hierarchy and status copy as chat. All text and task data are synthetic.
+
+`testCommentActivityPresentation` checks cancellation and round-trip request/reply
+navigation in both appearances. `testCommentStopAndComposer` checks stopping and
+mention selection with the software keyboard. Both passed on iPhone 17 Pro / iOS
+26.5, native client 1455, at default text size. The Activity flow also passed at
+accessibility-large in both appearances. Visual inspection caught a truncated
+waiting explanation; unlimited lines and ideal vertical sizing restored its full
+ending in the final 02:59–03:00 captures. The existing fixed task header leaves
+a shorter scrolling viewport at that size. Mobile types, 15 focused tests and
+lint passed (zero errors, 105 existing warnings). Native Android, physical phones and hosted reply delivery
+remain unverified for this revision. See the [native reference](../../../../docs/design-references/lucidity-ui.md)
+for the inspected captures.
+
 ## Repository routing and saved choices
 
 The “Repository request” scenario opens the production repository screen from a DM invocation. Its two synthetic repositories exercise separate hosted-routing consent and revocation, a changed destination, Stop, preserved worktree history, an explicit conversation link and removal of both linked and learned choices. The fixture pairs a synthetic computer; Code navigation ends at a labelled placeholder. It does not execute a provider, create a real worktree or mutate a real account. API and daemon tests cover those backend boundaries separately.

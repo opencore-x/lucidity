@@ -114,6 +114,16 @@ The 25 October chat review found that request text, “Lucid · for …”, a wa
 
 In the same review, an explicit 23-point line height on the 17-point chat text clipped the answer's last line at accessibility-large, even though its accessible label contained the full answer. Using the font's natural line metrics restored the final sentence in both appearances. A successful label lookup does not prove complete rendering; inspect the end of long text after scrolling.
 
+Apply that hierarchy to the actual task Activity surface as well as the focused
+comment destination. The full sheet uses native SwiftUI/Compose rows, while the
+focused thread embeds React Native; checking only one leaves the other unchanged.
+Show Lucid as the reply's speaker and the invoking person as secondary attribution.
+Do not leave the Lucid label wired to the invoking person's profile. Request state
+belongs below the human comment, and the answer belongs in its own Activity row.
+SwiftUI list text can also truncate a waiting explanation at accessibility sizes
+while its accessibility label still contains the full sentence. Clear inherited
+line limits and allow the text's ideal vertical size; inspect the visible ending.
+
 ## Continue typing after a completed mention
 
 The 24 October follow-up preview exposed an Android chat button that appeared in
