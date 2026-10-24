@@ -65,7 +65,15 @@ export async function runFastModeReview(deps: {
   repoRoot: string | null;
   state: FastModeReviewState;
   now?: () => Date;
+  /** The paired installation for repository routing evidence; absent on older callers. */
+  computerId?: string;
 }): Promise<JobResult> {
+  // The API groups routing failures atomically, so a lost response or another daemon
+  // cannot file the same improvement twice. These tasks are excluded from review input.
+  const routingReview = deps.computerId ? await deps.api.request<{ created: number; updated: number }>('/api/repository-routing/review', {
+    method: 'POST', body: JSON.stringify({ computerId: deps.computerId }),
+  }).catch(() => undefined) : undefined;
+  const routingSummary = routingReview ? ` Repository review: ${routingReview.created} task(s) filed, ${routingReview.updated} updated.` : deps.computerId ? ' Repository review is waiting for the paired computer and API.' : '';
   const now = deps.now?.() ?? new Date();
   const saved = deps.state.load();
   // First run: the last day, so it starts with something rather than two weeks at once.
@@ -85,7 +93,7 @@ export async function runFastModeReview(deps: {
     // a small first sample fall out of the query just before it becomes old enough to review.
     if (!saved.since) deps.state.save({ since, keys: saved.keys });
     return {
-      text: `Waiting for more: ${sentences} sentence(s) and ${problems} problem(s) since ${since}. A review runs at ${MIN_SENTENCES} sentences, ${MIN_PROBLEMS} problems, or after a nonempty sample waits 24 hours.`,
+      text: `Waiting for more: ${sentences} sentence(s) and ${problems} problem(s) since ${since}. A review runs at ${MIN_SENTENCES} sentences, ${MIN_PROBLEMS} problems, or after a nonempty sample waits 24 hours.${routingSummary}`,
     };
   }
 
@@ -148,7 +156,7 @@ export async function runFastModeReview(deps: {
       created.length ? `Filed ${created.length} task(s) ${where}:\n${created.join('\n')}` : '',
       updated.length ? `Added new evidence to ${updated.length} open task(s):\n${updated.join('\n')}` : '',
       !created.length && !updated.length ? 'Nothing worth changing this time.' : '',
-    ].filter(Boolean).join('\n\n'),
+    ].filter(Boolean).join('\n\n') + routingSummary,
     costUsd: result.costUsd,
   };
 }

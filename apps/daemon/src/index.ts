@@ -327,6 +327,7 @@ async function main(): Promise<void> {
             // Read to make each proposal exact; the review never writes to it.
             repoRoot: resolveRepo(LUCIDITY_REPO, listAllowlist(config))?.root ?? null,
             state: fastModeReviewState(join(CONFIG_DIR, 'fastmode-review.json')),
+            computerId: computerId(),
           });
         else if (job.id === 'builtin:prune') {
           turnLogs.prune();

@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import { JevDecisionClient, routeRepository, type DecisionClient } from '@lucidity/decisions';
 import { RepositoryCandidateSchema, ROUTING_CONSENT_VERSION, type InvocationRouting, type RepositoryRoutingResult } from '@lucidity/shared';
+import { reviewRepositoryRouting } from '../lib/repositoryRoutingReview.js';
 import { repositoryLearning, repositoryScopes, saveRepositoryAssociation } from '../lib/repositoryLearning.js';
-import { repositoryAssociations, and, eq, repositoryRoutingConsents } from '@lucidity/db';
+import { computers, repositoryAssociations, and, eq, repositoryRoutingConsents } from '@lucidity/db';
 import { db } from '../lib/db.js';
 import { callerUsedApiKey, getCurrentUser } from '../lib/auth.js';
 import { aiConsentState } from '../lib/aiConsent.js';
@@ -34,6 +35,14 @@ const ProgressSchema = z.object({ claimToken: z.uuid(), computerId: z.uuid(), re
 
 export function createRepositoryRoutingRouter(options: { client?: DecisionClient } = {}) {
   const router = new Hono();
+  router.post('/review', async (c) => {
+    const user = await getCurrentUser(c);
+    if (!callerUsedApiKey(c)) return c.json({ error: 'Computer authentication required.' }, 403);
+    const input = validated(z.object({ computerId: z.uuid() }).strict(), await c.req.json().catch(() => null));
+    const [computer] = await db.select().from(computers).where(eq(computers.userId, user.id));
+    if (computer?.id !== input.computerId) throw routingConflict();
+    return c.json(await reviewRepositoryRouting(user.id, input.computerId));
+  });
   router.get('/consent', async (c) => c.json({ granted: await routingConsent((await getCurrentUser(c)).id), version: ROUTING_CONSENT_VERSION }));
   router.post('/consent', async (c) => {
     const user = await getCurrentUser(c);

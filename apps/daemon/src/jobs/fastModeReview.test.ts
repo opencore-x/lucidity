@@ -15,6 +15,7 @@ function fakes(events: unknown[], reply: string, filed: unknown[] = [], filterWi
     async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
       const method = options.method ?? 'GET';
       requests.push({ endpoint, method, body: options.body ? JSON.parse(String(options.body)) : undefined });
+      if (endpoint === '/api/repository-routing/review') return { created: 1, updated: 0 } as T;
       if (endpoint.startsWith('/api/command-events')) {
         const since = new URL(endpoint, 'http://localhost').searchParams.get('updated_since');
         const rows = filterWindow && since ? events.filter((event) => {
@@ -123,4 +124,27 @@ test('late agent results are read by update time and can trigger a review withou
   assert.match(f.requests[0]!.endpoint, /updated_since=/);
   assert.equal(f.inputs.length, 1);
   assert.equal(f.saved().since, '2026-09-26T10:23:00.001Z');
+});
+
+
+test('repository failures use the durable API review even when voice activity is quiet', async () => {
+  const f = fakes([], reply);
+  const result = await runFastModeReview({ ...f, repoRoot: null, computerId: 'paired-computer', now: () => new Date(at(30)) });
+  assert.equal(f.requests[0]!.endpoint, '/api/repository-routing/review');
+  assert.deepEqual(f.requests[0]!.body, { computerId: 'paired-computer' });
+  assert.match(result.text, /Repository review: 1 task/);
+  assert.equal(f.inputs.length, 0);
+  assert.equal(f.requests.filter((request) => request.endpoint === '/api/tasks').length, 0);
+});
+
+
+test('an older or unavailable routing API does not block the existing Fast AI review', async () => {
+  const f = fakes([], reply);
+  const api = { request: async <T>(endpoint: string, options?: RequestInit): Promise<T> => {
+    if (endpoint === '/api/repository-routing/review') throw new Error('unavailable');
+    return f.api.request<T>(endpoint, options);
+  } };
+  const result = await runFastModeReview({ ...f, api, repoRoot: null, computerId: 'paired-computer', now: () => new Date(at(30)) });
+  assert.match(result.text, /Repository review is waiting/);
+  assert.ok(f.requests.some((request) => request.endpoint.startsWith('/api/command-events')));
 });

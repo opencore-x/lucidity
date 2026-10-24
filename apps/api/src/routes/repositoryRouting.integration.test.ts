@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { before, beforeEach, describe, test } from 'node:test';
 import { uuidv7 } from 'uuidv7';
-import { computers, repositoryAssociations, lucidInvocations, repositoryRoutingEvents, fastAiUsage, eq } from '@lucidity/db';
+import { computers, tasks, repositoryAssociations, repositoryRoutingReviews, lucidInvocations, repositoryRoutingEvents, fastAiUsage, eq } from '@lucidity/db';
 import { ROUTING_CONSENT_VERSION } from '@lucidity/shared';
 import type { DecisionClient } from '@lucidity/decisions';
 import { hasDb, setTestEnv, resetDatabase, as, ALICE, BOB } from '../test/harness.js';
@@ -198,5 +198,35 @@ describe('repository routing', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () =
     assert.equal((await db.select().from(repositoryAssociations)).length, 0);
     const view = await alice('GET', `/api/repository-routing/${id}`);
     assert.deepEqual(view.body.learning.associations, []);
+  });
+  test('repeated routing failures create one private review task across retries, closure and self-trigger attempts', async () => {
+    const makeFailure = async (targetTask?: string) => {
+      if (targetTask) {
+        const comment = await alice('POST', `/api/tasks/${targetTask}/comments`, { id: uuidv7(), content: '@lucid fix routing', invokeLucid: true });
+        id = comment.body.lucidInvocation.id; token = uuidv7();
+        await alice('POST', `/api/lucid/invocations/${id}`, { action: 'claim', claimToken: token });
+      }
+      const routing = (await decide()).body.routing;
+      await progress(routing, 'failed');
+    };
+    await consent(); await makeFailure();
+    await makeFailure(taskId); await makeFailure(taskId);
+    const review = () => alice('POST', '/api/repository-routing/review', { computerId });
+    const results = await Promise.all([review(), review()]);
+    assert.equal(results.reduce((count, result) => count + result.body.created, 0), 1);
+    let records = await db.select().from(repositoryRoutingReviews);
+    assert.equal(records.length, 1);
+    const reviewTask = records[0]!.taskId;
+    const [task] = await db.select().from(tasks).where(eq(tasks.id, reviewTask));
+    assert.equal(task!.projectId, null); assert.equal(task!.userId, ALICE.id);
+    assert.ok(task!.description!.includes('tentative agent correction'));
+    assert.equal((await review()).body.updated, 0);
+    await makeFailure(reviewTask); await makeFailure(reviewTask); await makeFailure(reviewTask);
+    assert.deepEqual((await review()).body, { created: 0, updated: 0 });
+    await makeFailure(taskId); assert.equal((await review()).body.updated, 1);
+    await alice('PATCH', `/api/tasks/${reviewTask}`, { status: 'completed' });
+    await makeFailure(taskId); assert.deepEqual((await review()).body, { created: 0, updated: 0 });
+    records = await db.select().from(repositoryRoutingReviews); assert.equal(records.length, 1);
+    assert.equal((await bob('POST', '/api/repository-routing/review', { computerId })).status, 409);
   });
 });
