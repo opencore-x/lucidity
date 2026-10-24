@@ -130,6 +130,12 @@ tool restrictions. This module does not install the server in external clients;
 that is a separate setup operation. Registering an external client does not
 change the daemon's model provider or capability settings.
 
+Interactive coding sessions expose all registered Lucidity tools, including tasks,
+projects and automations. The daemon passes the configured notes path and, when
+memory is enabled, its memory vault. Companion chat still uses its capability
+settings; background jobs retain their own tool scopes. Updating this wiring
+requires restarting the updated daemon and starting or resuming a coding session.
+
 ## Uninstalling
 
 Remove the registration from the relevant client:

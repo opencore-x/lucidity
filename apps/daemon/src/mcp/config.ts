@@ -84,9 +84,9 @@ export function buildLucidityMcpConfig(
   return { configPath, allowedTools };
 }
 
-/** Coding sessions may manage the computer's jobs even when companion task tools are off. */
-export function buildCodingMcpConfig(config: DaemonConfig): McpWiring {
-  const configPath = join(CONFIG_DIR, 'coding-mcp.json');
+/** Interactive coding exposes the Lucidity server's tools independently of the companion task dial. */
+export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DIR): McpWiring {
+  const configPath = join(directory, 'coding-mcp.json');
   writeFileSync(
     configPath,
     JSON.stringify({
@@ -98,6 +98,8 @@ export function buildCodingMcpConfig(config: DaemonConfig): McpWiring {
             LUCIDITY_API_KEY: config.apiKey,
             LUCIDITY_API_URL: config.apiUrl,
             LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
+            ...(config.notesPath ? { LUCIDITY_NOTES_PATH: config.notesPath } : {}),
+            ...(config.capabilities.memory ? { LUCIDITY_VAULT_PATH: config.vaultPath } : {}),
           },
         },
       },
@@ -107,10 +109,6 @@ export function buildCodingMcpConfig(config: DaemonConfig): McpWiring {
   chmodSync(configPath, 0o600);
   return {
     configPath,
-    allowedTools: [
-      'mcp__lucidity__get_automations',
-      'mcp__lucidity__get_automation_run',
-      'mcp__lucidity__manage_automation',
-    ],
+    allowedTools: ['mcp__lucidity__*'],
   };
 }
