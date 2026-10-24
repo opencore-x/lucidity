@@ -58,7 +58,7 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
   const common = { invocationId: row.id, invoker, source: invocationSource(row) };
   if (row.commentId) {
     const [source] = await db.select().from(comments).where(and(eq(comments.id, row.commentId), eq(comments.taskId, row.taskId!)));
-    if (!source || source.userId !== row.userId || source.authorKind !== 'human' ||
+    if (!source || source.userId !== row.userId || source.authorKind !== 'human' || isObjectionableMessage(source.content) ||
       hash([source.content, source.updatedAt]) !== row.sourceRevision) throw unavailable();
     const [task] = await db.select().from(tasks).where(eq(tasks.id, row.taskId!));
     const history = await db.select({ id: comments.id, author: users.name, kind: comments.authorKind, content: comments.content })
@@ -69,7 +69,7 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
       discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
   }
   const [source] = await db.select().from(messages).where(and(eq(messages.id, row.messageId!), eq(messages.conversationId, row.conversationId!)));
-  if (!source || source.senderUserId !== row.userId || source.senderKind !== 'human' || source.taskId || source.commentId ||
+  if (!source || source.senderUserId !== row.userId || source.senderKind !== 'human' || source.taskId || source.commentId || isObjectionableMessage(source.content) ||
     hash(source.content) !== row.sourceRevision) throw unavailable();
   const history = await db.select({ id: messages.id, author: users.name, kind: messages.senderKind, content: messages.content })
     .from(messages).innerJoin(users, eq(users.id, messages.senderUserId))
@@ -83,6 +83,7 @@ export async function enqueueLucid(source: typeof comments.$inferSelect | typeof
   if (!requested || !human || !hasLucidMention(source.content)) return;
   // A legacy person's @lucid mention remains an ordinary message, even in new clients.
   if (!(await lucidIdentityAvailable())) return;
+  if (isObjectionableMessage(source.content)) throw createError('UNSAFE_INVOCATION', 'Lucid cannot respond to this request. Please revise it before sending.', 400);
   const [row] = await db.insert(lucidInvocations).values({ id: uuidv7(), replyId: uuidv7(),
     userId: comment ? source.userId : source.senderUserId,
     taskId: comment ? source.taskId : null, commentId: comment ? source.id : null,

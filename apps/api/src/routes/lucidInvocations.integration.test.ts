@@ -194,4 +194,9 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     assert.equal(result.body.invocation.status, 'failed');
     assert.equal((await db.select().from(messages)).length, 1);
   });
+  test('message safety applies before launching from comments or DMs', async () => {
+    assert.equal((await comment({ content: '@lucid kill yourself' })).status, 400);
+    assert.equal((await message({ content: '@lucid kill yourself' })).status, 422);
+    assert.equal((await db.select().from(lucidInvocations)).length, 0);
+  });
 });
