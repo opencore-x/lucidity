@@ -151,7 +151,7 @@ export class WorkspaceRegistry {
     return request.provider && sessionProvider(resume) !== request.provider ? undefined : resume;
   }
 
-  async create(repoId: string, workerId: string, title?: string, brief = '', options: { deferSetup?: boolean } = {}): Promise<WorkerWorkspace> {
+  async create(repoId: string, workerId: string, title?: string, brief = '', options: { deferSetup?: boolean; signal?: AbortSignal } = {}): Promise<WorkerWorkspace> {
     const repo = this.repo(repoId);
     return this.lanes.run(repo.root, async () => {
       const previous = this.store.get<SavedWorker>('workers', workerId);
@@ -161,7 +161,7 @@ export class WorkspaceRegistry {
         if (previous.setupDeferred && !options.deferSetup) {
           previous.setupDeferred = false;
           this.save(previous);
-          this.setUp(repo.root, previous);
+          this.setUp(repo.root, previous, options.signal);
         }
         return this.public(previous);
       }
@@ -192,7 +192,7 @@ export class WorkspaceRegistry {
           port: this.portOf(worker), branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
         ready.setupDeferred = Boolean((fresh && gitWorkerId || worker.setupDeferred) && options.deferSetup);
         this.save(ready);
-        if ((fresh && gitWorkerId || worker.setupDeferred) && !options.deferSetup) this.setUp(repo.root, ready);
+        if ((fresh && gitWorkerId || worker.setupDeferred) && !options.deferSetup) this.setUp(repo.root, ready, options.signal);
         return this.public(ready);
       } catch (error) {
         const reserved = this.store.get<SavedWorker>('workers', workerId) ?? worker;
@@ -210,13 +210,14 @@ export class WorkspaceRegistry {
   /** Fill in a worktree: the repository's listed files, then its setup command. This runs after the
    *  worktree is reported ready so the phone is not kept waiting; a turn waits for it in prepare().
    *  A failure is noted on the worker and never fails the worktree. */
-  private setUp(repoRoot: string, worker: SavedWorker): void {
+  private setUp(repoRoot: string, worker: SavedWorker, signal?: AbortSignal): void {
     const settings = this.settings(worker.repoId);
     if (!settings.copy.length && !settings.setup) return;
     this.save({ ...worker, setup: undefined, error: undefined });
     const run = (async () => {
+      signal?.throwIfAborted();
       copyIncludedFiles(repoRoot, worker.path!, settings.copy);
-      if (settings.setup) await runSetupScript(repoRoot, worker.path!, worker.title, settings.setup, worker.port);
+      if (settings.setup) await runSetupScript(repoRoot, worker.path!, worker.title, settings.setup, worker.port, signal);
     })().catch((error) => {
       const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
       console.error(`[workspaces] setup failed for ${worker.workerId}: ${detail}`);
@@ -226,7 +227,7 @@ export class WorkspaceRegistry {
     this.setups.set(worker.workerId, run);
   }
 
-  async prepare(request: CodeTurnRequest, options: { deferSetup?: boolean } = {}): Promise<Workspace> {
+  async prepare(request: CodeTurnRequest, options: { deferSetup?: boolean; signal?: AbortSignal } = {}): Promise<Workspace> {
     this.checkRecoveryWorkspace(request);
     const repo = this.repo(request.repoId);
     let gitWorkerId = request.workerId;

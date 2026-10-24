@@ -25,6 +25,8 @@ import {
   CONFIG_DIR,
 } from './config.js';
 import { LaneQueue } from './queue.js';
+import { LucidRepositoryWorker } from './coding/lucidRouting.js';
+import { computerId } from './room/computer.js';
 import { startLucidInvocations } from './lucidInvocations.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
@@ -406,6 +408,11 @@ async function main(): Promise<void> {
   const lucidInvocations = startLucidInvocations({
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
+    coding: new LucidRepositoryWorker({ store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
+      computerId: computerId(), executor, queue, signal: roomController.signal, mcp: codingMcp,
+      model: config.codeModel, effort: config.codeEffort,
+      onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
+    }),
   });
   const chatServer = createChatServer({
     signal: roomController.signal,

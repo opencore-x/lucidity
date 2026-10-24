@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { uuidv7 } from 'uuidv7';
 import type { AgentExecutor, ExecutorRunInput } from '@lucidity/runtime';
 import type { LucidInvocation, LucidInvocationContext } from '@lucidity/shared';
+import type { InvocationCoding } from './coding/lucidRouting.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { LucidInvocationWorker, type InvocationApi } from './lucidInvocations.js';
 
@@ -42,7 +43,7 @@ function fixture() {
     },
   };
   const executor: AgentExecutor = { name: 'fake', run: (input) => { inputs.push(input); return execute(input); } };
-  const worker = () => new LucidInvocationWorker({ account: () => account, store, executor,
+  const worker = (coding?: InvocationCoding) => new LucidInvocationWorker({ coding, account: () => account, store, executor,
     api: () => client, signal: controller.signal, heartbeatMs: 5 });
   return { worker, invocation, inputs, calls, account, controller,
     set execute(value: typeof execute) { execute = value; },
@@ -131,6 +132,25 @@ test('failed inference and an oversized response fail once without publishing ra
       await f.worker().tick(); await f.worker().tick();
       assert.equal(f.invocation.status, 'failed'); assert.equal(f.inputs.length, 1); assert.equal(f.published, 0);
       assert.ok(!JSON.stringify(f.calls).includes('PRIVATE'));
+    } finally { f.close(); }
+  }
+});
+
+
+test('repository routing waits durably without publishing, and general requests keep the isolated answer path', async () => {
+  for (const handled of [true, false]) {
+    const f = fixture();
+    try {
+      let calls = 0;
+      const coding: InvocationCoding = { handle: async (input) => {
+        calls++; assert.equal(input.claimed.context?.invocationId, f.invocation.id); return handled;
+      }, drain: async () => {} };
+      await f.worker(coding).tick();
+      f.restart(); await f.worker(coding).tick();
+      assert.equal(f.published, handled ? 0 : 1);
+      assert.equal(f.inputs.length, handled ? 0 : 1);
+      assert.equal(calls, handled ? 2 : 1);
+      assert.ok(!f.calls.some((call) => call.action === 'routing'));
     } finally { f.close(); }
   }
 });
