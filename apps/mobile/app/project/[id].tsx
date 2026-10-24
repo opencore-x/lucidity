@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, ActivityIndicator, useWindowDimensions } from 'react-native';
+import { View, ActivityIndicator, Platform, useWindowDimensions } from 'react-native';
 import { Redirect, Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Host,
@@ -26,8 +26,8 @@ import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { Text } from '@/components/ui/text';
-import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
+import { ProjectHeaderTitle } from '@/components/native/project-header-title';
 import { Monogram } from '@/components/native/Monogram';
 import { useOrganizations } from '@/hooks/useOrganizations';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
@@ -42,7 +42,6 @@ import { useProject, useProjects } from '@/hooks/useProjects';
 import { useTasks, useCreateTask, useReorderTasks } from '@/hooks/useTasks';
 import { useQuickAddProjects } from '@/hooks/useQuickAdd';
 import { draftFields, type QuickAddDraft } from '@/lib/quickAdd';
-import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { INBOX_PROJECT, INBOX_PROJECT_ID } from '@/utils/helpers';
 import { procurementDestination } from '@/lib/teams';
 import { PROCUREMENT_PROJECT_KEY, type Task } from '@lucidity/shared';
@@ -78,7 +77,7 @@ export default function ProjectScreen() {
     ? orgs.find((o) => o.id === project.organizationId)
     : undefined;
   const projectLoading = isInbox ? false : fetchedProjectLoading;
-  const { scrollModifier, headerTitle } = useCollapsingTitle(project?.name ?? '');
+  const { scrollModifier, progress: titleProgress } = useCollapsingTitle(project?.name ?? '');
 
   // Scoped to this project (or the Inbox), so the screen loads its own tasks rather than
   // the whole table and then filtering it down.
@@ -92,7 +91,6 @@ export default function ProjectScreen() {
   const { refetch: refetchProjects } = useProjects();
   const createTask = useCreateTask();
   const reorderTasks = useReorderTasks();
-  const openProjectSheet = useProjectSheetStore((s) => s.openSheet);
 
   const subtaskProgress = useSubtaskProgressMap(allTasks);
 
@@ -205,27 +203,19 @@ export default function ProjectScreen() {
         options={{
           ...LARGE_TITLE_SCREEN_OPTIONS,
           title: project.name,
-          headerTitle,
+          headerTitle: () => <ProjectHeaderTitle
+            title={project.name}
+            subtitle={org?.name}
+            progress={titleProgress}
+            onPress={isInbox ? undefined : () => router.push({ pathname: '/project/[id]/settings', params: { id } })}
+          />,
           headerTintColor: project.color ?? undefined,
-          headerRight: () => (
-            <View style={layout.row}>
-              {/* Share is owner-only (only owners manage visibility/members) and opens
-                  the same editor where the Share section lives — a clearer affordance
-                  than hunting for it behind the edit pencil. */}
-              {!isInbox && project.userAccess === 'owner' ? (
-                <HeaderGlassButton
-                  systemImage="square.and.arrow.up"
-                  onPress={() => openProjectSheet(project)}
-                />
-              ) : null}
-              {!isInbox && !readOnly ? (
-                <HeaderGlassButton systemImage="pencil" onPress={() => openProjectSheet(project)} />
-              ) : null}
-              {!readOnly ? (
-                <HeaderGlassButton systemImage="plus" onPress={handleCreateTask} />
-              ) : null}
-              <UserMenu />
-            </View>
+          unstable_headerRightItems: Platform.OS === 'ios' ? () => readOnly ? [] : [{
+            type: 'button', label: 'Add task', icon: { type: 'sfSymbol', name: 'plus' },
+            onPress: handleCreateTask,
+          }] : undefined,
+          headerRight: Platform.OS === 'ios' || readOnly ? undefined : () => (
+            <HeaderGlassButton systemImage="plus" accessibilityLabel="Add task" onPress={handleCreateTask} />
           ),
         }}
       />

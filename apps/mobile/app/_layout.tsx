@@ -161,6 +161,7 @@ function Routes() {
           <Stack.Screen name="code-recovery/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="repo-settings" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="project/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="project/[id]/settings" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="milestone/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           {/* A chat thread pushes over the tab bar like project/milestone detail rather
               than living inside the (chat) group, so its composer owns the bottom of the

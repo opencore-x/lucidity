@@ -60,7 +60,7 @@ export function useCollapsingTitle(title: string) {
    */
   const headerTitle = Platform.OS === 'android' ? undefined : collapsed;
 
-  return { scrollModifier, headerTitle };
+  return { scrollModifier, headerTitle, progress };
 }
 
 /** Where the cross-fade starts and how long it takes, in points of scroll offset. Tuned so the
