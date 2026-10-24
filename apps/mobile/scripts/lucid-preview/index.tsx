@@ -1,0 +1,104 @@
+import * as React from 'react';
+import { registerRootComponent } from 'expo';
+import * as SplashScreen from 'expo-splash-screen';
+import { useFonts } from 'expo-font';
+import { View, ScrollView, Button } from 'react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { NavigationContainer } from 'expo-router/react-navigation';
+import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
+import ThreadScreen from '../../app/chat/[id]';
+import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet';
+import { useSheetStore } from '../../stores/sheetStore';
+import { useColorScheme } from '../../hooks/useColorScheme';
+import { NAV_THEME } from '../../lib/theme';
+import { FONT_ASSETS } from '../../lib/fonts';
+import { navigationRef } from '../mentions-preview/mocks';
+import { scenario, tasks, sourceId, collide } from './api';
+import type { LucidInvocation } from '@lucidity/shared';
+const Stack = createNativeStackNavigator();
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+});
+function Menu() {
+  const { colorScheme, setColorScheme } = useColorScheme();
+  const open = (
+    kind: 'comment' | 'message',
+    status: LucidInvocation['status'],
+    other = false,
+    older = false,
+  ) => {
+    client.clear();
+    scenario(status, kind, other, older);
+    if (kind === 'comment')
+      useSheetStore.getState().openSheet(tasks[0], undefined, sourceId);
+    else navigationRef.navigate('chat', { id: 'thread' });
+  };
+  return (
+    <ScrollView contentContainerStyle={{ padding: 20, gap: 10 }}>
+      <Button
+        title="Appearance"
+        onPress={() =>
+          setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')
+        }
+      />
+      {(
+        ['queued', 'running', 'completed', 'failed', 'invalidated'] as const
+      ).map((status) => (
+        <View key={status}>
+          <Button
+            title={`Comment ${status}`}
+            onPress={() => open('comment', status)}
+          />
+          <Button
+            title={`Chat ${status}`}
+            onPress={() => open('message', status)}
+          />
+        </View>
+      ))}
+      <Button
+        title="Other person's request"
+        onPress={() => open('message', 'running', true)}
+      />
+      <Button
+        title="Older request link"
+        onPress={() => open('message', 'completed', false, true)}
+      />
+      <Button
+        title="Handle collision"
+        onPress={() => {
+          open('comment', 'queued');
+          collide();
+        }}
+      />
+    </ScrollView>
+  );
+}
+function Preview() {
+  const { colorScheme } = useColorScheme();
+  const [loaded] = useFonts(FONT_ASSETS);
+  React.useEffect(() => {
+    if (loaded) void SplashScreen.hideAsync();
+  }, [loaded]);
+  if (!loaded) return null;
+  return (
+    <SafeAreaProvider>
+      <NavigationContainer ref={navigationRef} theme={NAV_THEME[colorScheme]}>
+        <Stack.Navigator>
+          <Stack.Screen
+            name="menu"
+            component={Menu}
+            options={{ title: 'Lucid preview' }}
+          />
+          <Stack.Screen name="chat" component={ThreadScreen} />
+        </Stack.Navigator>
+        <GlobalTaskSheet />
+      </NavigationContainer>
+    </SafeAreaProvider>
+  );
+}
+registerRootComponent(() => (
+  <QueryClientProvider client={client}>
+    <Preview />
+  </QueryClientProvider>
+));

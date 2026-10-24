@@ -1,0 +1,102 @@
+import XCTest
+
+@MainActor
+final class LucidInvocationUITests: XCTestCase {
+  override func setUpWithError() throws { continueAfterFailure = false }
+  private func launch() -> XCUIApplication {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
+    app.launchArguments = ["-RCT_jsLocation", "127.0.0.1:4231"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Chat queued"].waitForExistence(timeout: 60), app.debugDescription)
+    return app
+  }
+  private func capture(_ app: XCUIApplication, _ name: String) {
+    let attachment = XCTAttachment(screenshot: app.screenshot())
+    attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+  }
+  private func text(_ app: XCUIApplication, _ contains: String) -> XCUIElement {
+    app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", contains)).firstMatch
+  }
+  func testChatStopAndReplyLinks() {
+    let app = launch()
+    app.buttons["Chat queued"].tap()
+    XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(text(app, "Waiting for your computer").exists)
+    capture(app, "chat-queued")
+    app.buttons["Stop Lucid"].tap()
+    XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+    capture(app, "chat-stopped")
+    app.navigationBars.buttons.firstMatch.tap()
+    app.buttons["Chat completed"].tap()
+    XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+    app.buttons["View request"].tap()
+    XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 10))
+    capture(app, "chat-linked-request")
+    app.buttons["View Lucid reply"].tap()
+    capture(app, "chat-linked-reply")
+  }
+  func testCommentStopAndComposer() {
+    let app = launch()
+    app.buttons["Comment running"].tap()
+    XCTAssertTrue(app.buttons["Stop Lucid"].waitForExistence(timeout: 20), app.debugDescription)
+    capture(app, "comment-running")
+    app.buttons["Stop Lucid"].tap()
+    XCTAssertTrue(text(app, "Stopped.").waitForExistence(timeout: 10))
+    app.buttons["Reply"].tap()
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+    field.tap(); field.typeText("@lu")
+    let suggestion = app.buttons["Lucid · assistant · @lucid"]
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 10), app.debugDescription)
+    capture(app, "comment-suggestion")
+    suggestion.tap()
+    XCTAssertTrue(String(describing: field.value).contains("@lucid"))
+    capture(app, "comment-completed-mention")
+  }
+  func testOlderRequestAndOtherInvoker() {
+    let app = launch()
+    for _ in 0..<3 { if app.buttons["Older request link"].isHittable { break }; app.swipeUp() }
+    app.buttons["Older request link"].tap()
+    XCTAssertTrue(app.buttons["View request"].waitForExistence(timeout: 10))
+    app.buttons["View request"].tap()
+    XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 10), app.debugDescription)
+    capture(app, "chat-older-request")
+    app.navigationBars.buttons.firstMatch.tap()
+    for _ in 0..<3 { if app.buttons["Other person's request"].isHittable { break }; app.swipeUp() }
+    app.buttons["Other person's request"].tap()
+    XCTAssertTrue(text(app, "for @ankit").waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Stop Lucid"].exists)
+    capture(app, "chat-other-invoker")
+  }
+  func testBothAppearances() {
+    let app = launch()
+    for index in 1...2 {
+      app.buttons["Appearance"].tap()
+      app.buttons["Chat completed"].tap()
+      XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+      capture(app, "chat-appearance-\(index)")
+      app.navigationBars.buttons.firstMatch.tap()
+      app.buttons["Comment completed"].tap()
+      XCTAssertTrue(app.buttons["View Lucid reply"].waitForExistence(timeout: 15))
+      app.buttons["View Lucid reply"].tap()
+      XCTAssertTrue(text(app, "via Lucid").waitForExistence(timeout: 10))
+      capture(app, "comment-appearance-\(index)")
+      app.buttons["Close task"].tap()
+    }
+  }
+  func testMessageComposerSubmission() {
+    let app = launch()
+    app.buttons["Chat queued"].tap()
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap(); field.typeText("@lu")
+    let suggestion = app.buttons["Lucid · assistant · @lucid"]
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+    suggestion.tap(); field.typeText(" summarize this")
+    app.buttons["Send message"].tap()
+    XCTAssertTrue(text(app, "summarize this").waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.buttons["Stop Lucid"].exists)
+    capture(app, "chat-new-request")
+  }
+}
