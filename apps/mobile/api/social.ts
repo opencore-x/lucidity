@@ -1,5 +1,6 @@
 import { deviceTimeZone } from '@/lib/recurrenceDisplay';
-import { apiClient } from './client';
+import { ApiError, apiClient } from './client';
+import { lucidApi } from './lucid';
 import { hasLucidMention } from '@lucidity/shared';
 import type {
   PublicUser,
@@ -125,11 +126,23 @@ export const conversationsApi = {
 
   /** `id` is a client-generated uuidv7 so the optimistic bubble keeps its identity
    *  and a retry after a lost response can't post the message twice. */
-  send: (conversationId: string, content: string, id?: string, replyToId?: string) =>
-    apiClient<SentMessage>(`/api/conversations/${conversationId}/messages`, {
+  send: async (conversationId: string, content: string, id?: string, replyToId?: string) => {
+    let invokeLucid = false;
+    if (hasLucidMention(content)) {
+      try {
+        // Older servers accept the message but silently discard invokeLucid.
+        invokeLucid = (await lucidApi.identity()).available;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404)
+          throw new Error('Lucid is not available in chat yet. Your message has not been sent. Try again later.');
+        throw error;
+      }
+    }
+    return apiClient<SentMessage>(`/api/conversations/${conversationId}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ id, content, replyToId, invocationTimeZone: deviceTimeZone(), invokeLucid: hasLucidMention(content) }),
-    }),
+      body: JSON.stringify({ id, content, replyToId, invocationTimeZone: deviceTimeZone(), invokeLucid }),
+    });
+  },
 
   markRead: (conversationId: string, upTo?: string) =>
     apiClient<{ read: number }>(`/api/conversations/${conversationId}/read`, {
