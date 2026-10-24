@@ -391,6 +391,7 @@ function CommentRow({
             uiImage={agentLogoUri}
             modifiers={[
               resizable(),
+              ...(requester ? [frame({ width: 16, height: 16 })] : []),
               frame({ width: 20, height: 20 }),
               ...(agent.provider === 'claude' ? [clipShape('circle')] : []),
               accessibilityLabel(`${agent.name} AI comment`),

@@ -774,7 +774,7 @@ function CommentBody({
         {agent && agentAsset ? (
           <Icon
             source={agentAsset}
-            size={20}
+            size={requester ? 16 : 20}
             tint={null}
             contentDescription={`${agent.name} AI comment`}
           />

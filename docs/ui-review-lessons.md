@@ -124,6 +124,8 @@ SwiftUI list text can also truncate a waiting explanation at accessibility sizes
 while its accessibility label still contains the full sentence. Clear inherited
 line limits and allow the text's ideal vertical size; inspect the visible ending.
 
+The owner found Lucid's full 20-point head mark too prominent beside comment authors. Match the visual size of the neighboring avatar symbol, not just its outer frame: the corrected mark is 16 points inside the existing 20-point iOS slot.
+
 ## Continue typing after a completed mention
 
 The 24 October follow-up preview exposed an Android chat button that appeared in
