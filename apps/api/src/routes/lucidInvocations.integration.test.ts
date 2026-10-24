@@ -70,10 +70,10 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     assert.equal((await action(run.id, 'complete', token, { content: 'Here is the summary. @lucid' })).status, 200);
     const replies = await db.select().from(comments);
     assert.equal(replies.length, 2);
-    const reply = replies.find((c) => c.id === run.replyId)!;
+    const reply = replies.find((c) => c.id === done.body.invocation.replyId)!;
     assert.equal(reply.authorKind, 'agent'); assert.equal(reply.userId, ALICE.id); assert.equal(reply.agentClient, 'Lucid');
     assert.equal((await db.select().from(lucidInvocations)).length, 1);
-    assert.equal((await bob('GET', `/api/tasks/${taskId}/comments/${run.replyId}`)).body.lucidInvocation.id, run.id);
+    assert.equal((await bob('GET', `/api/tasks/${taskId}/comments/${reply.id}`)).body.lucidInvocation.id, run.id);
   });
   test('DM returns one agent turn, receipt and source link without changing human messages', async () => {
     const id = uuidv7();
@@ -103,6 +103,22 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     assert.equal(claimed.body.context.invoker.id, ALICE.id);
     assert.equal(claimed.body.context.discussion[0].content, 'Earlier shared detail');
     assert.ok(!JSON.stringify(claimed.body).includes('PRIVATE SECRET'));
+  });
+  test('an exact message link survives pagination without disclosing another conversation', async () => {
+    const source = (await message()).body;
+    await db.insert(messages).values(Array.from({ length: 55 }, () => ({ id: uuidv7(), conversationId,
+      senderUserId: ALICE.id, senderKind: 'human' as const, content: 'Later discussion' })));
+    assert.ok(!(await bob('GET', `/api/conversations/${conversationId}/messages`)).body.some((m: { id: string }) => m.id === source.id));
+    const anchor = (await bob('GET', `/api/conversations/${conversationId}/messages?at=${source.id}`)).body;
+    assert.equal(anchor.length, 1); assert.equal(anchor[0].lucidInvocation.id, source.lucidInvocation.id);
+    assert.deepEqual((await bob('GET', `/api/conversations/${conversationId}/messages?at=${uuidv7()}`)).body, []);
+    assert.equal((await carol('GET', `/api/conversations/${conversationId}/messages?at=${source.id}`)).status, 404);
+    assert.equal((await bob('GET', `/api/conversations/${conversationId}/messages?at=invalid`)).status, 400);
+    const token = uuidv7();
+    await action(source.lucidInvocation.id, 'claim', token);
+    const completed = await action(source.lucidInvocation.id, 'complete', token, { content: 'Latest answer' });
+    const latest = (await bob('GET', `/api/conversations/${conversationId}/messages`)).body.at(-1);
+    assert.equal(latest.content, 'Latest answer'); assert.equal(latest.id, completed.body.invocation.replyId);
   });
   test('stop before claim or during execution prevents publication and retry', async () => {
     for (const started of [false, true]) {

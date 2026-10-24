@@ -257,6 +257,8 @@ router.get('/:id/messages', async (c) => {
   }
 
   const before = c.req.query('before');
+  const at = c.req.query('at');
+  if (at && !z.uuid().safeParse(at).success) return c.json({ error: 'Invalid message link' }, 400);
   const limit = Math.min(
     Number(c.req.query('limit')) || MESSAGE_PAGE_SIZE,
     MESSAGE_PAGE_SIZE,
@@ -279,7 +281,7 @@ router.get('/:id/messages', async (c) => {
     .from(messages)
     .innerJoin(users, eq(messages.senderUserId, users.id))
     .where(
-      before
+      at ? and(eq(messages.conversationId, conversationId), eq(messages.id, at)) : before
         ? and(
             eq(messages.conversationId, conversationId),
             sql`${messages.id} < ${before}`,

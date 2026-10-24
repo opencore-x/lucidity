@@ -125,6 +125,9 @@ export async function publishInvocation(row: InvocationRow, content: string) {
       .where(eq(lucidInvocations.id, row.id));
     return;
   }
+  // Messages paginate by UUID time. Allocate the final reply ID at publication so
+  // a long-running answer follows messages sent while Lucid was working.
+  row = { ...row, replyId: uuidv7() };
   if (row.commentId) {
     await db.insert(comments).values({ id: row.replyId, taskId: row.taskId!, userId: row.userId,
       content, source: 'claude', authorKind: 'agent', agentClient: 'Lucid' });
@@ -141,5 +144,5 @@ export async function publishInvocation(row: InvocationRow, content: string) {
           lucidInvocation: publicInvocation({ ...row, status: 'completed', detail: 'Lucid replied below.', updatedAt: new Date() }) } });
     });
   }
-  await db.update(lucidInvocations).set({ status: 'completed', detail: 'Lucid replied below.', updatedAt: new Date() }).where(eq(lucidInvocations.id, row.id));
+  await db.update(lucidInvocations).set({ replyId: row.replyId, status: 'completed', detail: 'Lucid replied below.', updatedAt: new Date() }).where(eq(lucidInvocations.id, row.id));
 }
