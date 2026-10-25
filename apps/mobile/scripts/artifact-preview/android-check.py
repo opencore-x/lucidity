@@ -67,8 +67,9 @@ try:
     wait('Share chat-status-waiting-dark.png'); tap('OK')
     tap('Attachment actions: chat-status-waiting-dark.png'); tap('Show in Notes')
     wait('Renamed.png', partial=True); tap('OK'); home()
-    tap('Waiting'); wait('Try again: Pending screenshot.png'); shot('attachment-waiting')
-    touch(wait('Try again: Pending screenshot.png')); wait('Try again: Pending screenshot.png'); home()
+    tap('Waiting'); wait('Attachment unavailable: Pending screenshot.png'); shot('attachment-waiting')
+    tap('Attachment unavailable: Pending screenshot.png'); wait('Attachment unavailable')
+    tap('Try again'); wait('Attachment unavailable: Pending screenshot.png'); home()
     tap('Long filename'); wait('Project settings', partial=True); shot('attachment-long-name'); home()
     print('Compact attachment layouts, details, sample actions and retry passed.', flush=True)
 finally:

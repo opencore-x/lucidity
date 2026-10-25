@@ -15,6 +15,7 @@ import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
 import { navigationRef, enableSampleFileActions } from './mocks';
 import files from './files.json';
+import { Stability } from './Stability';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
 const fonts = Object.fromEntries(['400Regular', '500Medium', '600SemiBold', '700Bold', '800ExtraBold'].map(weight => [`DMSans_${weight}`, `http://127.0.0.1:4241/__preview/font/${weight}`]));
@@ -30,6 +31,7 @@ function Menu() {
   const [sample, setSample] = React.useState(false);
   return <View style={{ flex: 1, justifyContent: 'center' }}>
     <Button title={sample ? 'Sample file actions enabled' : 'Use sample file actions'} onPress={() => { enableSampleFileActions(); setSample(true); }} />
+    <Button title="Loading stability" onPress={() => navigationRef.navigate('stability')} />
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
     {['Compact attachments', 'Screenshot', 'PDF', 'Waiting', 'Long filename'].map(mode => <Button key={mode} title={mode} onPress={() => navigationRef.navigate('chat', { mode })} />)}
   </View>;
@@ -57,11 +59,12 @@ function Preview() {
   React.useEffect(() => { void seed().then(() => setReady(true)).catch(error => setFailure(String(error))); }, []);
   React.useEffect(() => { if ((loaded && ready) || fontError || failure) void SplashScreen.hideAsync(); }, [loaded, ready, fontError, failure]);
   if (!loaded || !ready) return <Text>{failure || fontError?.message || 'Preparing preview…'}</Text>;
-  return <GestureHandlerRootView><SafeAreaProvider><QueryClientProvider client={client}>
+  return <GestureHandlerRootView><SafeAreaProvider onLayout={() => { void SplashScreen.hideAsync(); }}><QueryClientProvider client={client}>
     <NavigationContainer ref={navigationRef} theme={NAV_THEME[colorScheme]}>
       <Stack.Navigator screenOptions={{ headerLargeTitle: false, headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Screen name="menu" component={Menu} options={{ title: 'Attachment preview' }} />
         <Stack.Screen name="chat" component={Chat} options={{ title: 'Lucidity' }} />
+        <Stack.Screen name="stability" component={Stability} options={{ title: 'Attachment stability' }} />
         <Stack.Screen name="notes" component={NotesScreen} />
       </Stack.Navigator>
     </NavigationContainer>

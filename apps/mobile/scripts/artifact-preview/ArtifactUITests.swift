@@ -23,6 +23,49 @@ final class ArtifactUITests: XCTestCase {
     XCTAssertGreaterThanOrEqual(button.frame.height, 44)
     button.tap()
   }
+  func testLoadingKeepsMessagePosition() {
+    let app = launch()
+    for _ in 1...2 {
+      app.buttons["Appearance"].tap()
+      app.buttons["Loading stability"].tap()
+      let following = app.staticTexts["attachment-following-message"]
+      XCTAssertTrue(following.waitForExistence(timeout: 20), app.debugDescription)
+      let initial = following.frame
+      app.buttons["Refresh receipts"].tap()
+      XCTAssertTrue(app.staticTexts["Lookups: 1"].exists, app.debugDescription)
+      app.buttons["Finish loading"].tap()
+      let open = app.buttons["Open Project.png"]
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: open)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+      XCTAssertEqual(following.frame.minY, initial.minY, accuracy: 1)
+      app.buttons["Refresh receipts"].tap()
+      app.buttons["Toggle attachments"].tap()
+      app.buttons["Toggle attachments"].tap()
+      app.buttons["Refresh receipts"].tap()
+      XCTAssertTrue(app.staticTexts["Lookups: 1"].exists, app.debugDescription)
+      XCTAssertTrue(open.isEnabled)
+      XCTAssertEqual(following.frame.minY, initial.minY, accuracy: 1)
+      open.tap()
+      XCTAssertTrue(app.alerts["Attachment unavailable"].waitForExistence(timeout: 5))
+      app.alerts.buttons["Cancel"].tap()
+      XCTAssertEqual(following.frame.minY, initial.minY, accuracy: 1)
+      app.buttons["Reset account"].tap()
+      sleep(1)
+      XCTAssertEqual(following.frame.minY, initial.minY, accuracy: 1)
+      app.buttons["Fail loading"].tap()
+      let unavailable = app.buttons["Attachment unavailable: Project.png"]
+      XCTAssertTrue(unavailable.waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertEqual(following.frame.minY, initial.minY, accuracy: 1)
+      unavailable.tap()
+      XCTAssertTrue(app.alerts["Attachment unavailable"].waitForExistence(timeout: 5))
+      app.alerts.buttons["Try again"].tap()
+      XCTAssertEqual(following.frame.minY, initial.minY, accuracy: 1)
+      app.buttons["Finish loading"].tap()
+      XCTAssertEqual(following.frame.minY, initial.minY, accuracy: 1)
+      capture(app, "attachment-stable-layout")
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+  }
   func testCompactLayoutAndDetails() {
     let app = launch()
     for appearance in 1...2 {
@@ -70,9 +113,11 @@ final class ArtifactUITests: XCTestCase {
       app.navigationBars.buttons.firstMatch.tap()
     }
     app.buttons["Waiting"].tap()
-    let retry = app.buttons["Try again: Pending screenshot.png"]
+    let retry = app.buttons["Attachment unavailable: Pending screenshot.png"]
     XCTAssertTrue(retry.waitForExistence(timeout: 20), app.debugDescription)
     retry.tap()
+    XCTAssertTrue(app.alerts["Attachment unavailable"].waitForExistence(timeout: 5))
+    app.alerts.buttons["Try again"].tap()
     XCTAssertTrue(retry.waitForExistence(timeout: 20))
     capture(app, "attachment-waiting")
   }
