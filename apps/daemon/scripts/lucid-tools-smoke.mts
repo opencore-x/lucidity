@@ -68,6 +68,7 @@ try {
     const sent = await alice('POST', run.path, { id: uuidv7(), content: run.content, invokeLucid: true });
     assert.equal(sent.status, 201, JSON.stringify(sent.body));
     const before = calls, started = Date.now();
+    const initialRows = (await alice('GET', run.path)).body;
     await worker.tick();
     await worker.tick();
     assert.equal(calls, before + 1, 'A second poll must not repeat any action');
@@ -75,7 +76,7 @@ try {
     const privateReply = await alice('GET', `/api/lucid/invocations/${sent.body.lucidInvocation.id}`);
     assert.equal(privateReply.body.invocation.status, 'completed', JSON.stringify(privateReply));
     const reply = { content: privateReply.body.response };
-    assert.equal(replies.length, 1, 'Completion must not post a shared reply');
+    assert.deepEqual(replies.map((row: any) => row.id), initialRows.map((row: any) => row.id), 'Completion must not post a shared reply');
     const updated = (await alice('GET', `/api/tasks/${task.id}`)).body;
     if (run.kind === 'message') {
       assert.equal(updated.priority, 123);
