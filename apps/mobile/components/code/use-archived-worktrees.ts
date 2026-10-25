@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useFocusEffect } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
@@ -20,6 +21,12 @@ export function useArchivedWorktrees(repoId: string) {
       return client.workspaces({ action: 'list', repoId });
     },
   });
+  const { refetch } = query;
+  useFocusEffect(
+    React.useCallback(() => {
+      if (repoId && availability.canSend) void refetch();
+    }, [repoId, availability.canSend, refetch])
+  );
   const restoring = React.useRef(false);
   const [restoringId, setRestoringId] = React.useState<string>();
   const [restoreError, setRestoreError] = React.useState<string>();

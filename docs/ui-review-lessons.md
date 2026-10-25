@@ -158,3 +158,15 @@ The 25 October Android review found a sent message missing from both pixels and 
 ## Android attachment menu triggers
 
 The compact card looked correct, but tapping its accessible three-dot label did not open the menu inside the transcript's Pressable. The community MenuView nests its trigger in a native host; the outer React Native responder intercepted the tap. Keep a real React Native Pressable beside the menu's same-sized anchor and call its Android `show()` handle. Verify actual menu selection and callbacks, not merely the presence of an accessible button. The native attachment preview exercises details, Open, Share and Notes routing with explicit sample actions.
+
+
+## Recovery lists with dozens of items
+
+The 25 October archive review found that separate native List children for title,
+branch and action became three rows per worktree. A single-item fixture hid the
+problem. Group each worktree into one HStack with a title/branch VStack and a
+44-point restore icon, and put the searchable collection behind one Settings row.
+The first phone capture still spent too much space on an explanatory summary card;
+a section heading and header Refresh action let eight complete rows fit above the
+bottom bar. Validate with dozens of items and repeated titles, including search by
+branch and restoring exactly one result. The archive preview now uses 60 items.

@@ -37,7 +37,7 @@ export function useLocalSearchParams<T>() {
 const navigate = (target: string | { pathname: string; params?: object }) => {
   const path = typeof target === 'string' ? target : target.pathname;
   const name = path.split('/').filter(Boolean).pop() ?? 'index';
-  if (['repo-settings'].includes(name)) {
+  if (['repo-settings', 'archived-worktrees'].includes(name)) {
     const stack = navigationRef
       .getRootState()
       .routes.find((route) => route.name === '(code)')?.state;
@@ -48,9 +48,10 @@ const navigate = (target: string | { pathname: string; params?: object }) => {
     });
   } else Alert.alert('Fixture destination', 'This screen is outside the archive preview.');
 };
-export const useRouter = () => ({
+export const router = {
   push: navigate,
   navigate,
   replace: navigate,
   back: () => navigationRef.goBack(),
-});
+};
+export const useRouter = () => router;

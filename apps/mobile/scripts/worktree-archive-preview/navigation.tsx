@@ -13,6 +13,7 @@ import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { createBottomTabNavigator } from 'expo-router/build/react-navigation/bottom-tabs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import ArchivedWorktrees from '../../app/(tabs)/(code)/archived-worktrees';
 import RepoSettings from '../../app/(tabs)/(code)/repo-settings';
 import { LucidTabBar } from '../../components/tabbar/LucidTabBar';
 import { RealBottomInsetProvider } from '../../components/tabbar/chrome';
@@ -20,7 +21,7 @@ import { FONT_ASSETS } from '../../lib/fonts';
 import { NAV_THEME } from '../../lib/theme';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '../../lib/headerConfig';
 import { useColorScheme } from '../../hooks/useColorScheme';
-import { navigationRef, navigationChanged, useRouter } from './router';
+import { navigationRef, navigationChanged, useRouter, router } from './router';
 const Stack = createNativeStackNavigator();
 const Tabs = createBottomTabNavigator();
 const client = new QueryClient();
@@ -44,6 +45,11 @@ function CodeStack() {
   return (
     <Stack.Navigator initialRouteName="index" screenOptions={LARGE_TITLE_SCREEN_OPTIONS}>
       <Stack.Screen name="index" component={CodeHome} options={{ title: 'Code' }} />
+      <Stack.Screen
+        name="archived-worktrees"
+        component={ArchivedWorktrees}
+        initialParams={{ repoId: 'example' }}
+      />
       <Stack.Screen
         name="repo-settings"
         component={RepoSettings}
@@ -70,6 +76,7 @@ function Preview() {
   return (
     <NavigationContainer
       ref={navigationRef}
+      onReady={() => router.push({ pathname: '/archived-worktrees', params: { repoId: 'example' } })}
       onStateChange={navigationChanged}
       theme={NAV_THEME[colorScheme]}>
       <RealBottomInsetProvider value={insets.bottom}>
