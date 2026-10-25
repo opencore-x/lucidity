@@ -124,10 +124,10 @@ export default function CodeScreen() {
   React.useEffect(() => {
     if (!params.worker || !worktrees.hydrated) return;
     const target = worktrees.state.workers[params.worker];
-    if (target && !target.archived) {
-      openRepo(target.repoId);
-      worktrees.selectWorktree(target.repoId, target.workerId);
-    }
+    // A restored worktree may arrive in the focus refresh after this link is opened.
+    if (!target || target.archived) return;
+    openRepo(target.repoId);
+    worktrees.selectWorktree(target.repoId, target.workerId);
     router.setParams({ worker: undefined });
   }, [params.worker, worktrees.hydrated, worktrees.state.workers, worktrees.selectWorktree, openRepo, router]);
   const connState = useStableConnState(

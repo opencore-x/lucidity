@@ -1,4 +1,5 @@
 import * as React from 'react';
+import type { SearchBarCommands } from 'react-native-screens';
 import { useLocalSearchParams } from 'expo-router';
 import type { NativeSyntheticEvent, TextInputChangeEventData } from 'react-native';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -9,11 +10,13 @@ import { useArchivedWorktrees } from './use-archived-worktrees';
 export function useArchivedWorktreeBrowser() {
   const { repoId } = useLocalSearchParams<{ repoId?: string }>();
   const state = useArchivedWorktrees(repoId ?? '');
+  const searchBar = React.useRef<SearchBarCommands | null>(null);
   const [query, setQuery] = React.useState('');
   const { colorScheme } = useColorScheme();
   const colors = COLORS[colorScheme];
   const searchBarOptions = React.useMemo(
     () => ({
+      ref: searchBar,
       placeholder: 'Search title or branch',
       textColor: colors.foreground,
       hintTextColor: colors.mutedForeground,
@@ -33,6 +36,10 @@ export function useArchivedWorktreeBrowser() {
     : `${workers.length} worktrees · Newest activity first`;
   return {
     ...state,
+    restore: (workerId: string) => {
+      searchBar.current?.blur();
+      return state.restore(workerId);
+    },
     workers,
     searchBarOptions,
     summary,

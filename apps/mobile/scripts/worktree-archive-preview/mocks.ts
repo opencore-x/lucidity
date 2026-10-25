@@ -57,7 +57,7 @@ export const restoreCount = () => restores;
 export const useLocalSearchParams = () => ({ repoId: 'example' });
 export const usePathname = () => '/code';
 export const Stack = { Screen: () => null };
-export const router = { push: () => {} };
+export const router = { push: () => {}, dismissTo: () => {} };
 export const useFocusEffect = () => {};
 export function setSampleCount(count: number) {
   sampleCount = count;

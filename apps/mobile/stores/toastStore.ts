@@ -4,9 +4,14 @@ interface ToastState {
   visible: boolean;
   message: string;
   onUndo: (() => void) | null;
+  actionLabel: string;
   onSettings: (() => void) | null;
   timerId: ReturnType<typeof setTimeout> | null;
-  showToast: (message: string, onUndo: () => void, options?: { onSettings: () => void }) => void;
+  showToast: (
+    message: string,
+    onUndo: () => void,
+    options?: { onSettings?: () => void; actionLabel?: string }
+  ) => void;
   hideToast: () => void;
   handleUndo: () => void;
   handleSettings: () => void;
@@ -17,6 +22,7 @@ const TOAST_DURATION = 4000;
 export const useToastStore = create<ToastState>((set, get) => ({
   visible: false,
   message: '',
+  actionLabel: 'Undo',
   onUndo: null,
   onSettings: null,
   timerId: null,
@@ -26,13 +32,14 @@ export const useToastStore = create<ToastState>((set, get) => ({
     if (timerId) clearTimeout(timerId);
 
     const newTimerId = setTimeout(() => {
-      set({ visible: false, message: '', onUndo: null, onSettings: null, timerId: null });
+      set({ visible: false, message: '', actionLabel: 'Undo', onUndo: null, onSettings: null, timerId: null });
     }, TOAST_DURATION);
 
     set({
       visible: true,
       message,
       onUndo,
+      actionLabel: options?.actionLabel ?? 'Undo',
       onSettings: options?.onSettings ?? null,
       timerId: newTimerId,
     });
@@ -41,7 +48,7 @@ export const useToastStore = create<ToastState>((set, get) => ({
   hideToast: () => {
     const { timerId } = get();
     if (timerId) clearTimeout(timerId);
-    set({ visible: false, message: '', onUndo: null, onSettings: null, timerId: null });
+    set({ visible: false, message: '', actionLabel: 'Undo', onUndo: null, onSettings: null, timerId: null });
   },
 
   handleUndo: () => {

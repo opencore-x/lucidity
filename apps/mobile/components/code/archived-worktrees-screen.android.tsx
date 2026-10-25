@@ -35,9 +35,6 @@ export default function ArchivedWorktreesScreen() {
             {state.error || state.restoreError ? (
               <Text style={{ color: colors.error }}>{state.error || state.restoreError}</Text>
             ) : null}
-            {state.restored ? (
-              <Text style={{ color: colors.text }}>Restored. Find it in Code’s worktree menu.</Text>
-            ) : null}
           </View>
         }
         ListEmptyComponent={

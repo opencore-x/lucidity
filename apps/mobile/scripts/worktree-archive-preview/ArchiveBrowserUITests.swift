@@ -25,13 +25,15 @@ final class ArchiveBrowserUITests: XCTestCase {
     XCTAssertGreaterThanOrEqual(restore.frame.height, 44)
     capture(app, "archive-browser-filtered")
     restore.tap()
-    XCTAssertTrue(app.staticTexts["0 of 59 worktrees"].waitForExistence(timeout: 10))
-    XCTAssertTrue(app.staticTexts["No matching worktrees."].exists)
-    let dismissSearch = app.buttons["Close"].exists ? app.buttons["Close"] : app.buttons["Cancel"]
-    dismissSearch.firstMatch.tap()
-    XCTAssertTrue(app.staticTexts["59 worktrees · Newest activity first"].waitForExistence(timeout: 10))
-    // Check the settings entry is one row and its cached count reflects the restore.
-    app.navigationBars.buttons.firstMatch.tap()
+    let openChat = app.buttons["Open chat"]
+    XCTAssertTrue(openChat.waitForExistence(timeout: 3))
+    XCTAssertGreaterThanOrEqual(openChat.frame.height, 44)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    capture(app, "archive-restore-toast")
+    openChat.tap()
+    XCTAssertTrue(app.staticTexts["Opened worktree: archived-34"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["Worktree restored"].exists)
+    // The fixture Code destination reports the exact worker passed by production navigation.
     app.buttons["Theme"].tap()
     app.buttons["Repo settings"].tap()
     let archiveEntry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Archived worktrees")).firstMatch

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { showWorktreeRestoredToast } from '@/lib/worktreeRestoreToast';
 import { useFocusEffect } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getSharedRoomClient } from '@/lib/roomClient';
@@ -30,13 +31,11 @@ export function useArchivedWorktrees(repoId: string) {
   const restoring = React.useRef(false);
   const [restoringId, setRestoringId] = React.useState<string>();
   const [restoreError, setRestoreError] = React.useState<string>();
-  const [restored, setRestored] = React.useState(false);
   const restore = async (workerId: string) => {
     if (restoring.current) return;
     restoring.current = true;
     setRestoringId(workerId);
     setRestoreError(undefined);
-    setRestored(false);
     try {
       await cache.cancelQueries({ queryKey });
       const client = getSharedRoomClient();
@@ -61,7 +60,7 @@ export function useArchivedWorktrees(repoId: string) {
       )
         return;
       cache.setQueryData(queryKey, snapshot);
-      setRestored(true);
+      showWorktreeRestoredToast(workerId);
     } catch (error) {
       setRestoreError((error as Error).message);
     } finally {
@@ -79,10 +78,8 @@ export function useArchivedWorktrees(repoId: string) {
     error: !availability.canSend ? availability.detail : query.error?.message,
     restoringId,
     restoreError,
-    restored,
     restore,
     refresh: () => {
-      setRestored(false);
       setRestoreError(undefined);
       void query.refetch();
     },

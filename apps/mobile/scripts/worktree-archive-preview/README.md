@@ -56,10 +56,23 @@ installed development client. Build it in a signed iOS UI-test runner, then run
 run to reset the in-memory worktrees. The test activates the client without replacing
 its bundle URL. It requires the 60-row fixture before attempting a restore.
 It checks visible row density, branch search across duplicate titles, 44-point restore
-targets, filtered empty state after restore, search dismissal, Settings count and
-reopening, and captures both appearances. iOS 26 labels search dismissal “Close”.
+targets, keyboard dismissal on restore, the success toast’s Open chat action,
+its exact worktree ID at the fixture Code destination, Settings count and reopening.
+It captures both appearances. Start in dark appearance for the named captures. iOS 26 labels search dismissal “Close”.
 
 Verified 25 October 2026, 18:55–18:56 IST on the user's physical iPhone 14 Pro,
 iOS 26.5.2, development client 0.12.0 (2238), default text. The full UI test passed
 with synthetic data, including both appearances and count 60 → 59. Mobile TypeScript, focused lint and both search/order tests passed. Android native
 and live daemon recovery were not rerun for this layout change.
+
+
+The restore-toast follow-up uses the production root Toast in the navigation preview.
+The Code destination remains synthetic and displays the worker parameter received by
+`dismissTo`; it does not load a live conversation. The product Code route keeps that
+parameter until the refreshed worktree is available, so a recently restored archive
+is selected after the daemon list refresh completes.
+
+For the restore-toast follow-up, TypeScript, focused lint (existing warnings only)
+and six search/toast tests passed. The updated iPhone UI runner built successfully,
+but launch was blocked by the locked phone; this follow-up's native tap/capture
+check remains pending. The earlier browser captures do not show the new toast.

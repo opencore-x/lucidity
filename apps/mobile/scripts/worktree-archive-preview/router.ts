@@ -52,6 +52,10 @@ export const router = {
   push: navigate,
   navigate,
   replace: navigate,
+  dismissTo: (target: { pathname: string; params?: object }) => {
+    const stack = navigationRef.getRootState().routes.find((route) => route.name === '(code)')?.state;
+    navigationRef.dispatch({ type: 'POP_TO', target: stack?.key, payload: { name: 'index', params: target.params } });
+  },
   back: () => navigationRef.goBack(),
 };
 export const useRouter = () => router;

@@ -53,13 +53,12 @@ export default function ArchivedWorktreesScreen() {
   return (
     <ListScreen title="Archived worktrees">
       <Stack.Screen options={{ headerSearchBarOptions: state.searchBarOptions, headerRight }} />
-      {state.error || state.restoreError || state.restored ? (
+      {state.error || state.restoreError ? (
         <Section>
           {state.error ? <Text>{state.error}</Text> : null}
           {state.restoreError ? (
             <Text modifiers={[foregroundStyle(palette.red)]}>{state.restoreError}</Text>
           ) : null}
-          {state.restored ? <Text>Restored. Find it in Code’s worktree menu.</Text> : null}
         </Section>
       ) : null}
       <Section title={state.summary} modifiers={[underTitle()]}>

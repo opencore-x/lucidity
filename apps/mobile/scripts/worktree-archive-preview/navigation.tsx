@@ -9,12 +9,13 @@ import {
   SafeAreaInsetsContext,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
-import { NavigationContainer } from 'expo-router/react-navigation';
+import { NavigationContainer, useRoute } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { createBottomTabNavigator } from 'expo-router/build/react-navigation/bottom-tabs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ArchivedWorktrees from '../../app/(tabs)/(code)/archived-worktrees';
 import RepoSettings from '../../app/(tabs)/(code)/repo-settings';
+import { Toast } from '../../components/Toast';
 import { LucidTabBar } from '../../components/tabbar/LucidTabBar';
 import { RealBottomInsetProvider } from '../../components/tabbar/chrome';
 import { FONT_ASSETS } from '../../lib/fonts';
@@ -26,10 +27,13 @@ const Stack = createNativeStackNavigator();
 const Tabs = createBottomTabNavigator();
 const client = new QueryClient();
 function CodeHome() {
+  const route = useRoute();
+  const worker = (route.params as { worker?: string } | undefined)?.worker;
   const router = useRouter();
   const { colorScheme, setColorScheme } = useColorScheme();
   return (
     <View style={{ flex: 1, justifyContent: 'center' }}>
+      {worker ? <Text>Opened worktree: {worker}</Text> : null}
       <Button
         title="Repo settings"
         onPress={() => router.push({ pathname: '/repo-settings', params: { repoId: 'example' } })}
@@ -92,6 +96,7 @@ function Preview() {
             <Tabs.Screen name="(chat)" component={Dashboard} />
             <Tabs.Screen name="(search)" component={Dashboard} />
           </Tabs.Navigator>
+          <Toast />
         </SafeAreaInsetsContext.Provider>
       </RealBottomInsetProvider>
     </NavigationContainer>
