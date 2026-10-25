@@ -65,7 +65,7 @@ router.get('/:taskId/comments', async (c) => {
     .orderBy(sql`${comments.createdAt} DESC`)
     .limit(limit);
 
-  return c.json(await withLucidInvocations(await withCommentMentions(result.reverse())));
+  return c.json(await withLucidInvocations(await withCommentMentions(result.reverse()), user.id));
 });
 
 // Only project participants who can read this particular task are suggested.
@@ -92,7 +92,7 @@ router.get('/:taskId/comments/:commentId', async (c) => {
     .where(and(eq(comments.id, c.req.param('commentId')), eq(comments.taskId, task.id)));
   if (!row) return c.json({ error: 'Comment not found' }, 404);
   const { comment, ...author } = row;
-  return c.json((await withLucidInvocations(await withCommentMentions([{ ...comment, ...author }])))[0]);
+  return c.json((await withLucidInvocations(await withCommentMentions([{ ...comment, ...author }]), user.id))[0]);
 });
 
 // POST /api/tasks/:taskId/comments
@@ -117,7 +117,7 @@ router.post('/:taskId/comments', commentMutation, async (c) => {
     if (existing) {
       if (existing.taskId !== task.id || existing.userId !== user.id || existing.content !== parsed.data.content || existing.replyToId !== (parsed.data.replyToId ?? null))
         return c.json({ error: 'Comment id already used' }, 409);
-      return c.json({ ...(await withLucidInvocations(await withCommentMentions([existing])))[0], authorName: user.name,
+      return c.json({ ...(await withLucidInvocations(await withCommentMentions([existing]), user.id))[0], authorName: user.name,
         authorHandle: user.handle, authorAvatarUrl: user.avatarUrl });
     }
   }

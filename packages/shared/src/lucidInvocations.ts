@@ -35,9 +35,11 @@ export const LucidInvocationSchema = z.object({
   invokerId: z.uuid(),
   status: z.enum(['queued', 'running', 'completed', 'stopped', 'failed', 'invalidated']),
   replyId: z.uuid(),
+  hasPrivateReply: z.boolean().optional(),
+  sharedReplyId: z.uuid().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
-  /** A fixed public explanation, never a provider error or private tool output. */
+  /** Requester-only status, never a provider error or raw tool output. */
   detail: z.string(),
   routingState: InvocationRoutingSchema.shape.state.optional(),
   hasFollowup: z.boolean().optional(),

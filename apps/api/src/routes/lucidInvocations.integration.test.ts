@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { before, beforeEach, describe, test } from 'node:test';
 import { uuidv7 } from 'uuidv7';
+import { readFileSync } from 'node:fs';
+import { Hono } from 'hono';
+import { serve } from '@hono/node-server';
+import { createNodeWebSocket } from '@hono/node-ws';
+import { WebSocket } from 'ws';
 import { lucidInvocations, comments, messages, messageReceipts, projectMembers, users, tasks, eq } from '@lucidity/db';
 import { hasDb, setTestEnv, resetDatabase, as, ALICE, BOB, CAROL } from '../test/harness.js';
 
@@ -78,7 +83,7 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     assert.equal(run.claimToken, undefined);
     assert.equal((await db.select().from(lucidInvocations)).length, 1);
   });
-  test('claim is exclusive and completion retries publish one attributed comment', async () => {
+  test('claim is exclusive and completion retries retain one private comment answer', async () => {
     const run = (await comment()).body.lucidInvocation;
     const token = uuidv7();
     assert.equal((await action(run.id, 'claim', token)).status, 200);
@@ -87,13 +92,12 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     assert.equal(done.body.invocation.status, 'completed');
     assert.equal((await action(run.id, 'complete', token, { content: 'Here is the summary. @lucid' })).status, 200);
     const replies = await db.select().from(comments);
-    assert.equal(replies.length, 2);
-    const reply = replies.find((c) => c.id === done.body.invocation.replyId)!;
-    assert.equal(reply.authorKind, 'agent'); assert.equal(reply.userId, ALICE.id); assert.equal(reply.agentClient, 'Lucid');
+    assert.equal(replies.length, 1);
+    assert.equal((await alice('GET', `/api/lucid/invocations/${run.id}`)).body.response, 'Here is the summary. @lucid');
     assert.equal((await db.select().from(lucidInvocations)).length, 1);
-    assert.equal((await bob('GET', `/api/tasks/${taskId}/comments/${reply.id}`)).body.lucidInvocation.id, run.id);
+    assert.equal((await bob('GET', `/api/tasks/${taskId}/comments/${run.source.commentId}`)).body.lucidInvocation, undefined);
   });
-  test('DM returns one agent turn, receipt and source link without changing human messages', async () => {
+  test('DM completion creates no shared answer, receipt or invocation metadata', async () => {
     const id = uuidv7();
     const sent = await message({ id });
     const run = sent.body.lucidInvocation;
@@ -104,10 +108,10 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     await action(run.id, 'complete', token, { content: 'A shared answer.' });
     await action(run.id, 'complete', token, { content: 'A shared answer.' });
     const thread = (await bob('GET', `/api/conversations/${conversationId}/messages`)).body;
-    assert.equal(thread.length, 2);
-    assert.equal(thread[1].senderKind, 'agent'); assert.equal(thread[1].authorHandle, 'alice');
-    assert.equal(thread[1].lucidInvocation.source.messageId, id);
-    assert.equal((await db.select().from(messageReceipts)).length, 2);
+    assert.equal(thread.length, 1);
+    assert.equal(thread[0].lucidInvocation, undefined);
+    assert.equal((await db.select().from(messageReceipts)).length, 1);
+    assert.equal((await alice('GET', `/api/lucid/invocations/${run.id}`)).body.response, 'A shared answer.');
   });
   test('context is limited to this source and is not readable or controllable by others', async () => {
     await alice('POST', '/api/tasks', { title: 'PRIVATE SECRET TASK' });
@@ -115,7 +119,7 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     const run = (await comment()).body.lucidInvocation;
     const token = uuidv7();
     assert.equal((await bob('POST', `/api/lucid/invocations/${run.id}`, { action: 'claim', claimToken: token })).status, 404);
-    assert.equal((await carol('GET', `/api/lucid/invocations?taskId=${taskId}`)).status, 403);
+    assert.deepEqual((await carol('GET', `/api/lucid/invocations?taskId=${taskId}`)).body, []);
     assert.deepEqual((await bob('GET', '/api/lucid/invocations?pending=1')).body, []);
     const claimed = await action(run.id, 'claim', token);
     assert.equal(claimed.body.context.invoker.id, ALICE.id);
@@ -151,7 +155,7 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
       senderUserId: ALICE.id, senderKind: 'human' as const, content: 'Later discussion' })));
     assert.ok(!(await bob('GET', `/api/conversations/${conversationId}/messages`)).body.some((m: { id: string }) => m.id === source.id));
     const anchor = (await bob('GET', `/api/conversations/${conversationId}/messages?at=${source.id}`)).body;
-    assert.equal(anchor.length, 1); assert.equal(anchor[0].lucidInvocation.id, source.lucidInvocation.id);
+    assert.equal(anchor.length, 1); assert.equal(anchor[0].lucidInvocation, undefined);
     assert.deepEqual((await bob('GET', `/api/conversations/${conversationId}/messages?at=${uuidv7()}`)).body, []);
     assert.equal((await carol('GET', `/api/conversations/${conversationId}/messages?at=${source.id}`)).status, 404);
     assert.equal((await bob('GET', `/api/conversations/${conversationId}/messages?at=invalid`)).status, 400);
@@ -159,7 +163,103 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     await action(source.lucidInvocation.id, 'claim', token);
     const completed = await action(source.lucidInvocation.id, 'complete', token, { content: 'Latest answer' });
     const latest = (await bob('GET', `/api/conversations/${conversationId}/messages`)).body.at(-1);
-    assert.equal(latest.content, 'Latest answer'); assert.equal(latest.id, completed.body.invocation.replyId);
+    assert.equal(latest.content, 'Later discussion');
+    assert.equal(completed.body.invocation.hasPrivateReply, true);
+  });
+  test('migration preserves previously published replies without treating unrelated agent comments as shared answers', async () => {
+    const commentRun = (await comment()).body.lucidInvocation;
+    const messageRun = (await message()).body.lucidInvocation;
+    await db.insert(comments).values({ id: commentRun.replyId, taskId, userId: ALICE.id, content: 'Previously public comment', authorKind: 'agent' });
+    await db.insert(messages).values({ id: messageRun.replyId, conversationId, senderUserId: ALICE.id, content: 'Previously public message', senderKind: 'agent' });
+    const unrelated = await comment({ content: 'Unrelated agent comment', source: 'claude', invokeLucid: false });
+    const sql = readFileSync(new URL('../../../../packages/db/drizzle/0078_private_lucid_replies.sql', import.meta.url), 'utf8');
+    for (const statement of sql.split('--> statement-breakpoint').slice(2)) await db.execute(statement);
+    for (const run of [commentRun, messageRun]) {
+      const saved = (await alice('GET', `/api/lucid/invocations/${run.id}`)).body;
+      assert.equal(saved.invocation.sharedReplyId, run.replyId);
+      assert.match(saved.response, /^Previously public/);
+    }
+    assert.equal((await alice('GET', `/api/tasks/${taskId}/comments/${unrelated.body.id}`)).body.lucidInvocation, undefined);
+    assert.equal((await db.select().from(comments)).length, 3);
+  });
+  test('only the requester can read or share a reply, with one edited public copy on retries', async () => {
+    for (const kind of ['comment', 'message']) {
+      const sent = await (kind === 'comment' ? comment() : message());
+      const run = sent.body.lucidInvocation, token = uuidv7();
+      const endpoint = `/api/lucid/invocations/${run.id}`;
+      await action(run.id, 'claim', token);
+      await action(run.id, 'complete', token, { content: 'PRIVATE notes and a useful summary' });
+      for (const other of [bob, carol]) {
+        assert.equal((await other('GET', endpoint)).status, 404);
+        assert.equal((await other('POST', endpoint, { action: 'share', content: 'Leaked' })).status, 404);
+        assert.deepEqual((await other('GET', `/api/lucid/invocations?${kind === 'comment' ? `taskId=${taskId}` : `conversationId=${conversationId}`}`)).body, []);
+      }
+      const copies = await Promise.all(Array.from({ length: 2 }, () => alice('POST', endpoint, { action: 'share', content: 'A useful summary' })));
+      assert.ok(copies.every((r) => r.status === 200));
+      const sharedId = copies[0]!.body.invocation.sharedReplyId;
+      assert.equal(sharedId, copies[1]!.body.invocation.sharedReplyId);
+      assert.equal((await alice('GET', endpoint)).body.response, 'PRIVATE notes and a useful summary');
+      const path = kind === 'comment' ? `/api/tasks/${taskId}/comments` : `/api/conversations/${conversationId}/messages`;
+      const visible = (await bob('GET', path)).body;
+      const shared = visible.find((r: { id: string }) => r.id === sharedId);
+      assert.equal(shared.content, 'A useful summary');
+      assert.equal(shared.replyToId, sent.body.id);
+      assert.equal(shared.lucidInvocation, undefined);
+      assert.ok(!JSON.stringify(visible).includes('PRIVATE'));
+    }
+  });
+  test('private answers never reach the peer socket, inbox preview, unread count or notifications', async () => {
+    const { createRoomHandler } = await import('../room/index.js');
+    const room = new Hono();
+    const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app: room });
+    room.get('/room', createRoomHandler(upgradeWebSocket, async () => ({ id: BOB.id }), {
+      get: async () => null, observe: async () => { throw new Error('No daemon in this test'); },
+    }));
+    const server = serve({ fetch: room.fetch, hostname: '127.0.0.1', port: 0 });
+    injectWebSocket(server);
+    if (!server.listening) await new Promise<void>((resolve) => server.once('listening', resolve));
+    const port = (server.address() as { port: number }).port;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/room?role=phone`);
+    const frames: any[] = [];
+    socket.on('message', (raw) => frames.push(JSON.parse(raw.toString())));
+    try {
+      await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
+      const sent = await message(), run = sent.body.lucidInvocation, token = uuidv7();
+      await action(run.id, 'claim', token);
+      await action(run.id, 'complete', token, { content: 'PRIVATE response' });
+      const beforeShare = (await bob('GET', '/api/conversations')).body;
+      assert.ok(!JSON.stringify(beforeShare).includes('PRIVATE'));
+      assert.equal(beforeShare.find((r: { id: string }) => r.id === conversationId).unreadCount, 1);
+      assert.ok(!JSON.stringify((await bob('GET', '/api/notifications')).body).includes('PRIVATE'));
+      await alice('POST', `/api/lucid/invocations/${run.id}`, { action: 'share', content: 'Public excerpt' });
+      // A later shared frame is a barrier: all earlier writes use this same socket.
+      const deadline = Date.now() + 3000;
+      while (!frames.some((f) => f.message?.content === 'Public excerpt') && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      const delivered = frames.filter((f) => f.type === 'message');
+      assert.equal(delivered.length, 2);
+      assert.ok(delivered.every((f) => f.message.lucidInvocation === undefined));
+      assert.ok(!JSON.stringify(frames).includes('PRIVATE'));
+      assert.equal(delivered[1].message.content, 'Public excerpt');
+    } finally {
+      socket.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+  test('sharing rechecks source, blocks and current write access', async () => {
+    const sent = await bob('POST', `/api/tasks/${taskId}/comments`, { content: '@lucid help', invokeLucid: true });
+    const id = sent.body.lucidInvocation.id, token = uuidv7();
+    await bob('POST', `/api/lucid/invocations/${id}`, { action: 'claim', claimToken: token });
+    await bob('POST', `/api/lucid/invocations/${id}`, { action: 'complete', claimToken: token, content: 'Private answer' });
+    await db.delete(projectMembers).where(eq(projectMembers.userId, BOB.id));
+    assert.equal((await bob('GET', `/api/lucid/invocations/${id}`)).status, 403);
+    assert.equal((await bob('POST', `/api/lucid/invocations/${id}`, { action: 'share', content: 'Too late' })).status, 403);
+    const run = (await message()).body.lucidInvocation;
+    await action(run.id, 'claim', token);
+    await action(run.id, 'complete', token, { content: 'Private DM answer' });
+    await bob('PUT', `/api/messaging-safety/blocks/${ALICE.id}`);
+    assert.equal((await alice('POST', `/api/lucid/invocations/${run.id}`, { action: 'share', content: 'Blocked' })).status, 403);
+    assert.equal((await db.select().from(messages)).length, 1);
   });
   test('stop before claim or during execution prevents publication and retry', async () => {
     for (const started of [false, true]) {
@@ -192,7 +292,7 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
       assert.equal((await db.select().from(comments).where(eq(comments.id, run.replyId))).length, 0);
     }
   });
-  test('deleting a completed source preserves attribution and prevents replay', async () => {
+  test('deleting a completed source preserves private answers and prevents replay', async () => {
     for (const kind of ['comment', 'message']) {
       const sent = await (kind === 'comment' ? comment() : message());
       const run = sent.body.lucidInvocation, token = uuidv7();
@@ -202,12 +302,11 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
         await alice('DELETE', `/api/tasks/${taskId}/comments/${sent.body.id}`);
         assert.equal((await alice('GET', `/api/tasks/${taskId}/comments/${sent.body.id}`)).status, 404);
         assert.equal((await comment({ id: sent.body.id })).status, 409);
-        assert.equal((await bob('GET', `/api/tasks/${taskId}/comments/${done.body.invocation.replyId}`)).body.lucidInvocation.id, run.id);
+        assert.equal((await bob('GET', `/api/tasks/${taskId}/comments/${done.body.invocation.replyId}`)).status, 404);
       } else {
         await db.delete(messages).where(eq(messages.id, sent.body.id));
         assert.equal((await message({ id: sent.body.id })).status, 409);
-        const reply = (await bob('GET', `/api/conversations/${conversationId}/messages?at=${done.body.invocation.replyId}`)).body[0];
-        assert.equal(reply.lucidInvocation.id, run.id);
+        assert.deepEqual((await bob('GET', `/api/conversations/${conversationId}/messages?at=${done.body.invocation.replyId}`)).body, []);
       }
     }
     assert.equal((await db.select().from(lucidInvocations)).length, 2);
