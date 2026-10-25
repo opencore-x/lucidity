@@ -9,7 +9,7 @@ on your machine for scheduled briefings and interactive chat.
 Requires Node.js 22 or newer.
 
 ```sh
-npm install -g @opencorelabs/lucidity@0.9.5
+npm install -g @opencorelabs/lucidity@0.9.6
 lucidity setup
 ```
 
@@ -123,7 +123,7 @@ npm run verify:npm -- --local
 This builds the agent and its workspace dependencies, vendors the internal
 libraries as local file dependencies with a private Zod 3 copy for MCP, writes the publishable archive to `dist/npm/`, and verifies the CLI
 and MCP server from isolated global and local installations. A local publication
-uses `npm publish dist/npm/opencorelabs-lucidity-0.9.5.tgz --access public` and may
+uses `npm publish dist/npm/opencorelabs-lucidity-0.9.6.tgz --access public` and may
 require browser authentication. The GitHub publishing command below avoids that
 per-release login once npm trusts the workflow.
 The private workspace packages do not need separate npm publications.
@@ -151,7 +151,7 @@ Select the candidate branch or tag with `--ref` when it is elsewhere, and confir
 To publish an approved stable version from `main`, set its exact version explicitly:
 
 ```sh
-gh workflow run npm-package.yml --ref main -f publish=true -f version=0.9.5
+gh workflow run npm-package.yml --ref main -f publish=true -f version=0.9.6
 ```
 
 Replace the example version with the new version in `npm/package.json`. Publication builds on Apple Silicon macOS so the archive includes speech support, checks global and local installs on all three platforms, then publishes that same archive from a separate job. The job rejects mismatched versions, changed archive bytes and missing speech files. Ordinary check runs and tag pushes do not publish. Merging the workflow does not release anything.
