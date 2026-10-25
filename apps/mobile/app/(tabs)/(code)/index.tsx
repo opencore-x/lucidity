@@ -99,6 +99,7 @@ export default function CodeScreen() {
     reconnect,
     stop,
     dropQueued,
+    steer,
     steerQueued,
     closeSession,
     clearSession,
@@ -460,6 +461,9 @@ export default function CodeScreen() {
                   : 'You are working in main checkout'
             }
             onSubmit={submit}
+            onSteer={stoppableTurn(messages)
+              ? workerId ? (text) => worktrees.steer(workerId, text) : activeRepo ? (text) => steer(activeRepo, text) : undefined
+              : undefined}
             onSteerQueued={
               workerId ? (id) => worktrees.steerQueued(workerId, id) : activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
             }

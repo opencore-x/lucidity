@@ -1003,6 +1003,7 @@ export function ChatSurface({
   emptyNote,
   placeholder,
   onSubmit,
+  onSteer,
   onSteerQueued,
   onStop,
   onChangeText,
@@ -1041,6 +1042,7 @@ export function ChatSurface({
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
   /** Send a queued message to the running turn instead of starting a later turn. */
+  onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
   /**
@@ -1593,6 +1595,7 @@ export function ChatSurface({
                 disabled={editing}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
+                onSteer={onSteer}
                 onStop={sending ? onStop : undefined}
                 onChangeText={onChangeText}
                 voice={voice}

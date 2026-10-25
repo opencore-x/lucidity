@@ -9,6 +9,15 @@ the glass material even though its touch response still worked. Use a transparen
 Liquid Glass is available and retain a solid fallback for older builds. Review the resting
 surface as well as its interaction; a native effect does not guarantee a native appearance.
 
+## Verify modified Return with a hardware keyboard
+
+SwiftUI's multiline field can invoke `onSubmit` for Shift+Return as well as Return. Native
+newline replacement can also trigger submission and resign focus. Intercept the shortcut,
+suppress the submission it causes, and restore editor focus. Verify caret insertion, selection
+replacement and the next keystroke, not just the presence of a newline. The isolated
+`scripts/composer-keyboard-preview` probe checks those cases plus Cmd+Return steering and
+plain Return submission on iOS 26.5 without sending real messages.
+
 ## Keep local failures in their original history position
 
 A physical iPhone attachment test exposed an old “computer is not connected” reply

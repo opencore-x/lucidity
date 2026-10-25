@@ -242,6 +242,7 @@ export const LucidComposer = React.forwardRef<
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
+    onSteer?: (text: string) => Promise<void>;
     onStop?: () => void;
     disabled?: boolean;
     voice?: ComposerVoice;
