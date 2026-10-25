@@ -23,11 +23,13 @@ describe('private daily plans', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () 
     await alice('POST', `/api/projects/${project.id}/members`, { identifier: '@bob', access: 'edit' });
     const task = (await alice('POST', '/api/tasks', { title: 'Time blocking', projectId: project.id,
       dueDate: '2026-10-01T00:00:00Z', priority: 125 })).body;
+    const before = await alice('GET', `/api/tasks/${task.id}`);
+    assert.equal(before.status, 200);
     const fresh = newItem();
     const saved = await bob('PUT', path, input([link(task), fresh]));
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     assert.equal(saved.body.items[0].task.title, 'Time blocking');
-    assert.deepEqual((await alice('GET', `/api/tasks/${task.id}`)).body, task);
+    assert.deepEqual((await alice('GET', `/api/tasks/${task.id}`)).body, before.body);
     const created = (await bob('GET', `/api/tasks/${fresh.taskId}`)).body;
     assert.equal(created.userId, BOB.id); assert.equal(created.projectId, null); assert.equal(created.dueDate, null);
     assert.equal((await alice('GET', path)).body.plan, null);
