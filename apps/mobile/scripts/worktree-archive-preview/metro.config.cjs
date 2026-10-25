@@ -53,5 +53,5 @@ if (require.main === module) {
   const Metro = require(
     require.resolve('metro', { paths: [require.resolve('expo/metro-config')] })
   );
-  Metro.runServer(config, { host: '127.0.0.1' }).catch(console.error);
+  Metro.runServer(config, { host: process.env.ARCHIVE_PREVIEW_HOST || '127.0.0.1' }).catch(console.error);
 }

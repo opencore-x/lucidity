@@ -10,32 +10,44 @@ export function useComputerAvailability() {
   const online = useComputerStore((s) => s.online);
   return { canSend: online, detail: online ? '' : 'Connect your computer to restore worktrees.' };
 }
-let archived = true;
+const restoredWorkers = new Set<string>();
+const titles = [
+  'Fix chat command suggestions',
+  'Restore keyboard focus after sending',
+  'Keep bottom navigation in settings',
+  'Retry interrupted worktree setup',
+  'Improve attachment loading',
+  'Sync task comments',
+  'Refresh repository permissions',
+  'Fix chat command suggestions',
+];
+let sampleCount = 60;
 let restores = 0;
 export function reset() {
-  archived = true;
+  restoredWorkers.clear();
   restores = 0;
 }
 const client = {
   availability: () => ({ canSend: useComputerStore.getState().online }),
-  async workspaces(command: { action: string }) {
+  async workspaces(command: { action: string; workerId?: string }) {
     if (!useComputerStore.getState().online) throw new Error('Computer offline');
     await new Promise((resolve) => setTimeout(resolve, 500));
     if (command.action === 'restore') {
       restores++;
       if (useComputerStore.getState().fail) throw new Error('Could not restore files. Try again.');
-      archived = false;
+      restoredWorkers.add(command.workerId ?? 'archived-one');
     }
     return {
-      workers: [
-        {
-          workerId: 'archived-one',
-          repoId: 'example',
-          title: 'Fix chat command suggestions',
-          branch: 'fix/chat-command-suggestions',
-          state: archived ? 'archived' : 'ready',
-        },
-      ],
+      workers: Array.from({ length: sampleCount }, (_, index) => ({
+        workerId: index === 0 ? 'archived-one' : `archived-${index + 1}`,
+        repoId: 'example',
+        title: titles[index % titles.length],
+        branch: `fix/${['chat-command-suggestions', 'keyboard-focus', 'settings-navigation', 'setup-retry', 'attachment-loading', 'comment-sync', 'repo-permissions', 'chat-command-suggestions'][index % titles.length]}-${index + 1}`,
+        state: restoredWorkers.has(index === 0 ? 'archived-one' : `archived-${index + 1}`)
+          ? 'ready'
+          : 'archived',
+        updatedAt: new Date(Date.UTC(2026, 9, 25) - index * 3600000).toISOString(),
+      })),
       settings: { copy: [], archiveOnMerge: false, deleteBranchOnArchive: false },
     };
   },
@@ -45,6 +57,12 @@ export const restoreCount = () => restores;
 export const useLocalSearchParams = () => ({ repoId: 'example' });
 export const usePathname = () => '/code';
 export const Stack = { Screen: () => null };
+export const router = { push: () => {}, dismissTo: () => {} };
+export const useFocusEffect = () => {};
+export function setSampleCount(count: number) {
+  sampleCount = count;
+  reset();
+}
 export const useBarReserve = () => 64;
 export const useChromeInsets = () => ({ bottom: 64, left: 0, safeAreaExtra: 0 });
 

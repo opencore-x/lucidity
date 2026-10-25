@@ -162,3 +162,14 @@ The compact card looked correct, but tapping its accessible three-dot label did 
 ## Keep attachment loading inside the card's existing space
 
 The 25 October phone report found already-loaded attachments flashing “Looking in iCloud” while scrolling, with the transcript bouncing as that extra row appeared and disappeared. The preview effect depended on the receipt object's identity, so reconstructed history receipts restarted the native lookup and released the previous thumbnail. Key preview ownership by the file's content identity, path and size; share in-flight work and briefly retain offscreen snapshots with bounded count, bytes and lifetime. Invalidate on vault account changes and release late results. Loading, opening and unavailable states now use the existing one-line metadata slot and thumbnail area; full errors and retry live in a native alert. Measure the following message's position across these transitions and remounts, not only the settled card. Explicit detail expansion and text-size changes can still resize the card.
+
+## Recovery lists with dozens of items
+
+The 25 October archive review found that separate native List children for title,
+branch and action became three rows per worktree. A single-item fixture hid the
+problem. Group each worktree into one HStack with a title/branch VStack and a
+44-point restore icon, and put the searchable collection behind one Settings row.
+The first phone capture still spent too much space on an explanatory summary card;
+a section heading and header Refresh action let eight complete rows fit above the
+bottom bar. Validate with dozens of items and repeated titles, including search by
+branch and restoring exactly one result. The archive preview now uses 60 items.

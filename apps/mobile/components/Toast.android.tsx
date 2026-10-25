@@ -20,7 +20,7 @@ import { ANDROID_ACCENT } from '@/lib/androidTheme';
  * screens have no bar, so they sit just above the gesture area.
  */
 export function Toast() {
-  const { visible, message, handleUndo, onSettings, handleSettings } = useToastStore();
+  const { visible, message, actionLabel, handleUndo, onSettings, handleSettings } = useToastStore();
   const { bottom: bottomOffset, leading: leadingOffset } = useToastPlacement();
 
   if (!visible) return null;
@@ -34,12 +34,12 @@ export function Toast() {
       style={[styles.wrap, { bottom: bottomOffset, left: 16 + leadingOffset }]}
       pointerEvents="box-none">
       <View style={styles.bar}>
-        <Text style={styles.message} numberOfLines={onSettings ? 1 : undefined}>
+        <Text style={styles.message} numberOfLines={onSettings || actionLabel !== 'Undo' ? 1 : undefined}>
           {message}
         </Text>
         <Pressable
           onPress={handleUndo}
-          accessibilityLabel="Undo"
+          accessibilityLabel={actionLabel}
           accessibilityRole="button"
           android_ripple={{ color: '#FFFFFF22' }}
           style={onSettings ? styles.icon : styles.undo}
@@ -49,7 +49,7 @@ export function Toast() {
           {onSettings ? (
             <SfIcon name="arrow.uturn.backward" size={20} color={ANDROID_ACCENT.dark} />
           ) : (
-            <Text style={styles.undoText}>Undo</Text>
+            <Text style={styles.undoText}>{actionLabel}</Text>
           )}
         </Pressable>
         {onSettings ? (

@@ -23,7 +23,7 @@ import { useToastPlacement } from '@/components/toastPlacement';
  * the glass material itself is the native SwiftUI `HStack`.
  */
 export function Toast() {
-  const { visible, message, handleUndo, onSettings, handleSettings } = useToastStore();
+  const { visible, message, actionLabel, handleUndo, onSettings, handleSettings } = useToastStore();
   const { bottom: bottomOffset, leading: leadingOffset } = useToastPlacement();
   const { width } = useWindowDimensions();
   const { colorScheme } = useColorScheme();
@@ -52,10 +52,10 @@ export function Toast() {
           spacing={12}
           modifiers={[
             frame({ width: barWidth }),
-            padding({ horizontal: 16, vertical: onSettings ? 4 : 12 }),
+            padding({ horizontal: 16, vertical: onSettings || actionLabel !== 'Undo' ? 4 : 12 }),
             glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
           ]}>
-          <Text modifiers={onSettings ? [lineLimit(1)] : []}>{message}</Text>
+          <Text modifiers={onSettings || actionLabel !== 'Undo' ? [lineLimit(1)] : []}>{message}</Text>
           <Spacer />
           {onSettings ? (
             <HStack spacing={0}>
@@ -79,7 +79,14 @@ export function Toast() {
               </Button>
             </HStack>
           ) : (
-            <Button label="Undo" onPress={handleUndo} modifiers={[buttonStyle('borderless')]} />
+            <Button onPress={handleUndo} modifiers={[buttonStyle('borderless')]}>
+              <Text
+                modifiers={actionLabel !== 'Undo'
+                  ? [frame({ minHeight: 44 }), contentShape(shapes.rectangle())]
+                  : []}>
+                {actionLabel}
+              </Text>
+            </Button>
           )}
         </HStack>
       </Host>
