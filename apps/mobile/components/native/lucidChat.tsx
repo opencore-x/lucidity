@@ -1,5 +1,6 @@
 import { FileAttachment } from './FileAttachment';
 import { useIsLargeScreen } from '@/lib/responsive';
+import { useChatStopStore } from '@/stores/chatStopStore';
 import { playVideo } from '@/lib/playVideo';
 import { ArtifactCards } from '@/components/code/artifact-cards';
 import type { DiffChanges } from '@/lib/diffChanges';
@@ -1173,6 +1174,8 @@ export function ChatSurface({
     };
   }, [bottomInset, windowHeight]);
   const liftInset = keyboardUp ? 0 : bottomInset;
+  const navbarHasStop = useChatStopStore((state) => state.onStop !== null);
+  const stopInNavbar = wide && bottomInset > 0 && !keyboardUp && navbarHasStop;
 
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
   // floor would leave a dead band under the last message in the read-only sheet.
@@ -1531,7 +1534,7 @@ export function ChatSurface({
                     setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
                   }),
                 ]}>
-                {/* Send queues follow-ups; the composer has a separate Stop control. */}
+                {/* Keep Stop reachable when the keyboard covers navigation or no navbar exists. */}
                 <QueueStrip
                   messages={messages}
                   scheme={scheme}
@@ -1545,7 +1548,7 @@ export function ChatSurface({
                   placeholder={placeholder ?? ''}
                   onSubmit={onSubmit ?? (() => {})}
                   onSteer={onSteer}
-                  onStop={sending ? onStop : undefined}
+                  onStop={sending && !stopInNavbar ? onStop : undefined}
                   onChangeText={onChangeText}
                   voice={voice}
                   role={composerRole}
