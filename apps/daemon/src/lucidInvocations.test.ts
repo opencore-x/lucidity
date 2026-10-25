@@ -90,7 +90,8 @@ test('shared requests get the invoker MCP catalog with writes and deletes and ne
         assert.deepEqual(input.mcp, mcp);
         assert.equal(input.resume, undefined);
         assert.match(input.systemPrompt!, /explicitly requested writes and deletes/);
-        assert.match(input.systemPrompt!, /does not make all of its contents shareable/);
+        assert.match(input.systemPrompt!, /final answer is private to the invoking user/);
+        assert.match(input.systemPrompt!, /Only create a shared message or comment when the user explicitly asks/);
         return { text: 'Moved the requested task to Trash.' };
       };
       const worker = f.worker(undefined, (account, directory) => {
