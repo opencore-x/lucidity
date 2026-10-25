@@ -1,3 +1,4 @@
+import { HarnessFileSchema, FILE_MAX_COUNT } from '../files.js';
 import {
   VIDEO_MAX_CLIPS,
   VideoIdSchema,
@@ -123,6 +124,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   recoveryOf: z.uuidv7().optional(),
   recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
+  files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
   videos: z.array(VideoIdSchema).max(VIDEO_MAX_CLIPS).optional(),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
@@ -148,6 +150,8 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
    *  and this turn — so the daemon rejects the turn when reality disagrees, rather than
    *  committing onto a branch nobody was shown. Absent → no check. */
   expectedBranch: z.string().optional(),
+}).refine(request => (request.images?.length ?? 0) + (request.files?.length ?? 0) <= FILE_MAX_COUNT, {
+  message: 'Attach up to six files, photos, or video previews in one message.',
 });
 
 // List the repos this daemon will code in (its allowlist ids) — powers the phone's repo picker.

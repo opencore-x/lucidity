@@ -59,7 +59,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.usage ? ['usage'] : []),
       ...(opts.commands ? ['commands'] : []),
       ...(opts.controls ? ['permission', 'steer'] : []),
-      ...(opts.codeHandler ? ['code'] : []),
+      ...(opts.codeHandler ? ['code', 'file-attachments'] : []),
       ...(opts.workspaces ? ['workspaces', 'checkout-history', 'repo-settings', 'worktree-delete'] : []),
       ...(opts.cloneHandler ? ['clone'] : []),
       ...(opts.attention ? ['attention'] : []),

@@ -291,6 +291,20 @@ test('an AbortError from the executor never reaches the phone as an error frame'
   }
 });
 
+test('documents reach the executor as file context while photos remain vision inputs', async () => {
+  const repo = initRepo();
+  const files = [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' }];
+  const executor = fakeExecutor([[{ type: 'done', text: 'Read', sessionId: 'sid' }]]);
+  try {
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Read the report', files, mode: 'in-place' }, {
+      repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, allowInPlace: true,
+      fileContext: async received => { assert.deepEqual(received, files); return 'Attached file: /tmp/Report.pdf'; },
+    });
+    assert.match(executor.calls[0]!.userPrompt, /Attached file: \/tmp\/Report.pdf/);
+    assert.equal(executor.calls[0]!.images, undefined);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
 test('in-place commit workflow reaches fresh chats, existing chats, and fresh retries', async () => {
   const repo = initRepo();
   const prompt = 'Rename the project.\nLeave this change uncommitted for review.';
