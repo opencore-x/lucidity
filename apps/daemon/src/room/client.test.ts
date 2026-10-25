@@ -768,11 +768,12 @@ test('code → a handoff to the other provider reaches the handler with its conv
   assert.deepEqual(seen[0]?.handoff, handoff);
 });
 
-test('code → attached photos reach the handler as vision inputs', async () => {
+test('code → attached photos and documents reach the handler separately', async () => {
   const { deps } = harness();
-  const seen: { images?: unknown[] }[] = [];
+  const seen: { images?: unknown[]; files?: unknown[] }[] = [];
   deps.codeHandler = async (req) => void seen.push(req);
   const images = [{ mediaType: 'image/png', dataBase64: 'AAAA' }];
+  const files = [{ name: 'report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' }];
   await dispatchRequest(
     JSON.stringify({
       id: rid(13),
@@ -780,10 +781,12 @@ test('code → attached photos reach the handler as vision inputs', async () => 
       repoId: 'r',
       prompt: 'fix this',
       images,
+      files,
     }),
     deps,
   );
   assert.deepEqual(seen[0]?.images, images);
+  assert.deepEqual(seen[0]?.files, files);
 });
 
 // A redacted config view the daemon's getConfig/setConfig deps would return.

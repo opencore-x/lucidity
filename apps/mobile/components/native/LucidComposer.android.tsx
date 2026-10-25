@@ -1,3 +1,4 @@
+import { FileAttachment } from './FileAttachment';
 import { useVideoAttachment } from '@/hooks/useVideoAttachment';
 import { playVideo } from '@/lib/playVideo';
 import { noteKeystroke, perf } from '@/lib/perfMeter';
@@ -31,7 +32,7 @@ import {
 } from 'react-native';
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 
-import { VIDEO_MAX_CLIPS, effortLabel } from '@lucidity/shared';
+import { effortLabel } from '@lucidity/shared';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -46,7 +47,6 @@ import { useModelSheetStore } from '@/stores/modelSheetStore';
 import {
   type ComposerImage,
   MAX_IMAGES,
-  pickFromLibrary,
   takePhoto,
   hasClipboardImage,
   watchClipboardImage,
@@ -242,6 +242,7 @@ export const LucidComposer = React.forwardRef<
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
+    onSteer?: (text: string) => Promise<void>;
     onStop?: () => void;
     disabled?: boolean;
     voice?: ComposerVoice;
@@ -471,7 +472,7 @@ export const LucidComposer = React.forwardRef<
     }
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
-    if (images.length && !supportsImages) {
+    if (images.some(image => !image.file) && !supportsImages) {
       Alert.alert(
         'Images are not supported here yet',
         'Remove the attachments or keep this draft for a compatible chat.'
@@ -510,8 +511,12 @@ export const LucidComposer = React.forwardRef<
     }
     if (videoWork.busy) return;
     const hasVideo = images.some(image => image.video);
-    if (hasVideo && feature !== 'code') {
-      Alert.alert('Video attachments', 'Videos are supported in coding chats.');
+    if (images.some(image => image.file) && !client?.availability('file-attachments').canSend) {
+      Alert.alert('Files unavailable', 'Connect to an updated computer to send documents. Your draft is kept.');
+      return;
+    }
+    if (images.some(image => image.video || image.file) && feature !== 'code') {
+      Alert.alert('Attachments', 'Videos and documents are supported in coding chats.');
       return;
     }
     if (hasVideo && !(await videoWork.upload(images))) return;
@@ -543,8 +548,8 @@ export const LucidComposer = React.forwardRef<
   ) : null;
 
   const attachActions: MenuAction[] = [
-    { id: 'library', title: 'Photo Library' },
-    ...(feature === 'code' && images.filter(image => image.video).length < VIDEO_MAX_CLIPS ? [{ id: 'video', title: 'Video Library' }, { id: 'video-file', title: 'Video from Files' }] : []),
+    { id: 'library', title: 'Gallery' },
+    { id: 'files', title: 'Files' },
     { id: 'camera', title: 'Take Photo' },
     ...(canPaste ? [{ id: 'paste', title: 'Paste' }] : []),
   ];
@@ -601,6 +606,7 @@ export const LucidComposer = React.forwardRef<
           <View style={styles.thumbRow}>
             {images.map((img) => (
               <View key={img.uri}>
+                {img.file ? <FileAttachment attachment={img} size={thumbSize} /> : (
                 <Pressable disabled={!img.video || videoWork.busy} onPress={() => img.video && playVideo(img.video.uri)} accessible={!!img.video} accessibilityLabel={img.video ? "Play attached video" : undefined} accessibilityRole={img.video ? "button" : undefined}>
                 <RNImage
                   source={{ uri: img.uri }}
@@ -608,13 +614,14 @@ export const LucidComposer = React.forwardRef<
                   resizeMode="cover"
                 />
                 </Pressable>
+                )}
                 {img.video ? <Text style={styles.transcribing}>{Math.ceil(img.video.duration)}s · {(img.video.size / 1048576).toFixed(1)} MB</Text> : null}
                 <Pressable
                   disabled={videoWork.busy}
                   onPress={() => removeImage(img.uri)}
                   hitSlop={HIT_SLOP}
                   accessibilityRole="button"
-                  accessibilityLabel="Remove photo"
+                  accessibilityLabel={img.file ? `Remove ${img.file.name}` : img.video ? "Remove video" : "Remove photo"}
                   style={styles.thumbClose}>
                   <SfIcon name="xmark.circle.fill" size={20} color="#FFFFFFEE" />
                 </Pressable>
@@ -669,7 +676,11 @@ export const LucidComposer = React.forwardRef<
               setHasText(t.trim().length > 0);
               onChangeTextRef.current?.(t);
             }}
-            style={[styles.field, { color: COLORS[scheme].foreground }]}
+            style={[
+              styles.field,
+              role === 'code' && styles.codeField,
+              { color: COLORS[scheme].foreground },
+            ]}
           />
         )}
 
@@ -691,9 +702,8 @@ export const LucidComposer = React.forwardRef<
                 actions={attachActions}
                 onPressAction={({ nativeEvent }) => {
                   if (nativeEvent.event === 'library')
-                    void pickFromLibrary(remaining).then(addImages);
-                  else if (nativeEvent.event === 'video') void videoWork.pick(false);
-                  else if (nativeEvent.event === 'video-file') void videoWork.pick(true);
+                    void videoWork.pick('gallery', feature === 'code');
+                  else if (nativeEvent.event === 'files') void videoWork.pick('files', feature === 'code');
                   else if (nativeEvent.event === 'camera') void takePhoto().then(addImages);
                   else if (nativeEvent.event === 'paste')
                     void pasteImageFromClipboard().then(addImages);
@@ -785,15 +795,15 @@ const styles = StyleSheet.create({
   thumbRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   thumbClose: { position: 'absolute', top: -4, right: -4 },
   field: {
-    minHeight: CONTROL_BOX,
-    maxHeight: FIELD_MAX_HEIGHT,
+    minHeight: CONTROL_BOX + 8,
+    maxHeight: FIELD_MAX_HEIGHT + 8,
     fontSize: 16,
-    // Android's EditText carries its own padding from the platform style, which would sit the
-    // text off-centre in the min-height box and widen the whole card.
-    padding: 0,
+    // Match the iOS field's extra inset while preserving the space available for text.
+    padding: 4,
     textAlignVertical: 'center',
   },
   controls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  codeField: { minHeight: 56, lineHeight: 24, textAlignVertical: 'top' },
   sendControls: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   spacer: { flex: 1 },
   attach: { alignItems: 'center', justifyContent: 'center' },

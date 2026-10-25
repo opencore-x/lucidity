@@ -121,3 +121,11 @@ Confirmed: remove the personal time-of-day greeting from Today. Keep the date an
 Prefer compact attachment bubbles with a small thumbnail and Liquid Glass. The previous tall image, full caption and action row took too much room in the conversation. Keep the file easy to open and make the full caption and secondary actions available without expanding every attachment by default.
 
 Keep Lucid's head mark in comment author rows small, like a normal chat avatar. It should sit beside the author name without dominating the row.
+
+Use one Gallery picker for photos and videos, Files for documents and media, and keep Take Photo. Show Paste when a clipboard image is available.
+
+## iPad navigation, 26 October 2026
+
+Use bottom navigation on iPad, matching the iPhone's placement. Show all destinations directly when the window has room, without grouping them inside the last button. Keep the bar compact and centered, sized around its icons rather than stretched edge to edge. Use the compact bar for narrow Split View windows.
+
+On wide iPad chat layouts, keep the composer and bottom navigation visible while scrolling. Place floating speaker/jump controls and session actions in the left and right margins, clear of the conversation. Preserve the phone layout and scroll behavior in compact windows.

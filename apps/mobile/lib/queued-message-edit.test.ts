@@ -189,3 +189,19 @@ test('sending, started, observed and unpaired turns cannot be edited', async () 
     /no longer queued/,
   );
 });
+
+test('editing a document restores its bytes and MIME type before withdrawing the queued turn', async () => {
+  const file = { name: 'Report.pdf', mediaType: 'application/pdf' };
+  const withFile = [{ ...messages[0]!, images: [{ uri: 'report.pdf', file }] }, messages[1]!];
+  let cancelled = false;
+  const options = {
+    id: 'queued', messages: withFile, assertDraftAvailable: () => {},
+    readImage: async () => 'cGRm', cancel: async () => { cancelled = true; },
+  };
+  await assert.rejects(takeQueuedDraft({ ...options, validateFile: async () => { throw new Error('File missing'); } }), /File missing/);
+  assert.equal(cancelled, false);
+  const draft = await takeQueuedDraft(options);
+  assert.equal(cancelled, true);
+  assert.deepEqual(draft.images[0]?.file, { ...file, dataBase64: 'cGRm' });
+  assert.equal(draft.images[0]?.dataBase64, '');
+});

@@ -1,3 +1,4 @@
+import { attachmentEcho } from '@/lib/attachmentPayload';
 import { router } from 'expo-router';
 import { showWorktreeRestoredToast } from '@/lib/worktreeRestoreToast';
 import { useToastStore } from '@/stores/toastStore';
@@ -8,7 +9,7 @@ import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/li
 import { computerAvailability, sessionProvider, withArtifact, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
-import { canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { anchorSteering, settleQueuedMessage, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
   useComputerDraftStore,
@@ -176,12 +177,8 @@ export function useWorktrees() {
           if (!lane) return previous;
           const at = lane.messages.findIndex((m) => m.id === messageId);
           if (at < 0) return previous;
-          const from =
-            remove === 'cancel' && lane.messages[at - 1]?.role === 'user'
-              ? at - 1
-              : at;
           const messages = remove
-            ? [...lane.messages.slice(0, from), ...lane.messages.slice(at + 1)]
+            ? settleQueuedMessage(lane.messages, messageId, remove)
             : lane.messages.map((m) => (m.id === messageId ? fn(m) : m));
           const running = messages.findLast(
             (m) => m.role === 'lucid' && m.state === 'streaming',
@@ -376,7 +373,7 @@ export function useWorktrees() {
       if (resendId) {
         const index = lane.messages.findIndex(message => message.id === resendId);
         const user = lane.messages.slice(0, index).reverse().find(message => message.role === 'user');
-        if (user?.images?.some(image => image.video) && canResendTurn(lane.messages[index])) {
+        if (user?.images?.some(image => image.video || image.file) && canResendTurn(lane.messages[index])) {
           void restoreVideoDraft(`worker:${workerId}`, user.text, user.images);
           return;
         }
@@ -425,7 +422,7 @@ export function useWorktrees() {
       const draftAccount = useComputerDraftStore.getState().account;
       const requestId = client.code(
         repoId,
-        prompt.trim() ? prompt : 'Inspect the attached media.',
+        prompt.trim() ? prompt : 'Inspect the attachments.',
         {
           ...cb,
           onError: (error, seq, errorCode) => {
@@ -458,7 +455,7 @@ export function useWorktrees() {
                     ...s.workers[workerId].messages.map((m) =>
                       m.id === resendId ? { ...m, resent: true } : m,
                     ),
-                    { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(({ uri, video }) => ({ uri, video })) },
+                    { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho) },
                     {
                       id: messageId,
                       role: 'lucid',
@@ -577,6 +574,22 @@ export function useWorktrees() {
       ? { sinceSeq: running.lastSeq ?? 0, cb: workerTurnCallbacks(workerId, running.id) }
       : undefined);
   }, [workerTurnCallbacks]);
+
+  const steer = React.useCallback(async (workerId: string, text: string): Promise<void> => {
+    const lane = stateRef.current.workers[workerId];
+    const active = lane && stoppableTurn(lane.messages);
+    const client = getSharedRoomClient();
+    if (!client || !active?.requestId) throw new Error('This worktree has no running turn. Your draft is kept.');
+    await client.steer(active.requestId, text);
+    setState(previous => {
+      const current = previous.workers[workerId];
+      if (!current) return previous;
+      return { ...previous, workers: { ...previous.workers, [workerId]: { ...current, messages: [
+        ...current.messages,
+        anchorSteering({ id: uuidv7(), role: 'user', text }, active),
+      ] } } };
+    });
+  }, []);
 
   const steerQueued = React.useCallback(
     async (workerId: string, id: string) => {
@@ -852,6 +865,7 @@ export function useWorktrees() {
     dropQueued,
     sendToWorker,
     continueWith,
+    steer,
     steerQueued,
     removeWorker,
     archivingWorkers,

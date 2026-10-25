@@ -99,6 +99,7 @@ export default function CodeScreen() {
     reconnect,
     stop,
     dropQueued,
+    steer,
     steerQueued,
     closeSession,
     clearSession,
@@ -453,9 +454,16 @@ export default function CodeScreen() {
             }
             emptyNote={emptyNote}
             placeholder={
-              activeRepo ? 'Lucid works alongside you' : 'Pick a repo…'
+              !activeRepo
+                ? 'Pick a repo…'
+                : workerId
+                  ? 'You are working in a worktree'
+                  : 'You are working in main checkout'
             }
             onSubmit={submit}
+            onSteer={stoppableTurn(messages)
+              ? workerId ? (text) => worktrees.steer(workerId, text) : activeRepo ? (text) => steer(activeRepo, text) : undefined
+              : undefined}
             onSteerQueued={
               workerId ? (id) => worktrees.steerQueued(workerId, id) : activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
             }

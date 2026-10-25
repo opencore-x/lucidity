@@ -9,4 +9,5 @@ export interface ComposerVideo {
 export interface AttachmentEcho {
   uri: string;
   video?: ComposerVideo;
+  file?: Pick<import('@lucidity/shared').HarnessFile, 'name' | 'mediaType'>;
 }

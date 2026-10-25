@@ -1,3 +1,4 @@
+import type { HarnessFile } from '@lucidity/shared';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
 import { computerId, computerRuntime } from './computer.js';
@@ -98,6 +99,7 @@ export type CodeHandler = (
     repoId: string;
     prompt: string;
     images?: HarnessImage[];
+    files?: HarnessFile[];
     videos?: string[];
     resume?: string;
     provider?: AgentProvider;
@@ -832,6 +834,7 @@ export async function dispatchRequest(
             repoId: req.repoId,
             prompt: req.prompt,
             images: req.images,
+            ...(req.files?.length ? { files: req.files } : {}),
             ...(req.videos?.length ? { videos: req.videos } : {}),
             resume: req.resume,
             provider: req.provider,

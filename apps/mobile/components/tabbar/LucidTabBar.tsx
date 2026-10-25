@@ -103,6 +103,7 @@ export function LucidTabBar({
   onLucidPress,
   stopAction,
   accessory,
+  showAllDestinations = false,
 }: Pick<BottomTabBarProps, 'state' | 'navigation'> & {
   insets: { bottom: number };
   showLucid: boolean;
@@ -114,6 +115,7 @@ export function LucidTabBar({
    */
   stopAction?: (() => void) | null;
   accessory?: ReactNode;
+  showAllDestinations?: boolean;
 }) {
   const menuProgress = useSharedValue(0);
   // Where the menu is *heading* (0 closed, 1 open), as opposed to where the spring currently is.
@@ -129,14 +131,20 @@ export function LucidTabBar({
   // Which slots are on the bar, and the geometry that follows from how many there are. Everything
   // downstream — glow seeding, drag hit-testing, the icons' collapse — reads this rather than a
   // module constant, because the bar is whatever arrangement the person chose.
-  const { destinations, geometry, overflow } = useTabSlots();
+  const { destinations, geometry, overflow } = useTabSlots(showAllDestinations);
   const { circleIndex, centerXs: slotCenterXs, pillWidth } = geometry;
+  const expandedBarStyle = showAllDestinations
+    ? { width: pillWidth + TAB_BAR_GAP + LUCID_BUTTON_SIZE, alignSelf: 'center' as const }
+    : undefined;
   // Only the backdrop's height is needed here; the pill's width arrives already baked into the
   // geometry above, so there is one live-width path rather than two that can disagree.
   const { backdropHeight } = useBarMetrics();
   const tabs = React.useMemo<PillTab[]>(
-    () => [...destinations.map((d) => ({ icon: d.icon, label: d.label })), CIRCLE_TAB],
-    [destinations]
+    () => [
+      ...destinations.map((d) => ({ icon: d.icon, label: d.label })),
+      ...(circleIndex >= 0 ? [CIRCLE_TAB] : []),
+    ],
+    [destinations, circleIndex]
   );
 
   // The panel is as tall as its list, and the list is exactly what isn't on the bar.
@@ -251,7 +259,7 @@ export function LucidTabBar({
   // through the transcript is exactly what you do while a reply streams — which would slide the
   // interrupt off-screen at the one moment it's the control you want. Pinned, not exempted from
   // the store, so the scroll surface needs to know nothing about this.
-  const hidden = useTabBarStore((s) => s.hidden) && !stopping;
+  const hidden = useTabBarStore((s) => s.hidden) && !stopping && !showAllDestinations;
   const hideProgress = useSharedValue(0);
   const barTravel =
     (accessory ? ACCESSORY_HEIGHT + TAB_BAR_GAP : 0) +
@@ -307,13 +315,13 @@ export function LucidTabBar({
           fixed height or the single line inside it overflows. Hidden while the menu is open, so
           the 420pt panel doesn't grow up through it. */}
       {accessory ? (
-        <Animated.View style={accessoryStyle}>
+        <Animated.View style={[accessoryStyle, expandedBarStyle]}>
           <GlassMaterial borderRadius={ACCESSORY_HEIGHT / 2} style={styles.accessory}>
             {accessory}
           </GlassMaterial>
         </Animated.View>
       ) : null}
-      <View style={styles.row} pointerEvents="box-none">
+      <View style={[styles.row, expandedBarStyle]} pointerEvents="box-none">
         <TabBarPill
           tabs={tabs}
           circleIndex={circleIndex}
@@ -437,7 +445,12 @@ function usePillGestures(
 
         // Latched: once the drag has become a menu pull, dragging back down doesn't silently
         // turn it into a tab switch.
-        if (ovY < MENU_DRAG_THRESHOLD && !menuTriggeredByDrag.get() && menuTarget.get() < 0.5) {
+        if (
+          circleIndex >= 0 &&
+          ovY < MENU_DRAG_THRESHOLD &&
+          !menuTriggeredByDrag.get() &&
+          menuTarget.get() < 0.5
+        ) {
           menuTriggeredByDrag.set(true);
           hoveredTab.set(-1);
           scheduleOnRN(toggleMenu);
@@ -485,7 +498,7 @@ function usePillGestures(
           scheduleOnRN(selectionTick);
         } else {
           hoveredTab.set(-1);
-          if (commitTab === circleIndex) {
+          if (circleIndex >= 0 && commitTab === circleIndex) {
             scheduleOnRN(toggleMenu);
             scheduleOnRN(selectionTick);
           }

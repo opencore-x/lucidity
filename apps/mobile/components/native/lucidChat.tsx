@@ -1,3 +1,6 @@
+import { FileAttachment } from './FileAttachment';
+import { useIsLargeScreen } from '@/lib/responsive';
+import { useChatStopStore } from '@/stores/chatStopStore';
 import { playVideo } from '@/lib/playVideo';
 import { ArtifactCards } from '@/components/code/artifact-cards';
 import type { DiffChanges } from '@/lib/diffChanges';
@@ -518,7 +521,7 @@ const UserBubble = React.memo(function UserBubble({
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
         <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
           {images.map((img) => (
-            <VStack key={img.uri} spacing={3}><Image
+            <VStack key={img.uri} spacing={3}>{img.file ? <FileAttachment attachment={img} size={thumbSize} /> : <Image
               uiImage={img.uri}
               modifiers={[
                 resizable(),
@@ -527,7 +530,7 @@ const UserBubble = React.memo(function UserBubble({
                 clipShape('roundedRectangle', 14),
                 onTapGesture(() => { if (img.video) playVideo(img.video.uri); }),
               ]}
-            />{img.video ? <Button label={`Play · ${Math.ceil(img.video.duration)}s`} onPress={() => playVideo(img.video!.uri)} /> : null}</VStack>
+            />}{img.video ? <Button label={`Play · ${Math.ceil(img.video.duration)}s`} onPress={() => playVideo(img.video!.uri)} /> : null}</VStack>
           ))}
         </HStack>
       ) : null}
@@ -1003,6 +1006,7 @@ export function ChatSurface({
   emptyNote,
   placeholder,
   onSubmit,
+  onSteer,
   onSteerQueued,
   onStop,
   onChangeText,
@@ -1041,6 +1045,7 @@ export function ChatSurface({
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
   /** Send a queued message to the running turn instead of starting a later turn. */
+  onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
   /**
@@ -1106,18 +1111,30 @@ export function ChatSurface({
     voiceOpen: voice?.open,
   });
 
-  // While scrolling up through history the full-width composer slides away so the transcript
+  // On compact screens, scrolling up through history slides the composer away so the transcript
   // gets the full page. It can never get stuck hidden: tapping anywhere in the transcript brings
   // it straight back (and opens the keyboard), and it also auto-returns whenever the
   // bottom-anchored scroll settles back at the latest message. The session fabs stay visible at
   // all times.
-  const [composerHidden, setComposerHidden] = React.useState(false);
+  const wide = useIsLargeScreen();
+  const wideRef = React.useRef(wide);
+  wideRef.current = wide;
+  const [hideComposer, setComposerHidden] = React.useState(false);
+  const composerHidden = !wide && hideComposer;
   // The session fabs slide fully off the right edge while the transcript is being actively
   // scrolled, and snap back the instant it settles. Unlike `composerHidden` this is keyed purely
   // on scroll PHASE, not on being near the bottom — so it can never get stuck hidden: any idle
   // settle (even scrolled far up) returns them. It only ever translates + `disabled`s the column,
   // never fades it, because opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
-  const [fabHidden, setFabHidden] = React.useState(false);
+  const [hideFabs, setFabHidden] = React.useState(false);
+  const fabHidden = !wide && hideFabs;
+  React.useEffect(() => {
+    if (wide) {
+      setComposerHidden(false);
+      setFabHidden(false);
+      useTabBarStore.getState().setHidden(false);
+    }
+  }, [wide]);
   // The floating bottom stack, measured rather than assumed, so the transcript can reserve exactly
   // what it covers and the newest message always clears the fab column. A fixed guess can't work:
   // the Ask pod floats one fab, the Code tab three, and the interrupt column comes and goes
@@ -1157,6 +1174,8 @@ export function ChatSurface({
     };
   }, [bottomInset, windowHeight]);
   const liftInset = keyboardUp ? 0 : bottomInset;
+  const navbarHasStop = useChatStopStore((state) => state.onStop !== null);
+  const stopInNavbar = wide && bottomInset > 0 && !keyboardUp && navbarHasStop;
 
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
   // floor would leave a dead band under the last message in the read-only sheet.
@@ -1169,7 +1188,7 @@ export function ChatSurface({
     ? BOTTOM_RESERVE_GAP
     : Math.max(
         BOTTOM_RESERVE_MIN,
-        fabStackHeight + composerHeight + BOTTOM_STACK_SPACING + BOTTOM_RESERVE_GAP
+        (wide ? 0 : fabStackHeight + BOTTOM_STACK_SPACING) + composerHeight + BOTTOM_RESERVE_GAP
       ) + bottomInset;
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
@@ -1279,16 +1298,18 @@ export function ChatSurface({
       // them — otherwise every incoming reply would flick them away.
       const scrolling = phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
       perf.scrolling(scrolling);
-      setFabHidden(scrolling);
+      setFabHidden(!wideRef.current && scrolling);
       // The tab bar goes with them, the way iOS 26 minimizes a native one under a moving scroll
       // view. Only from a surface actually docked under the bar (`bottomInset`) — the read-only
       // transcript sheet is presented over it and has no business moving it.
-      if (barDockedRef.current) useTabBarStore.getState().setHidden(scrolling);
+      if (barDockedRef.current) useTabBarStore.getState().setHidden(!wideRef.current && scrolling);
 
       const remaining = geo.contentHeight - geo.containerHeight - geo.contentOffsetY;
       // The composer returns only right at the end, and only on a settled scroll.
       const nearBottom = remaining <= 48;
-      if (phase === 'idle') {
+      if (wideRef.current) {
+        setComposerHidden(false);
+      } else if (phase === 'idle') {
         if (nearBottom) setComposerHidden(false);
       } else if (!nearBottom) {
         setComposerHidden(true);
@@ -1485,32 +1506,69 @@ export function ChatSurface({
             can't get stuck hidden because tapping anywhere in the transcript brings it straight
             back (see the `onTapGesture` above). */}
         {readOnly ? null : (
-          <VStack
-            spacing={12}
-            alignment="trailing"
+          <ZStack
+            alignment="bottom"
             modifiers={[
               frame({ maxWidth: Infinity }),
-              // Lift the whole column clear of the floating bar; eases to 0 as the keyboard rises so
-              // it never floats a gap above the keys. `bottom` composes with SwiftUI's own keyboard
-              // avoidance — down: bar-height above the edge; up: flush above the keyboard.
-              padding({ horizontal: gutter, bottom: liftInset }),
+              padding({ bottom: liftInset }),
               animation(Animation.easeInOut({ duration: 0.25 }), liftInset),
             ]}>
-            {/* A right-aligned column holding the caller's session fabs. While the transcript is being
-              scrolled it slides fully off the right edge (`FAB_HIDE_OFFSET`) and returns the moment
-              the scroll settles, so it's out of the way of content but never permanently in it.
-              Two hard-won rules from the reverted first attempt (see `fabHidden`):
-                • Translate, don't fade. `.offset` moves the pixels; opacity/scaleEffect on a Menu
-                  misaligns its tap region and drops taps through to the composer behind.
-                • `.offset` keeps the hit-frame at the original slot, so a slid-away fab would still
-                  catch taps over the transcript — `disabled(fabHidden)` is what removes it. */}
-            {/* One row, three slots — silence left, stop-the-reply centre, session fabs right — so
-              they hide together and are measured together. Bottom-aligned: the stacks are
-              different heights, and what has to line up is their lowest circle, not their tops. */}
+            {/* Keep the same view tree when resizing: drafts, focus and native menus survive.
+                Wide layouts place controls beside the composer; phones retain the row above it. */}
+            <VStack spacing={0}>
+              <Spacer modifiers={[frame({ height: wide ? 0 : fabStackHeight + 12 })]} />
+              <VStack
+                spacing={0}
+                modifiers={[
+                  padding({ horizontal: gutter }),
+                  frame({ maxWidth: Infinity, height: composerHidden ? 0 : undefined }),
+                  offset({ y: composerHidden ? 180 : 0 }),
+                  opacity(composerHidden ? 0 : 1),
+                  disabled(composerHidden),
+                  animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
+                  // The other half of the reserve. Only latched while visible — a hidden composer
+                  // measures 0, and letting that through would shrink the transcript's content height
+                  // partway through the very scroll that hid it.
+                  onGeometryChange(({ height }) => {
+                    if (composerHidden || height < 1) return;
+                    setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
+                  }),
+                ]}>
+                {/* Keep Stop reachable when the keyboard covers navigation or no navbar exists. */}
+                <QueueStrip
+                  messages={messages}
+                  scheme={scheme}
+                  onDrop={onDropQueued}
+                  onEdit={onDropQueued ? edit : undefined}
+                  onSteer={onSteerQueued}
+                />
+                <LucidComposer
+                  ref={composerRef}
+                  disabled={editing}
+                  placeholder={placeholder ?? ''}
+                  onSubmit={onSubmit ?? (() => {})}
+                  onSteer={onSteer}
+                  onStop={sending && !stopInNavbar ? onStop : undefined}
+                  onChangeText={onChangeText}
+                  voice={voice}
+                  role={composerRole}
+                  feature={feature}
+                  draftKey={draftKey}
+                  commandSessionId={commandSessionId}
+                  commandContext={commandContext}
+                  provider={provider}
+                  onContinueWith={onContinueWith}
+                  supportsImages={supportsImages}
+                />
+              </VStack>
+            </VStack>
             <HStack
               alignment="bottom"
               modifiers={[
                 frame({ maxWidth: Infinity }),
+                padding({ horizontal: wide ? 0 : gutter }),
+                offset({ y: wide ? 0 : -(composerHidden ? 12 : composerHeight + 12) }),
+                animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
                 // Half of the transcript's end reserve. Guarded against no-op writes: geometry fires
                 // on every layout pass, and an unconditional setState would re-render the transcript
                 // each time. Unaffected by the x-hide, which offsets without changing layout.
@@ -1556,57 +1614,7 @@ export function ChatSurface({
                 {fab}
               </VStack>
             </HStack>
-            {/* The real composer stays mounted (drafts survive) but slides down + fades while
-              scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what
-              stops a hidden composer invisibly focusing.
-
-              The collapsing height is what `.offset` alone can't do: offset moves pixels but keeps
-              the layout slot, so a faded-out composer still held the fab column ~100pt up the
-              screen with nothing under it. Zeroing the frame drops the fabs to the bottom edge with
-              it, and they animate down together. */}
-            <VStack
-              spacing={0}
-              modifiers={[
-                frame({ maxWidth: Infinity, height: composerHidden ? 0 : undefined }),
-                offset({ y: composerHidden ? 180 : 0 }),
-                opacity(composerHidden ? 0 : 1),
-                disabled(composerHidden),
-                animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
-                // The other half of the reserve. Only latched while visible — a hidden composer
-                // measures 0, and letting that through would shrink the transcript's content height
-                // partway through the very scroll that hid it.
-                onGeometryChange(({ height }) => {
-                  if (composerHidden || height < 1) return;
-                  setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
-                }),
-              ]}>
-              {/* Send queues follow-ups; the composer has a separate Stop control. */}
-              <QueueStrip
-                messages={messages}
-                scheme={scheme}
-                onDrop={onDropQueued}
-                onEdit={onDropQueued ? edit : undefined}
-                onSteer={onSteerQueued}
-              />
-              <LucidComposer
-                ref={composerRef}
-                disabled={editing}
-                placeholder={placeholder ?? ''}
-                onSubmit={onSubmit ?? (() => {})}
-                onStop={sending ? onStop : undefined}
-                onChangeText={onChangeText}
-                voice={voice}
-                role={composerRole}
-                feature={feature}
-                draftKey={draftKey}
-                commandSessionId={commandSessionId}
-                commandContext={commandContext}
-                provider={provider}
-                onContinueWith={onContinueWith}
-                supportsImages={supportsImages}
-              />
-            </VStack>
-          </VStack>
+          </ZStack>
         )}
         {/* The jump-to-newest arrow used to float here, on its own in the middle of the ZStack. It
             now rides in the left fab column (see <JumpToNewestFab>): floated separately it sat over

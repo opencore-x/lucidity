@@ -151,11 +151,13 @@ test('queued work survives a daemon restart without replaying the completed pred
     const q = f.create(),
       a = request(),
       b = request(a.id);
+    b.files = [{ name: 'report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' }];
     const gate = deferred();
     f.gates.set(a.id, gate);
     q.enqueue(a);
     q.enqueue(b);
     await until(() => f.calls.length === 1);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /Attachments/);
     q.stop();
     gate.resolve();
     await until(() => f.logs.read(a.id).terminated);
@@ -166,6 +168,7 @@ test('queued work survives a daemon restart without replaying the completed pred
       f.calls.map((r) => r.id),
       [a.id, b.id],
     );
+    assert.deepEqual(f.calls[1]?.files, b.files);
     assert.equal(f.calls[1]?.resume, `session-${a.id}`);
   } finally {
     f.close();

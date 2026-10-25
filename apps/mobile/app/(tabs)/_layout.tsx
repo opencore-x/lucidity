@@ -103,8 +103,7 @@ function TabShell() {
   // Published by whichever chat screen is focused with a reply in flight; null the rest of the time.
   const stopChat = useChatStopStore((s) => s.onStop);
   const { sessions, viewing, needsAttention, activeRepo } = useLucid();
-  // Bottom bar on a phone, leading rail on a tablet. See `useChromeMode` for why the choice is
-  // width AND height, and why it is not a platform test.
+  // iPad uses a bottom bar with every destination visible in a wide window.
   const chromeMode = useChromeMode();
   const chrome = useChromeInsets();
 
@@ -195,7 +194,11 @@ function TabShell() {
               return chromeMode === 'rail' ? (
                 <LucidSidebar {...chromeProps} />
               ) : (
-                <LucidTabBar {...chromeProps} />
+                <LucidTabBar
+                  key={chromeMode}
+                  {...chromeProps}
+                  showAllDestinations={chromeMode === 'expanded-bar'}
+                />
               );
             }}>
             <Tabs.Screen name="(dashboard)" />

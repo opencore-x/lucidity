@@ -2,12 +2,14 @@ import * as React from 'react';
 import { Platform } from 'react-native';
 import {
   Flag,
+  Folder,
   FolderKanban,
   LayoutGrid,
   ListTodo,
   MessagesSquare,
   Mic,
   NotebookText,
+  Settings,
   StickyNote,
   Sun,
   Terminal,
@@ -17,9 +19,11 @@ import {
 import { useOrganizations } from '@/hooks/useOrganizations';
 import {
   computeSlotGeometry,
+  EXPANDED_BAR_SLOT_WIDTH,
   useBarMetrics,
   type SlotGeometry,
 } from '@/components/tabbar/barGeometry';
+import { ICON_PADDING } from '@/components/tabbar/theme';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 // Type-only, so nothing from @expo/ui is pulled into the React Native tab bar at runtime. Derived
 // from the component rather than imported from `sf-symbols-typescript` directly: that package is
@@ -130,7 +134,7 @@ export const TAB_DESTINATIONS: readonly TabDestination[] = [
   {
     key: 'projects',
     label: 'Projects',
-    icon: FolderKanban,
+    icon: Platform.OS === 'ios' ? Folder : FolderKanban,
     sfSymbol: 'folder.fill',
     route: '(projects)',
     href: '/projects',
@@ -157,8 +161,7 @@ export const TAB_DESTINATIONS: readonly TabDestination[] = [
 export type TabSlots = {
   /** What's on the bar, in the person's order. */
   destinations: readonly TabDestination[];
-  /** One entry per slot plus a trailing `null` for the chevron circle — what geometry is computed
-   *  from. Keys rather than routes; geometry only cares where the `null` is and how many there are. */
+  /** One key per visible destination, with a trailing `null` only for the compact bar's menu. */
   slotKeys: readonly (string | null)[];
   geometry: SlotGeometry;
   /** Everything applicable that isn't on the bar — the overflow menu's rows, in catalog order. */
@@ -178,7 +181,7 @@ export type TabSlots = {
  * to reach it. Taking a slot off moves it to the overflow menu rather than removing it, so every
  * arrangement keeps everything reachable and the decision is cheap to reverse.
  */
-export function useTabSlots(): TabSlots {
+export function useTabSlots(showAllDestinations = false): TabSlots {
   const barSlots = useNavPrefsStore((s) => s.barSlots);
   const { data: orgs = [] } = useOrganizations();
   const inOrg = orgs.length > 0;
@@ -196,22 +199,45 @@ export function useTabSlots(): TabSlots {
     // Resolved through the catalog rather than trusted: a key that no longer names a destination
     // (retired, renamed, or org-only for someone who has since left the org) drops out here instead
     // of becoming a slot with nothing in it.
-    const destinations = barSlots
+    const preferred = barSlots
       .map((key) => byKey.get(key))
       .filter((d): d is TabDestination => d !== undefined);
 
-    const onBar = new Set(destinations.map((d) => d.key));
+    const onBar = new Set(preferred.map((d) => d.key));
     // Catalog order, not bar order — the menu is a stable list to scan, so a row shouldn't move
     // because you reordered something else.
-    const overflow = applicable.filter((d) => !onBar.has(d.key));
+    const remaining = applicable.filter((d) => !onBar.has(d.key));
+    // Keep the saved order first without changing compact-bar preferences. Settings replaces
+    // the menu's settings shortcut when every destination is directly visible.
+    const destinations: TabDestination[] = showAllDestinations
+      ? [
+          ...preferred,
+          ...remaining,
+          {
+            key: 'settings',
+            label: 'Settings',
+            icon: Settings,
+            sfSymbol: 'gearshape.fill',
+            href: '/settings',
+          },
+        ]
+      : preferred;
+    const overflow = showAllDestinations ? [] : remaining;
 
-    const slotKeys = [...destinations.map((d) => d.key), null];
+    const slotKeys = showAllDestinations
+      ? destinations.map((d) => d.key)
+      : [...destinations.map((d) => d.key), null];
     return {
       destinations,
       slotKeys,
-      geometry: computeSlotGeometry(slotKeys, pillWidth),
+      geometry: computeSlotGeometry(
+        slotKeys,
+        showAllDestinations
+          ? Math.min(pillWidth, slotKeys.length * EXPANDED_BAR_SLOT_WIDTH + 2 * ICON_PADDING)
+          : pillWidth
+      ),
       overflow,
       applicable,
     };
-  }, [barSlots, inOrg, pillWidth]);
+  }, [barSlots, inOrg, pillWidth, showAllDestinations]);
 }

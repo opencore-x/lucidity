@@ -139,11 +139,13 @@ export default function TabBarPill({
                 />
               ))}
             </View>
-            <MenuPanel
-              menuProgress={menuProgress}
-              onNavigate={onMenuNavigate}
-              onSelectDestination={onSelectDestination}
-            />
+            {circleIndex >= 0 && (
+              <MenuPanel
+                menuProgress={menuProgress}
+                onNavigate={onMenuNavigate}
+                onSelectDestination={onSelectDestination}
+              />
+            )}
           </GlassMaterial>
           <GlowOverlay
             size={GLOW_SIZE}

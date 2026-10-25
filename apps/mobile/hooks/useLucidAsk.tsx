@@ -1,9 +1,10 @@
+import { attachmentEcho } from '@/lib/attachmentPayload';
 import { restoreVideoDraft } from '@/lib/videoDraft';
 import { withArtifact, type Artifact } from '@lucidity/shared';
 import { compactDiff, compactDiffs, type DiffChanges } from '@/lib/diffChanges';
 import { perf } from '@/lib/perfMeter';
 import { observeTurn } from '@/lib/observedTurn';
-import { appendTurnDeltas, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
@@ -61,6 +62,8 @@ export interface AskMessage {
   text: string;
   /** App context carried with a Fast AI request, retained for retries and provider switches. */
   handoffContext?: string;
+  /** Accepted live correction, anchored to the response as it looked when picked up. */
+  steering?: { targetId: string; beforeText: string; beforeTools: { name: string; afterChars: number }[] };
   /** Notices only: this conversation moves to another provider from here (see providerHandoff). */
   handoff?: { to: 'claude' | 'codex'; from: 'claude' | 'codex' };
   /** User turns only: thumbnail URIs and optional video metadata for local playback.
@@ -130,15 +133,15 @@ const CHAT_SESSION = ''; // the general (no-repo) Chat session — the Lucid pod
 // image-only send). The wire schema requires a non-empty prompt, and Claude reads better
 // with a nudge than with a lone image; the on-screen bubble still shows only the photos.
 const IMAGE_ONLY_ASK_PROMPT = 'What do you make of this?';
-const IMAGE_ONLY_CODE_PROMPT = 'Inspect the attached media.';
+const IMAGE_ONLY_CODE_PROMPT = 'Inspect the attachments.';
 
 /** Split picked attachments into the wire payload (base64, sent once) and the local echo
  *  (uri only, kept on the user bubble). Returns undefineds when there are no images. */
 function splitImages(images?: ComposerImage[]) {
   if (!images?.length) return { wire: undefined, echo: undefined };
   return {
-    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64, video: i.video })),
-    echo: images.map((i) => ({ uri: i.uri, video: i.video })),
+    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64, video: i.video, file: i.file })),
+    echo: images.map(attachmentEcho),
   };
 }
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
@@ -742,13 +745,9 @@ function useLucidAskState() {
           if (queueAction) {
             setSessions((previous) => {
               const messages = previous[session] ?? [];
-              const at = messages.findIndex((m) => m.id === lucidId);
-              if (at < 0) return previous;
-              const from =
-                queueAction === 'cancel' && messages[at - 1]?.role === 'user' ? at - 1 : at;
               return {
                 ...previous,
-                [session]: [...messages.slice(0, from), ...messages.slice(at + 1)],
+                [session]: settleQueuedMessage(messages, lucidId, queueAction),
               };
             });
           } else patch((m) => ({ ...prep(m), state: 'cancelled', lastSeq: seq ?? m.lastSeq, approvals: undefined }));
@@ -1049,7 +1048,7 @@ function useLucidAskState() {
         .reverse()
         .find((m) => m.role === 'user');
       const prompt = userMessage?.text;
-      if (userMessage?.images?.some(image => image.video)) {
+      if (userMessage?.images?.some(image => image.video || image.file)) {
         void restoreVideoDraft(`code:${session}`, prompt ?? '', userMessage.images);
         return;
       }
@@ -1368,6 +1367,17 @@ function useLucidAskState() {
     [openRepo]
   );
 
+  const steer = React.useCallback(async (session: string, text: string): Promise<void> => {
+    const active = stoppableTurn(sessionsRef.current[session] ?? []);
+    const client = clientRef.current;
+    if (!client || !active?.requestId) throw new Error('There is no active turn to influence. Your draft is kept.');
+    await client.steer(active.requestId, text);
+    setSessions(previous => ({ ...previous, [session]: [
+      ...(previous[session] ?? []),
+      anchorSteering({ id: `u-${nextStamp()}`, role: 'user', text }, active),
+    ] }));
+  }, []);
+
   const steerQueued = React.useCallback(async (session: string, lucidId: string): Promise<void> => {
     if (steeringRef.current.has(session)) return;
     const messages = sessionsRef.current[session] ?? [];
@@ -1491,6 +1501,7 @@ function useLucidAskState() {
       briefing,
       reconnect,
       stop,
+      steer,
       steerQueued,
       dropQueued,
       queuedTurns,
@@ -1536,6 +1547,7 @@ function useLucidAskState() {
       briefing,
       reconnect,
       stop,
+      steer,
       steerQueued,
       dropQueued,
       queuedTurns,

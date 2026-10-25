@@ -2,6 +2,22 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Let Liquid Glass provide the composer surface
+
+The iPad composer had native interactive glass over an opaque dark background. That fill hid
+the glass material even though its touch response still worked. Use a transparent backing when
+Liquid Glass is available and retain a solid fallback for older builds. Review the resting
+surface as well as its interaction; a native effect does not guarantee a native appearance.
+
+## Verify modified Return with a hardware keyboard
+
+SwiftUI's multiline field can invoke `onSubmit` for Shift+Return as well as Return. Native
+newline replacement can also trigger submission and resign focus. Intercept the shortcut,
+suppress the submission it causes, and restore editor focus. Verify caret insertion, selection
+replacement and the next keystroke, not just the presence of a newline. The isolated
+`scripts/composer-keyboard-preview` probe checks those cases plus Cmd+Return steering and
+plain Return submission on iOS 26.5 without sending real messages.
+
 ## Keep local failures in their original history position
 
 A physical iPhone attachment test exposed an old “computer is not connected” reply
@@ -162,6 +178,10 @@ The compact card looked correct, but tapping its accessible three-dot label did 
 ## Keep attachment loading inside the card's existing space
 
 The 25 October phone report found already-loaded attachments flashing “Looking in iCloud” while scrolling, with the transcript bouncing as that extra row appeared and disappeared. The preview effect depended on the receipt object's identity, so reconstructed history receipts restarted the native lookup and released the previous thumbnail. Key preview ownership by the file's content identity, path and size; share in-flight work and briefly retain offscreen snapshots with bounded count, bytes and lifetime. Invalidate on vault account changes and release late results. Loading, opening and unavailable states now use the existing one-line metadata slot and thumbnail area; full errors and retry live in a native alert. Measure the following message's position across these transitions and remounts, not only the settled card. Explicit detail expansion and text-size changes can still resize the card.
+
+## Hardware Return and composer focus, 26 October 2026
+
+The physical iPad confirmed that Shift+Enter inserted a newline but immediately blurred the composer, despite the standalone simulator passing. UIKit `becomeFirstResponder()` did not keep Expo's SwiftUI focus manager in sync. Restore focus through the field's own `focus()` API after Return processing, and test with a two-way focus manager like the production field. Verify continued typing after each modified Return, not only the resulting newline or cursor position. Physical-keyboard confirmation remains necessary after the probe and native build pass.
 
 ## Recovery lists with dozens of items
 

@@ -1,3 +1,4 @@
+import { FileAttachment } from './FileAttachment';
 import { useVideoAttachment } from '@/hooks/useVideoAttachment';
 import { playVideo } from '@/lib/playVideo';
 import { noteKeystroke, perf } from '@/lib/perfMeter';
@@ -13,6 +14,8 @@ import {
 } from '@/lib/agentCommands';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useRouter } from 'expo-router';
+import { isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { composerKeyboard } from '../../modules/composer-keyboard';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
@@ -58,11 +61,8 @@ import {
   disabled as disabledModifier,
   layoutPriority,
   lineLimit,
-  // Aliased: this component already takes an `onSubmit` PROP, and the modifier of the same name
-  // would shadow it silently.
-  onSubmit as onSubmitModifier,
 } from '@/lib/ui/modifiers';
-import { VIDEO_MAX_CLIPS, effortLabel } from '@lucidity/shared';
+import { effortLabel } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import {
   useDaemonConfigStore,
@@ -74,7 +74,6 @@ import { useModelSheetStore } from '@/stores/modelSheetStore';
 import {
   type ComposerImage,
   MAX_IMAGES,
-  pickFromLibrary,
   takePhoto,
   hasClipboardImage,
   watchClipboardImage,
@@ -85,6 +84,7 @@ const ICON_BLUE = '#0A84FF';
 const MUTED_GRAY = '#8E8E93';
 const STOP_RED = '#FF3B30';
 const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
+const HAS_LIQUID_GLASS = isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
 
 /** Min height for the field's single-line state (and the recording waveform), so an empty composer
  *  reads as one comfortable text row before the controls sit beneath it. */
@@ -244,6 +244,8 @@ export const LucidComposer = React.forwardRef<
     commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
+    /** A live turn can accept text immediately instead of queueing a follow-up. */
+    onSteer?: (text: string) => Promise<void>;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
     onStop?: () => void;
     disabled?: boolean;
@@ -262,6 +264,7 @@ export const LucidComposer = React.forwardRef<
   {
     placeholder,
     onSubmit,
+    onSteer,
     onStop,
     disabled = false,
     voice,
@@ -315,6 +318,18 @@ export const LucidComposer = React.forwardRef<
   const valueRef = React.useRef('');
   const [value, setValue] = React.useState('');
   const fieldRef = React.useRef<TextFieldRef>(null);
+  const keyboardFocusFrame = React.useRef<number | null>(null);
+  const keepKeyboardFocus = React.useCallback(() => {
+    if (keyboardFocusFrame.current !== null) cancelAnimationFrame(keyboardFocusFrame.current);
+    keyboardFocusFrame.current = requestAnimationFrame(() => {
+      keyboardFocusFrame.current = null;
+      // Use Expo's focus API so its SwiftUI FocusState agrees with UIKit after Return.
+      void fieldRef.current?.focus();
+    });
+  }, []);
+  React.useEffect(() => () => {
+    if (keyboardFocusFrame.current !== null) cancelAnimationFrame(keyboardFocusFrame.current);
+  }, []);
   const commandCaret = React.useRef<number | null>(null);
   React.useLayoutEffect(() => {
     if (commandCaret.current === null) return;
@@ -472,7 +487,9 @@ export const LucidComposer = React.forwardRef<
           ? undefined
           : 'No matching commands.'));
 
-  const submit = async () => {
+  const steering = React.useRef(false);
+  const submit = async (intent: 'send' | 'steer' = 'send') => {
+    if (steering.current) return;
     const v = valueRef.current.trim();
     const problem = commandDraftProblem(v, {
       enabled: true,
@@ -487,7 +504,7 @@ export const LucidComposer = React.forwardRef<
     }
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
-    if (images.length && !supportsImages) {
+    if (images.some(image => !image.file) && !supportsImages) {
       Alert.alert(
         'Images are not supported here yet',
         'Remove the attachments or keep this draft for a compatible chat.'
@@ -526,13 +543,33 @@ export const LucidComposer = React.forwardRef<
     }
     if (videoWork.busy) return;
     const hasVideo = images.some(image => image.video);
-    if (hasVideo && feature !== 'code') {
-      Alert.alert('Video attachments', 'Videos are supported in coding chats.');
+    if (images.some(image => image.file) && !client?.availability('file-attachments').canSend) {
+      Alert.alert('Files unavailable', 'Connect to an updated computer to send documents. Your draft is kept.');
       return;
     }
-    if (hasVideo && !(await videoWork.upload(images))) return;
-    if (valueRef.current.trim() !== v) return;
-    onSubmit(v, images.length ? images : undefined);
+    if (images.some(image => image.video || image.file) && feature !== 'code') {
+      Alert.alert('Attachments', 'Videos and documents are supported in coding chats.');
+      return;
+    }
+    if (intent === 'steer' && onSteer) {
+      if (images.length) {
+        Alert.alert('Steering supports text', 'Use Send to queue attachments with your message.');
+        return;
+      }
+      steering.current = true;
+      try {
+        await onSteer(v);
+      } catch (error) {
+        Alert.alert('Message not sent', error instanceof Error ? error.message : 'Your draft is kept. Try again.');
+        return;
+      } finally {
+        steering.current = false;
+      }
+    } else {
+      if (hasVideo && !(await videoWork.upload(images))) return;
+      if (valueRef.current.trim() !== v) return;
+      onSubmit(v, images.length ? images : undefined);
+    }
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
     setValue('');
@@ -593,7 +630,11 @@ export const LucidComposer = React.forwardRef<
         modifiers={[
           frame({ maxWidth: Infinity }),
           padding({ horizontal: 16, vertical: 12 }),
-          background(SURFACE[scheme], shapes.roundedRectangle({ cornerRadius: 22 })),
+          // A solid fill hides the material's translucency. Keep it only for older iOS builds.
+          background(
+            HAS_LIQUID_GLASS ? 'transparent' : SURFACE[scheme],
+            shapes.roundedRectangle({ cornerRadius: 22 })
+          ),
           // interactive: the glass springs/shimmers and tracks touch (press-hold-swipe),
           // like the Claude Code iOS input — a live material instead of a flat card.
           glassEffect({
@@ -622,7 +663,7 @@ export const LucidComposer = React.forwardRef<
             {images.map((img) => (
               <ZStack key={img.uri} alignment="topTrailing">
                 <VStack spacing={3}>
-                <Image
+                {img.file ? <FileAttachment attachment={img} size={thumbSize} /> : <Image
                   uiImage={img.uri}
                   modifiers={[
                     resizable(),
@@ -631,7 +672,7 @@ export const LucidComposer = React.forwardRef<
                     clipShape('roundedRectangle', 10),
                     onTapGesture(() => { if (img.video && !videoWork.busy) playVideo(img.video.uri); }),
                   ]}
-                />
+                />}
                 {img.video ? <>
                   <Button
                     label={`Play · ${Math.ceil(img.video.duration)}s`}
@@ -643,7 +684,7 @@ export const LucidComposer = React.forwardRef<
                   </Text>
                 </> : null}
                 </VStack>
-                <Button onPress={() => { if (!videoWork.busy) removeImage(img.uri); }} modifiers={[buttonStyle('plain')]}>
+                <Button onPress={() => { if (!videoWork.busy) removeImage(img.uri); }} modifiers={[buttonStyle('plain'), accessibilityLabel(`Remove ${img.file?.name ?? (img.video ? 'video' : 'photo')}`)]}>
                   <Image systemName="xmark.circle.fill" size={20} color="#FFFFFFEE" />
                 </Button>
               </ZStack>
@@ -700,23 +741,12 @@ export const LucidComposer = React.forwardRef<
             modifiers={[
               textFieldStyle('plain'),
               disabledModifier(disabled),
+              // Reserve two lines for Code drafts, growing to six before scrolling internally.
+              role === 'code' ? lineLimit({ min: 2, max: 6 }) : lineLimit(),
               frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
-              // Hardware Return sends, so an iPad with a keyboard behaves like a Mac instead of
-              // leaving you typing one endless line.
-              //
-              // This leans on SwiftUI splitting the two Returns for us rather than us reading the
-              // shift key, which `onSubmit` cannot report. On a field with `axis="vertical"` the
-              // soft keyboard's Return is a newline and does not submit, while a hardware Return
-              // is a submit, and Shift+Return stays a newline because that is what the platform
-              // means by it everywhere else. If that split holds, this is the whole feature.
-              //
-              // UNVERIFIED on a device. The thing to check is the phone, not the iPad: if the soft
-              // keyboard's Return starts sending, touch users lose the ability to write a second
-              // line at all, and this comes straight back out in favour of a SwiftUI `.onKeyPress`
-              // in a view of our own, which can read modifiers directly.
-              //
-              // Length is constant, per the rule about modifier arrays and RNHostView.
-              onSubmitModifier(() => submit()),
+              padding({ all: 4 }),
+              // Handle hardware Return natively so Shift+Return cannot also submit the draft.
+              composerKeyboard(() => submit(), () => submit('steer'), keepKeyboardFocus),
             ]}
           />
         )}
@@ -747,15 +777,10 @@ export const LucidComposer = React.forwardRef<
                   />
                 }
                 modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments')]}>
-                {feature === 'code' && images.filter(image => image.video).length < VIDEO_MAX_CLIPS ? <>
-                  <Button label="Video Library" systemImage="video" onPress={() => void videoWork.pick(false)} />
-                  <Button label="Video from Files" systemImage="folder" onPress={() => void videoWork.pick(true)} />
-                </> : null}
-                <Button
-                  label="Photo Library"
-                  systemImage="photo.on.rectangle"
-                  onPress={() => void pickFromLibrary(remaining).then(addImages)}
-                />
+                <Button label="Gallery" systemImage="photo.on.rectangle"
+                  onPress={() => void videoWork.pick('gallery', feature === 'code')} />
+                <Button label="Files" systemImage="folder"
+                  onPress={() => void videoWork.pick('files', feature === 'code')} />
                 <Button
                   label="Take Photo"
                   systemImage="camera"
