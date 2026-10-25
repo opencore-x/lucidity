@@ -2,6 +2,13 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Let Liquid Glass provide the composer surface
+
+The iPad composer had native interactive glass over an opaque dark background. That fill hid
+the glass material even though its touch response still worked. Use a transparent backing when
+Liquid Glass is available and retain a solid fallback for older builds. Review the resting
+surface as well as its interaction; a native effect does not guarantee a native appearance.
+
 ## Keep local failures in their original history position
 
 A physical iPhone attachment test exposed an old “computer is not connected” reply
