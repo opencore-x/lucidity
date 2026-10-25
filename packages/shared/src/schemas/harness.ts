@@ -1,4 +1,9 @@
-import { VideoIdSchema, VideoUploadCommandSchema, VideoUploadReceiptSchema } from '../videos.js';
+import {
+  VIDEO_MAX_CLIPS,
+  VideoIdSchema,
+  VideoUploadCommandSchema,
+  VideoUploadReceiptSchema,
+} from '../videos.js';
 import { ArtifactSchema } from '../artifacts.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
@@ -118,7 +123,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   recoveryOf: z.uuidv7().optional(),
   recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
-  videos: z.array(VideoIdSchema).max(1).optional(),
+  videos: z.array(VideoIdSchema).max(VIDEO_MAX_CLIPS).optional(),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
   /** Photos attached to the request (e.g. a screenshot of the bug). Optional. */

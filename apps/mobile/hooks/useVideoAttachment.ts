@@ -4,8 +4,9 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { uuidv7 } from 'uuidv7';
 import NativeVideo from '@/modules/video-attachments';
-import type { ComposerImage } from '@/lib/imageAttachments';
-import { transferVideo } from '@/lib/videoUpload';
+import { MAX_IMAGES, type ComposerImage } from '@/lib/imageAttachments';
+import { VIDEO_MAX_CLIPS } from '@lucidity/shared';
+import { transferVideos } from '@/lib/videoUpload';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
@@ -13,6 +14,7 @@ import { useComputerDraftStore } from '@/stores/computerDraftStore';
 export function useVideoAttachment(
   draftKey: string,
   add: (images: ComposerImage[]) => void,
+  images: ComposerImage[],
 ) {
   const [status, setStatus] = React.useState('');
   const operation = React.useRef<{
@@ -36,6 +38,16 @@ export function useVideoAttachment(
 
   async function pick(files: boolean) {
     if (operation.current) return;
+    if (
+      images.length >= MAX_IMAGES ||
+      images.filter((image) => image.video).length >= VIDEO_MAX_CLIPS
+    ) {
+      Alert.alert(
+        'Attachment limit',
+        `Attach up to ${VIDEO_MAX_CLIPS} videos and ${MAX_IMAGES} attachments total.`,
+      );
+      return;
+    }
     const client = getSharedRoomClient();
     const computerId = useComputerStore.getState().presence?.computer?.id;
     if (!NativeVideo) {
@@ -149,19 +161,24 @@ export function useVideoAttachment(
 
   async function upload(images: ComposerImage[]) {
     if (operation.current) return false;
-    const video = images.find((image) => image.video)?.video;
-    if (!video) return true;
+    const videos = images.flatMap((image) =>
+      image.video ? [image.video] : [],
+    );
+    if (!videos.length) return true;
     const client = getSharedRoomClient();
     const account = useComputerDraftStore.getState().account;
-    const op = { id: video.id, cancelled: false, preparing: false };
+    const op = { id: videos[0]!.id, cancelled: false, preparing: false };
     operation.current = op;
     const assertActive = () => {
       if (op.cancelled)
         throw new Error('Upload cancelled. The video remains in your draft.');
       if (
         !client ||
-        video.computerId !==
-          useComputerStore.getState().presence?.computer?.id ||
+        videos.some(
+          (video) =>
+            video.computerId !==
+            useComputerStore.getState().presence?.computer?.id,
+        ) ||
         account !== useComputerDraftStore.getState().account
       )
         throw new Error(
@@ -170,26 +187,28 @@ export function useVideoAttachment(
     };
     try {
       assertActive();
-      const info = await FileSystem.getInfoAsync(video.uri);
-      if (!info.exists || info.size !== video.size)
-        throw new Error(
-          'The local video is missing or changed. Attach it again.',
-        );
-      setStatus('Sending video…');
-      await transferVideo(video, {
+      setStatus('Checking videos…');
+      await transferVideos(videos, {
         request: (command) => client!.uploadVideo(command),
         assertActive,
-        read: (position, length) =>
+        validate: async (video) => {
+          const info = await FileSystem.getInfoAsync(video.uri);
+          if (!info.exists || info.size !== video.size)
+            throw new Error(
+              'A local video is missing or changed. Attach it again.',
+            );
+        },
+        read: (video, position, length) =>
           FileSystem.readAsStringAsync(video.uri, {
             encoding: FileSystem.EncodingType.Base64,
             position,
             length,
           }),
-        progress: (fraction) =>
+        progress: (index, total, fraction) =>
           setStatus(
             fraction === 1
-              ? 'Checking video…'
-              : `Sending video… ${Math.round(fraction * 100)}%`,
+              ? `Checking video ${index + 1} of ${total}…`
+              : `Sending video ${index + 1} of ${total}… ${Math.round(fraction * 100)}%`,
           ),
       });
       return true;

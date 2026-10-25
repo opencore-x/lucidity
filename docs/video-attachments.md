@@ -1,18 +1,19 @@
 # Coding video attachments
 
-Decision record for Lucidity task **#521**, 25 October 2026.
+Decision record for Lucidity task **#521**, 25 October 2026. The follow-up decision
+raises the limit from one clip to three clips per message.
 
 ## Agreed scope
 
-- Pick one video from Photos or Files in a coding conversation, including worker chats.
+- Pick up to three videos, one at a time, from Photos or Files in a coding conversation, including worker chats.
 - Prepare a separate MP4 on the phone, capped at 1080p and 30 fps. Fit within
   1920×1080 or 1080×1920, preserve orientation and audio, and avoid increasing
   a smaller source's resolution or frame rate. Dimensions are rounded to even pixels.
 - Leave **Send original** out of this version. The source in Photos or Files is never modified.
 - Show a thumbnail, duration, size, preparation/upload status, cancellation and playback.
   Failed uploads keep the draft; Send retries from the computer's acknowledged offset.
-- The initial limits are **one clip per turn, two minutes, 100 MiB after preparation**.
-  A clip also occupies one of the existing attachment slots. Longer or oversized clips
+- The current limits are **three clips per turn, two minutes and 100 MiB after preparation per clip**.
+  Each clip also occupies one of the existing attachment slots. Longer or oversized clips
   are rejected with a message; there is no trimming editor in this version.
 
 ## Implementation
@@ -54,7 +55,7 @@ not add an Android implementation of the iCloud Notes attachment backend.
 Verified locally:
 
 - Shared, daemon, Notes and API builds/type checks; mobile TypeScript check.
-- 69 focused mobile tests covering room transfer, interruption, upload resumption and
+- 72 focused mobile tests covering room transfer, interruption, upload resumption and
   queued-message recovery; five daemon video tests using real ffmpeg media; five Notes
   artifact tests. Existing room, turn queue and coding-turn tests were also run.
 - Full mobile lint: no errors (existing warnings remain).

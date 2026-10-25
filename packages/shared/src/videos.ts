@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+export const VIDEO_MAX_CLIPS = 3;
 export const VIDEO_MAX_BYTES = 100 * 1024 * 1024;
 export const VIDEO_MAX_SECONDS = 120;
 export const VIDEO_CHUNK_BYTES = 192 * 1024;

@@ -63,6 +63,7 @@ import {
   onSubmit as onSubmitModifier,
 } from '@/lib/ui/modifiers';
 import {
+  VIDEO_MAX_CLIPS,
   effortLabel,
   parseAgentCommand,
   findAgentCommand,
@@ -388,7 +389,7 @@ export const LucidComposer = React.forwardRef<
     store.put(draftKey, { ...store.drafts[draftKey], text: valueRef.current, images: next });
   };
 
-  const videoWork = useVideoAttachment(draftKey, addImages);
+  const videoWork = useVideoAttachment(draftKey, addImages, images);
 
   // Remaining free slots (per-turn cap). Drives the menu's picker limit and greys the trigger.
   const remaining = MAX_IMAGES - images.length;
@@ -767,7 +768,7 @@ export const LucidComposer = React.forwardRef<
                   />
                 }
                 modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments')]}>
-                {feature === 'code' && !images.some(image => image.video) ? <>
+                {feature === 'code' && images.filter(image => image.video).length < VIDEO_MAX_CLIPS ? <>
                   <Button label="Video Library" systemImage="video" onPress={() => void videoWork.pick(false)} />
                   <Button label="Video from Files" systemImage="folder" onPress={() => void videoWork.pick(true)} />
                 </> : null}

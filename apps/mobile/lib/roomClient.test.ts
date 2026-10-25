@@ -1294,11 +1294,12 @@ test('video chunks are acknowledged separately and code turns carry only the vid
   assert.equal(sent.kind, 'video-upload');
   socket().message({ kind: 'video-upload', requestId: sent.id, receipt: { videoId, offset: 3, ready: false } });
   assert.equal((await pending).offset, 3);
-  client.code('repo', 'Inspect this clip', NOOP, undefined, undefined, undefined,
-    [{ mediaType: 'image/jpeg', dataBase64: 'thumb', video: { id: videoId } }]);
+  const videoIds = [videoId, '01900000-0000-7000-8000-000000000089', '01900000-0000-7000-8000-000000000090'];
+  client.code('repo', 'Inspect these clips', NOOP, undefined, undefined, undefined,
+    videoIds.map(id => ({ mediaType: 'image/jpeg', dataBase64: 'thumb', video: { id } })));
   const code = JSON.parse(socket().sent.at(-1)!);
-  assert.deepEqual(code.videos, [videoId]);
-  assert.deepEqual(code.images, [{ mediaType: 'image/jpeg', dataBase64: 'thumb' }]);
+  assert.deepEqual(code.videos, videoIds);
+  assert.deepEqual(code.images, videoIds.map(() => ({ mediaType: 'image/jpeg', dataBase64: 'thumb' })));
 });
 
 test('interrupted video chunks reject promptly and are not replayed as coding turns', async (t) => {

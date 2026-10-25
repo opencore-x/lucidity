@@ -32,6 +32,7 @@ import {
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 
 import {
+  VIDEO_MAX_CLIPS,
   effortLabel,
   parseAgentCommand,
   findAgentCommand,
@@ -381,7 +382,7 @@ export const LucidComposer = React.forwardRef<
     store.put(draftKey, { ...store.drafts[draftKey], text: valueRef.current, images: next });
   };
 
-  const videoWork = useVideoAttachment(draftKey, addImages);
+  const videoWork = useVideoAttachment(draftKey, addImages, images);
 
   // Remaining free slots (per-turn cap). Drives the picker limit and greys the trigger.
   const remaining = MAX_IMAGES - images.length;
@@ -564,7 +565,7 @@ export const LucidComposer = React.forwardRef<
 
   const attachActions: MenuAction[] = [
     { id: 'library', title: 'Photo Library' },
-    ...(feature === 'code' && !images.some(image => image.video) ? [{ id: 'video', title: 'Video Library' }, { id: 'video-file', title: 'Video from Files' }] : []),
+    ...(feature === 'code' && images.filter(image => image.video).length < VIDEO_MAX_CLIPS ? [{ id: 'video', title: 'Video Library' }, { id: 'video-file', title: 'Video from Files' }] : []),
     { id: 'camera', title: 'Take Photo' },
     ...(canPaste ? [{ id: 'paste', title: 'Paste' }] : []),
   ];
