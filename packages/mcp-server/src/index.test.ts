@@ -152,11 +152,14 @@ test(
     assert.match(instructions, /complete_task sets a desired state/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 39);
+    assert.equal(tools.length, 45);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_task',
       'list_tasks',
+      'list_task_assignees',
+      'get_task_suggestions',
+      'list_task_goals',
       'list_goals',
       'get_goal',
       'list_projects',
@@ -260,7 +263,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 42);
+    assert.equal(tools.length, 48);
     for (const name of ['read_memory', 'remember', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
@@ -554,4 +557,61 @@ test('task tools preserve bottom-sheet fields, explicit clears, assignee filters
   const before = requests.length;
   assert.equal((await client.callTool({ name: 'update_task', arguments: { id, assignee_id: id, assignee_handle: 'preeti' } })).isError, true);
   assert.equal(requests.length, before);
+});
+
+test('task-sheet action tools preserve reply links, goal revisions, suggestion decisions and partial failures', { timeout: 15000 }, async (t) => {
+  const taskId = '01900000-0000-7000-8000-0000000000a1';
+  const otherId = '01900000-0000-7000-8000-0000000000a2';
+  const requests: { path: string; method: string; body: any }[] = [];
+  const goal = { id: otherId, title: 'Ship', revision: 7 };
+  const link = { kind: 'task', id: taskId, state: 'active' };
+  let rejectSuggestion = false;
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+    requests.push({ path: req.url!, method: req.method!, body });
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url?.endsWith('/analysis') && rejectSuggestion) {
+      res.statusCode = 409;
+      res.end(JSON.stringify({ error: 'The task or suggestion changed.' }));
+    } else if (req.url === '/api/tasks/reorder') res.end(JSON.stringify({ updated: 1 }));
+    else if (req.url === '/api/goals') res.end(JSON.stringify({ goals: [
+      { goal, links: [link] }, { goal: { id: taskId, title: 'Unrelated private goal' }, links: [] },
+    ] }));
+    else if (req.url?.endsWith('/comments')) res.end(JSON.stringify({ id: otherId, createdAt: '2026-10-26T00:00:00Z', ...body }));
+    else res.end(JSON.stringify({ status: 'ready', ...body }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { client } = await connect(t, { apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}` });
+  const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+  assert.ok(!(await call('list_task_assignees', { task_id: taskId })).isError);
+  assert.equal(requests.at(-1)!.path, `/api/tasks/${taskId}/assignees`);
+  assert.ok(!(await call('get_task_suggestions', { task_id: taskId })).isError);
+  assert.equal(requests.at(-1)!.method, 'GET');
+  for (const action of ['apply', 'dismiss', 'undo', 'acknowledge']) {
+    assert.ok(!(await call('review_task_suggestions', { task_id: taskId, action })).isError);
+    assert.deepEqual(requests.at(-1), { path: `/api/tasks/${taskId}/analysis`, method: 'POST', body: { action } });
+  }
+  rejectSuggestion = true;
+  assert.equal((await call('review_task_suggestions', { task_id: taskId, action: 'apply' })).isError, true);
+  const linked = await call('list_task_goals', { task_id: taskId });
+  assert.deepEqual(JSON.parse((linked.content as any)[0].text), [{ goal, link }]);
+  for (const enabled of [true, false]) {
+    assert.ok(!(await call('set_task_goal', { task_id: taskId, goal_id: otherId, revision: 7, linked: enabled })).isError);
+    assert.equal(requests.at(-1)!.path, `/api/goals/${otherId}/links`);
+    assert.equal(requests.at(-1)!.method, 'PUT');
+    assert.equal(requests.at(-1)!.body.revision, 7);
+    assert.equal(requests.at(-1)!.body.id, taskId);
+    assert.equal(requests.at(-1)!.body.state, enabled ? 'active' : 'rejected');
+  }
+  assert.ok(!(await call('reorder_tasks', { task_ids: [taskId] })).isError);
+  assert.equal((await call('reorder_tasks', { task_ids: [taskId, otherId] })).isError, true);
+  const before = requests.length;
+  assert.equal((await call('reorder_tasks', { task_ids: [taskId, taskId] })).isError, true);
+  assert.equal(requests.length, before);
+  assert.ok(!(await call('create_comment', { task_id: taskId, content: 'Reply', reply_to_id: otherId, source: 'claude', agent_client: 'Lucid' })).isError);
+  assert.equal(requests.at(-1)!.body.replyToId, otherId);
+  assert.equal(requests.at(-1)!.body.source, 'claude');
 });

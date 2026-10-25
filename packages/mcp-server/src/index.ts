@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerTaskTools } from './tools/tasks.js';
+import { registerTaskSheetTools } from './tools/taskSheet.js';
 import { registerTaskActivityTools } from './tools/taskActivity.js';
 import { registerTaskTrashTools } from './tools/taskTrash.js';
 import { registerTaskOccurrenceTools } from './tools/taskOccurrences.js';
@@ -39,6 +40,7 @@ const server = new McpServer(
 
 setClientNameReader(() => server.server.getClientVersion()?.name);
 registerTaskTools(server);
+registerTaskSheetTools(server);
 registerTaskActivityTools(server);
 registerTaskTrashTools(server);
 registerTaskOccurrenceTools(server);
