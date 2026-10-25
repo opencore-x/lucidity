@@ -318,6 +318,18 @@ export const LucidComposer = React.forwardRef<
   const valueRef = React.useRef('');
   const [value, setValue] = React.useState('');
   const fieldRef = React.useRef<TextFieldRef>(null);
+  const keyboardFocusFrame = React.useRef<number | null>(null);
+  const keepKeyboardFocus = React.useCallback(() => {
+    if (keyboardFocusFrame.current !== null) cancelAnimationFrame(keyboardFocusFrame.current);
+    keyboardFocusFrame.current = requestAnimationFrame(() => {
+      keyboardFocusFrame.current = null;
+      // Use Expo's focus API so its SwiftUI FocusState agrees with UIKit after Return.
+      void fieldRef.current?.focus();
+    });
+  }, []);
+  React.useEffect(() => () => {
+    if (keyboardFocusFrame.current !== null) cancelAnimationFrame(keyboardFocusFrame.current);
+  }, []);
   const commandCaret = React.useRef<number | null>(null);
   React.useLayoutEffect(() => {
     if (commandCaret.current === null) return;
@@ -730,7 +742,7 @@ export const LucidComposer = React.forwardRef<
               frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
               padding({ all: 4 }),
               // Handle hardware Return natively so Shift+Return cannot also submit the draft.
-              composerKeyboard(() => submit(), () => submit('steer')),
+              composerKeyboard(() => submit(), () => submit('steer'), keepKeyboardFocus),
             ]}
           />
         )}

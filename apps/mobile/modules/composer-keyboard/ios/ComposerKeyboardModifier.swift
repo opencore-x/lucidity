@@ -7,6 +7,7 @@ private final class ComposerKeyboardState { var insertingNewline = false }
 struct ComposerKeyboardModifier: ViewModifier {
   var onSubmit: () -> Void = {}
   var onSteer: () -> Void = {}
+  var onKeepFocus: () -> Void = {}
   @State private var state = ComposerKeyboardState()
   func body(content: Content) -> some View {
     content.onKeyPress(phases: [.down, .repeat, .up]) { press in
@@ -28,10 +29,12 @@ struct ComposerKeyboardModifier: ViewModifier {
       let inserted = ComposerNewlineRequest.insert(newline: newline)
       if steer && inserted && press.phase == .down { onSteer() }
       if !inserted { state.insertingNewline = false }
+      else { onKeepFocus() }
       return inserted ? .handled : .ignored
     }
     .onSubmit {
-      if !state.insertingNewline { onSubmit() }
+      if state.insertingNewline { onKeepFocus() }
+      else { onSubmit() }
     }
   }
 }
@@ -69,7 +72,7 @@ extension UIResponder {
       }
     }
     request.inserted = true
-    // SwiftUI may resign its editor after processing Return even when the key was handled.
-    DispatchQueue.main.async { self.becomeFirstResponder() }
+    // The owner restores its SwiftUI focus binding after Return settles. Calling UIKit's
+    // becomeFirstResponder here races Expo's FocusState and loses focus on physical iPads.
   }
 }

@@ -9,7 +9,8 @@ public class ComposerKeyboardModule: Module {
       ViewModifierRegistry.register("lucidityComposerKeyboard") { _, _, eventDispatcher in
         ComposerKeyboardModifier(
           onSubmit: { eventDispatcher(["lucidityComposerKeyboard": ["action": "submit"]]) },
-          onSteer: { eventDispatcher(["lucidityComposerKeyboard": ["action": "steer"]]) }
+          onSteer: { eventDispatcher(["lucidityComposerKeyboard": ["action": "steer"]]) },
+          onKeepFocus: { eventDispatcher(["lucidityComposerKeyboard": ["action": "keepFocus"]]) }
         )
       }
     }

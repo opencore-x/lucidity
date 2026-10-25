@@ -4,11 +4,12 @@ import { createModifierWithEventListener, onSubmit as legacySubmit, type Modifie
 // Older dev clients remain usable until they have the native keyboard extension.
 const native = requireOptionalNativeModule('ComposerKeyboard');
 
-export function composerKeyboard(onSubmit: () => void, onSteer: () => void): ModifierConfig {
+export function composerKeyboard(onSubmit: () => void, onSteer: () => void, onKeepFocus: () => void): ModifierConfig {
   return native
     ? createModifierWithEventListener('lucidityComposerKeyboard', ({ action }) => {
         if (action === 'steer') onSteer();
-        else onSubmit();
+        else if (action === 'submit') onSubmit();
+        else if (action === 'keepFocus') onKeepFocus();
       })
     : legacySubmit(onSubmit);
 }

@@ -7,6 +7,9 @@ import UIKit
 }
 @available(iOS 18.0, *)
 struct Probe: View {
+  // Match Expo's two-way focus manager, not only a bare SwiftUI FocusState.
+  final class FocusManager: ObservableObject { @Published var focused = false }
+  @StateObject private var manager = FocusManager()
   @State private var text = ""
   @State private var selection: TextSelection?
   @State private var submits = 0
@@ -20,14 +23,18 @@ struct Probe: View {
         .focused($focused)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .modifier(ComposerKeyboardModifier(onSubmit: { submits += 1; save() }, onSteer: { steers += 1; save() }))
+        .modifier(ComposerKeyboardModifier(onSubmit: { submits += 1; save() }, onSteer: { steers += 1; save() }, onKeepFocus: {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { manager.focused = true }
+        }))
         .padding(20)
         .accessibilityIdentifier("probe-field")
       Text("Submits: \(submits)").accessibilityIdentifier("submit-count")
       Text(text.debugDescription).accessibilityIdentifier("draft-value")
     }
     .padding()
-    .task { focused = true; save() }
+    .task { manager.focused = true; save() }
+    .onChange(of: manager.focused) { _, value in focused = value }
+    .onChange(of: focused) { _, value in manager.focused = value; save() }
     .onChange(of: text) { _, _ in save() }
   }
   func save() {

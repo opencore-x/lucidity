@@ -46,6 +46,10 @@ async def main():
                 print('Key variant', shift, enter, result())
                 assert result()['text'].count('\n') == before.count('\n') + 1, result()
                 assert result()['submits'] == 0, result()
+                beforeTyping = result()['text']
+                await client.text('x')
+                await asyncio.sleep(.2)
+                assert len(result()['text']) == len(beforeTyping) + 1, result()
         await client.key(40)
         await asyncio.sleep(.5)
         assert result()['submits'] == 1 and result()['steers'] == 1, result()
