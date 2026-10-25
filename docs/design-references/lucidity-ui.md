@@ -98,3 +98,20 @@ API 36.1 emulator, 1080×2400, installed debug client 0.2.6 (1338), disposable d
 | chat-new-request | [Native capture](../assets/ui/2026-10-25/android-chat-new-request.png) |
 | comment-large-first | [Native capture](../assets/ui/2026-10-25/android-comment-large-first.png) |
 | comment-large-second | [Native capture](../assets/ui/2026-10-25/android-comment-large-second.png) |
+
+## Android compact attachments, 25 October 2026
+
+The same API 36.1 / debug client 1338 setup above uses the production attachment cards with synthetic files and sample actions. Real taps verified the three-dot menu, expanded details and Open/Share/Notes callback destinations. The native menu trigger was corrected after the original tap failed. Both themes and 1.0/1.4 font scale were inspected. Mobile types and focused lint passed. Real iCloud/native file presentation and physical devices remain outside this check.
+
+| Surface | Capture |
+| --- | --- |
+| attachment-details-1.0-first | [Native capture](../assets/ui/2026-10-25/android-attachment-details-1.0-first.png) |
+| attachment-details-1.0-second | [Native capture](../assets/ui/2026-10-25/android-attachment-details-1.0-second.png) |
+| attachment-details-1.4-first | [Native capture](../assets/ui/2026-10-25/android-attachment-details-1.4-first.png) |
+| attachment-details-1.4-second | [Native capture](../assets/ui/2026-10-25/android-attachment-details-1.4-second.png) |
+| attachment-long-name | [Native capture](../assets/ui/2026-10-25/android-attachment-long-name.png) |
+| attachment-waiting | [Native capture](../assets/ui/2026-10-25/android-attachment-waiting.png) |
+| attachments-1.0-first | [Native capture](../assets/ui/2026-10-25/android-attachments-1.0-first.png) |
+| attachments-1.0-second | [Native capture](../assets/ui/2026-10-25/android-attachments-1.0-second.png) |
+| attachments-1.4-first | [Native capture](../assets/ui/2026-10-25/android-attachments-1.4-first.png) |
+| attachments-1.4-second | [Native capture](../assets/ui/2026-10-25/android-attachments-1.4-second.png) |

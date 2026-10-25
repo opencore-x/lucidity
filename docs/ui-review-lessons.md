@@ -146,3 +146,7 @@ The same review found an accessible but visually blank Post comment button. The 
 ## Android chat clipping after sending
 
 The 25 October Android review found a sent message missing from both pixels and the accessibility tree after the keyboard resized the list. Its request status remained visible. Native MenuView hosts inside FlatList lost their message view when Android detached clipped children. Disabling `removeClippedSubviews` restored the bubble while retaining FlatList virtualization. The same native send sequence failed without the flag and passed with it. Capture the composer with the keyboard before Send, then separately verify the persisted message after Send; a screenshot name is not evidence that the keyboard was visible.
+
+## Android attachment menu triggers
+
+The compact card looked correct, but tapping its accessible three-dot label did not open the menu inside the transcript's Pressable. The community MenuView nests its trigger in a native host; the outer React Native responder intercepted the tap. Keep a real React Native Pressable beside the menu's same-sized anchor and call its Android `show()` handle. Verify actual menu selection and callbacks, not merely the presence of an accessible button. The native attachment preview exercises details, Open, Share and Notes routing with explicit sample actions.
