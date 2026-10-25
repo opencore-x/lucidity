@@ -1,0 +1,111 @@
+{
+  "verifiedAt": "2026-10-25T06:01:00.341982+00:00",
+  "apiSource": "bcfddae99925ddc9c7f04775a17e5c0b0af1e8a4",
+  "mainMergeCommit": "f1d6ed34cfc56896eda96b8cb9437eea436adb6e",
+  "pullRequests": [
+    485,
+    486
+  ],
+  "host": {
+    "ipv4": "68.183.179.14",
+    "region": "sgp1",
+    "loopbackPort": 3001
+  },
+  "artifact": {
+    "build": "Clean Linux amd64 checkout, Node 24, pinned pnpm; exact source tree on main",
+    "sha256": "0f8f03fef5b24a0a4a3dd12d9171144151216cec92ebcdc7beb48f9d411a3d59",
+    "releaseDirectory": "/opt/apps/lucidity-api/releases/bcfddae99925ddc9c7f04775a17e5c0b0af1e8a4"
+  },
+  "validation": {
+    "apiTests": 485,
+    "deploymentTests": 17,
+    "skippedTests": 0,
+    "packagedRuntime": {
+      "health": "passed",
+      "unauthenticatedRejection": "passed",
+      "authenticatedUsersAndLucidRoutes": "passed",
+      "user": "1000:1000",
+      "readOnlyFilesystem": true,
+      "memoryLimitMiB": 512
+    },
+    "productionHttp": [
+      {
+        "path": "/",
+        "status": 200
+      },
+      {
+        "path": "/api/users/me",
+        "status": 200
+      },
+      {
+        "path": "/api/tasks?limit=1",
+        "status": 200
+      },
+      {
+        "path": "/api/conversations",
+        "status": 200
+      },
+      {
+        "path": "/api/lucid/identity",
+        "status": 200,
+        "available": true
+      },
+      {
+        "path": "/api/lucid/invocations?pending=1",
+        "status": 200
+      },
+      {
+        "path": "/api/lucid/followups",
+        "status": 200
+      },
+      {
+        "path": "/api/sync/keys",
+        "status": 200
+      },
+      {
+        "path": "/api/sync/credentials",
+        "status": 200,
+        "token_issued": true
+      },
+      {
+        "path": "/api/users/me (unauthenticated)",
+        "status": 401
+      }
+    ],
+    "relay": {
+      "observeRequested": true,
+      "readOnly": false,
+      "daemonConnected": true,
+      "pings": 1,
+      "applicationFramesSent": 0
+    }
+  },
+  "preserved": {
+    "protectedRuntimeFileUnchanged": true,
+    "protectedRuntimeFileMode": "0600",
+    "database": "Existing production Neon",
+    "currentMigrationHashesVerified": 78,
+    "migrationLedgerRows": 79,
+    "migrationLedgerUnchanged": true,
+    "productionBackup": "Fresh protected custom-format pg_dump; archive directory verified; earlier restore rehearsal retained privately"
+  },
+  "hostAfterDeployment": {
+    "apiHealth": "healthy",
+    "apiMemoryMiB": 111.6,
+    "availableMemoryMiB": 1044,
+    "sharedPowerSyncAndInvoicingContainers": "running"
+  },
+  "rollback": {
+    "previousRelease": "c3b1e6dc8b468c9864cfac43e4f3bc7d72b87801",
+    "retained": true
+  },
+  "cleanup": {
+    "temporarySshRuleRemoved": true,
+    "existingFirewallEntriesPreserved": true,
+    "localTestContainersRemoved": true
+  },
+  "limits": [
+    "No new live Lucid invocation was sent for acceptance; old messages were not replayed.",
+    "Hosted GitHub Actions remains blocked by account billing; this release was deployed manually."
+  ]
+}
