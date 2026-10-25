@@ -294,7 +294,7 @@ router.get('/:id/messages', async (c) => {
 
   // Fetched newest-first so the page is the newest `limit`; returned oldest-first
   // because that's the order a thread renders in.
-  return c.json(await withLucidInvocations(rows.reverse()));
+  return c.json(await withLucidInvocations(rows.reverse(), user.id));
 });
 
 // POST /api/conversations/:id/messages { content, id? } — send.
@@ -326,7 +326,7 @@ router.post('/:id/messages', async (c) => {
           existing.content !== parsed.data.content || existing.replyToId !== (parsed.data.replyToId ?? null) || existing.taskId || existing.commentId) {
         return c.json({ error: 'Message ID is already in use' }, 409);
       }
-      return c.json((await withLucidInvocations([existing]))[0], 200);
+      return c.json((await withLucidInvocations([existing], user.id))[0], 200);
     }
   }
 
@@ -396,7 +396,6 @@ router.post('/:id/messages', async (c) => {
         conversationId,
         message: {
           ...created,
-          lucidInvocation,
           authorHandle: user.handle,
           authorName: user.name,
           authorAvatarUrl: user.avatarUrl,

@@ -18,6 +18,8 @@ export const lucidInvocations = pgTable('lucid_invocations', {
   detail: text('detail').notNull(),
   claimToken: uuid('claim_token'),
   replyId: uuid('reply_id').notNull(),
+  response: text('response'),
+  sharedReplyId: uuid('shared_reply_id'),
   heartbeatAt: timestamp('heartbeat_at'),
   routing: jsonb('routing'),
   hasFollowup: boolean('has_followup').notNull().default(false),
