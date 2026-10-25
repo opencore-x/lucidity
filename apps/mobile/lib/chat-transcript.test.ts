@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { appendTurnDeltas, canResendTurn, interruptTurn, isActiveTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
+import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, interruptTurn, isActiveTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
 
 test('a snapshot arriving during a delta batch does not duplicate buffered text or reopen a terminal', () => {
   const snapshot: AskMessage = { id: 'reply', role: 'lucid', text: 'one two', state: 'streaming', lastSeq: 2 };
@@ -140,4 +140,39 @@ test('uncertain side effects require review before a new instruction, not one-ta
   assert.equal(canResendTurn(message), true);
   assert.equal(canResendTurn({ ...message, errorCode: 'interrupted_unknown' }), false);
   assert.equal(canResendTurn({ ...message, resent: true }), false);
+});
+
+
+test('steered queued input splits the live response at acknowledgement without changing its receipt', () => {
+  const original = [...active, ...pending('next'), ...pending('later')];
+  const steered = settleQueuedMessage(original, 'next', 'steer');
+  const continued = steered.map(m => m.id === 'active' ? { ...m, text: 'Working, then corrected', lastSeq: 8 } : m);
+  const shown = transcriptMessages(continued);
+  assert.deepEqual(shown.map(m => m.text), ['First request', 'Working', 'Request next', ', then corrected']);
+  assert.equal(shown.at(-1)?.id, 'active');
+  assert.equal(shown.at(-1)?.requestId, 'r1');
+  assert.equal(shown.at(-1)?.lastSeq, 8);
+  assert.equal(stoppableTurn(continued)?.text, 'Working, then corrected');
+  assert.equal(original[3]?.state, 'queued');
+});
+
+test('multiple corrections retain prior progress, tool positions and the final answer below input', () => {
+  const first = anchorSteering({ id: 's1', role: 'user', text: 'First correction' }, active[1]!);
+  const mid: AskMessage = { ...active[1]!, text: 'Working again', tools: [{ name: 'Read', afterChars: 8 }] };
+  const second = anchorSteering({ id: 's2', role: 'user', text: 'Second correction' }, mid);
+  const done: AskMessage = { ...mid, state: 'done', text: 'Final answer', log: 'Working again after correction', tools: [...mid.tools!, { name: 'Edit', afterChars: 15 }] };
+  const shown = transcriptMessages([active[0]!, done, first, second]);
+  assert.deepEqual(shown.map(m => m.text), ['First request', 'Working', 'First correction', ' again', 'Second correction', 'Final answer']);
+  assert.equal(shown[3]?.tools?.[0]?.afterChars, 1);
+  assert.equal(shown.at(-1)?.tools?.[0]?.afterChars, 2);
+  assert.equal(shown.at(-1)?.log, ' after correction');
+  assert.equal(shown.filter(m => m.requestId === 'r1').length, 1);
+  assert.deepEqual(transcriptMessages([first]), [first]); // Missing older history never hides input.
+});
+
+test('queue cancellation removes both messages and repeated steering receipts are idempotent', () => {
+  const messages = [...active, ...pending('next')];
+  assert.deepEqual(settleQueuedMessage(messages, 'next', 'cancel'), active);
+  const once = settleQueuedMessage(messages, 'next', 'steer');
+  assert.deepEqual(settleQueuedMessage(once, 'next', 'steer'), once);
 });

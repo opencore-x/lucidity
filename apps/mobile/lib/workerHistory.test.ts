@@ -192,3 +192,20 @@ test('reconnect retains held follow-ups and discards expired approvals on uncert
   assert.equal(held[1]?.blockedBy, 'original');
   assert.equal(held[1]?.note, 'Held for review');
 });
+
+test('history refresh retains the point where an acknowledged correction entered a response', async () => {
+  const { anchorSteering, transcriptMessages } = await import('./chat-transcript');
+  const run = { requestId: 'active', prompt: 'Build it', terminated: true, frames: [
+    { seq: 1, type: 'delta', text: 'Before. After.' },
+    { seq: 2, type: 'done', text: 'Finished.' },
+  ] };
+  const active: AskMessage = { id: 'reply', role: 'lucid', requestId: 'active', state: 'streaming', text: 'Before.' };
+  const correction = anchorSteering({ id: 'correction', role: 'user', text: 'Change direction' }, active);
+  let cached: AskMessage[] = [{ id: 'question', role: 'user', text: 'Build it', requestId: 'active' }, active, correction];
+  for (let i = 0; i < 3; i++) {
+    cached = workerHistory({ workers: [], runs: [run] }, cached);
+    const visible = transcriptMessages(cached);
+    assert.deepEqual(visible.map(m => m.text), ['Build it', 'Before.', 'Change direction', 'Finished.']);
+    assert.equal(visible.at(-1)?.log, ' After.');
+  }
+});

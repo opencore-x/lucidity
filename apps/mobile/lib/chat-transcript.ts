@@ -32,14 +32,71 @@ export function isPendingTurn(message: AskMessage | undefined): boolean {
   return message?.role === 'lucid' && (message.state === 'sending' || message.state === 'queued');
 }
 
+export function anchorSteering(user: AskMessage, active: AskMessage): AskMessage {
+  return { ...user, steering: {
+    targetId: active.requestId!, beforeText: active.text, beforeTools: [...(active.tools ?? [])],
+  } };
+}
+
+/** Remove a queued reply after acknowledgement, anchoring its prompt inside the active turn. */
+export function settleQueuedMessage(messages: AskMessage[], replyId: string, action: 'cancel' | 'steer'): AskMessage[] {
+  const at = messages.findIndex((message) => message.id === replyId);
+  if (at < 0) return messages;
+  const user = messages[at - 1]?.role === 'user' ? messages[at - 1] : undefined;
+  const active = stoppableTurn(messages);
+  return messages.flatMap((message, index) => {
+    if (index === at || (action === 'cancel' && message === user)) return [];
+    if (action === 'steer' && message === user && active?.requestId) return [anchorSteering(message, active)];
+    return [message];
+  });
+}
+
 /** Keep the durable message list intact; hide each waiting reply and its paired prompt.
  * Filter before windowing so a long queue cannot push the active response out of view.
  * A steered prompt has no reply placeholder after acknowledgement, so it becomes visible. */
 export function transcriptMessages(messages: AskMessage[]): AskMessage[] {
-  return messages.filter(
+  const visible = messages.filter(
     (message, index) =>
       !isPendingTurn(message) && !(message.role === 'user' && isPendingTurn(messages[index + 1]))
   );
+  const targets = new Set(visible.filter(m => m.role === 'lucid').map(m => m.requestId));
+  const corrections = new Map<string, AskMessage[]>();
+  for (const message of visible) {
+    if (!message.steering || !targets.has(message.steering.targetId)) continue;
+    const list = corrections.get(message.steering.targetId) ?? [];
+    list.push(message);
+    corrections.set(message.steering.targetId, list);
+  }
+  return visible.flatMap((message) => {
+    if (message.steering && targets.has(message.steering.targetId)) return [];
+    const inputs = message.role === 'lucid' && message.requestId ? corrections.get(message.requestId) : undefined;
+    if (!inputs?.length) return [message];
+    const result: AskMessage[] = [];
+    let previousText = '';
+    let previousTools = 0;
+    for (const input of inputs) {
+      const snapshot = input.steering!;
+      const offset = snapshot.beforeText.startsWith(previousText) ? previousText.length : 0;
+      const text = snapshot.beforeText.slice(offset);
+      const tools = snapshot.beforeTools.slice(previousTools).map(tool => ({ ...tool, afterChars: Math.max(0, tool.afterChars - offset) }));
+      if (text || tools.length) result.push({
+        id: `${message.id}:before:${input.id}`, role: 'lucid', text, tools, state: 'done',
+      });
+      result.push(input);
+      previousText = snapshot.beforeText;
+      previousTools = snapshot.beforeTools.length;
+    }
+    // Completed coding turns replace their streamed progress with a final answer. Keep that
+    // answer below the correction; only trim progress that we already rendered above it.
+    const finalAnswer = message.state === 'done';
+    const offset = !finalAnswer && message.text.startsWith(previousText) ? previousText.length : 0;
+    result.push({ ...message,
+      text: message.text.slice(offset),
+      log: message.log?.startsWith(previousText) ? message.log.slice(previousText.length) : message.log,
+      tools: message.tools?.slice(previousTools).map(tool => ({ ...tool, afterChars: Math.max(0, tool.afterChars - previousText.length) })),
+    });
+    return result;
+  });
 }
 
 /** Reconnecting does not turn waiting work into an already-started conversation. */

@@ -7,7 +7,7 @@ import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/li
 import { computerAvailability, sessionProvider, withArtifact, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
-import { canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { anchorSteering, settleQueuedMessage, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
   useComputerDraftStore,
@@ -175,12 +175,8 @@ export function useWorktrees() {
           if (!lane) return previous;
           const at = lane.messages.findIndex((m) => m.id === messageId);
           if (at < 0) return previous;
-          const from =
-            remove === 'cancel' && lane.messages[at - 1]?.role === 'user'
-              ? at - 1
-              : at;
           const messages = remove
-            ? [...lane.messages.slice(0, from), ...lane.messages.slice(at + 1)]
+            ? settleQueuedMessage(lane.messages, messageId, remove)
             : lane.messages.map((m) => (m.id === messageId ? fn(m) : m));
           const running = messages.findLast(
             (m) => m.role === 'lucid' && m.state === 'streaming',
@@ -576,6 +572,22 @@ export function useWorktrees() {
       : undefined);
   }, [workerTurnCallbacks]);
 
+  const steer = React.useCallback(async (workerId: string, text: string): Promise<void> => {
+    const lane = stateRef.current.workers[workerId];
+    const active = lane && stoppableTurn(lane.messages);
+    const client = getSharedRoomClient();
+    if (!client || !active?.requestId) throw new Error('This worktree has no running turn. Your draft is kept.');
+    await client.steer(active.requestId, text);
+    setState(previous => {
+      const current = previous.workers[workerId];
+      if (!current) return previous;
+      return { ...previous, workers: { ...previous.workers, [workerId]: { ...current, messages: [
+        ...current.messages,
+        anchorSteering({ id: uuidv7(), role: 'user', text }, active),
+      ] } } };
+    });
+  }, []);
+
   const steerQueued = React.useCallback(
     async (workerId: string, id: string) => {
       if (steeringRef.current.has(workerId)) return;
@@ -850,6 +862,7 @@ export function useWorktrees() {
     dropQueued,
     sendToWorker,
     continueWith,
+    steer,
     steerQueued,
     removeWorker,
     archivingWorkers,
