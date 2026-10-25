@@ -1,3 +1,4 @@
+import { HarnessFileSchema } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from './imageAttachments';
 
@@ -12,6 +13,7 @@ export async function takeQueuedDraft({
   messages,
   readImage,
   validateVideo,
+  validateFile,
   assertDraftAvailable,
   cancel,
 }: {
@@ -19,6 +21,7 @@ export async function takeQueuedDraft({
   messages: AskMessage[];
   readImage: (uri: string) => Promise<string>;
   validateVideo?: (video: import('./videoTypes').ComposerVideo) => Promise<void>;
+  validateFile?: (uri: string) => Promise<void>;
   assertDraftAvailable: () => void;
   cancel: (id: string) => Promise<void>;
 }): Promise<QueuedDraft> {
@@ -29,11 +32,13 @@ export async function takeQueuedDraft({
   if (turn?.state !== 'queued' || turn.observed || user?.role !== 'user')
     throw new Error('This message is no longer queued.');
   const images = await Promise.all(
-    (user.images ?? []).map(async ({ uri, video }): Promise<ComposerImage> => {
+    (user.images ?? []).map(async ({ uri, video, file }): Promise<ComposerImage> => {
       if (video) await validateVideo?.(video);
+      if (file) await validateFile?.(uri);
       const dataBase64 = await readImage(uri);
       if (!dataBase64) throw new Error('The attached photo is no longer available.');
-      // All composer attachments are converted to JPEG before their first submission.
+      if (file) return { uri, mediaType: 'image/jpeg', dataBase64: '', file: HarnessFileSchema.parse({ ...file, dataBase64 }) };
+      // Photos and video thumbnails are converted to JPEG before their first submission.
       return { uri, ...(video ? { video } : {}), mediaType: 'image/jpeg', dataBase64 };
     })
   );

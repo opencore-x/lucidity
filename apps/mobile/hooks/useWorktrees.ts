@@ -1,3 +1,4 @@
+import { attachmentEcho } from '@/lib/attachmentPayload';
 import { router } from 'expo-router';
 import { useToastStore } from '@/stores/toastStore';
 import { restoreVideoDraft } from '@/lib/videoDraft';
@@ -371,7 +372,7 @@ export function useWorktrees() {
       if (resendId) {
         const index = lane.messages.findIndex(message => message.id === resendId);
         const user = lane.messages.slice(0, index).reverse().find(message => message.role === 'user');
-        if (user?.images?.some(image => image.video) && canResendTurn(lane.messages[index])) {
+        if (user?.images?.some(image => image.video || image.file) && canResendTurn(lane.messages[index])) {
           void restoreVideoDraft(`worker:${workerId}`, user.text, user.images);
           return;
         }
@@ -420,7 +421,7 @@ export function useWorktrees() {
       const draftAccount = useComputerDraftStore.getState().account;
       const requestId = client.code(
         repoId,
-        prompt.trim() ? prompt : 'Inspect the attached media.',
+        prompt.trim() ? prompt : 'Inspect the attachments.',
         {
           ...cb,
           onError: (error, seq, errorCode) => {
@@ -453,7 +454,7 @@ export function useWorktrees() {
                     ...s.workers[workerId].messages.map((m) =>
                       m.id === resendId ? { ...m, resent: true } : m,
                     ),
-                    { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(({ uri, video }) => ({ uri, video })) },
+                    { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho) },
                     {
                       id: messageId,
                       role: 'lucid',

@@ -33,6 +33,36 @@ test('attachment delivery validates paths and deduplicates replayed frames', asy
   assert.deepEqual(received, [artifact]);
 });
 
+test('code sends documents alongside images without constructing an empty image', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const file = { name: 'report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' };
+  client.code('repo', 'Read this', NOOP, undefined, 'in-place', undefined, [
+    { mediaType: 'image/jpeg', dataBase64: '', file },
+    { mediaType: 'image/jpeg', dataBase64: 'cGhvdG8=' },
+  ]);
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.deepEqual(sent.files, [file]);
+  assert.deepEqual(sent.images, [{ mediaType: 'image/jpeg', dataBase64: 'cGhvdG8=' }]);
+});
+
+test('an older computer never silently discards a document attachment', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, runtime: { ...current.runtime, features: current.runtime!.features.filter(f => f !== 'file-attachments') } });
+  const before = socket().sent.length;
+  let error = '';
+  client.code('repo', 'Read this', { ...NOOP, onError: message => { error = message; } }, undefined, undefined, undefined, [
+    { mediaType: 'image/jpeg', dataBase64: '', file: { name: 'report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' } },
+  ]);
+  await tick();
+  assert.equal(socket().sent.length, before);
+  assert.match(error, /not sent/);
+});
+
 test('workspace creation is a metadata request and never starts a conductor or code turn', async (t) => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());
@@ -197,6 +227,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
       features: [
         'turn-queue',
         'video-upload',
+        'file-attachments',
         'workspaces',
         'project-plan',
         'day-plan',

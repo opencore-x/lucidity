@@ -1,3 +1,4 @@
+import { FileAttachment } from './FileAttachment';
 import { useIsLargeScreen } from '@/lib/responsive';
 import { playVideo } from '@/lib/playVideo';
 import { ArtifactCards } from '@/components/code/artifact-cards';
@@ -519,7 +520,7 @@ const UserBubble = React.memo(function UserBubble({
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
         <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
           {images.map((img) => (
-            <VStack key={img.uri} spacing={3}><Image
+            <VStack key={img.uri} spacing={3}>{img.file ? <FileAttachment attachment={img} size={thumbSize} /> : <Image
               uiImage={img.uri}
               modifiers={[
                 resizable(),
@@ -528,7 +529,7 @@ const UserBubble = React.memo(function UserBubble({
                 clipShape('roundedRectangle', 14),
                 onTapGesture(() => { if (img.video) playVideo(img.video.uri); }),
               ]}
-            />{img.video ? <Button label={`Play · ${Math.ceil(img.video.duration)}s`} onPress={() => playVideo(img.video!.uri)} /> : null}</VStack>
+            />}{img.video ? <Button label={`Play · ${Math.ceil(img.video.duration)}s`} onPress={() => playVideo(img.video!.uri)} /> : null}</VStack>
           ))}
         </HStack>
       ) : null}

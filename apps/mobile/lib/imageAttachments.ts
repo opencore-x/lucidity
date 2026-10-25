@@ -1,3 +1,4 @@
+import { Image as NativeImage } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as Clipboard from 'expo-clipboard';
@@ -18,6 +19,8 @@ import type { HarnessImage } from '@lucidity/shared';
  *  `dataBase64` (+ `mediaType`) is the vision payload sent to the daemon. */
 export interface ComposerImage {
   video?: import('./videoTypes').ComposerVideo;
+  /** Documents use their own payload; image fields are unused and excluded from the wire. */
+  file?: import('@lucidity/shared').HarnessFile;
   uri: string;
   /** Always `image/jpeg` after downscale — typed as the wire union so it flows straight to the room. */
   mediaType: HarnessImage['mediaType'];
@@ -36,13 +39,22 @@ export const MAX_IMAGES = 6;
 /** Resize (long edge → {@link MAX_DIM}) and re-encode one image as JPEG, returning the base64
  *  payload + the rewritten local uri. Returns null if the manipulation fails (a corrupt pick,
  *  an unreadable uri) so a bad image is dropped rather than crashing the compose flow. */
-async function prepareImage(
+export async function prepareImage(
   uri: string,
   width?: number,
   height?: number
 ): Promise<ComposerImage | null> {
   try {
-    const longEdge = Math.max(width ?? 0, height ?? 0);
+    // Files providers do not supply pixel dimensions. Measure before resizing so their photos
+    // respect the same payload bound as gallery images.
+    if (!width || !height) {
+      const size = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+        NativeImage.getSize(uri, (w, h) => resolve({ width: w, height: h }), reject);
+      });
+      width = size.width;
+      height = size.height;
+    }
+    const longEdge = Math.max(width, height);
     // Only downscale when we know the source is bigger than the ceiling; an unknown or
     // already-small image is just re-encoded to JPEG (which still strips it down).
     const actions: ImageManipulator.Action[] =

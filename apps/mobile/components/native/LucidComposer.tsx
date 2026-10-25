@@ -1,3 +1,4 @@
+import { FileAttachment } from './FileAttachment';
 import { useVideoAttachment } from '@/hooks/useVideoAttachment';
 import { playVideo } from '@/lib/playVideo';
 import { noteKeystroke, perf } from '@/lib/perfMeter';
@@ -61,7 +62,7 @@ import {
   layoutPriority,
   lineLimit,
 } from '@/lib/ui/modifiers';
-import { VIDEO_MAX_CLIPS, effortLabel } from '@lucidity/shared';
+import { effortLabel } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import {
   useDaemonConfigStore,
@@ -73,7 +74,6 @@ import { useModelSheetStore } from '@/stores/modelSheetStore';
 import {
   type ComposerImage,
   MAX_IMAGES,
-  pickFromLibrary,
   takePhoto,
   hasClipboardImage,
   watchClipboardImage,
@@ -504,7 +504,7 @@ export const LucidComposer = React.forwardRef<
     }
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
-    if (images.length && !supportsImages) {
+    if (images.some(image => !image.file) && !supportsImages) {
       Alert.alert(
         'Images are not supported here yet',
         'Remove the attachments or keep this draft for a compatible chat.'
@@ -543,8 +543,12 @@ export const LucidComposer = React.forwardRef<
     }
     if (videoWork.busy) return;
     const hasVideo = images.some(image => image.video);
-    if (hasVideo && feature !== 'code') {
-      Alert.alert('Video attachments', 'Videos are supported in coding chats.');
+    if (images.some(image => image.file) && !client?.availability('file-attachments').canSend) {
+      Alert.alert('Files unavailable', 'Connect to an updated computer to send documents. Your draft is kept.');
+      return;
+    }
+    if (images.some(image => image.video || image.file) && feature !== 'code') {
+      Alert.alert('Attachments', 'Videos and documents are supported in coding chats.');
       return;
     }
     if (intent === 'steer' && onSteer) {
@@ -659,7 +663,7 @@ export const LucidComposer = React.forwardRef<
             {images.map((img) => (
               <ZStack key={img.uri} alignment="topTrailing">
                 <VStack spacing={3}>
-                <Image
+                {img.file ? <FileAttachment attachment={img} size={thumbSize} /> : <Image
                   uiImage={img.uri}
                   modifiers={[
                     resizable(),
@@ -668,7 +672,7 @@ export const LucidComposer = React.forwardRef<
                     clipShape('roundedRectangle', 10),
                     onTapGesture(() => { if (img.video && !videoWork.busy) playVideo(img.video.uri); }),
                   ]}
-                />
+                />}
                 {img.video ? <>
                   <Button
                     label={`Play · ${Math.ceil(img.video.duration)}s`}
@@ -680,7 +684,7 @@ export const LucidComposer = React.forwardRef<
                   </Text>
                 </> : null}
                 </VStack>
-                <Button onPress={() => { if (!videoWork.busy) removeImage(img.uri); }} modifiers={[buttonStyle('plain')]}>
+                <Button onPress={() => { if (!videoWork.busy) removeImage(img.uri); }} modifiers={[buttonStyle('plain'), accessibilityLabel(`Remove ${img.file?.name ?? (img.video ? 'video' : 'photo')}`)]}>
                   <Image systemName="xmark.circle.fill" size={20} color="#FFFFFFEE" />
                 </Button>
               </ZStack>
@@ -773,15 +777,10 @@ export const LucidComposer = React.forwardRef<
                   />
                 }
                 modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments')]}>
-                {feature === 'code' && images.filter(image => image.video).length < VIDEO_MAX_CLIPS ? <>
-                  <Button label="Video Library" systemImage="video" onPress={() => void videoWork.pick(false)} />
-                  <Button label="Video from Files" systemImage="folder" onPress={() => void videoWork.pick(true)} />
-                </> : null}
-                <Button
-                  label="Photo Library"
-                  systemImage="photo.on.rectangle"
-                  onPress={() => void pickFromLibrary(remaining).then(addImages)}
-                />
+                <Button label="Gallery" systemImage="photo.on.rectangle"
+                  onPress={() => void videoWork.pick('gallery', feature === 'code')} />
+                <Button label="Files" systemImage="folder"
+                  onPress={() => void videoWork.pick('files', feature === 'code')} />
                 <Button
                   label="Take Photo"
                   systemImage="camera"

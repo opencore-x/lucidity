@@ -1,3 +1,4 @@
+import { FileAttachment } from './FileAttachment';
 import { playVideo } from '@/lib/playVideo';
 import { ArtifactCards } from '@/components/code/artifact-cards';
 import type { DiffChanges } from '@/lib/diffChanges';
@@ -514,12 +515,14 @@ const UserBubble = React.memo(function UserBubble({
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
         <View style={styles.thumbRow}>
           {images.map((img) => (
+            img.file ? <FileAttachment key={img.uri} attachment={img} size={thumbSize} /> : (
             <Pressable key={img.uri} disabled={!img.video} onPress={() => img.video && playVideo(img.video.uri)} accessible={!!img.video} accessibilityLabel={img.video ? "Play attached video" : undefined} accessibilityRole={img.video ? "button" : undefined}><RNImage
               key={img.uri}
               source={{ uri: img.uri }}
               resizeMode="cover"
               style={{ width: thumbSize, height: thumbSize, borderRadius: 14 }}
             />{img.video ? <Text style={{ color: scheme === 'dark' ? '#ddd' : '#333', fontSize: 12 }}>Play · {Math.ceil(img.video.duration)}s</Text> : null}</Pressable>
+            )
           ))}
         </View>
       ) : null}

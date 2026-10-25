@@ -1,4 +1,4 @@
-import { validateLocalVideo } from '@/lib/videoDraft';
+import { validateLocalVideo, validateLocalDocument } from '@/lib/videoDraft';
 import * as React from 'react';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { AskMessage } from './useLucidAsk';
@@ -41,6 +41,7 @@ export function useQueuedMessageEditing({
         messages,
         assertDraftAvailable,
         validateVideo: validateLocalVideo,
+        validateFile: validateLocalDocument,
         readImage: (uri) =>
           FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }),
         cancel,

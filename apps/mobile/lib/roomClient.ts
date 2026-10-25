@@ -1,3 +1,4 @@
+import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
@@ -31,6 +32,7 @@ import type {
   WorkspaceMode,
   PrInfo,
   HarnessImage,
+  HarnessFile,
   WorkerStatus,
   DaemonConfigView,
   DaemonConfigPatch,
@@ -1086,7 +1088,7 @@ export class LucidRoomClient {
     resume?: string,
     mode?: WorkspaceMode,
     expectedBranch?: string,
-    images?: (HarnessImage & { video?: { id: string } })[],
+    images?: (HarnessImage & { video?: { id: string }; file?: HarnessFile })[],
     /** The worktree this turn belongs to. Absent → the repository's main session. */
     workerId?: string,
     afterRequestId?: string,
@@ -1100,8 +1102,7 @@ export class LucidRoomClient {
         resume,
         mode,
         expectedBranch,
-        images: images?.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })),
-        videos: images?.flatMap(image => image.video ? [image.video.id] : []),
+        ...attachmentPayload(images),
         workerId,
         queue: true,
         afterRequestId,
@@ -1386,6 +1387,10 @@ export class LucidRoomClient {
       queueMicrotask(() =>
         cb.onError('Update Lucidity on your computer to queue messages. This message was not sent.')
       );
+      return id;
+    }
+    if (Array.isArray(body.files) && body.files.length && !this.availability('file-attachments').canSend) {
+      queueMicrotask(() => cb.onError('Update Lucidity on your computer to send files. This message was not sent.'));
       return id;
     }
     this.pending.set(id, cb);

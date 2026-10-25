@@ -122,6 +122,8 @@ Prefer compact attachment bubbles with a small thumbnail and Liquid Glass. The p
 
 Keep Lucid's head mark in comment author rows small, like a normal chat avatar. It should sit beside the author name without dominating the row.
 
+Use one Gallery picker for photos and videos, Files for documents and media, and keep Take Photo. Show Paste when a clipboard image is available.
+
 ## iPad navigation, 26 October 2026
 
 Use bottom navigation on iPad, matching the iPhone's placement. Show all destinations directly when the window has room, without grouping them inside the last button. Keep the bar compact and centered, sized around its icons rather than stretched edge to edge. Use the compact bar for narrow Split View windows.
