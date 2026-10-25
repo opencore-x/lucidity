@@ -28,9 +28,8 @@ export {
  * in the way of switching sessions (that's <SessionMenu>, one circle up on the Code screen).
  *
  * One component serves both chats. On the Code screen it's the repo session's fab and carries the
- * full menu; on a worker's screen it carries what a worker has — no workspace to pick, nothing to
- * clear, and Close takes the worker off the board. The alternative was a second, nearly identical
- * fab, which is how the two drift.
+ * full menu; on a worker's screen Clear resets context and Archive keeps the worktree recoverable.
+ * Both use the same menu so their controls stay consistent.
  *
  * GitHub used to be a third fab of its own, an Octocat that turned yellow when the branch had an
  * open PR. Three stacked circles over a transcript is an Android idiom; iOS collapses this kind of
@@ -49,6 +48,8 @@ export function SessionActionsMenu({
   onSettings,
   onShare,
   onClear,
+  clearLabel = 'Clear',
+  clearDisabled = false,
   onClose,
   closeLabel = 'Close',
 }: SessionActionsProps) {
@@ -145,12 +146,17 @@ export function SessionActionsMenu({
       {onSettings ? (
         <Button label="Repo settings" systemImage="gearshape" onPress={onSettings} />
       ) : null}
-      {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item would spill to its own
-          full-width row. A session's Close · Clear · Share is exactly the budget; a worker drops
-          Clear and rides on two. */}
+      {/* Keep the compact icon row within SwiftUI's three-item limit. */}
       <ControlGroup>
-        <Button label={closeLabel} systemImage="trash" role="destructive" onPress={onClose} />
-        {onClear ? <Button label="Clear" systemImage="eraser" onPress={onClear} /> : null}
+        {onClose ? <Button label={closeLabel} systemImage="trash" role="destructive" onPress={onClose} /> : null}
+        {onClear ? (
+          <Button
+            label={clearLabel}
+            systemImage="eraser"
+            onPress={onClear}
+            modifiers={[disabled(clearDisabled)]}
+          />
+        ) : null}
         <Button label="Share" systemImage="square.and.arrow.up" onPress={onShare} />
       </ControlGroup>
     </Menu>

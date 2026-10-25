@@ -53,6 +53,8 @@ export function SessionActionsMenu({
   pr,
   onShare,
   onClear,
+  clearLabel = 'Clear',
+  clearDisabled = false,
   onSettings,
   onClose,
   closeLabel = 'Close',
@@ -84,13 +86,13 @@ export function SessionActionsMenu({
     if (onSettings) items.push({ id: 'settings', title: 'Repo settings' });
 
     const trailing: MenuAction[] = [];
-    if (onClear) trailing.push({ id: 'clear', title: 'Clear' });
+    if (onClear) trailing.push({ id: 'clear', title: clearLabel, attributes: { disabled: clearDisabled } });
     trailing.push({ id: 'share', title: 'Share' });
-    trailing.push({ id: 'close', title: closeLabel, attributes: { destructive: true } });
+    if (onClose) trailing.push({ id: 'close', title: closeLabel, attributes: { destructive: true } });
     items.push({ id: 'session', title: 'Session', displayInline: true, subactions: trailing });
 
     return items;
-  }, [githubBase, pr, prOpen, prNumber, onClear, onSettings, closeLabel]);
+  }, [githubBase, pr, prOpen, prNumber, onClear, onClose, onSettings, closeLabel, clearLabel, clearDisabled]);
 
   const onPressAction = React.useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
@@ -108,17 +110,17 @@ export function SessionActionsMenu({
           onSettings?.();
           return;
         case 'clear':
-          onClear?.();
+          if (!clearDisabled) onClear?.();
           return;
         case 'share':
           onShare();
           return;
         case 'close':
-          onClose();
+          onClose?.();
           return;
       }
     },
-    [githubBase, pr, onClear, onSettings, onShare, onClose]
+    [githubBase, pr, onClear, onSettings, onShare, onClose, clearDisabled]
   );
 
   return (

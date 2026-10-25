@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
+import { ArchivedWorktrees } from './ArchivedWorktrees';
 import { Switch, View } from 'react-native';
 import { Action, Copy, Field, Panel } from '@/components/automations/controls';
 import { ListScreen } from '@/components/native/ListScreen';
@@ -43,6 +45,7 @@ function Form({
           <Copy muted>{`${state.places.root}\nWorktrees in ${state.places.worktrees}`}</Copy>
         ) : null}
       </Panel>
+      <ArchivedWorktrees key={state.repoId} repoId={state.repoId} />
       <Panel>
         <Field label="Base branch" placeholder="origin/main" {...field('baseRef')} />
         <Copy muted>
@@ -139,6 +142,7 @@ export default function RepoSettingsScreen() {
           ) : null}
         </Panel>
       )}
+      <ListBottomInset />
     </ListScreen>
   );
 }

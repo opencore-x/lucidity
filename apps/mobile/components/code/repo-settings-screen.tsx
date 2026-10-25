@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
+import { ArchivedWorktrees } from './ArchivedWorktrees';
 import {
   Button,
   HStack,
@@ -98,6 +100,7 @@ function Form({
           </Text>
         </HStack>
       </Section>
+      <ArchivedWorktrees key={state.repoId} repoId={state.repoId} />
       <Section
         title="Base branch"
         footer={
@@ -239,6 +242,7 @@ export default function RepoSettingsScreen() {
           ) : null}
         </Section>
       )}
+      <ListBottomInset />
     </ListScreen>
   );
 }

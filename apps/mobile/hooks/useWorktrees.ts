@@ -1,3 +1,5 @@
+import { router } from 'expo-router';
+import { useToastStore } from '@/stores/toastStore';
 import { restoreVideoDraft } from '@/lib/videoDraft';
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
@@ -502,6 +504,32 @@ export function useWorktrees() {
     await client.controlQueued(message.requestId, 'cancel');
   }, []);
 
+  const restoringRef = React.useRef(new Set<string>());
+  const restoreWorker = React.useCallback(async (workerId: string) => {
+    const lane = stateRef.current.workers[workerId];
+    const client = getSharedRoomClient();
+    if (!lane || !client || restoringRef.current.has(workerId)) return;
+    const computerId = useComputerStore.getState().presence?.computer?.id;
+    const availability = client.availability('workspaces');
+    if (!availability.canSend) { Alert.alert(availability.title, availability.detail); return; }
+    if (lane.computerId && lane.computerId !== computerId) {
+      Alert.alert('Worktree unavailable', 'Connect the computer this worktree belongs to before restoring it.');
+      return;
+    }
+    restoringRef.current.add(workerId);
+    try {
+      const snapshot = await client.workspaces({ action: 'restore', repoId: lane.repoId, workerId });
+      if (client !== getSharedRoomClient() || computerId !== useComputerStore.getState().presence?.computer?.id) return;
+      const restored = snapshot.workers.find((worker) => worker.workerId === workerId && worker.repoId === lane.repoId);
+      if (!restored || restored.state === 'archived') throw new Error('The computer did not restore this worktree.');
+      patchWorker(workerId, workspaceLane(restored, stateRef.current.workers[workerId]));
+    } catch (error) {
+      Alert.alert('Could not restore worktree', (error as Error).message);
+    } finally {
+      restoringRef.current.delete(workerId);
+    }
+  }, [patchWorker]);
+
   const archivingRef = React.useRef(new Set<string>());
   const [archivingWorkers, setArchivingWorkers] = React.useState<ReadonlySet<string>>(new Set());
   const removeWorker = React.useCallback(
@@ -520,6 +548,11 @@ export function useWorktrees() {
           workerId,
         });
         patchWorker(workerId, { archived: true });
+        useToastStore.getState().showToast('Worktree archived', () => {
+          void restoreWorker(workerId);
+        }, {
+          onSettings: () => router.push({ pathname: '/repo-settings', params: { repoId: lane.repoId } }),
+        });
       } catch (error) {
         Alert.alert('Could not archive worktree', (error as Error).message);
       } finally {
@@ -527,7 +560,7 @@ export function useWorktrees() {
         setArchivingWorkers(new Set(archivingRef.current));
       }
     },
-    [patchWorker],
+    [patchWorker, restoreWorker],
   );
 
   /** Stop the current run, including while reconnecting after its live lane was cleared. */
@@ -625,25 +658,6 @@ export function useWorktrees() {
     retrySetup(workerId);
     return workerId;
   }, [retrySetup, selectWorktree]);
-
-  const restoreWorker = React.useCallback(
-    async (workerId: string) => {
-      const lane = stateRef.current.workers[workerId];
-      const client = getSharedRoomClient();
-      if (!lane || !client) return;
-      try {
-        await client.workspaces({
-          action: 'restore',
-          repoId: lane.repoId,
-          workerId,
-        });
-        patchWorker(workerId, { archived: false });
-      } catch (error) {
-        Alert.alert('Could not restore worktree', (error as Error).message);
-      }
-    },
-    [patchWorker],
-  );
 
   /** Delete an archived worktree for good. The computer answers with any work that would be lost
    *  instead of deleting it; that is confirmed here and sent again with `force`. */

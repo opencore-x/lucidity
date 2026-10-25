@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useToastStore } from '@/stores/toastStore';
 import { useToastPlacement } from '@/components/toastPlacement';
+import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
 
 /**
@@ -19,7 +20,7 @@ import { ANDROID_ACCENT } from '@/lib/androidTheme';
  * screens have no bar, so they sit just above the gesture area.
  */
 export function Toast() {
-  const { visible, message, handleUndo } = useToastStore();
+  const { visible, message, handleUndo, onSettings, handleSettings } = useToastStore();
   const { bottom: bottomOffset, leading: leadingOffset } = useToastPlacement();
 
   if (!visible) return null;
@@ -33,19 +34,34 @@ export function Toast() {
       style={[styles.wrap, { bottom: bottomOffset, left: 16 + leadingOffset }]}
       pointerEvents="box-none">
       <View style={styles.bar}>
-        <Text style={styles.message} numberOfLines={2}>
+        <Text style={styles.message} numberOfLines={onSettings ? 1 : undefined}>
           {message}
         </Text>
         <Pressable
           onPress={handleUndo}
+          accessibilityLabel="Undo"
           accessibilityRole="button"
           android_ripple={{ color: '#FFFFFF22' }}
-          style={styles.undo}
+          style={onSettings ? styles.icon : styles.undo}
           // Material's own minimum, and the snackbar action is the one control here that a
           // person reaches for in a hurry.
-          hitSlop={12}>
-          <Text style={styles.undoText}>Undo</Text>
+          hitSlop={onSettings ? undefined : 12}>
+          {onSettings ? (
+            <SfIcon name="arrow.uturn.backward" size={20} color={ANDROID_ACCENT.dark} />
+          ) : (
+            <Text style={styles.undoText}>Undo</Text>
+          )}
         </Pressable>
+        {onSettings ? (
+          <Pressable
+            onPress={handleSettings}
+            accessibilityRole="button"
+            accessibilityLabel="Repo settings"
+            android_ripple={{ color: '#FFFFFF22' }}
+            style={styles.icon}>
+            <SfIcon name="gearshape" size={20} color={ANDROID_ACCENT.dark} />
+          </Pressable>
+        ) : null}
       </View>
     </Animated.View>
   );
@@ -65,6 +81,7 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   message: { flex: 1, color: '#FFFFFF', fontSize: 14 },
+  icon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   undo: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
   undoText: { color: ANDROID_ACCENT.dark, fontSize: 14, fontWeight: '600' },
 });

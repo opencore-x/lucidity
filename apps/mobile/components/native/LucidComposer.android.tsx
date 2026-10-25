@@ -31,12 +31,7 @@ import {
 } from 'react-native';
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 
-import {
-  VIDEO_MAX_CLIPS,
-  effortLabel,
-  parseAgentCommand,
-  findAgentCommand,
-} from '@lucidity/shared';
+import { VIDEO_MAX_CLIPS, effortLabel } from '@lucidity/shared';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -461,7 +456,7 @@ export const LucidComposer = React.forwardRef<
           ? undefined
           : 'No matching commands.'));
 
-  const submit = async (confirmedClear = false) => {
+  const submit = async () => {
     const v = valueRef.current.trim();
     const problem = commandDraftProblem(v, {
       enabled: true,
@@ -472,22 +467,6 @@ export const LucidComposer = React.forwardRef<
     });
     if (problem) {
       Alert.alert('Cannot run command', problem);
-      return;
-    }
-    const command = parseAgentCommand(v);
-    if (
-      command &&
-      findAgentCommand(commandCatalog.commands, command.name)?.clearsContext &&
-      !confirmedClear
-    ) {
-      Alert.alert(
-        'Clear conversation context?',
-        'Earlier messages stay visible here, but future replies will no longer use them.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Clear context', style: 'destructive', onPress: () => submit(true) },
-        ]
-      );
       return;
     }
     // Send on text OR attachments — an image with no caption is a valid "look at this".
