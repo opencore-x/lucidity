@@ -53,6 +53,7 @@ export function registerCommentTools(server: McpServer) {
             type: 'text' as const,
             text: `${comments.length} comment(s):\n\n${summary}`,
           },
+          { type: 'text' as const, text: JSON.stringify({ comments }) },
         ],
       };
     },
@@ -64,6 +65,7 @@ export function registerCommentTools(server: McpServer) {
     {
       task_id: z.string().describe('Task ID to comment on'),
       content: z.string().describe('Comment content (supports markdown)'),
+      reply_to_id: z.string().uuid().optional().describe('Reply to an existing comment in this task; preserves the exact reply link.'),
       source: z
         .enum(['user', 'claude'])
         .optional()
@@ -83,8 +85,9 @@ export function registerCommentTools(server: McpServer) {
       idempotentHint: false,
       openWorldHint: false,
     },
-    async ({ task_id, content, source, agent_provider, agent_model, agent_client }) => {
+    async ({ task_id, content, reply_to_id, source, agent_provider, agent_model, agent_client }) => {
       const body: Record<string, unknown> = { content };
+      if (reply_to_id !== undefined) body['replyToId'] = reply_to_id;
       const resolvedSource = source ?? (agent_provider || agent_model || agent_client ? 'claude' : undefined);
       if (resolvedSource) body['source'] = resolvedSource;
       if (resolvedSource === 'claude') {

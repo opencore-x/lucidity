@@ -17,6 +17,50 @@ final class LucidInvocationUITests: XCTestCase {
   private func text(_ app: XCUIApplication, _ contains: String) -> XCUIElement {
     app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", contains)).firstMatch
   }
+  func testPrivateReplyPreviewAndShare() {
+    let app = launch()
+    for kind in ["message", "comment"] {
+      let menu = app.buttons["Private \(kind) reply"]
+      for _ in 0..<5 { if menu.isHittable { break }; app.swipeDown() }
+      menu.tap()
+      let open = app.buttons["View private reply"]
+      for _ in 0..<7 { if open.isHittable { break }; app.swipeUp() }
+      XCTAssertTrue(open.waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertFalse(text(app, "Private note:").exists)
+      open.tap()
+      XCTAssertTrue(text(app, "Private note:").waitForExistence(timeout: 10), app.debugDescription)
+      capture(app, "private-\(kind)-reply")
+      let destination = kind == "message" ? "conversation" : "task comments"
+      app.buttons["Share to \(destination)"].tap()
+      XCTAssertTrue(text(app, "Everyone with access will see").exists)
+      capture(app, "private-\(kind)-preview")
+      app.buttons["Cancel"].tap()
+      XCTAssertFalse(app.buttons["Post to \(destination)"].exists)
+      app.buttons["Share to \(destination)"].tap()
+      let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+      field.tap()
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: String(describing: field.value).count))
+      field.typeText("The checklist is ready.")
+      // Dismiss the keyboard by dragging the form; leave the reviewed text intact.
+      app.swipeDown()
+      let post = app.buttons["Post to \(destination)"]
+      for _ in 0..<5 { if post.isHittable { break }; app.swipeUp() }
+      post.tap()
+      XCTAssertTrue(text(app, "Could not share.").waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertEqual(String(describing: field.value), "The checklist is ready.")
+      capture(app, "private-\(kind)-retry")
+      post.tap()
+      XCTAssertTrue(text(app, "A copy has been shared").waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertTrue(text(app, "Private note:").exists)
+      capture(app, "private-\(kind)-shared")
+      app.navigationBars.buttons.firstMatch.tap()
+      if kind == "message" {
+        XCTAssertTrue(text(app, "The checklist is ready.").waitForExistence(timeout: 10))
+        XCTAssertFalse(text(app, "Private note:").exists)
+        app.navigationBars.buttons.firstMatch.tap()
+      }
+    }
+  }
   func testChatStopAndReplyLinks() {
     let app = launch()
     app.buttons["Chat queued"].tap()

@@ -75,8 +75,8 @@ export function claudeAgentOptions(
   input: ExecutorRunInput,
   oauthToken?: string,
 ): Options {
-  if (input.isolateContext && (!input.noTools || input.resume || input.permissionMode))
-    throw new Error('Isolated context requires a fresh, tool-free session.');
+  if (input.isolateContext && (input.resume || input.permissionMode || input.readTools?.length || input.allowedTools?.length || (!input.noTools && !input.mcp)))
+    throw new Error('Isolated context requires a fresh session with only explicit MCP tools.');
   if (
     input.effort &&
     !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)
@@ -154,7 +154,7 @@ export function claudeAgentOptions(
         : { behavior: 'deny', message: 'Permission was not granted.' };
     },
     ...(input.noTools ? { tools: [], allowedTools: [], mcpServers: {}, settingSources: [] } : {}),
-    ...(input.isolateContext ? { persistSession: false } : {}),
+    ...(input.isolateContext ? { persistSession: false, tools: [], settingSources: [] } : {}),
   };
 }
 

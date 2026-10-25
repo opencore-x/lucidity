@@ -11,7 +11,7 @@ import { db } from '../lib/db.js';
 import { callerUsedApiKey, getCurrentUser } from '../lib/auth.js';
 import { aiConsentState } from '../lib/aiConsent.js';
 import { FastAiLimitError, meteredDecisionClient } from '../lib/fastAiUsage.js';
-import { publicInvocation } from '../lib/lucidInvocations.js';
+import { privateInvocation } from '../lib/lucidInvocations.js';
 import { assertRoutingComputer, currentRoutingContext, ownedInvocation, routingConflict, routingConsent, routingOf, routingTransaction, saveRouting, writeRoutingEvent } from '../lib/repositoryRouting.js';
 import { smartCaptureConfig } from '../smartCapture/config.js';
 import { badRequestError } from '../lib/errors.js';
@@ -58,7 +58,7 @@ export function createRepositoryRoutingRouter(options: { client?: DecisionClient
     const { assertInvocationAccess } = await import('../lib/lucidInvocations.js');
     await assertInvocationAccess(row, row.userId);
     const routing = routingOf(row);
-    return c.json({ invocation: publicInvocation(row), routing, learning: routing ? await repositoryLearning(row, routing) : null });
+    return c.json({ invocation: privateInvocation(row), routing, learning: routing ? await repositoryLearning(row, routing) : null });
   });
   router.post('/:id/association', async (c) => {
     const user = await getCurrentUser(c), id = validated(z.uuid(), c.req.param('id'));
