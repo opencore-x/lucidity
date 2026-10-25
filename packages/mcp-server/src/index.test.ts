@@ -500,3 +500,58 @@ test('task detail distinguishes a repeating reminder from a one-time override', 
   assert.match(JSON.stringify(result.content), /one-time reminder: 2027-09-24T16:30:00Z/);
   assert.match(JSON.stringify(result.content), /occurrence_id: year-2027/);
 });
+
+test('task tools preserve bottom-sheet fields, explicit clears, assignee filters and complete metadata', { timeout: 15000 }, async (t) => {
+  const id = '01900000-0000-7000-8000-0000000000a1';
+  const requests: { url: URL; method: string; body: any }[] = [];
+  const task = { id, title: 'Release', priority: 500, status: 'pending', assigneeId: id,
+    assignee: { id, name: 'Preeti', handle: 'preeti' }, milestoneId: id,
+    previousIdentifiers: ['OLD-4'], dueDatePrecision: 'date', dueTimeZone: 'Asia/Kolkata',
+    recurrenceAnchor: '2026-10-26', recurrenceVersion: 2, subtaskTotal: 3, subtaskCompleted: 1,
+    totalElapsedSeconds: 75, futureMetadata: { retained: true } };
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const url = new URL(req.url!, 'http://test');
+    requests.push({ url, method: req.method!, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(url.pathname.endsWith('/comments') ? []
+      : url.pathname.startsWith('/api/users/by-handle/') ? { id }
+      : req.method === 'GET' && url.pathname === '/api/tasks' ? { tasks: [task], total: 1, hasMore: false } : task));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { client } = await connect(t, { apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}` });
+  const listed = await client.callTool({ name: 'list_tasks', arguments: { assignee_handle: 'preeti', parent_task_id: id, open: true, offset: 2, sort_by: 'updated_desc' } });
+  assert.ok(!listed.isError);
+  assert.match(JSON.stringify(listed.content), /Preeti.*@preeti/);
+  assert.equal(requests.at(-1)!.url.searchParams.get('assignee_handle'), 'preeti');
+  assert.equal(requests.at(-1)!.url.searchParams.get('parent_task_id'), id);
+  assert.equal(requests.at(-1)!.url.searchParams.get('open'), 'true');
+  assert.equal(requests.at(-1)!.url.searchParams.get('offset'), '2');
+  const fields = { title: 'New title', description: 'Details', status: 'blocked', priority: 100,
+    project_id: id, milestone_id: id, parent_task_id: id, assignee_handle: '@preeti', position: 0,
+    due_date: '2026-10-26', recurring_frequency: 'monthly', recurrence_anchor: '2026-10-26',
+    recurrence_time_zone: 'Asia/Kolkata', reminder_at: '2026-10-25T10:00:00Z', recurring_reminder: { daysBefore: 1, time: '09:00' } };
+  for (const name of ['create_task', 'update_task']) {
+    const result = await client.callTool({ name, arguments: { ...(name === 'update_task' ? { id } : {}), ...fields } });
+    assert.ok(!result.isError, JSON.stringify(result));
+    assert.deepEqual(requests.at(-1)!.body, { title: fields.title, description: fields.description, status: fields.status,
+      priority: 100, projectId: id, milestoneId: id, parentTaskId: id, assigneeId: id, position: 0,
+      dueDate: fields.due_date, recurringFrequency: 'monthly', recurrenceAnchor: fields.recurrence_anchor,
+      recurrenceTimeZone: 'Asia/Kolkata', reminderAt: fields.reminder_at, recurringReminder: fields.recurring_reminder });
+  }
+  const clear = await client.callTool({ name: 'update_task', arguments: { id, description: null, project_id: null,
+    milestone_id: null, parent_task_id: null, assignee_id: null, due_date: null, recurring_frequency: null,
+    recurrence_anchor: null, reminder_at: null, recurring_reminder: null } });
+  assert.ok(!clear.isError);
+  assert.deepEqual(requests.at(-1)!.body, { description: null, projectId: null, milestoneId: null, parentTaskId: null,
+    assigneeId: null, dueDate: null, recurringFrequency: null, recurrenceAnchor: null, reminderAt: null, recurringReminder: null });
+  const detail = await client.callTool({ name: 'get_task', arguments: { id } });
+  assert.ok(!detail.isError);
+  const contents = detail.content as { type: string; text: string }[];
+  assert.deepEqual(JSON.parse(contents[1]!.text), { task, comments: [] });
+  const before = requests.length;
+  assert.equal((await client.callTool({ name: 'update_task', arguments: { id, assignee_id: id, assignee_handle: 'preeti' } })).isError, true);
+  assert.equal(requests.length, before);
+});
