@@ -107,7 +107,7 @@ function ProjectRow({ row, onPress }: { row: ProjectRowData; onPress: () => void
 export default function ProjectsScreen() {
   const composerBottomInset = useBarReserve();
   const router = useRouter();
-  const projectPath = useSegments().includes('(search)')
+  const projectPath = useSegments().some((segment) => segment === '(search)')
     ? '/(tabs)/(search)/project/[id]' as const
     : '/(tabs)/(projects)/project/[id]' as const;
   const params = useLocalSearchParams<{ compose?: string; organizationId?: string }>();
