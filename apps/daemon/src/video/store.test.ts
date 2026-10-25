@@ -1,12 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { VideoStore } from './store.js';
 import { VideoUploadCommandSchema, CodeRequestSchema } from '@lucidity/shared';
+
+test('a crash during upload creation does not block later uploads', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lucid-video-'));
+  try {
+    const videoId = randomUUID();
+    const dir = join(root, videoId);
+    await mkdir(dir);
+    await writeFile(join(dir, 'upload.part'), '');
+    await writeFile(join(dir, 'manifest.tmp'), '{');
+    const store = new VideoStore(root);
+    assert.equal(
+      (
+        await store.command({
+          action: 'start',
+          videoId,
+          name: 'clip.mp4',
+          size: 10,
+        })
+      ).offset,
+      0,
+    );
+    assert.equal(
+      (
+        await store.command({
+          action: 'start',
+          videoId: randomUUID(),
+          name: 'next.mp4',
+          size: 10,
+        })
+      ).offset,
+      0,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('video upload resumes after restart, accepts identical retries, validates media and resolves only completed clips', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lucid-video-'));

@@ -73,6 +73,21 @@ export class VideoStore {
         count = 0;
       for (const id of await readdir(this.root)) {
         if (!VideoIdSchema.safeParse(id).success) continue;
+        // A crash between creating the directory and writing its manifest must
+        // not prevent all future uploads. Never discard a published clip here.
+        const orphan = join(this.root, id);
+        const hasManifest = await stat(join(orphan, 'manifest.json')).then(
+          () => true,
+          () => false,
+        );
+        if (!hasManifest) {
+          const published = await stat(join(orphan, 'video.mp4')).then(
+            () => true,
+            () => false,
+          );
+          if (!published) await rm(orphan, { recursive: true, force: true });
+          continue;
+        }
         const m = await this.manifest(id);
         if (
           Date.now() - m.created > (m.ready ? 7 : 1) * 86400_000 &&
@@ -99,7 +114,7 @@ export class VideoStore {
           mode: 0o600,
         });
         await writeFile(
-          join(dir, 'manifest.json'),
+          join(dir, 'manifest.tmp'),
           JSON.stringify({
             name: c.name,
             size: c.size,
@@ -108,6 +123,7 @@ export class VideoStore {
           }),
           { flag: 'wx', mode: 0o600 },
         );
+        await rename(join(dir, 'manifest.tmp'), join(dir, 'manifest.json'));
       }
     }
     const m = await this.manifest(c.videoId);
