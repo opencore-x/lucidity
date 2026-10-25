@@ -88,11 +88,11 @@ export function SessionActionsMenu({
     const trailing: MenuAction[] = [];
     if (onClear) trailing.push({ id: 'clear', title: clearLabel, attributes: { disabled: clearDisabled } });
     trailing.push({ id: 'share', title: 'Share' });
-    trailing.push({ id: 'close', title: closeLabel, attributes: { destructive: true } });
+    if (onClose) trailing.push({ id: 'close', title: closeLabel, attributes: { destructive: true } });
     items.push({ id: 'session', title: 'Session', displayInline: true, subactions: trailing });
 
     return items;
-  }, [githubBase, pr, prOpen, prNumber, onClear, onSettings, closeLabel, clearLabel, clearDisabled]);
+  }, [githubBase, pr, prOpen, prNumber, onClear, onClose, onSettings, closeLabel, clearLabel, clearDisabled]);
 
   const onPressAction = React.useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
@@ -116,7 +116,7 @@ export function SessionActionsMenu({
           onShare();
           return;
         case 'close':
-          onClose();
+          onClose?.();
           return;
       }
     },

@@ -55,7 +55,7 @@ export interface SessionActionsProps {
   onClear?: () => void;
   clearLabel?: string;
   clearDisabled?: boolean;
-  onClose: () => void;
+  onClose?: () => void;
   /** VoiceOver text for the destructive row; the ControlGroup itself draws icons only. */
   closeLabel?: string;
 }

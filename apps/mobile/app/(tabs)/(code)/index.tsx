@@ -144,6 +144,7 @@ export default function CodeScreen() {
     }
     return scoped;
   }, [worktrees.state.workers, activeRepo]);
+  const hasOpenWorktrees = Object.values(boardWorkers).some((lane) => !lane.archived);
 
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
@@ -523,7 +524,6 @@ export default function CodeScreen() {
                     }}
                   />
                   <SessionActionsMenu
-                    closeLabel={workerId ? 'Archive' : 'Close'}
                     scrim={FAB_SCRIM[scheme]}
                     machine={machine}
                     githubBase={activeRow?.htmlUrl}
@@ -551,11 +551,11 @@ export default function CodeScreen() {
                       void clearSession(activeRepo);
                       composerRef.current?.setText('', { focus: false });
                     }}
-                    onClose={() => {
+                    onClose={workerId || !hasOpenWorktrees ? () => {
                       leaveConversation();
                       if (workerId) void worktrees.removeWorker(workerId);
                       else closeSession(activeRepo);
-                    }}
+                    } : undefined}
                   />
                 </>
               ) : null

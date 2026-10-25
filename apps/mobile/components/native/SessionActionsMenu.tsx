@@ -28,7 +28,7 @@ export {
  * in the way of switching sessions (that's <SessionMenu>, one circle up on the Code screen).
  *
  * One component serves both chats. On the Code screen it's the repo session's fab and carries the
- * full menu; on a worker's screen Clear resets context and Archive takes the worker off the board.
+ * full menu; on a worker's screen Clear resets context and Close archives the worktree.
  * Both use the same menu so their controls stay consistent.
  *
  * GitHub used to be a third fab of its own, an Octocat that turned yellow when the branch had an
@@ -148,7 +148,7 @@ export function SessionActionsMenu({
       ) : null}
       {/* Keep the compact icon row within SwiftUI's three-item limit. */}
       <ControlGroup>
-        <Button label={closeLabel} systemImage="trash" role="destructive" onPress={onClose} />
+        {onClose ? <Button label={closeLabel} systemImage="trash" role="destructive" onPress={onClose} /> : null}
         {onClear ? (
           <Button
             label={clearLabel}
