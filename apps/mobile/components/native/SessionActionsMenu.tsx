@@ -28,7 +28,7 @@ export {
  * in the way of switching sessions (that's <SessionMenu>, one circle up on the Code screen).
  *
  * One component serves both chats. On the Code screen it's the repo session's fab and carries the
- * full menu; on a worker's screen Clear resets context and Close archives the worktree.
+ * full menu; on a worker's screen Clear resets context and Archive keeps the worktree recoverable.
  * Both use the same menu so their controls stay consistent.
  *
  * GitHub used to be a third fab of its own, an Octocat that turned yellow when the branch had an

@@ -109,6 +109,8 @@ export default function CodeScreen() {
     sendIncident,
   } = useLucid();
   const worktrees = useWorktreesState();
+  const { refreshWorkers } = worktrees;
+  useFocusEffect(React.useCallback(() => { void refreshWorkers(); }, [refreshWorkers]));
   const workerId = activeRepo ? worktrees.selectedWorker(activeRepo) : null;
   const worker = workerId ? worktrees.state.workers[workerId] : undefined;
   const commandAvailability = useComputerAvailability('commands', sessionProvider(worker?.resume));
@@ -524,6 +526,7 @@ export default function CodeScreen() {
                     }}
                   />
                   <SessionActionsMenu
+                    closeLabel={workerId ? 'Archive' : 'Close'}
                     scrim={FAB_SCRIM[scheme]}
                     machine={machine}
                     githubBase={activeRow?.htmlUrl}

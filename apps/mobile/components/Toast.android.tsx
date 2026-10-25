@@ -33,7 +33,7 @@ export function Toast() {
       style={[styles.wrap, { bottom: bottomOffset, left: 16 + leadingOffset }]}
       pointerEvents="box-none">
       <View style={styles.bar}>
-        <Text style={styles.message} numberOfLines={2}>
+        <Text style={styles.message}>
           {message}
         </Text>
         <Pressable

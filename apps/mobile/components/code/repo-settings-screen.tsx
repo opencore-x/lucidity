@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ArchivedWorktrees } from './ArchivedWorktrees';
 import {
   Button,
   HStack,
@@ -98,6 +99,7 @@ function Form({
           </Text>
         </HStack>
       </Section>
+      <ArchivedWorktrees key={state.repoId} repoId={state.repoId} />
       <Section
         title="Base branch"
         footer={
