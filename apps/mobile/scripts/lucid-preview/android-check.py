@@ -75,9 +75,10 @@ def compose(kind, suffix=''):
     else: raise AssertionError('Mention was not inserted into the editor.')
     run('shell', 'input', 'text', 'summarize%sthis')
     if kind == 'message':
+        shot('chat-compose-keyboard'+suffix)
         tap('Send'); wait('summarize this', partial=True); wait('Cancel Lucid request')
         assert all('@lucid' not in n.get('text', '') for n in tree().iter('node') if n.get('class') == 'android.widget.EditText'), 'Send did not clear the composer'
-        shot('chat-new-request-keyboard'); back()
+        shot('chat-new-request'+suffix); back()
     else:
         root = tree()
         assert any('@lucid summarize this' in n.get('text', '') for n in root.iter('node'))

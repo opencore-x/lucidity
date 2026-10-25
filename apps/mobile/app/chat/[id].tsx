@@ -305,6 +305,8 @@ export default function ThreadScreen() {
             ref={listRef}
             data={messages}
             keyExtractor={(m) => m.id}
+            // Native menu hosts lose their message view when Android clips a keyboard resize.
+            removeClippedSubviews={false}
             renderItem={renderItem}
             style={{ flex: 1 }}
             // Anchor to the BOTTOM. `flexGrow: 1` + `justifyContent: 'flex-end'` makes a
