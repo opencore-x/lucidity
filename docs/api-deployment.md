@@ -27,7 +27,7 @@ The deployment account needs write access to `/opt/apps/lucidity-api` and the ex
 
 The action records the runner's public IPv4 address, temporarily adds only that `/32` to inbound SSH port 22, and removes it in an `always()` cleanup step with retries. Pre-existing entries are preserved. It never opens SSH to all addresses, and it verifies the saved host key rather than trusting an in-job key scan. If a runner disappears before cleanup can execute, remove the temporary `/32` printed by the firewall step using the [DigitalOcean remove-rules command](https://docs.digitalocean.com/reference/doctl/reference/compute/firewall/remove-rules/).
 
-This change does not configure GitHub secrets, publish the branch or change GitHub billing. The previously reported hosted-runner billing block remains external to the workflow; build/deploy failures are not ignored. The separate Mac mini runner project is not a dependency of this workflow.
+On 25 October 2026, all three secrets and three variables above were configured and verified in the `production-api` environment, with deployments restricted to the `main` branch. The workflow becomes available for automatic production deployment after it reaches `main`. The previously reported hosted-runner billing block remains external to the workflow; build/deploy failures are not ignored. The separate Mac mini runner project is not a dependency of this workflow.
 
 ## Release sequence
 
