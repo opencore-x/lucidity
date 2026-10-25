@@ -162,3 +162,8 @@ The compact card looked correct, but tapping its accessible three-dot label did 
 ## Keep attachment loading inside the card's existing space
 
 The 25 October phone report found already-loaded attachments flashing “Looking in iCloud” while scrolling, with the transcript bouncing as that extra row appeared and disappeared. The preview effect depended on the receipt object's identity, so reconstructed history receipts restarted the native lookup and released the previous thumbnail. Key preview ownership by the file's content identity, path and size; share in-flight work and briefly retain offscreen snapshots with bounded count, bytes and lifetime. Invalidate on vault account changes and release late results. Loading, opening and unavailable states now use the existing one-line metadata slot and thumbnail area; full errors and retry live in a native alert. Measure the following message's position across these transitions and remounts, not only the settled card. Explicit detail expansion and text-size changes can still resize the card.
+
+
+## Keep task controls and agent tools in step
+
+The 26 October task-sheet audit found assignee, parent and clear-field controls working in the app while MCP lacked their inputs. The task detail formatter also discarded metadata already returned by the API. Audit each control through its write payload and readback, including null clears and secondary actions such as goal links, suggestions and ordering. Preserve the complete API task object beside the readable MCP summary so future metadata does not disappear in formatting. The [task-sheet mapping](task-mcp-parity.md) records the coverage, and the MCP transport tests exercise both populated values and clears.
