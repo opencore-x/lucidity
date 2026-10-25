@@ -128,8 +128,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // DevicePerformance adds native thermal and power diagnostics on both platforms.
-  runtimeVersion: '7-android-performance',
+  // DocumentPicker adds native file selection for chat attachments on Android.
+  runtimeVersion: '8-android-chat-artifacts',
   ios: {
     // Preserve the iCloud variant while adding the diagnostic module.
     runtimeVersion: iCloudVaultEnabled ? '10-icloud-chat-artifacts' : '7-watch-performance',
