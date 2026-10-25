@@ -131,8 +131,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // DocumentPicker adds native file selection for chat attachments on Android.
   runtimeVersion: '8-android-chat-artifacts',
   ios: {
-    // Preserve the iCloud variant while adding the diagnostic module.
-    runtimeVersion: iCloudVaultEnabled ? '10-icloud-chat-artifacts' : '7-watch-performance',
+    // ComposerKeyboard adds native modified-Return handling in both iOS variants.
+    runtimeVersion: iCloudVaultEnabled ? '11-icloud-composer-keyboard' : '8-composer-keyboard',
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,
