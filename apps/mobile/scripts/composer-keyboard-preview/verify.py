@@ -12,6 +12,16 @@ async def main():
         await asyncio.sleep(1)
         await client.text('abcd')
         await asyncio.sleep(.4)
+        await chord(client, 225, 40) # Shift+Return at the end
+        await asyncio.sleep(.5)
+        print('Trailing newline:', result())
+        assert result() == {'text':'abcd\n','submits':0,'steers':0}, result()
+        await client.text('ef')
+        await asyncio.sleep(.3)
+        assert result()['text'] == 'abcd\nef', result()
+        await chord(client, 227, 4) # select all
+        await client.text('abcd')
+        await asyncio.sleep(.3)
         await client.key(80) # left
         await asyncio.sleep(.2)
         await client.key(80)
@@ -28,8 +38,16 @@ async def main():
         await chord(client, 227, 40) # command + return
         await asyncio.sleep(.5)
         assert result() == {'text':'ab\n\nd','submits':0,'steers':1}, result()
+        for shift in (225, 229):
+            for enter in (40, 88):
+                before = result()['text']
+                await chord(client, shift, enter)
+                await asyncio.sleep(.3)
+                print('Key variant', shift, enter, result())
+                assert result()['text'].count('\n') == before.count('\n') + 1, result()
+                assert result()['submits'] == 0, result()
         await client.key(40)
         await asyncio.sleep(.5)
-        assert result() == {'text':'ab\n\nd','submits':1,'steers':1}, result()
+        assert result()['submits'] == 1 and result()['steers'] == 1, result()
         print('PASS: newline at caret, selection replacement, Cmd+Enter steer, Enter submit', result())
 asyncio.run(main())

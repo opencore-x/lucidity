@@ -1,18 +1,21 @@
 import SwiftUI
 import UIKit
 
+@available(iOS 18.0, *)
 @main struct KeyboardProbeApp: App {
   var body: some Scene { WindowGroup { Probe() } }
 }
+@available(iOS 18.0, *)
 struct Probe: View {
   @State private var text = ""
+  @State private var selection: TextSelection?
   @State private var submits = 0
   @State private var steers = 0
   @FocusState private var focused: Bool
   var body: some View {
     VStack {
       Text("Composer keyboard probe")
-      TextField("Type here", text: $text, axis: .vertical)
+      TextField("Type here", text: $text, selection: $selection, axis: .vertical)
         .lineLimit(2...6)
         .focused($focused)
         .textInputAutocapitalization(.never)

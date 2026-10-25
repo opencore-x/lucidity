@@ -9,16 +9,25 @@ struct ComposerKeyboardModifier: ViewModifier {
   var onSteer: () -> Void = {}
   @State private var state = ComposerKeyboardState()
   func body(content: Content) -> some View {
-    content.onKeyPress(.return, phases: [.down, .repeat]) { press in
+    content.onKeyPress(phases: [.down, .repeat, .up]) { press in
+      // Hardware keyboards may report Return, line feed, or keypad Enter.
+      guard ["\r", "\n", "\u{3}"].contains(String(press.key.character)) else { return .ignored }
+      if press.phase == .up {
+        DispatchQueue.main.async { state.insertingNewline = false }
+        return .ignored
+      }
       let newline = press.modifiers.contains(.shift) &&
         press.modifiers.intersection([.command, .control, .option]).isEmpty
       let steer = press.modifiers.contains(.command) &&
         press.modifiers.intersection([.shift, .control, .option]).isEmpty
-      guard newline || steer else { return .ignored }
+      guard newline || steer else {
+        state.insertingNewline = false
+        return .ignored
+      }
       state.insertingNewline = true
       let inserted = ComposerNewlineRequest.insert(newline: newline)
       if steer && inserted && press.phase == .down { onSteer() }
-      DispatchQueue.main.async { state.insertingNewline = false }
+      if !inserted { state.insertingNewline = false }
       return inserted ? .handled : .ignored
     }
     .onSubmit {
@@ -49,7 +58,16 @@ extension UIResponder {
       input.markedTextRange == nil,
       let selection = input.selectedTextRange
     else { return }
-    if request.newline { input.replace(selection, withText: "\n") }
+    if request.newline {
+      input.replace(selection, withText: "\n")
+      // UITextInput replacement is a programmatic edit. Explicitly notify the owning binding:
+      // otherwise a controlled SwiftUI/Expo field can redraw its old value over the newline.
+      if let textView = self as? UITextView {
+        textView.delegate?.textViewDidChange?(textView)
+      } else if let textField = self as? UITextField {
+        textField.sendActions(for: .editingChanged)
+      }
+    }
     request.inserted = true
     // SwiftUI may resign its editor after processing Return even when the key was handled.
     DispatchQueue.main.async { self.becomeFirstResponder() }
