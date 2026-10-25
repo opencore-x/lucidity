@@ -33,7 +33,8 @@ for package in apps/api packages/db packages/shared packages/decisions; do
 done
 cp -a node_modules "$stage/"
 # Verify that the deploy-time migrator resolves from the packaged dependency tree.
-node --input-type=module -e 'await import(process.argv[1])' "$stage/infra/api/migrate.mjs"
+LUCIDITY_MIGRATOR_MODULE="$stage/infra/api/migrate.mjs" \
+  node --input-type=module -e 'await import(process.env.LUCIDITY_MIGRATOR_MODULE)'
 printf '%s\n' "$revision" > "$stage/SOURCE_REVISION"
 (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 tar -czf "$archive" -C "$stage" .
