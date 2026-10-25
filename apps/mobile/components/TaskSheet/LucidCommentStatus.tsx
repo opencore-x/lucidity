@@ -23,6 +23,7 @@ export function LucidCommentStatus({ comment }: { comment: Comment }) {
         frame({ minHeight: 44, alignment: 'leading' })]}>{label}</Text>
     </Button>
   );
+  if (!state.visible) return null;
   return <VStack alignment="leading" spacing={2} modifiers={[
     frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ top: 8 }),
   ]}>
@@ -38,6 +39,7 @@ export function LucidCommentStatus({ comment }: { comment: Comment }) {
     {state.error ? <Text modifiers={[...wrapping, font({ size: 14 }), foregroundStyle(colors.foreground)]}>{state.error}</Text> : null}
     {state.canStop ? action(state.stopping ? 'Stopping…' : run.status === 'queued' ? 'Cancel' : 'Stop',
       state.onStop, state.stopping, run.status === 'queued' ? 'Cancel Lucid request' : 'Stop Lucid') : null}
+    {state.canOpenPrivate ? action('View private reply', state.onPrivateReply) : null}
     {state.canFollowup ? action('Private follow-up', state.onFollowup) : null}
     {state.canRoute ? action('Repository and worktree', state.onRouting) : null}
     {state.link ? action(state.reply ? 'View request' : 'View reply', () => useSheetStore.setState({

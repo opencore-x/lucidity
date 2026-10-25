@@ -22,6 +22,8 @@ interface Task {
   reviewedAt: string | null;
   projectId: string | null;
   parentTaskId: string | null;
+  assigneeId?: string | null;
+  assignee?: { id: string; name: string; handle: string | null } | null;
   createdAt: string;
   updatedAt: string;
   /** Set on tasks made by voice in Fast AI. */
@@ -56,7 +58,9 @@ function formatTask(t: Task): string {
       ? `${t.dueDate.slice(0, 10)}T12:00:00` : t.dueDate).toLocaleDateString()})`
     : '';
   const recurring = t.recurringFrequency ? ` 🔁${t.recurringFrequency}${t.currentOccurrenceId ? ` · occurrence_id: ${t.currentOccurrenceId}` : ''}` : '';
-  return `${status} ${t.title}${num}${due}${recurring}`;
+  const assignee = t.assignee ? ` · assigned to ${t.assignee.name}${t.assignee.handle ? ` (@${t.assignee.handle})` : ''} [${t.assignee.id}]`
+    : t.assigneeId ? ` · assignee: ${t.assigneeId}` : '';
+  return `${status} ${t.title}${num}${due}${recurring}${assignee}`;
 }
 
 // Full multi-line rendering for a single task, including every field that the
@@ -68,6 +72,7 @@ function formatTaskDetail(t: Task, comments: Comment[]): string {
     `status: ${t.status ?? 'pending'}    priority: ${t.priority}`,
   ];
   if (t.projectId) lines.push(`project: ${t.projectId}`);
+  lines.push(`assignee_id: ${t.assigneeId ?? 'unassigned'}`);
   const heard = heardNote(t);
   if (heard) lines.push(heard);
   if (t.parentTaskId) lines.push(`parent task: ${t.parentTaskId}`);
@@ -92,6 +97,13 @@ function formatTaskDetail(t: Task, comments: Comment[]): string {
   }
 
   return lines.join('\n');
+}
+
+async function resolveAssignee(id?: string | null, handle?: string): Promise<string | null | undefined> {
+  if (handle === undefined) return id;
+  if (id !== undefined) throw new Error('Choose assignee_id or assignee_handle.');
+  const person = await apiRequest<{ id: string }>(`/api/users/by-handle/${encodeURIComponent(handle.replace(/^@/, ''))}`);
+  return person.id;
 }
 
 export function registerTaskTools(server: McpServer) {
@@ -157,6 +169,7 @@ export function registerTaskTools(server: McpServer) {
       return {
         content: [
           { type: 'text' as const, text: formatTaskDetail(task, comments) },
+          { type: 'text' as const, text: JSON.stringify({ task, comments }) },
         ],
       };
     },
@@ -171,6 +184,10 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('Filter by task status'),
       project_id: z.string().optional().describe('Filter by project ID'),
+      parent_task_id: z.string().uuid().optional().describe('List direct subtasks of this task. Paginate until hasMore is false.'),
+      open: z.boolean().optional().describe('Exclude completed tasks, retaining all other statuses.'),
+      assignee_id: z.string().optional().describe('Filter by assigned user UUID, or "none" for unassigned. Use this or assignee_handle.'),
+      assignee_handle: z.string().optional().describe('Filter by exact user handle, e.g. "preeti". Finds tasks assigned to that person within your accessible tasks. Use this or assignee_id.'),
       milestone_id: z.string().optional().describe('Filter by milestone ID'),
       project: z
         .string()
@@ -209,7 +226,7 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('Only tasks made by voice in Fast AI. Each row then shows what was heard, to compare with the title.'),
       sort_by: z
-        .enum(['created_desc', 'created_asc'])
+        .enum(['created_desc', 'created_asc', 'updated_desc'])
         .optional()
         .describe(
           'Sort order. Omit for the default (position, then oldest-first). "created_desc" = most recently added first.',
@@ -229,11 +246,15 @@ export function registerTaskTools(server: McpServer) {
       idempotentHint: true,
       openWorldHint: false,
     },
-    async ({ status, project_id, milestone_id, project, milestone, task_number, root_only, due_before, due_after, created_after, created_before, spoken_only, sort_by, limit, offset }) => {
+    async ({ status, project_id, parent_task_id, open, assignee_id, assignee_handle, milestone_id, project, milestone, task_number, root_only, due_before, due_after, created_after, created_before, spoken_only, sort_by, limit, offset }) => {
       const projectFilter = project_id ?? project;
       const milestoneFilter = milestone_id ?? milestone;
       const params = new URLSearchParams();
       if (status) params.set('status', status);
+      if (parent_task_id) params.set('parent_task_id', parent_task_id);
+      if (open) params.set('open', 'true');
+      if (assignee_id !== undefined) params.set('assignee_id', assignee_id);
+      if (assignee_handle !== undefined) params.set('assignee_handle', assignee_handle);
       if (projectFilter) params.set('project_id', projectFilter);
       if (milestoneFilter) params.set('milestone_id', milestoneFilter);
       if (task_number !== undefined) params.set('task_number', String(task_number));
@@ -284,10 +305,15 @@ export function registerTaskTools(server: McpServer) {
     'Create a new task.',
     {
       title: z.string().describe('Task title'),
+      status: z.enum(['pending', 'in_progress', 'completed', 'blocked', 'deferred']).optional().describe('Initial status'),
+      position: z.number().optional().describe('Manual sort position; use reorder_tasks for a whole sibling list.'),
+      assignee_id: z.string().uuid().nullable().optional().describe('Assigned user UUID; null leaves the task unassigned.'),
+      assignee_handle: z.string().optional().describe('Assign by exact handle, e.g. "preeti". Use this or assignee_id.'),
       description: z.string().optional().describe('Task description (supports markdown)'),
-      project_id: z.string().optional().describe('Project ID to assign to'),
+      project_id: z.string().nullable().optional().describe('Project ID to assign to; null puts the task in Inbox'),
       milestone_id: z
         .string()
+        .nullable()
         .optional()
         .describe('Milestone ID to assign to'),
       parent_task_id: z
@@ -296,6 +322,7 @@ export function registerTaskTools(server: McpServer) {
         .describe('Parent task ID (for subtasks)'),
       due_date: z
         .string()
+        .nullable()
         .optional()
         .describe('Due date in ISO 8601 format (e.g. 2025-01-15)'),
       priority: z
@@ -303,11 +330,12 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('Priority (1-1000, default 500)'),
       recurrence_time_zone: z.string().optional().describe('Fixed IANA timezone for repetition, e.g. Asia/Kolkata'),
-      recurrence_anchor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Date-only schedule anchor; original day is preserved across month-end clamping'),
+      recurrence_anchor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe('Date-only schedule anchor; original day is preserved across month-end clamping'),
       reminder_at: z.string().nullable().optional().describe('One-time reminder instant in ISO 8601; null clears it'),
       recurring_reminder: z.object({ daysBefore: z.number().int().min(0).max(31), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) }).nullable().optional().describe('Explicit repeating reminder, e.g. daysBefore=1 and time=22:00. Uses recurrence_time_zone. Null turns it off.'),
       recurring_frequency: z
         .enum(['daily', 'weekly', 'monthly', 'yearly'])
+        .nullable()
         .optional()
         .describe('Recurring frequency (requires due_date)'),
     },
@@ -319,6 +347,10 @@ export function registerTaskTools(server: McpServer) {
     },
     async ({
       title,
+      status,
+      position,
+      assignee_id,
+      assignee_handle,
       description,
       project_id,
       milestone_id,
@@ -330,13 +362,17 @@ export function registerTaskTools(server: McpServer) {
       // MCP/Watch tasks have already been interpreted by the caller. Do not
       // charge a second AI operation or invent a recording time/timezone.
       const body: Record<string, unknown> = { title };
+      if (status !== undefined) body['status'] = status;
+      if (position !== undefined) body['position'] = position;
+      const assigneeId = await resolveAssignee(assignee_id, assignee_handle);
+      if (assigneeId !== undefined) body['assigneeId'] = assigneeId;
       if (description) body['description'] = description;
-      if (project_id) body['projectId'] = project_id;
-      if (milestone_id) body['milestoneId'] = milestone_id;
+      if (project_id !== undefined) body['projectId'] = project_id;
+      if (milestone_id !== undefined) body['milestoneId'] = milestone_id;
       if (parent_task_id) body['parentTaskId'] = parent_task_id;
-      if (due_date) body['dueDate'] = due_date;
+      if (due_date !== undefined) body['dueDate'] = due_date;
       if (priority !== undefined) body['priority'] = priority;
-      if (recurring_frequency)
+      if (recurring_frequency !== undefined)
         body['recurringFrequency'] = recurring_frequency;
 
       if (recurrence_time_zone !== undefined) body['recurrenceTimeZone'] = recurrence_time_zone;
@@ -364,24 +400,30 @@ export function registerTaskTools(server: McpServer) {
     'Update an existing task.',
     {
       id: z.string().describe('Task ID to update'),
+      assignee_id: z.string().uuid().nullable().optional().describe('Assigned user UUID from task listings; null removes the assignment.'),
+      assignee_handle: z.string().optional().describe('Assign by exact handle, e.g. "preeti". Use this or assignee_id.'),
       title: z.string().optional().describe('New title'),
-      description: z.string().optional().describe('New description (supports markdown)'),
+      description: z.string().nullable().optional().describe('New description (supports markdown); null clears it'),
       status: z
         .enum(['pending', 'in_progress', 'completed', 'blocked', 'deferred'])
         .optional()
         .describe('New status'),
-      project_id: z.string().optional().describe('New project ID'),
+      project_id: z.string().nullable().optional().describe('New project ID; null moves to Inbox. Clear milestone_id when changing projects.'),
+      parent_task_id: z.string().uuid().nullable().optional().describe('New parent task; null detaches this task. The API validates hierarchy and access.'),
+      position: z.number().optional().describe('Manual sort position; use reorder_tasks for a whole sibling list.'),
       milestone_id: z
         .string()
+        .nullable()
         .optional()
         .describe('New milestone ID (use empty string to unset)'),
       due_date: z
         .string()
+        .nullable()
         .optional()
         .describe('New due date in ISO 8601 format'),
       priority: z.number().optional().describe('New priority (1-1000)'),
       recurrence_time_zone: z.string().optional().describe('Fixed IANA timezone for repetition, e.g. Asia/Kolkata'),
-      recurrence_anchor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Date-only schedule anchor; original day is preserved across month-end clamping'),
+      recurrence_anchor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().describe('Date-only schedule anchor; original day is preserved across month-end clamping'),
       reminder_at: z.string().nullable().optional().describe('One-time reminder instant in ISO 8601; null clears it'),
       recurring_reminder: z.object({ daysBefore: z.number().int().min(0).max(31), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) }).nullable().optional().describe('Explicit repeating reminder, e.g. daysBefore=1 and time=22:00. Uses recurrence_time_zone. Null turns it off.'),
       recurring_frequency: z
@@ -397,20 +439,28 @@ export function registerTaskTools(server: McpServer) {
     },
     async ({
       id,
+      assignee_id,
+      assignee_handle,
       title,
       description,
       status,
       project_id,
+      parent_task_id,
+      position,
       milestone_id,
       due_date,
       priority,
       recurring_frequency, recurrence_time_zone, recurrence_anchor, reminder_at, recurring_reminder,
     }) => {
       const body: Record<string, unknown> = {};
+      const assigneeId = await resolveAssignee(assignee_id, assignee_handle);
+      if (assigneeId !== undefined) body['assigneeId'] = assigneeId;
       if (title) body['title'] = title;
       if (description !== undefined) body['description'] = description;
       if (status) body['status'] = status;
-      if (project_id) body['projectId'] = project_id;
+      if (project_id !== undefined) body['projectId'] = project_id;
+      if (parent_task_id !== undefined) body['parentTaskId'] = parent_task_id;
+      if (position !== undefined) body['position'] = position;
       if (milestone_id !== undefined)
         body['milestoneId'] = milestone_id || null;
       if (due_date !== undefined) body['dueDate'] = due_date;

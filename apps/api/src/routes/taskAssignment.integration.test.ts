@@ -73,6 +73,59 @@ describe(
         assigneeId,
       });
 
+    test('assignee filters paginate accessible tasks without exposing private tasks', async () => {
+      const first = (await create(BOB.id)).body;
+      await create(BOB.id);
+      await create(CAROL.id);
+      const unassigned = (await create()).body;
+      const privateTask = (await bob('POST', '/api/tasks', { title: 'Private Bob task', assigneeId: BOB.id })).body;
+      for (const filter of [`assignee_id=${BOB.id}`, 'assignee_handle=BoB', 'assignee_handle=%40bob']) {
+        const page = await alice('GET', `/api/tasks?${filter}&limit=1&sort_by=created_asc`);
+        assert.equal(page.status, 200);
+        assert.equal(page.body.total, 2);
+        assert.equal(page.body.hasMore, true);
+        assert.equal(page.body.tasks[0].id, first.id);
+        const rest = (await alice('GET', `/api/tasks?${filter}&offset=1`)).body;
+        assert.equal(rest.tasks.length, 1);
+        assert.ok(!rest.tasks.some((task: { id: string }) => task.id === privateTask.id));
+      }
+      assert.deepEqual((await alice('GET', '/api/tasks?assignee_id=none')).body.tasks.map((task: { id: string }) => task.id), [unassigned.id]);
+      assert.equal((await alice('GET', '/api/tasks?assignee_handle=missingperson')).body.total, 0);
+      assert.equal((await alice('GET', '/api/tasks?assignee_id=bad')).status, 400);
+      assert.equal((await alice('GET', '/api/tasks?assignee_handle=bad%20handle')).status, 400);
+      assert.equal((await alice('GET', `/api/tasks?assignee_id=${BOB.id}&assignee_handle=bob`)).status, 400);
+    });
+
+    test('task detail retains identity and subtask progress, and child filtering respects access', async () => {
+      const parent = (await create(BOB.id)).body;
+      const child = (await alice('POST', '/api/tasks', { title: 'Child', projectId, parentTaskId: parent.id })).body;
+      await alice('POST', '/api/tasks', { title: 'Other root', projectId });
+      const result = await alice('GET', `/api/tasks?parent_task_id=${parent.id}`);
+      assert.deepEqual(result.body.tasks.map((task: { id: string }) => task.id), [child.id]);
+      const detail = (await bob('GET', `/api/tasks/${parent.id}`)).body;
+      assert.equal(detail.assignee.handle, 'bob');
+      assert.equal(detail.subtaskTotal, 1);
+      assert.equal(detail.subtaskCompleted, 0);
+      assert.equal((await alice('GET', '/api/tasks?parent_task_id=invalid')).status, 400);
+      const privateTask = (await bob('POST', '/api/tasks', { title: 'Private parent' })).body;
+      await bob('POST', '/api/tasks', { title: 'Private child', parentTaskId: privateTask.id });
+      assert.equal((await alice('GET', `/api/tasks?parent_task_id=${privateTask.id}`)).body.total, 0);
+    });
+
+    test('assignee choices include the owner and members without exposing the roster to public readers', async () => {
+      const task = (await create()).body;
+      const choices = await bob('GET', `/api/tasks/${task.id}/assignees`);
+      assert.equal(choices.status, 200);
+      assert.deepEqual(choices.body.map((person: { id: string }) => person.id).sort(), [ALICE.id, BOB.id, CAROL.id].sort());
+      assert.ok(choices.body.every((person: Record<string, unknown>) => !('email' in person) && !('clerkId' in person)));
+      await db.delete(projectMembers).where(eq(projectMembers.userId, CAROL.id));
+      await alice('PATCH', `/api/projects/${projectId}`, { visibility: 'public' });
+      assert.equal((await carol('GET', `/api/tasks/${task.id}/assignees`)).status, 403);
+      const inbox = (await alice('POST', '/api/tasks', { title: 'Inbox' })).body;
+      assert.deepEqual((await alice('GET', `/api/tasks/${inbox.id}/assignees`)).body.map((person: { id: string }) => person.id), [ALICE.id]);
+      assert.equal((await bob('GET', `/api/tasks/${inbox.id}/assignees`)).status, 404);
+    });
+
     test('creation posts a linked notice in a new shared DM with one unread receipt', async () => {
       const task = await create(BOB.id);
       assert.equal(task.status, 201);

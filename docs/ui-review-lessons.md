@@ -173,3 +173,11 @@ The first phone capture still spent too much space on an explanatory summary car
 a section heading and header Refresh action let eight complete rows fit above the
 bottom bar. Validate with dozens of items and repeated titles, including search by
 branch and restoring exactly one result. The archive preview now uses 60 items.
+
+## Keep task controls and agent tools in step
+
+The 26 October task-sheet audit found assignee, parent and clear-field controls working in the app while MCP lacked their inputs. The task detail formatter also discarded metadata already returned by the API. Audit each control through its write payload and readback, including null clears and secondary actions such as goal links, suggestions and ordering. Preserve the complete API task object beside the readable MCP summary so future metadata does not disappear in formatting. The [task-sheet mapping](task-mcp-parity.md) records the coverage, and the MCP transport tests exercise both populated values and clears.
+
+## Keep assistant answers separate from shared discussion
+
+The 26 October privacy review found that styling an agent reply differently did not make it private: completion inserted an ordinary shared message or comment. Store requester-only answers separately, scope status metadata to the requester, and check realtime frames, inbox previews, receipts and notifications as well as the detail endpoint. Sharing needs its own editable preview and explicit post action. Already-published content remains shared history; hiding a new control cannot retract it.

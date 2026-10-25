@@ -54,7 +54,7 @@ import { createChatServer } from './chat/server.js';
 import { ensureChatToken } from './chat/token.js';
 import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
-import { buildLucidityMcpConfig, buildCodingMcpConfig } from './mcp/config.js';
+import { buildLucidityMcpConfig, buildCodingMcpConfig, buildInvocationMcpConfig } from './mcp/config.js';
 import { startRoomClient } from './room/client.js';
 import { SpeechService } from './speech/service.js';
 import { FluidAudioEngine } from './speech/fluidAudio.js';
@@ -411,6 +411,7 @@ async function main(): Promise<void> {
   const roomController = new AbortController();
   const lucidInvocations = startLucidInvocations({
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+    mcp: (account, directory) => buildInvocationMcpConfig({ ...config, ...account }, directory),
     executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
     coding: new LucidRepositoryWorker({ store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
       computerId: computerId(), executor, queue, signal: roomController.signal, mcp: codingMcp,

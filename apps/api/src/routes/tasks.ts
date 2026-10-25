@@ -4,8 +4,8 @@ import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { db } from '../lib/db.js';
-import { tasks, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
-import { CreateTaskSchema, UpdateTaskSchema, TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
+import { tasks, users, projects, projectMembers, organizationMembers, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
+import { CreateTaskSchema, UpdateTaskSchema, HandleSchema, TASK_SYNC_OPERATION_HEADER } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { notifyTaskAssignment, taskAssignmentMutation } from '../lib/taskAssignment.js';
@@ -19,6 +19,7 @@ import {
   accessibleProjectIds,
   assertAssignable,
   assertProjectAccess,
+  assertProjectMembership,
   assertTaskAccess,
   taskAccessCondition,
 } from '../lib/authz.js';
@@ -29,7 +30,18 @@ router.get('/', async (c) => {
   const user = await getCurrentUser(c);
 
   const status = c.req.query('status');
+  const assigneeId = c.req.query('assignee_id');
+  const assigneeHandle = c.req.query('assignee_handle');
+  if (assigneeId !== undefined && assigneeId !== 'none' && !z.uuid().safeParse(assigneeId).success)
+    return c.json({ error: 'Invalid assignee_id' }, 400);
+  const handle = assigneeHandle === undefined ? undefined : HandleSchema.safeParse(assigneeHandle.replace(/^@/, ''));
+  if (handle && !handle.success) return c.json({ error: 'Invalid assignee_handle' }, 400);
+  if (assigneeId !== undefined && assigneeHandle !== undefined)
+    return c.json({ error: 'Choose assignee_id or assignee_handle' }, 400);
   const projectId = c.req.query('project_id');
+  const parentTaskId = c.req.query('parent_task_id');
+  if (parentTaskId !== undefined && !z.uuid().safeParse(parentTaskId).success)
+    return c.json({ error: 'Invalid parent_task_id' }, 400);
   // `project_id=none` asks for the Inbox. It has to be spelled out because an absent
   // project_id already means "every project you can read", so there was no way to say
   // "the ones in no project at all". taskAccessCondition already pins those to your own
@@ -65,6 +77,12 @@ router.get('/', async (c) => {
   }
 
   const conditions = [taskAccessCondition(user.id, accessibleIds)];
+  if (parentTaskId) conditions.push(eq(tasks.parentTaskId, parentTaskId));
+
+  if (assigneeId !== undefined) conditions.push(assigneeId === 'none' ? isNull(tasks.assigneeId) : eq(tasks.assigneeId, assigneeId));
+  if (handle?.success) conditions.push(sql`${tasks.assigneeId} IN (
+    SELECT ${users.id} FROM ${users} WHERE lower(${users.handle}) = ${handle.data.toLowerCase()}
+  )`);
 
   if (status) {
     conditions.push(sql`${tasks.status} = ${status}`);
@@ -227,6 +245,26 @@ router.patch('/reorder', async (c) => {
   return c.json({ updated: updates.flat().length });
 });
 
+router.get('/:id/assignees', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  if (!z.uuid().safeParse(id).success) return c.json({ error: 'Invalid task ID' }, 400);
+  const [task] = await db.select().from(tasks).where(eq(tasks.id, id));
+  if (!task) return c.json({ error: 'Task not found' }, 404);
+  await assertTaskAccess(user.id, task, 'read');
+  let eligible = eq(users.id, task.userId);
+  if (task.projectId) {
+    await assertProjectMembership(user.id, task.projectId);
+    const [project] = await db.select().from(projects).where(eq(projects.id, task.projectId));
+    eligible = sql`${users.id} = ${project!.userId}::uuid
+      OR EXISTS (SELECT 1 FROM ${projectMembers} WHERE ${projectMembers.projectId} = ${task.projectId}::uuid AND ${projectMembers.userId} = ${users.id})
+      OR EXISTS (SELECT 1 FROM ${organizationMembers} WHERE ${organizationMembers.organizationId} = ${project!.organizationId}::uuid
+        AND ${organizationMembers.userId} = ${users.id} AND ${organizationMembers.role} <> 'guest' AND ${organizationMembers.suspendedAt} IS NULL)`;
+  }
+  return c.json(await db.select({ id: users.id, name: users.name, handle: users.handle, avatarUrl: users.avatarUrl })
+    .from(users).where(eligible).orderBy(asc(users.name), asc(users.id)));
+});
+
 router.get('/:id', async (c) => {
   const id = c.req.param('id');
   const user = await getCurrentUser(c);
@@ -234,7 +272,9 @@ router.get('/:id', async (c) => {
 
   if (!task) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, task, 'read');
-  return c.json(task);
+  const accessibleIds = await accessibleProjectIds(user.id, 'read');
+  const [detail] = await withSubtaskCounts(await withAssignees([task]), user.id, accessibleIds);
+  return c.json(detail);
 });
 
 router.patch('/:id', taskAssignmentMutation, async (c) => {

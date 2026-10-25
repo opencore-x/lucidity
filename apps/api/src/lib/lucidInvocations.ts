@@ -27,17 +27,18 @@ export function invocationSource(row: InvocationRow): LucidSource {
     : { kind: 'message', conversationId: row.conversationId!, messageId: row.messageId! };
 }
 
-export function publicInvocation(row: InvocationRow): LucidInvocation {
+export function privateInvocation(row: InvocationRow): LucidInvocation {
   const stale = row.status === 'running' && Date.now() - (row.heartbeatAt?.getTime() ?? 0) > 45_000;
   const routing = row.routing ? InvocationRoutingSchema.parse(row.routing) : undefined;
   return { id: row.id, source: invocationSource(row), invokerId: row.userId, status: row.status,
     ...(routing ? { routingState: routing.state } : {}),
     ...(row.hasFollowup ? { hasFollowup: true } : {}),
-    replyId: row.replyId, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+    replyId: row.replyId, hasPrivateReply: row.response !== null, sharedReplyId: row.sharedReplyId, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
     detail: stale ? 'Connection lost. Reconnect your computer to recover this run; it will not be started again.' : row.detail };
 }
 
 export async function assertInvocationAccess(row: InvocationRow, userId: string, write = false) {
+  if (row.userId !== userId) throw createError('INVOCATION_NOT_FOUND', 'Invocation not found', 404);
   if (row.taskId) {
     const [task] = await db.select().from(tasks).where(eq(tasks.id, row.taskId));
     if (!task || task.deletedAt) throw unavailable();
@@ -52,7 +53,7 @@ export async function assertInvocationAccess(row: InvocationRow, userId: string,
   await assertSocialContact(userId, participants.find((p) => p.id !== userId)!.id, true);
 }
 
-/** Reload at claim, heartbeat and publication. No memory, notes, other tasks or other DMs. */
+/** Reload source context and access at claim, heartbeat and publication. */
 export async function invocationContext(row: InvocationRow): Promise<LucidInvocationContext> {
   await assertInvocationAccess(row, row.userId, true);
   if (!(await lucidIdentityAvailable())) throw unavailable();
@@ -68,7 +69,7 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
       .from(comments).innerJoin(users, eq(users.id, comments.userId))
       .where(and(eq(comments.taskId, row.taskId!), sql`${comments.id} < ${source.id}::uuid`)).orderBy(desc(comments.id)).limit(30);
     return { ...common, instruction: source.content.slice(0, 16_000),
-      task: { title: task!.title, description: task!.description?.slice(0, 16_000) ?? null },
+      task: { ...task!, description: task!.description?.slice(0, 16_000) ?? null },
       discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
   }
   const [source] = await db.select().from(messages).where(and(eq(messages.id, row.messageId!), eq(messages.conversationId, row.conversationId!)));
@@ -77,7 +78,10 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
   const history = await db.select({ id: messages.id, author: users.name, kind: messages.senderKind, content: messages.content })
     .from(messages).innerJoin(users, eq(users.id, messages.senderUserId))
     .where(and(eq(messages.conversationId, row.conversationId!), sql`${messages.id} < ${source.id}::uuid`)).orderBy(desc(messages.id)).limit(30);
-  return { ...common, instruction: source.content, discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
+  const participants = await db.select({ id: users.id, name: users.name, handle: users.handle })
+    .from(conversationParticipants).innerJoin(users, eq(users.id, conversationParticipants.userId))
+    .where(eq(conversationParticipants.conversationId, row.conversationId!)).orderBy(users.id);
+  return { ...common, participants, instruction: source.content, discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
 }
 
 export async function enqueueLucid(source: typeof comments.$inferSelect | typeof messages.$inferSelect, requested: boolean, timeZone?: string) {
@@ -98,23 +102,23 @@ export async function enqueueLucid(source: typeof comments.$inferSelect | typeof
   if (!row) throw createError('INVOCATION_SOURCE_USED', 'This request was already handled. Send a new message to start another run.', 409);
   await invocationContext(row);
   const { prepareFollowup } = await import('./lucidFollowups.js');
-  return publicInvocation(await prepareFollowup(row, timeZone) ?? row);
+  return privateInvocation(await prepareFollowup(row, timeZone) ?? row);
 }
 
-export async function withLucidInvocations<T extends { id: string }>(rows: T[]) {
+export async function withLucidInvocations<T extends { id: string }>(rows: T[], userId: string) {
   if (!rows.length) return rows.map((row) => ({ ...row, lucidInvocation: undefined as LucidInvocation | undefined }));
   const ids = rows.map((row) => row.id);
-  const runs = await db.select().from(lucidInvocations).where(or(
-    inArray(lucidInvocations.commentId, ids), inArray(lucidInvocations.messageId, ids), inArray(lucidInvocations.replyId, ids),
-  ));
-  const bySource = new Map(runs.flatMap((run) => [[run.commentId ?? run.messageId!, run], [run.replyId, run]] as const));
-  return rows.map((row) => ({ ...row, lucidInvocation: bySource.has(row.id) ? publicInvocation(bySource.get(row.id)!) : undefined }));
+  const runs = await db.select().from(lucidInvocations).where(and(eq(lucidInvocations.userId, userId), or(
+    inArray(lucidInvocations.commentId, ids), inArray(lucidInvocations.messageId, ids), inArray(lucidInvocations.sharedReplyId, ids),
+  )));
+  const bySource = new Map(runs.flatMap((run) => [[run.commentId ?? run.messageId!, run], [run.sharedReplyId ?? run.replyId, run]] as const));
+  return rows.map((row) => ({ ...row, lucidInvocation: bySource.has(row.id) ? privateInvocation(bySource.get(row.id)!) : undefined }));
 }
 
 export async function validInvocation(row: InvocationRow) {
   try {
     const context = await invocationContext(row);
-    if (row.contextHash && row.contextHash !== hash(context)) throw unavailable();
+    if (row.contextHash && row.contextHash !== invocationContextHash(context)) throw unavailable();
     return context;
   } catch (error) {
     if (![403, 404, 409].includes((error as { statusCode?: number }).statusCode ?? 0)) throw error;
@@ -124,33 +128,40 @@ export async function validInvocation(row: InvocationRow) {
   }
 }
 
+// Task fields may change through this invocation's tools. The request and prior
+// discussion must remain unchanged; access is still rechecked above each time.
+export const invocationContextHash = ({ task: _task, ...context }: LucidInvocationContext) => hash(context);
 export const contextHash = hash;
 
-/** This runs under the same locks as block/revoke/comment writes. Publication is atomic. */
-export async function publishInvocation(row: InvocationRow, content: string) {
+/** Save privately under the same locks as source and access changes. */
+export async function completeInvocation(row: InvocationRow, content: string) {
   if (isObjectionableMessage(content)) {
-    await db.update(lucidInvocations).set({ status: 'failed', detail: 'Lucid could not publish a safe response. Send a new request to try again.', updatedAt: new Date() })
+    await db.update(lucidInvocations).set({ status: 'failed', detail: 'Lucid could not return a safe response. Send a new request to try again.', updatedAt: new Date() })
       .where(eq(lucidInvocations.id, row.id));
     return;
   }
-  // Messages paginate by UUID time. Allocate the final reply ID at publication so
-  // a long-running answer follows messages sent while Lucid was working.
-  row = { ...row, replyId: uuidv7() };
+  await db.update(lucidInvocations).set({ response: content, status: 'completed',
+    detail: 'Your private reply is ready.', updatedAt: new Date() }).where(eq(lucidInvocations.id, row.id));
+}
+
+/** Called only by an explicit, owner-authorized share action, under the social locks. */
+export async function shareInvocation(row: InvocationRow, content: string) {
+  if (isObjectionableMessage(content)) throw createError('UNSAFE_SHARE', 'Edit this text before sharing.', 422);
+  const replyId = uuidv7();
   if (row.commentId) {
-    await db.insert(comments).values({ id: row.replyId, taskId: row.taskId!, userId: row.userId,
-      content, source: 'claude', authorKind: 'agent', agentClient: 'Lucid' });
+    await db.insert(comments).values({ id: replyId, taskId: row.taskId!, userId: row.userId,
+      content, source: 'claude', authorKind: 'agent', agentClient: 'Lucid', replyToId: row.commentId });
   } else {
-    const [message] = await db.insert(messages).values({ id: row.replyId, conversationId: row.conversationId!,
-      senderUserId: row.userId, senderKind: 'agent', content }).returning();
+    const [message] = await db.insert(messages).values({ id: replyId, conversationId: row.conversationId!,
+      senderUserId: row.userId, senderKind: 'agent', content, replyToId: row.messageId }).returning();
     const people = await db.select().from(conversationParticipants).where(eq(conversationParticipants.conversationId, row.conversationId!));
     const recipients = people.filter((p) => p.userId !== row.userId);
-    if (recipients.length) await db.insert(messageReceipts).values(recipients.map((person) => ({ id: uuidv7(), messageId: row.replyId, userId: person.userId })));
+    if (recipients.length) await db.insert(messageReceipts).values(recipients.map((person) => ({ id: uuidv7(), messageId: replyId, userId: person.userId })));
     const [author] = await db.select().from(users).where(eq(users.id, row.userId));
     afterDatabaseCommit(() => {
       for (const person of people) notifyUser(person.userId, { type: 'message', conversationId: row.conversationId,
-        message: { ...message, authorName: author!.name, authorHandle: author!.handle, authorAvatarUrl: author!.avatarUrl,
-          lucidInvocation: publicInvocation({ ...row, status: 'completed', detail: 'Lucid replied below.', updatedAt: new Date() }) } });
+        message: { ...message, authorName: author!.name, authorHandle: author!.handle, authorAvatarUrl: author!.avatarUrl } });
     });
   }
-  await db.update(lucidInvocations).set({ replyId: row.replyId, status: 'completed', detail: 'Lucid replied below.', updatedAt: new Date() }).where(eq(lucidInvocations.id, row.id));
+  await db.update(lucidInvocations).set({ sharedReplyId: replyId, updatedAt: new Date() }).where(eq(lucidInvocations.id, row.id));
 }
