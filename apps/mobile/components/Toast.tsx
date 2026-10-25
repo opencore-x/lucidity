@@ -1,8 +1,17 @@
 import * as React from 'react';
 import { useWindowDimensions } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
-import { Button, Host, HStack, Spacer, Text } from '@expo/ui/swift-ui';
-import { buttonStyle, frame, glassEffect, padding } from '@/lib/ui/modifiers';
+import { Button, Host, HStack, Image, Spacer, Text } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  buttonStyle,
+  frame,
+  glassEffect,
+  contentShape,
+  shapes,
+  lineLimit,
+  padding,
+} from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useToastStore } from '@/stores/toastStore';
 import { useToastPlacement } from '@/components/toastPlacement';
@@ -14,7 +23,7 @@ import { useToastPlacement } from '@/components/toastPlacement';
  * the glass material itself is the native SwiftUI `HStack`.
  */
 export function Toast() {
-  const { visible, message, handleUndo } = useToastStore();
+  const { visible, message, handleUndo, onSettings, handleSettings } = useToastStore();
   const { bottom: bottomOffset, leading: leadingOffset } = useToastPlacement();
   const { width } = useWindowDimensions();
   const { colorScheme } = useColorScheme();
@@ -43,12 +52,35 @@ export function Toast() {
           spacing={12}
           modifiers={[
             frame({ width: barWidth }),
-            padding({ horizontal: 16, vertical: 12 }),
+            padding({ horizontal: 16, vertical: onSettings ? 4 : 12 }),
             glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
           ]}>
-          <Text>{message}</Text>
+          <Text modifiers={onSettings ? [lineLimit(1)] : []}>{message}</Text>
           <Spacer />
-          <Button label="Undo" onPress={handleUndo} modifiers={[buttonStyle('borderless')]} />
+          {onSettings ? (
+            <HStack spacing={0}>
+              <Button
+                onPress={handleUndo}
+                modifiers={[buttonStyle('borderless'), accessibilityLabel('Undo')]}>
+                <Image
+                  systemName="arrow.uturn.backward"
+                  size={20}
+                  modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]}
+                />
+              </Button>
+              <Button
+                onPress={handleSettings}
+                modifiers={[buttonStyle('borderless'), accessibilityLabel('Repo settings')]}>
+                <Image
+                  systemName="gearshape"
+                  size={20}
+                  modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]}
+                />
+              </Button>
+            </HStack>
+          ) : (
+            <Button label="Undo" onPress={handleUndo} modifiers={[buttonStyle('borderless')]} />
+          )}
         </HStack>
       </Host>
     </Animated.View>

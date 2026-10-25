@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useToastStore } from '@/stores/toastStore';
 import { restoreVideoDraft } from '@/lib/videoDraft';
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
@@ -547,8 +548,10 @@ export function useWorktrees() {
           workerId,
         });
         patchWorker(workerId, { archived: true });
-        useToastStore.getState().showToast('Worktree archived. Restore in Repo settings.', () => {
+        useToastStore.getState().showToast('Worktree archived', () => {
           void restoreWorker(workerId);
+        }, {
+          onSettings: () => router.push({ pathname: '/repo-settings', params: { repoId: lane.repoId } }),
         });
       } catch (error) {
         Alert.alert('Could not archive worktree', (error as Error).message);

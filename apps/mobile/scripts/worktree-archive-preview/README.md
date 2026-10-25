@@ -12,7 +12,8 @@ xcrun simctl launch --terminate-running-process <simulator-udid> com.lucidity.ap
 
 Use Restore worktree to check success. Reset puts the synthetic worktree back.
 Fail restore checks inline failure and retry; Disconnect checks disabled recovery.
-Toast displays the production recovery message with Undo. Count reports synthetic
+Toast displays the single-line production message with Undo and settings icons.
+Settings marks the fixture header as opened; production navigates to Repo settings. Count reports synthetic
 restore calls. Theme switches appearance. The header controls are fixture-only.
 
 Verified 25 October 2026 on iPhone 17 Pro / iOS 26.5, client 1455:
@@ -21,3 +22,7 @@ and the existing Liquid Glass toast in light and dark. Mobile TypeScript and lin
 checks also passed. The daemon archive/restore regression independently verified
 committed and uncommitted file recovery. Android native and physical-device checks
 were not run.
+
+The compact-toast follow-up also verified both icon callbacks, dismissal, and
+44-point native accessibility targets in light and dark. Three toast-store tests
+cover action isolation, dismissal and replacement by an ordinary Undo toast.

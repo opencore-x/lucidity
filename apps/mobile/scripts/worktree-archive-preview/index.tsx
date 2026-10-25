@@ -17,17 +17,22 @@ function Preview() {
   const { colorScheme, setColorScheme } = useColorScheme();
   const online = useComputerStore((s) => s.online);
   const fail = useComputerStore((s) => s.fail);
+  const [settingsOpened, setSettingsOpened] = React.useState(false);
   const [count, setCount] = React.useState(0);
   React.useEffect(() => {
     if (loaded) void SplashScreen.hideAsync();
   }, [loaded]);
   if (!loaded) return null;
   const archiveToast = () =>
-    useToastStore.getState().showToast('Worktree archived. Restore in Repo settings.', () => {
-      void getSharedRoomClient()
-        .workspaces({ action: 'restore' })
-        .then(() => client.invalidateQueries());
-    });
+    useToastStore.getState().showToast(
+      'Worktree archived',
+      () => {
+        void getSharedRoomClient()
+          .workspaces({ action: 'restore' })
+          .then(() => client.invalidateQueries());
+      },
+      { onSettings: () => setSettingsOpened(true) }
+    );
   return (
     <View
       style={{
@@ -37,6 +42,7 @@ function Preview() {
       }}>
       <Text style={{ color: colorScheme === 'dark' ? '#fff' : '#000', textAlign: 'center' }}>
         Synthetic archive preview. Restore calls: {count}
+        {settingsOpened ? ' · Settings opened' : ''}
       </Text>
       <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
         <Button

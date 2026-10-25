@@ -148,3 +148,5 @@ ordinary photos a disabled “Play attached video” button label. Make the role
 conditional on the media actually being playable. On iOS, a thumbnail tap gesture also
 needs an explicit accessible Play control. These were code-review corrections; native
 screen-reader and full composer validation remain pending in task #521.
+
+The 25 October archive-toast review found that a 44-point frame on a SwiftUI Button with an icon-only label still exposed only the roughly 20-point symbol as its accessible target. Put the frame and rectangular content shape on the Image inside the Button label. Verify the resulting native accessibility frames and tap both actions; the corrected Undo and settings controls each measured 44 × 44 points.
