@@ -1,3 +1,4 @@
+import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue } from './turnQueue.js';
@@ -97,6 +98,7 @@ export type CodeHandler = (
     repoId: string;
     prompt: string;
     images?: HarnessImage[];
+    videos?: string[];
     resume?: string;
     provider?: AgentProvider;
     handoff?: ProviderHandoff;
@@ -124,6 +126,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  videos?: VideoStore;
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
@@ -433,6 +436,15 @@ export async function dispatchRequest(
           message: 'Live controls are unavailable on this daemon.',
         };
     send({ kind: 'control', requestId: req.id, ...result });
+    return;
+  }
+  if (req.kind === 'video-upload') {
+    try {
+      if (!deps.videos) throw new Error('Update Lucidity on your computer to attach videos.');
+      send({ kind: 'video-upload', requestId: req.id, receipt: await deps.videos.command(req.command) });
+    } catch (error) {
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.' });
+    }
     return;
   }
   if (req.kind === 'commands') {
@@ -820,6 +832,7 @@ export async function dispatchRequest(
             repoId: req.repoId,
             prompt: req.prompt,
             images: req.images,
+            ...(req.videos?.length ? { videos: req.videos } : {}),
             resume: req.resume,
             provider: req.provider,
             handoff: req.handoff,
@@ -858,6 +871,7 @@ export async function dispatchRequest(
 }
 
 export interface RoomClientOptions {
+  videos?: VideoStore;
   workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
   capturesDir?: string;
@@ -1182,6 +1196,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
       getConfig,
       speech: opts.speech,
+      videos: opts.videos,
       captures,
       automations: opts.automations,
       setConfig: setConfig
