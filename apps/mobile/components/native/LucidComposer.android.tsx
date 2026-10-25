@@ -1,3 +1,5 @@
+import { useVideoAttachment } from '@/hooks/useVideoAttachment';
+import { playVideo } from '@/lib/playVideo';
 import { noteKeystroke, perf } from '@/lib/perfMeter';
 import { useAgentCommands } from '@/hooks/useAgentCommands';
 import { useAgentModels } from '@/hooks/useAgentModels';
@@ -379,6 +381,8 @@ export const LucidComposer = React.forwardRef<
     store.put(draftKey, { ...store.drafts[draftKey], text: valueRef.current, images: next });
   };
 
+  const videoWork = useVideoAttachment(draftKey, addImages);
+
   // Remaining free slots (per-turn cap). Drives the picker limit and greys the trigger.
   const remaining = MAX_IMAGES - images.length;
 
@@ -392,7 +396,7 @@ export const LucidComposer = React.forwardRef<
         Math.min(THUMB, Math.floor((windowWidth - 32 - (images.length - 1) * 8) / images.length))
       )
     : THUMB;
-  const attachDisabled = disabled || !supportsImages || remaining <= 0;
+  const attachDisabled = disabled || videoWork.busy || !supportsImages || remaining <= 0;
 
   // Whether the attach menu offers Paste — the menu is declarative, so the clipboard state has to
   // live in React rather than be probed in a tap handler. Refreshed on mount, on any foregrounded
@@ -456,7 +460,7 @@ export const LucidComposer = React.forwardRef<
           ? undefined
           : 'No matching commands.'));
 
-  const submit = (confirmedClear = false) => {
+  const submit = async (confirmedClear = false) => {
     const v = valueRef.current.trim();
     const problem = commandDraftProblem(v, {
       enabled: true,
@@ -524,6 +528,14 @@ export const LucidComposer = React.forwardRef<
       );
       return;
     }
+    if (videoWork.busy) return;
+    const hasVideo = images.some(image => image.video);
+    if (hasVideo && feature !== 'code') {
+      Alert.alert('Video attachments', 'Videos are supported in coding chats.');
+      return;
+    }
+    if (hasVideo && !(await videoWork.upload(images))) return;
+    if (valueRef.current.trim() !== v) return;
     onSubmit(v, images.length ? images : undefined);
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
@@ -552,6 +564,7 @@ export const LucidComposer = React.forwardRef<
 
   const attachActions: MenuAction[] = [
     { id: 'library', title: 'Photo Library' },
+    ...(feature === 'code' && !images.some(image => image.video) ? [{ id: 'video', title: 'Video Library' }, { id: 'video-file', title: 'Video from Files' }] : []),
     { id: 'camera', title: 'Take Photo' },
     ...(canPaste ? [{ id: 'paste', title: 'Paste' }] : []),
   ];
@@ -599,17 +612,25 @@ export const LucidComposer = React.forwardRef<
             backgroundColor: SURFACES[scheme].cardRaised,
           },
         ]}>
+        {videoWork.status ? <View style={styles.thumbRow}>
+          <Text style={styles.transcribing}>{videoWork.status}</Text>
+          <Pressable accessibilityRole="button" onPress={videoWork.cancel} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={styles.transcribing}>Cancel</Text></Pressable>
+        </View> : null}
         {images.length > 0 ? (
           // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
           <View style={styles.thumbRow}>
             {images.map((img) => (
               <View key={img.uri}>
+                <Pressable disabled={!img.video || videoWork.busy} onPress={() => img.video && playVideo(img.video.uri)} accessible={!!img.video} accessibilityLabel={img.video ? "Play attached video" : undefined} accessibilityRole={img.video ? "button" : undefined}>
                 <RNImage
                   source={{ uri: img.uri }}
                   style={{ width: thumbSize, height: thumbSize, borderRadius: 10 }}
                   resizeMode="cover"
                 />
+                </Pressable>
+                {img.video ? <Text style={styles.transcribing}>{Math.ceil(img.video.duration)}s · {(img.video.size / 1048576).toFixed(1)} MB</Text> : null}
                 <Pressable
+                  disabled={videoWork.busy}
                   onPress={() => removeImage(img.uri)}
                   hitSlop={HIT_SLOP}
                   accessibilityRole="button"
@@ -691,6 +712,8 @@ export const LucidComposer = React.forwardRef<
                 onPressAction={({ nativeEvent }) => {
                   if (nativeEvent.event === 'library')
                     void pickFromLibrary(remaining).then(addImages);
+                  else if (nativeEvent.event === 'video') void videoWork.pick(false);
+                  else if (nativeEvent.event === 'video-file') void videoWork.pick(true);
                   else if (nativeEvent.event === 'camera') void takePhoto().then(addImages);
                   else if (nativeEvent.event === 'paste')
                     void pasteImageFromClipboard().then(addImages);

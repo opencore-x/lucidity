@@ -1,3 +1,4 @@
+import { playVideo } from '@/lib/playVideo';
 import { ArtifactCards } from '@/components/code/artifact-cards';
 import type { DiffChanges } from '@/lib/diffChanges';
 import { noteChatRender, perf } from '@/lib/perfMeter';
@@ -496,7 +497,7 @@ const UserBubble = React.memo(function UserBubble({
   scheme,
 }: {
   text: string;
-  images?: { uri: string }[];
+  images?: import('@/lib/videoTypes').AttachmentEcho[];
   scheme: 'dark' | 'light';
 }) {
   const { width: windowWidth } = useWindowDimensions();
@@ -517,16 +518,16 @@ const UserBubble = React.memo(function UserBubble({
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
         <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
           {images.map((img) => (
-            <Image
-              key={img.uri}
+            <VStack key={img.uri} spacing={3}><Image
               uiImage={img.uri}
               modifiers={[
                 resizable(),
                 aspectRatio({ contentMode: 'fill' }),
                 frame({ width: thumbSize, height: thumbSize }),
                 clipShape('roundedRectangle', 14),
+                onTapGesture(() => { if (img.video) playVideo(img.video.uri); }),
               ]}
-            />
+            />{img.video ? <Button label={`Play · ${Math.ceil(img.video.duration)}s`} onPress={() => playVideo(img.video!.uri)} /> : null}</VStack>
           ))}
         </HStack>
       ) : null}

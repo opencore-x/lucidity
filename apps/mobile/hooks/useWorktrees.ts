@@ -1,3 +1,4 @@
+import { restoreVideoDraft } from '@/lib/videoDraft';
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
 import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
@@ -368,7 +369,16 @@ export function useWorktrees() {
     (repoId: string, workerId: string, prompt: string, resendId?: string, images?: ComposerImage[]) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
-      if (!client || !lane || (!prompt.trim() && !images?.length)) return;
+      if (!client || !lane) return;
+      if (resendId) {
+        const index = lane.messages.findIndex(message => message.id === resendId);
+        const user = lane.messages.slice(0, index).reverse().find(message => message.role === 'user');
+        if (user?.images?.some(image => image.video) && canResendTurn(lane.messages[index])) {
+          void restoreVideoDraft(`worker:${workerId}`, user.text, user.images);
+          return;
+        }
+      }
+      if (!prompt.trim() && !images?.length) return;
       if (resendId && !canResendTurn(lane.messages.find((m) => m.id === resendId))) return;
       if (
         lane.archived ||
@@ -412,7 +422,7 @@ export function useWorktrees() {
       const draftAccount = useComputerDraftStore.getState().account;
       const requestId = client.code(
         repoId,
-        prompt.trim() ? prompt : 'Take a look at this screenshot.',
+        prompt.trim() ? prompt : 'Inspect the attached media.',
         {
           ...cb,
           onError: (error, seq, errorCode) => {
@@ -445,7 +455,7 @@ export function useWorktrees() {
                     ...s.workers[workerId].messages.map((m) =>
                       m.id === resendId ? { ...m, resent: true } : m,
                     ),
-                    { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(({ uri }) => ({ uri })) },
+                    { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(({ uri, video }) => ({ uri, video })) },
                     {
                       id: messageId,
                       role: 'lucid',

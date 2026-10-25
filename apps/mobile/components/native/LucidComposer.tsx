@@ -1,3 +1,5 @@
+import { useVideoAttachment } from '@/hooks/useVideoAttachment';
+import { playVideo } from '@/lib/playVideo';
 import { noteKeystroke, perf } from '@/lib/perfMeter';
 import { useAgentCommands } from '@/hooks/useAgentCommands';
 import { useAgentModels } from '@/hooks/useAgentModels';
@@ -386,6 +388,8 @@ export const LucidComposer = React.forwardRef<
     store.put(draftKey, { ...store.drafts[draftKey], text: valueRef.current, images: next });
   };
 
+  const videoWork = useVideoAttachment(draftKey, addImages);
+
   // Remaining free slots (per-turn cap). Drives the menu's picker limit and greys the trigger.
   const remaining = MAX_IMAGES - images.length;
 
@@ -399,7 +403,7 @@ export const LucidComposer = React.forwardRef<
         Math.min(THUMB, Math.floor((windowWidth - 32 - (images.length - 1) * 8) / images.length))
       )
     : THUMB;
-  const attachDisabled = disabled || !supportsImages || remaining <= 0;
+  const attachDisabled = disabled || videoWork.busy || !supportsImages || remaining <= 0;
 
   // Whether the attach menu offers Paste — the native `Menu` is declarative, so the clipboard
   // state has to live in React (not be probed in a tap handler like the old action sheet did).
@@ -472,7 +476,7 @@ export const LucidComposer = React.forwardRef<
           ? undefined
           : 'No matching commands.'));
 
-  const submit = (confirmedClear = false) => {
+  const submit = async (confirmedClear = false) => {
     const v = valueRef.current.trim();
     const problem = commandDraftProblem(v, {
       enabled: true,
@@ -540,6 +544,14 @@ export const LucidComposer = React.forwardRef<
       );
       return;
     }
+    if (videoWork.busy) return;
+    const hasVideo = images.some(image => image.video);
+    if (hasVideo && feature !== 'code') {
+      Alert.alert('Video attachments', 'Videos are supported in coding chats.');
+      return;
+    }
+    if (hasVideo && !(await videoWork.upload(images))) return;
+    if (valueRef.current.trim() !== v) return;
     onSubmit(v, images.length ? images : undefined);
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
@@ -620,11 +632,16 @@ export const LucidComposer = React.forwardRef<
           // nothing changes for the text composer.
           ...(inVoice ? [contentShape(shapes.rectangle()), onTapGesture(() => {})] : []),
         ]}>
+        {videoWork.status ? <HStack spacing={8}>
+          <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>{videoWork.status}</Text>
+          <Spacer /><Button label="Cancel" onPress={videoWork.cancel} />
+        </HStack> : null}
         {images.length > 0 ? (
           // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
           <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
             {images.map((img) => (
               <ZStack key={img.uri} alignment="topTrailing">
+                <VStack spacing={3}>
                 <Image
                   uiImage={img.uri}
                   modifiers={[
@@ -632,9 +649,21 @@ export const LucidComposer = React.forwardRef<
                     aspectRatio({ contentMode: 'fill' }),
                     frame({ width: thumbSize, height: thumbSize }),
                     clipShape('roundedRectangle', 10),
+                    onTapGesture(() => { if (img.video && !videoWork.busy) playVideo(img.video.uri); }),
                   ]}
                 />
-                <Button onPress={() => removeImage(img.uri)} modifiers={[buttonStyle('plain')]}>
+                {img.video ? <>
+                  <Button
+                    label={`Play · ${Math.ceil(img.video.duration)}s`}
+                    onPress={() => playVideo(img.video!.uri)}
+                    modifiers={[disabledModifier(videoWork.busy), accessibilityLabel('Play attached video')]}
+                  />
+                  <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
+                    {(img.video.size / 1048576).toFixed(1)} MB
+                  </Text>
+                </> : null}
+                </VStack>
+                <Button onPress={() => { if (!videoWork.busy) removeImage(img.uri); }} modifiers={[buttonStyle('plain')]}>
                   <Image systemName="xmark.circle.fill" size={20} color="#FFFFFFEE" />
                 </Button>
               </ZStack>
@@ -738,6 +767,10 @@ export const LucidComposer = React.forwardRef<
                   />
                 }
                 modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments')]}>
+                {feature === 'code' && !images.some(image => image.video) ? <>
+                  <Button label="Video Library" systemImage="video" onPress={() => void videoWork.pick(false)} />
+                  <Button label="Video from Files" systemImage="folder" onPress={() => void videoWork.pick(true)} />
+                </> : null}
                 <Button
                   label="Photo Library"
                   systemImage="photo.on.rectangle"
