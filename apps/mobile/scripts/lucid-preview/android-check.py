@@ -84,7 +84,31 @@ def compose(kind, suffix=''):
         assert any('@lucid summarize this' in n.get('text', '') for n in root.iter('node'))
         shot('comment-mention-keyboard'+suffix); back(); tap('Cancel')
 
+def activity():
+    original = run('shell', 'settings', 'get', 'system', 'font_scale').decode().strip()
+    try:
+        for scale in ['1.0', '1.4']:
+            run('shell', 'settings', 'put', 'system', 'font_scale', scale)
+            home()
+            for appearance in ['first', 'second']:
+                menu('Activity queued'); scrolltap('Activity'); scrolltap('Lucid is waiting')
+                shot('activity-waiting-'+scale+'-'+appearance)
+                tap('Cancel Lucid request'); wait('Lucid stopped'); tap('Close task'); home()
+                menu('Activity completed'); scrolltap('Activity')
+                for _ in range(6):
+                    if find('Requested by you', tree(), partial=True) is not None: break
+                    run('shell', 'input', 'swipe', '540', '1850', '540', '700', '400')
+                wait('Requested by you', partial=True)
+                shot('activity-reply-'+scale+'-'+appearance)
+                tap('Close task'); home(); menu('Appearance')
+        print('Activity requests, cancellation and replies passed in both appearances and text sizes.', flush=True)
+    finally:
+        run('shell', 'settings', 'put', 'system', 'font_scale', original)
+
 wait('Chat queued', seconds=60)
+if os.environ.get('LUCID_CHECK_ACTIVITY_ONLY'):
+    activity()
+    sys.exit(0)
 if os.environ.get('LUCID_CHECK_COMPOSERS_ONLY'):
     menu('Comment running'); wait('Stop Lucid'); tap('Stop Lucid'); wait('Lucid stopped', partial=True); compose('comment'); home()
     menu('Chat queued'); compose('message'); home()

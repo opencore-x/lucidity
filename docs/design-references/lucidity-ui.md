@@ -77,3 +77,24 @@ The 28 September task-sheet checks exercised native priority selection (includin
 The 29 September task-sheet follow-up verified independent expansion and collapse of Upcoming and History in the native accessibility tree. Completing or skipping a pending date moved it into History; Mark incomplete returned it to Upcoming. Light and dark appearances were inspected with a completed 2026 date below pending 2027–2029 dates. All 389 mobile tests, the mobile type check, lint (105 existing warnings, no errors), and a full iOS JavaScript export passed. These checks use the in-memory fixture, not live tasks or a physical phone.
 
 The Dashboard geometry regression reproduced a card shrinking from 408 × 544 to 408 × 436 points after returning from a screen with the keyboard open. Fixed page frames and ignoring inherited safe areas inside the native pager kept all eight measured states at 408 × 544, with the same top position and pager gap. An accessibility-large inspection also retained that frame and a reachable action. The [fixture and native regression script](../../apps/mobile/scripts/deck-layout-preview/README.md), four Dashboard unit tests, mobile type check and full iOS JavaScript export passed; lint had 105 existing warnings and no errors. Physical-phone acceptance remains pending.
+
+## Android discussion review, 25 October 2026
+
+API 36.1 emulator, 1080×2400, installed debug client 0.2.6 (1338), disposable data image. Product source is `de699aa5`; preview startup is `106d9f37`. All discussion data is synthetic. The native runner passed cancellation, source/reply links, invoker controls, mentions and send/clear; full native task Activity passed waiting/cancellation/reply in both appearances at 1.0 and 1.4 font scale. Types and lint passed (zero errors, 105 existing warnings). This is not a current production Android build or a physical-device/live-delivery check. The fixture's status-bar appearance does not reproduce all production app chrome.
+
+| Surface | Inspected capture |
+| --- | --- |
+| activity-reply-1.0-first | [Native capture](../assets/ui/2026-10-25/android-activity-reply-1.0-first.png) |
+| activity-reply-1.0-second | [Native capture](../assets/ui/2026-10-25/android-activity-reply-1.0-second.png) |
+| activity-reply-1.4-first | [Native capture](../assets/ui/2026-10-25/android-activity-reply-1.4-first.png) |
+| activity-reply-1.4-second | [Native capture](../assets/ui/2026-10-25/android-activity-reply-1.4-second.png) |
+| activity-waiting-1.0-first | [Native capture](../assets/ui/2026-10-25/android-activity-waiting-1.0-first.png) |
+| activity-waiting-1.0-second | [Native capture](../assets/ui/2026-10-25/android-activity-waiting-1.0-second.png) |
+| activity-waiting-1.4-first | [Native capture](../assets/ui/2026-10-25/android-activity-waiting-1.4-first.png) |
+| activity-waiting-1.4-second | [Native capture](../assets/ui/2026-10-25/android-activity-waiting-1.4-second.png) |
+| chat-compose-keyboard | [Native capture](../assets/ui/2026-10-25/android-chat-compose-keyboard.png) |
+| chat-large-first | [Native capture](../assets/ui/2026-10-25/android-chat-large-first.png) |
+| chat-large-second | [Native capture](../assets/ui/2026-10-25/android-chat-large-second.png) |
+| chat-new-request | [Native capture](../assets/ui/2026-10-25/android-chat-new-request.png) |
+| comment-large-first | [Native capture](../assets/ui/2026-10-25/android-comment-large-first.png) |
+| comment-large-second | [Native capture](../assets/ui/2026-10-25/android-comment-large-second.png) |
