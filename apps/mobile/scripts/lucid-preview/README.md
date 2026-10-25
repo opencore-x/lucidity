@@ -8,6 +8,8 @@ EXPO_PUBLIC_API_URL=http://127.0.0.1:4230 EXPO_PUBLIC_TASK_SYNC_ENABLED=0 node s
 
 Metro listens on 4231. Launch a compatible iOS simulator debug client with `-RCT_jsLocation 127.0.0.1:4231`. This fixture uses the production chat route, task sheet, comment/message composers, invocation status, mention picker, query hooks and sheet store. Authentication, API responses, people, tasks, voice and notification registration are synthetic; no real account, message, push service or daemon is contacted. It reuses the mention preview's fallback API and resolver. Keep task sync disabled.
 
+On 25 October, the older Android debug client kept its splash visible even though fonts were loaded and the fixture had rendered. The root safe-area provider now also dismisses the splash after its first layout, covering font readiness before the native content view is ready. This correction is limited to preview startup; no timer or diagnostic entry is required.
+
 The menu selects comment/chat requests in queued, running, completed, failed and invalidated states. Stop updates the synthetic request. Completed replies link back to their exact source; “Older request link” puts the source behind 55 later messages to exercise the exact-message query. Another person's request must have no Stop control. “Handle collision” supplies a human named Lucid instead of the assistant. Type `@lu` in either composer and select the distinctly labelled assistant. Sending records a synthetic request in the fixture's `writes` array.
 
 ## Native checks
