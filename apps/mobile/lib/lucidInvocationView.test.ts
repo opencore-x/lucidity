@@ -31,13 +31,13 @@ test('comments and DMs link to the exact original request and the completed repl
     { kind: 'message' as const, conversationId: 'chat', messageId: 'request' },
   ]) {
     const pending = { ...run, source };
-    assert.equal(lucidInvocationView(pending, 'request', null).link, null);
+    assert.equal(lucidInvocationView(pending, 'request', 'alice').link, null);
     assert.deepEqual(
-      lucidInvocationView({ ...pending, status: 'completed' }, 'request', null)
+      lucidInvocationView({ ...pending, status: 'completed' }, 'request', 'alice')
         .link,
       { id: 'answer', label: 'View Lucid reply' },
     );
-    assert.deepEqual(lucidInvocationView(pending, 'answer', null).link, {
+    assert.deepEqual(lucidInvocationView(pending, 'answer', 'alice').link, {
       id: 'request',
       label: 'View request',
     });
@@ -78,4 +78,22 @@ test('private follow-up controls belong to the invoker and do not link a nonexis
   assert.equal(lucidInvocationView(reminder, 'request', 'bob').canFollowup, false);
   assert.equal(lucidInvocationView(reminder, 'request', null).canFollowup, false);
   assert.equal(lucidInvocationView(reminder, 'request', 'alice').link, null);
+});
+
+
+test('private answers open only for their requester and never link to a nonexistent shared message', () => {
+  const completed = { ...run, status: 'completed' as const, hasPrivateReply: true, sharedReplyId: null };
+  const own = lucidInvocationView(completed, 'request', 'alice');
+  assert.equal(own.visible, true);
+  assert.equal(own.canOpenPrivate, true);
+  assert.equal(own.link, null);
+  for (const user of ['bob', null]) {
+    const other = lucidInvocationView(completed, 'request', user);
+    assert.equal(other.visible, false);
+    assert.equal(other.canOpenPrivate, false);
+    assert.equal(other.detail, null);
+    assert.equal(other.link, null);
+  }
+  const shared = lucidInvocationView({ ...completed, sharedReplyId: 'shared-copy' }, 'shared-copy', 'alice');
+  assert.deepEqual(shared.link, { id: 'request', label: 'View request' });
 });

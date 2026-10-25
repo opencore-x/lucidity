@@ -7,7 +7,7 @@ export {
 export const useLucid = () => ({ openRepo: (_id: string) => {} });
 const navigate = (target: any) =>
   navigationRef.navigate(
-    target.pathname === '/followups/[id]'
+    target.pathname === '/lucid/[id]' ? 'privateReply' : target.pathname === '/followups/[id]'
       ? 'followup'
       : target.pathname === '/followups'
         ? 'followups'

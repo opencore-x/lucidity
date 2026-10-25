@@ -25,6 +25,7 @@ export function LucidInvocationStatus(props: LucidInvocationStatusProps) {
       <Text style={{ color, fontSize: 15, fontWeight: '600' }}>{label}</Text>
     </Pressable>
   );
+  if (!state.visible) return null;
   return (
     <View style={{ gap: 4, paddingTop: 8 }}>
       {state.detail ? (
@@ -44,6 +45,7 @@ export function LucidInvocationStatus(props: LucidInvocationStatusProps) {
             state.stopping,
           )
         : null}
+      {state.canOpenPrivate ? action('View private reply', state.onPrivateReply) : null}
       {state.canFollowup ? action('Private follow-up', state.onFollowup) : null}
       {state.canRoute
         ? action('Repository and worktree', state.onRouting)
