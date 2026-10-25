@@ -669,7 +669,11 @@ export const LucidComposer = React.forwardRef<
               setHasText(t.trim().length > 0);
               onChangeTextRef.current?.(t);
             }}
-            style={[styles.field, { color: COLORS[scheme].foreground }]}
+            style={[
+              styles.field,
+              role === 'code' && styles.codeField,
+              { color: COLORS[scheme].foreground },
+            ]}
           />
         )}
 
@@ -794,6 +798,7 @@ const styles = StyleSheet.create({
     textAlignVertical: 'center',
   },
   controls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  codeField: { minHeight: 48, lineHeight: 24, textAlignVertical: 'top' },
   sendControls: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   spacer: { flex: 1 },
   attach: { alignItems: 'center', justifyContent: 'center' },

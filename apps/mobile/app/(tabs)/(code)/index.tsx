@@ -453,7 +453,11 @@ export default function CodeScreen() {
             }
             emptyNote={emptyNote}
             placeholder={
-              activeRepo ? 'Lucid works alongside you' : 'Pick a repo…'
+              !activeRepo
+                ? 'Pick a repo…'
+                : workerId
+                  ? `You are working in worktree ${worker?.title || workerId}`
+                  : 'You are working in main checkout'
             }
             onSubmit={submit}
             onSteerQueued={

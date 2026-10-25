@@ -700,6 +700,8 @@ export const LucidComposer = React.forwardRef<
             modifiers={[
               textFieldStyle('plain'),
               disabledModifier(disabled),
+              // Reserve two lines for Code drafts, growing to six before scrolling internally.
+              role === 'code' ? lineLimit({ min: 2, max: 6 }) : lineLimit(),
               frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
               // Hardware Return sends, so an iPad with a keyboard behaves like a Mac instead of
               // leaving you typing one endless line.
