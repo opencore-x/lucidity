@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, useWindowDimensions } from 'react-native';
+import { Alert, Platform, useWindowDimensions } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { WorkspaceMode } from '@lucidity/shared';
@@ -63,7 +63,9 @@ export function useCodeColumn(): { gutter: number; content: number } {
   const largeScreen = useIsLargeScreen();
   const { left } = useChromeInsets();
   const scene = Math.max(0, width - left);
-  const gutter = largeScreen ? Math.max(0, (scene - CODE_CONTENT_WIDTH) / 2) : 0;
+  // Wide native chat keeps a 56pt control lane plus margins on each side.
+  const controlLane = Platform.OS === 'ios' && largeScreen ? FAB_DIAMETER + 32 : 0;
+  const gutter = largeScreen ? Math.max(controlLane, (scene - CODE_CONTENT_WIDTH) / 2) : 0;
   return { gutter, content: Math.max(0, scene - 2 * (TRANSCRIPT_INSET + gutter)) };
 }
 

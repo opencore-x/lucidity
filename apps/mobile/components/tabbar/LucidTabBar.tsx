@@ -259,7 +259,7 @@ export function LucidTabBar({
   // through the transcript is exactly what you do while a reply streams — which would slide the
   // interrupt off-screen at the one moment it's the control you want. Pinned, not exempted from
   // the store, so the scroll surface needs to know nothing about this.
-  const hidden = useTabBarStore((s) => s.hidden) && !stopping;
+  const hidden = useTabBarStore((s) => s.hidden) && !stopping && !showAllDestinations;
   const hideProgress = useSharedValue(0);
   const barTravel =
     (accessory ? ACCESSORY_HEIGHT + TAB_BAR_GAP : 0) +
