@@ -457,7 +457,7 @@ export default function CodeScreen() {
               !activeRepo
                 ? 'Pick a repo…'
                 : workerId
-                  ? `You are working in worktree ${worker?.title || workerId}`
+                  ? 'You are working in a worktree'
                   : 'You are working in main checkout'
             }
             onSubmit={submit}
