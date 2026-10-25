@@ -122,6 +122,29 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     assert.equal(claimed.body.context.discussion[0].content, 'Earlier shared detail');
     assert.ok(!JSON.stringify(claimed.body).includes('PRIVATE SECRET'));
   });
+
+  test('task edits can finish their request while source edits still invalidate it', async () => {
+    const run = (await comment({ content: '@lucid rename this task' })).body.lucidInvocation;
+    const token = uuidv7();
+    const claimed = await action(run.id, 'claim', token);
+    assert.equal(claimed.body.context.task.id, taskId);
+    assert.equal(claimed.body.context.task.status, 'pending');
+    assert.equal(claimed.body.context.task.projectId, projectId);
+    assert.equal((await alice('PATCH', `/api/tasks/${taskId}`, { title: 'Updated through tools' })).status, 200);
+    assert.equal((await action(run.id, 'heartbeat', token)).body.invocation.status, 'running');
+    assert.equal((await action(run.id, 'complete', token, { content: 'Renamed the task.' })).body.invocation.status, 'completed');
+    const changed = (await comment()).body.lucidInvocation;
+    const next = uuidv7();
+    await action(changed.id, 'claim', next);
+    await alice('PATCH', `/api/tasks/${taskId}/comments/${changed.source.commentId}`, { content: 'Actually, stop.' });
+    assert.equal((await action(changed.id, 'complete', next, { content: 'Stale reply' })).body.invocation.status, 'invalidated');
+  });
+
+  test('DM context supplies participant identities for assignee lookups', async () => {
+    const run = (await message()).body.lucidInvocation;
+    const claimed = await action(run.id, 'claim', uuidv7());
+    assert.deepEqual(claimed.body.context.participants, [ALICE, BOB].map(({ id, name, handle }) => ({ id, name, handle })));
+  });
   test('an exact message link survives pagination without disclosing another conversation', async () => {
     const source = (await message()).body;
     await db.insert(messages).values(Array.from({ length: 55 }, () => ({ id: uuidv7(), conversationId,

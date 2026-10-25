@@ -48,12 +48,13 @@ export type LucidInvocation = z.infer<typeof LucidInvocationSchema>;
 
 export type LucidMentionCandidate = { kind: 'lucid'; name: 'Lucid'; handle: 'lucid' };
 
-/** Only source-local text crosses into an invocation's isolated provider session. */
+/** Initial shared context; the invocation may retrieve more through explicit MCP tools. */
 export type LucidInvocationContext = {
   invocationId: string;
   source: LucidSource;
   invoker: { id: string; name: string; handle: string | null };
+  participants?: Array<{ id: string; name: string; handle: string | null }>;
   instruction: string;
-  task?: { title: string; description: string | null };
+  task?: { title: string; description: string | null; [field: string]: unknown };
   discussion: Array<{ id: string; author: string; kind: 'human' | 'agent'; content: string }>;
 };

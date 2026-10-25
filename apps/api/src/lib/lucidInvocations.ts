@@ -52,7 +52,7 @@ export async function assertInvocationAccess(row: InvocationRow, userId: string,
   await assertSocialContact(userId, participants.find((p) => p.id !== userId)!.id, true);
 }
 
-/** Reload at claim, heartbeat and publication. No memory, notes, other tasks or other DMs. */
+/** Reload source context and access at claim, heartbeat and publication. */
 export async function invocationContext(row: InvocationRow): Promise<LucidInvocationContext> {
   await assertInvocationAccess(row, row.userId, true);
   if (!(await lucidIdentityAvailable())) throw unavailable();
@@ -68,7 +68,7 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
       .from(comments).innerJoin(users, eq(users.id, comments.userId))
       .where(and(eq(comments.taskId, row.taskId!), sql`${comments.id} < ${source.id}::uuid`)).orderBy(desc(comments.id)).limit(30);
     return { ...common, instruction: source.content.slice(0, 16_000),
-      task: { title: task!.title, description: task!.description?.slice(0, 16_000) ?? null },
+      task: { ...task!, description: task!.description?.slice(0, 16_000) ?? null },
       discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
   }
   const [source] = await db.select().from(messages).where(and(eq(messages.id, row.messageId!), eq(messages.conversationId, row.conversationId!)));
@@ -77,7 +77,10 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
   const history = await db.select({ id: messages.id, author: users.name, kind: messages.senderKind, content: messages.content })
     .from(messages).innerJoin(users, eq(users.id, messages.senderUserId))
     .where(and(eq(messages.conversationId, row.conversationId!), sql`${messages.id} < ${source.id}::uuid`)).orderBy(desc(messages.id)).limit(30);
-  return { ...common, instruction: source.content, discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
+  const participants = await db.select({ id: users.id, name: users.name, handle: users.handle })
+    .from(conversationParticipants).innerJoin(users, eq(users.id, conversationParticipants.userId))
+    .where(eq(conversationParticipants.conversationId, row.conversationId!)).orderBy(users.id);
+  return { ...common, participants, instruction: source.content, discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
 }
 
 export async function enqueueLucid(source: typeof comments.$inferSelect | typeof messages.$inferSelect, requested: boolean, timeZone?: string) {
@@ -114,7 +117,7 @@ export async function withLucidInvocations<T extends { id: string }>(rows: T[]) 
 export async function validInvocation(row: InvocationRow) {
   try {
     const context = await invocationContext(row);
-    if (row.contextHash && row.contextHash !== hash(context)) throw unavailable();
+    if (row.contextHash && row.contextHash !== invocationContextHash(context)) throw unavailable();
     return context;
   } catch (error) {
     if (![403, 404, 409].includes((error as { statusCode?: number }).statusCode ?? 0)) throw error;
@@ -124,6 +127,9 @@ export async function validInvocation(row: InvocationRow) {
   }
 }
 
+// Task fields may change through this invocation's tools. The request and prior
+// discussion must remain unchanged; access is still rechecked above each time.
+export const invocationContextHash = ({ task: _task, ...context }: LucidInvocationContext) => hash(context);
 export const contextHash = hash;
 
 /** This runs under the same locks as block/revoke/comment writes. Publication is atomic. */

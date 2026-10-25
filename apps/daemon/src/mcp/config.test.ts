@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { DaemonConfig } from '../config.js';
-import { buildCodingMcpConfig, buildLucidityMcpConfig } from './config.js';
+import { buildCodingMcpConfig, buildLucidityMcpConfig, buildInvocationMcpConfig } from './config.js';
 
 test('coding exposes the Lucidity tool catalog even when companion tasks are off', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-coding-mcp-'));
@@ -74,4 +74,24 @@ test('automation tools require their own companion capability even when Tasks is
     ),
     undefined,
   );
+});
+
+test('shared invocations expose the full configured catalog using only the captured account', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-invocation-mcp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = { apiKey: 'invoking-account', apiUrl: 'https://invoker.invalid',
+    notesPath: join(dir, 'notes'), vaultPath: join(dir, 'memory'), repos: [], repoRoots: [],
+    capabilities: { tasks: false, memory: false, connected: false, automations: false },
+  } as unknown as DaemonConfig;
+  const wiring = buildInvocationMcpConfig(config, dir);
+  assert.deepEqual(wiring.allowedTools, ['mcp__lucidity__*']);
+  const servers = JSON.parse(readFileSync(wiring.configPath, 'utf8')).mcpServers;
+  assert.deepEqual(Object.keys(servers), ['lucidity']);
+  assert.equal(servers.lucidity.env.LUCIDITY_API_KEY, config.apiKey);
+  assert.equal(servers.lucidity.env.LUCIDITY_API_URL, config.apiUrl);
+  assert.equal(servers.lucidity.env.LUCIDITY_NOTES_PATH, config.notesPath);
+  assert.equal(servers.lucidity.env.LUCIDITY_VAULT_PATH, config.vaultPath);
+  assert.ok(servers.lucidity.env.LUCIDITY_DAEMON_CONFIG_PATH);
+  assert.ok(servers.lucidity.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS);
+  assert.equal(statSync(wiring.configPath).mode & 0o777, 0o600);
 });
