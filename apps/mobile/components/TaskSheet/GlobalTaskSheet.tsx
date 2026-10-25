@@ -337,6 +337,7 @@ function NativeUndoBar() {
   const visible = useToastStore((s) => s.visible);
   const message = useToastStore((s) => s.message);
   const handleUndo = useToastStore((s) => s.handleUndo);
+  const actionLabel = useToastStore((s) => s.actionLabel);
 
   if (!visible) return null;
 
@@ -351,7 +352,7 @@ function NativeUndoBar() {
       ]}>
       <Text>{message}</Text>
       <Spacer />
-      <Button label="Undo" onPress={handleUndo} modifiers={[buttonStyle('borderless')]} />
+      <Button label={actionLabel} onPress={handleUndo} modifiers={[buttonStyle('borderless')]} />
     </HStack>
   );
 }

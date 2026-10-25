@@ -1,5 +1,6 @@
 import { attachmentEcho } from '@/lib/attachmentPayload';
 import { router } from 'expo-router';
+import { showWorktreeRestoredToast } from '@/lib/worktreeRestoreToast';
 import { useToastStore } from '@/stores/toastStore';
 import { restoreVideoDraft } from '@/lib/videoDraft';
 import { compactDiff, compactDiffs } from '@/lib/diffChanges';
@@ -520,6 +521,7 @@ export function useWorktrees() {
       const restored = snapshot.workers.find((worker) => worker.workerId === workerId && worker.repoId === lane.repoId);
       if (!restored || restored.state === 'archived') throw new Error('The computer did not restore this worktree.');
       patchWorker(workerId, workspaceLane(restored, stateRef.current.workers[workerId]));
+      showWorktreeRestoredToast(workerId);
     } catch (error) {
       Alert.alert('Could not restore worktree', (error as Error).message);
     } finally {

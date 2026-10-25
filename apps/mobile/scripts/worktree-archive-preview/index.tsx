@@ -5,12 +5,13 @@ import * as SplashScreen from 'expo-splash-screen';
 import { Button, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import RepoSettingsScreen from '../../components/code/repo-settings-screen';
+import ArchivedWorktreesScreen from '../../components/code/archived-worktrees-screen';
 import { Toast } from '../../components/Toast';
 import { useToastStore } from '../../stores/toastStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { FONT_ASSETS } from '../../lib/fonts';
-import { getSharedRoomClient, reset, restoreCount, useComputerStore } from './mocks';
+import { getSharedRoomClient, reset, restoreCount, setSampleCount, useComputerStore } from './mocks';
+setSampleCount(1);
 const client = new QueryClient();
 function Preview() {
   const [loaded] = useFonts(FONT_ASSETS);
@@ -70,7 +71,7 @@ function Preview() {
           onPress={() => useComputerStore.setState({ fail: !fail })}
         />
       </View>
-      <RepoSettingsScreen />
+      <ArchivedWorktreesScreen />
       <Toast />
     </View>
   );

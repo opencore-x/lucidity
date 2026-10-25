@@ -183,6 +183,17 @@ The 25 October phone report found already-loaded attachments flashing “Looking
 
 The physical iPad confirmed that Shift+Enter inserted a newline but immediately blurred the composer, despite the standalone simulator passing. UIKit `becomeFirstResponder()` did not keep Expo's SwiftUI focus manager in sync. Restore focus through the field's own `focus()` API after Return processing, and test with a two-way focus manager like the production field. Verify continued typing after each modified Return, not only the resulting newline or cursor position. Physical-keyboard confirmation remains necessary after the probe and native build pass.
 
+## Recovery lists with dozens of items
+
+The 25 October archive review found that separate native List children for title,
+branch and action became three rows per worktree. A single-item fixture hid the
+problem. Group each worktree into one HStack with a title/branch VStack and a
+44-point restore icon, and put the searchable collection behind one Settings row.
+The first phone capture still spent too much space on an explanatory summary card;
+a section heading and header Refresh action let eight complete rows fit above the
+bottom bar. Validate with dozens of items and repeated titles, including search by
+branch and restoring exactly one result. The archive preview now uses 60 items.
+
 ## Keep task controls and agent tools in step
 
 The 26 October task-sheet audit found assignee, parent and clear-field controls working in the app while MCP lacked their inputs. The task detail formatter also discarded metadata already returned by the API. Audit each control through its write payload and readback, including null clears and secondary actions such as goal links, suggestions and ordering. Preserve the complete API task object beside the readable MCP summary so future metadata does not disappear in formatting. The [task-sheet mapping](task-mcp-parity.md) records the coverage, and the MCP transport tests exercise both populated values and clears.

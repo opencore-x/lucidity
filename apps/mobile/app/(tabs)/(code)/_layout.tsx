@@ -16,6 +16,7 @@ export default function CodeLayout() {
           headerTitleStyle: { fontFamily: NATIVE_FONTS.bold, fontSize: 19 },
         }}
       >
+        <Stack.Screen name="archived-worktrees" options={LARGE_TITLE_SCREEN_OPTIONS} />
         <Stack.Screen name="repo-settings" options={LARGE_TITLE_SCREEN_OPTIONS} />
       </Stack>
     </WorktreesProvider>
