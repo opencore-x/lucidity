@@ -103,6 +103,7 @@ export function LucidTabBar({
   onLucidPress,
   stopAction,
   accessory,
+  showAllDestinations = false,
 }: Pick<BottomTabBarProps, 'state' | 'navigation'> & {
   insets: { bottom: number };
   showLucid: boolean;
@@ -114,6 +115,7 @@ export function LucidTabBar({
    */
   stopAction?: (() => void) | null;
   accessory?: ReactNode;
+  showAllDestinations?: boolean;
 }) {
   const menuProgress = useSharedValue(0);
   // Where the menu is *heading* (0 closed, 1 open), as opposed to where the spring currently is.
@@ -129,14 +131,17 @@ export function LucidTabBar({
   // Which slots are on the bar, and the geometry that follows from how many there are. Everything
   // downstream — glow seeding, drag hit-testing, the icons' collapse — reads this rather than a
   // module constant, because the bar is whatever arrangement the person chose.
-  const { destinations, geometry, overflow } = useTabSlots();
+  const { destinations, geometry, overflow } = useTabSlots(showAllDestinations);
   const { circleIndex, centerXs: slotCenterXs, pillWidth } = geometry;
   // Only the backdrop's height is needed here; the pill's width arrives already baked into the
   // geometry above, so there is one live-width path rather than two that can disagree.
   const { backdropHeight } = useBarMetrics();
   const tabs = React.useMemo<PillTab[]>(
-    () => [...destinations.map((d) => ({ icon: d.icon, label: d.label })), CIRCLE_TAB],
-    [destinations]
+    () => [
+      ...destinations.map((d) => ({ icon: d.icon, label: d.label })),
+      ...(circleIndex >= 0 ? [CIRCLE_TAB] : []),
+    ],
+    [destinations, circleIndex]
   );
 
   // The panel is as tall as its list, and the list is exactly what isn't on the bar.
@@ -437,7 +442,12 @@ function usePillGestures(
 
         // Latched: once the drag has become a menu pull, dragging back down doesn't silently
         // turn it into a tab switch.
-        if (ovY < MENU_DRAG_THRESHOLD && !menuTriggeredByDrag.get() && menuTarget.get() < 0.5) {
+        if (
+          circleIndex >= 0 &&
+          ovY < MENU_DRAG_THRESHOLD &&
+          !menuTriggeredByDrag.get() &&
+          menuTarget.get() < 0.5
+        ) {
           menuTriggeredByDrag.set(true);
           hoveredTab.set(-1);
           scheduleOnRN(toggleMenu);
@@ -485,7 +495,7 @@ function usePillGestures(
           scheduleOnRN(selectionTick);
         } else {
           hoveredTab.set(-1);
-          if (commitTab === circleIndex) {
+          if (circleIndex >= 0 && commitTab === circleIndex) {
             scheduleOnRN(toggleMenu);
             scheduleOnRN(selectionTick);
           }

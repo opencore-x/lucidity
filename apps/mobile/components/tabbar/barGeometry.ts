@@ -152,7 +152,7 @@ export function computeSlotGeometry(
   const slotCount = routes.length;
   const circleIndex = routes.indexOf(null);
   const tabCount = slotCount - (circleIndex === -1 ? 0 : 1);
-  const triggerReservedWidth = (pillWidth - 2 * ICON_PADDING) / slotCount;
+  const triggerReservedWidth = circleIndex < 0 ? 0 : (pillWidth - 2 * ICON_PADDING) / slotCount;
   const tabZoneWidth =
     tabCount > 0 ? (pillWidth - 2 * ICON_PADDING - triggerReservedWidth) / tabCount : 0;
 

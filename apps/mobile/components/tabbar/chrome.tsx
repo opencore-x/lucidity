@@ -45,7 +45,7 @@ export function RealBottomInsetProvider({
  * How much room the tab chrome takes, per edge.
  *
  * One question with two answers, because the chrome is not always a bottom bar. On a phone it is
- * `LucidTabBar` floating at the bottom; on a wide canvas it is the rail down the leading edge.
+ * `LucidTabBar` floating at the bottom, including on iPad; other wide canvases use a leading rail.
  * Both float over full-bleed scenes, so in either case the surfaces above have to reserve the
  * footprint themselves rather than being shortened by a navigator.
  *
@@ -99,6 +99,9 @@ const RAIL_HEADROOM = 60;
 /**
  * Which chrome this window gets.
  *
+ * iPad always uses the bottom edge. Regular-width windows show every destination directly;
+ * narrow Split View windows use the compact bar. The rail rules below apply to other platforms.
+ *
  * Width decides whether a rail is wanted, and it is width rather than `Platform.isPad` for the
  * reason `useIsLargeScreen` gives: an iPad in a narrow Split View tile is running at a compact
  * size class and wants the phone layout, and a width test captures that while a platform test does
@@ -116,9 +119,11 @@ const RAIL_HEADROOM = 60;
  * have fitted their nine destinations; the cost of the exact one is a query subscription on every
  * surface in the app.
  */
-export function useChromeMode(): 'bar' | 'rail' {
+export function useChromeMode(): 'bar' | 'expanded-bar' | 'rail' {
   const { height } = useWindowDimensions();
   const wideEnough = useIsLargeScreen();
+  // iPad keeps navigation at the bottom, with every destination visible when the window fits.
+  if (Platform.OS === 'ios' && Platform.isPad) return wideEnough ? 'expanded-bar' : 'bar';
   const tallEnough =
     height >=
     railStackHeight(TAB_DESTINATIONS.length) + 2 * TAB_BAR_HORIZONTAL_PADDING + RAIL_HEADROOM;
