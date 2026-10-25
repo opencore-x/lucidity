@@ -19,9 +19,11 @@ import {
 import { useOrganizations } from '@/hooks/useOrganizations';
 import {
   computeSlotGeometry,
+  EXPANDED_BAR_SLOT_WIDTH,
   useBarMetrics,
   type SlotGeometry,
 } from '@/components/tabbar/barGeometry';
+import { ICON_PADDING } from '@/components/tabbar/theme';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 // Type-only, so nothing from @expo/ui is pulled into the React Native tab bar at runtime. Derived
 // from the component rather than imported from `sf-symbols-typescript` directly: that package is
@@ -228,7 +230,12 @@ export function useTabSlots(showAllDestinations = false): TabSlots {
     return {
       destinations,
       slotKeys,
-      geometry: computeSlotGeometry(slotKeys, pillWidth),
+      geometry: computeSlotGeometry(
+        slotKeys,
+        showAllDestinations
+          ? Math.min(pillWidth, slotKeys.length * EXPANDED_BAR_SLOT_WIDTH + 2 * ICON_PADDING)
+          : pillWidth
+      ),
       overflow,
       applicable,
     };

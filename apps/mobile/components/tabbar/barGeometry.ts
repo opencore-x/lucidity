@@ -21,6 +21,9 @@ import {
 
 export const TAB_BAR_BOTTOM_PADDING = 8;
 
+/** Comfortable touch targets without spreading the iPad's destinations across the screen. */
+export const EXPANDED_BAR_SLOT_WIDTH = 48;
+
 /**
  * How far the bar dips into the bottom safe area.
  *

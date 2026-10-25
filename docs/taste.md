@@ -124,4 +124,4 @@ Keep Lucid's head mark in comment author rows small, like a normal chat avatar. 
 
 ## iPad navigation, 26 October 2026
 
-Use bottom navigation on iPad, matching the iPhone's placement. Show all destinations directly when the window has room, without grouping them inside the last button. Use the compact bar for narrow Split View windows.
+Use bottom navigation on iPad, matching the iPhone's placement. Show all destinations directly when the window has room, without grouping them inside the last button. Keep the bar compact and centered, sized around its icons rather than stretched edge to edge. Use the compact bar for narrow Split View windows.

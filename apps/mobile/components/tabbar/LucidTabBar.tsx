@@ -133,6 +133,9 @@ export function LucidTabBar({
   // module constant, because the bar is whatever arrangement the person chose.
   const { destinations, geometry, overflow } = useTabSlots(showAllDestinations);
   const { circleIndex, centerXs: slotCenterXs, pillWidth } = geometry;
+  const expandedBarStyle = showAllDestinations
+    ? { width: pillWidth + TAB_BAR_GAP + LUCID_BUTTON_SIZE, alignSelf: 'center' as const }
+    : undefined;
   // Only the backdrop's height is needed here; the pill's width arrives already baked into the
   // geometry above, so there is one live-width path rather than two that can disagree.
   const { backdropHeight } = useBarMetrics();
@@ -312,13 +315,13 @@ export function LucidTabBar({
           fixed height or the single line inside it overflows. Hidden while the menu is open, so
           the 420pt panel doesn't grow up through it. */}
       {accessory ? (
-        <Animated.View style={accessoryStyle}>
+        <Animated.View style={[accessoryStyle, expandedBarStyle]}>
           <GlassMaterial borderRadius={ACCESSORY_HEIGHT / 2} style={styles.accessory}>
             {accessory}
           </GlassMaterial>
         </Animated.View>
       ) : null}
-      <View style={styles.row} pointerEvents="box-none">
+      <View style={[styles.row, expandedBarStyle]} pointerEvents="box-none">
         <TabBarPill
           tabs={tabs}
           circleIndex={circleIndex}
