@@ -1,38 +1,58 @@
 # API deployment
 
-Render's `lucidity-api` service (`srv-d5tgaep4tr6s73b6jdag`) automatically deploys relevant changes on `main`. Its build filters are recorded in [infra/render-api-build-filter.json](../infra/render-api-build-filter.json). This is the payload for Render's [Update Service API](https://api-docs.render.com/reference/update-service), not a Blueprint. Editing the file does not update Render automatically; the same filter must be applied to the existing service.
+The API runs on the shared DigitalOcean Droplet; its PostgreSQL database remains on Neon. [Deploy API](../.github/workflows/api-deploy.yml) replaces Render's former deployment and pre-deploy migration hooks.
 
-The included package paths cover `pnpm --filter @lucidity/api... list --depth -1`: the API, database, decisions, shared types and TypeScript configuration. API changes and migrations still deploy. Documentation under `docs/`, README files, changelogs, agent instructions, and mobile-only source or version changes skip the API build and its pre-deploy migration command. Daemon, web and npm packaging changes also skip deployment unless they touch an included shared input.
+## Triggers and checks
 
-Root dependency manifests, the shared lockfile, package-manager configuration, dependency patches and build/runtime configuration remain included. A mobile dependency update that changes `pnpm-lock.yaml` can therefore still deploy the API. Render filters compare paths, not lockfile contents. Ignoring the shared lockfile could miss API dependency changes.
+Once the workflow is on `main`, relevant pushes automatically build and deploy. Pull requests run the same build, API tests and deployment tests without production credentials or deployment. Documentation-only and mobile-only changes skip this workflow; API packages, database migrations, shared dependencies, infrastructure scripts and root dependency/build inputs trigger it. The shared lockfile is included because it can change API dependencies.
 
-When adding another workspace dependency or an external build input to the API, update this filter in the same change and apply it to Render. Documentation exclusions are deliberately limited to known documentation paths and filenames; a runtime Markdown prompt elsewhere would still trigger deployment. [Render's filter rules](https://render.com/docs/monorepo-support#filter-rules) give ignored paths precedence over included paths.
+Each build uses Linux amd64, Node 24, the repository's pinned pnpm version and a disposable PostgreSQL 17 service. The release archive contains the checked revision, compiled packages, Linux dependencies and checksums. The migration runner must also load from the packaged dependency tree. API integration tests cannot silently skip for lack of a test database.
 
-The repository root stays as the build directory because the API needs sibling packages. The service commands remain:
+Production runs are serialized with `cancel-in-progress: false` so a newer push does not interrupt a migration. The deploy job only runs for `main` in `opencore-x/lucidity`; manual builds from other branches must use `deploy=false`. See [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) for path filters, environments and concurrency behavior.
+
+## GitHub configuration
+
+Set these in the repository or the `production-api` environment:
+
+| Kind | Name | Value or purpose |
+| --- | --- | --- |
+| Variable | `API_DEPLOY_HOST` | `68.183.179.14` |
+| Variable | `API_DEPLOY_USER` | Optional; defaults to `deploy` |
+| Variable | `API_FIREWALL_ID` | `0e8202e0-dc37-4383-a362-b3a6e64ac82a` |
+| Secret | `API_SSH_PRIVATE_KEY` | SSH key already authorized for the Droplet's deploy account |
+| Secret | `API_SSH_KNOWN_HOSTS` | Independently verified host-key entry for `API_DEPLOY_HOST` |
+| Secret | `DIGITALOCEAN_API_TOKEN` | Token allowed to read the existing firewall and add/remove its rules |
+
+The deployment account needs write access to `/opt/apps/lucidity-api` and the existing non-interactive `sudo docker compose` access. The server already holds production configuration in its protected `api.env`. **Do not copy the Neon password or `DATABASE_URL` into GitHub:** migrations run on the Droplet and reuse that file. No new database or database credentials are required.
+
+The action records the runner's public IPv4 address, temporarily adds only that `/32` to inbound SSH port 22, and removes it in an `always()` cleanup step with retries. Pre-existing entries are preserved. It never opens SSH to all addresses, and it verifies the saved host key rather than trusting an in-job key scan. If a runner disappears before cleanup can execute, remove the temporary `/32` printed by the firewall step using the [DigitalOcean remove-rules command](https://docs.digitalocean.com/reference/doctl/reference/compute/firewall/remove-rules/).
+
+This change does not configure GitHub secrets, publish the branch or change GitHub billing. The previously reported hosted-runner billing block remains external to the workflow; build/deploy failures are not ignored. The separate Mac mini runner project is not a dependency of this workflow.
+
+## Release sequence
+
+1. Build and test, including real migration repeatability/rollback and simulated deployment failures.
+2. Transfer the archive over verified SSH and validate its checksum, source revision and file checksums.
+3. Run the release's migration script in a separate container on the Droplet using `api.env`. A migration failure leaves the serving API unchanged.
+4. Start the release with its matching Compose configuration and wait for container health. Failed startup restores the previous release and Compose configuration.
+5. Check the public HTTPS health endpoint and remove temporary SSH access.
+
+The host deploy lock and database migration lock prevent concurrent work. The migration runner verifies applied journal hashes, rejects older releases whose schema is behind the database, and uses Neon's direct connection for session locks/timeouts. Older historical ledger entries are retained. See the [host runbook](../infra/api/README.md) for details.
+
+Rollback restores API code/configuration; it does not undo committed database migrations. Schema changes must remain compatible with the previous release. A public health-check failure fails the workflow for investigation; only the container health check triggers automatic rollback. Authentication, sync and real phone/computer conversations need their own release verification.
+
+## Manual runs
 
 ```sh
-# Build
-pnpm install --frozen-lockfile && pnpm --filter @lucidity/api... build
-# Pre-deploy
-pnpm --filter @lucidity/db db:migrate
-# Start
-node apps/api/dist/index.js
+# Build and deploy the current main revision after checks succeed.
+gh workflow run api-deploy.yml --ref main -f deploy=true
+
+# Validate and package without deploying.
+gh workflow run api-deploy.yml --ref main -f deploy=false
 ```
 
-To apply the recorded filter with an authenticated Render CLI, from the repository root:
+Re-running a workflow deploys that run's tested revision. Start a new manual run when the intended target is current `main`. A verified release directory is retained for retries and rollback; repeated uploads do not replace an existing release directory.
 
-```sh
-node --input-type=module <<'JS'
-import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-const { buildFilter } = JSON.parse(readFileSync('infra/render-api-build-filter.json', 'utf8'));
-execFileSync('render', [
-  'services', 'update', 'srv-d5tgaep4tr6s73b6jdag',
-  ...buildFilter.paths.flatMap(path => ['--build-filter-path', path]),
-  ...buildFilter.ignoredPaths.flatMap(path => ['--build-filter-ignored-path', path]),
-  '--confirm', '--output', 'json',
-], { stdio: 'inherit' });
-JS
-```
+## Previous Render setup
 
-After applying, verify the service's `buildFilter` with `render services --output json`. Updating this setting through the API does not itself deploy the app. Manual deployments bypass the filters and still run migrations.
+Render service `srv-d5tgaep4tr6s73b6jdag` previously deployed API changes from `main` and ran `pnpm --filter @lucidity/db db:migrate` before starting the app. Its historical filters remain in [infra/render-api-build-filter.json](../infra/render-api-build-filter.json). That service was suspended after the DigitalOcean move. Editing those filters does not configure DigitalOcean or GitHub Actions.
