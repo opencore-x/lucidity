@@ -150,3 +150,11 @@ needs an explicit accessible Play control. These were code-review corrections; n
 screen-reader and full composer validation remain pending in task #521.
 
 The 25 October archive-toast review found that a 44-point frame on a SwiftUI Button with an icon-only label still exposed only the roughly 20-point symbol as its accessible target. Put the frame and rectangular content shape on the Image inside the Button label. Verify the resulting native accessibility frames and tap both actions; the corrected Undo and settings controls each measured 44 × 44 points.
+
+## Android chat clipping after sending
+
+The 25 October Android review found a sent message missing from both pixels and the accessibility tree after the keyboard resized the list. Its request status remained visible. Native MenuView hosts inside FlatList lost their message view when Android detached clipped children. Disabling `removeClippedSubviews` restored the bubble while retaining FlatList virtualization. The same native send sequence failed without the flag and passed with it. Capture the composer with the keyboard before Send, then separately verify the persisted message after Send; a screenshot name is not evidence that the keyboard was visible.
+
+## Android attachment menu triggers
+
+The compact card looked correct, but tapping its accessible three-dot label did not open the menu inside the transcript's Pressable. The community MenuView nests its trigger in a native host; the outer React Native responder intercepted the tap. Keep a real React Native Pressable beside the menu's same-sized anchor and call its Android `show()` handle. Verify actual menu selection and callbacks, not merely the presence of an accessible button. The native attachment preview exercises details, Open, Share and Notes routing with explicit sample actions.
