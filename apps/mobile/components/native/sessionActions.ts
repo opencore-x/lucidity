@@ -52,8 +52,9 @@ export interface SessionActionsProps {
   /** Opens how this repository's worktrees are set up. Absent → no row. */
   onSettings?: () => void;
   onShare: () => void;
-  /** Present only where there's a thread to wipe — a worker's transcript is its run. */
   onClear?: () => void;
+  clearLabel?: string;
+  clearDisabled?: boolean;
   onClose: () => void;
   /** VoiceOver text for the destructive row; the ControlGroup itself draws icons only. */
   closeLabel?: string;

@@ -10,7 +10,7 @@ import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { ChatSwitchTransition } from '@/components/code/ChatSwitchTransition';
 import { useEnvStore } from '@/stores/envStore';
-import { useComputerStore } from '@/stores/computerStore';
+import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import {
   StatusBanner,
@@ -111,11 +111,14 @@ export default function CodeScreen() {
   const worktrees = useWorktreesState();
   const workerId = activeRepo ? worktrees.selectedWorker(activeRepo) : null;
   const worker = workerId ? worktrees.state.workers[workerId] : undefined;
+  const commandAvailability = useComputerAvailability('commands', sessionProvider(worker?.resume));
   const draftKey = workerId ? `worker:${workerId}` : `code:${activeRepo ?? 'none'}`;
   const messages = worker ? worker.messages :
     activeRepo != null && (!computerId || !checkoutContexts[activeRepo] || checkoutContexts[activeRepo].computerId === computerId)
       ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages) || !!worker?.sending;
+  const workerClearDisabled = !worker?.resume || !commandAvailability.canSend || !!worker?.sending ||
+    messages.some((message) => ['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? ''));
   React.useEffect(() => {
     if (!params.worker || !worktrees.hydrated) return;
     const target = worktrees.state.workers[params.worker];
@@ -537,8 +540,15 @@ export default function CodeScreen() {
                     onShare={() =>
                       void shareConversation(messages, `${shortRepo(activeRepo)} - ${worker?.title ?? 'Main'}`)
                     }
-                    onClear={workerId ? undefined : () => {
-                      clearSession(activeRepo);
+                    clearLabel={workerId ? 'Clear context' : 'Clear'}
+                    clearDisabled={!!workerId && workerClearDisabled}
+                    onClear={() => {
+                      if (workerId) {
+                        if (workerClearDisabled) return;
+                        submit('/clear');
+                        return;
+                      }
+                      void clearSession(activeRepo);
                       composerRef.current?.setText('', { focus: false });
                     }}
                     onClose={() => {
