@@ -196,6 +196,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
       protocol: 1,
       features: [
         'turn-queue',
+        'video-upload',
         'workspaces',
         'project-plan',
         'day-plan',
@@ -1280,4 +1281,34 @@ test('usage reads settle through the room and reject malformed or mismatched sna
     if (usage === valid) assert.deepEqual(await pending, valid);
     else await assert.rejects(pending, /unavailable/);
   }
+});
+
+
+test('video chunks are acknowledged separately and code turns carry only the video reference and thumbnail', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const videoId = '01900000-0000-7000-8000-000000000088';
+  const pending = client.uploadVideo({ action: 'chunk', videoId, offset: 0, base64: 'YWJj' });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'video-upload');
+  socket().message({ kind: 'video-upload', requestId: sent.id, receipt: { videoId, offset: 3, ready: false } });
+  assert.equal((await pending).offset, 3);
+  client.code('repo', 'Inspect this clip', NOOP, undefined, undefined, undefined,
+    [{ mediaType: 'image/jpeg', dataBase64: 'thumb', video: { id: videoId } }]);
+  const code = JSON.parse(socket().sent.at(-1)!);
+  assert.deepEqual(code.videos, [videoId]);
+  assert.deepEqual(code.images, [{ mediaType: 'image/jpeg', dataBase64: 'thumb' }]);
+});
+
+test('interrupted video chunks reject promptly and are not replayed as coding turns', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const pending = client.uploadVideo({ action: 'finish', videoId: '01900000-0000-7000-8000-000000000088' });
+  const rejected = assert.rejects(pending, /interrupt|disconnect|connection/i);
+  socket().drop();
+  await rejected;
+  await tick();
+  assert.equal(client.snapshot().pending, 0);
 });
