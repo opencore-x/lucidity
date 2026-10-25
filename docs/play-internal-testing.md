@@ -181,6 +181,15 @@ Verify the submission and release status in Play Console and test installation o
 update from the real opt-in page. A successful build alone is not a successful
 upload. Do not promote an internal release to production as part of this pilot.
 
+Wait for EAS submission to finish before inspecting tracks through a new Google
+Publishing API edit. Even an inspection that only reads and then deletes its edit
+invalidates another open edit owned by the same publishing identity. An overlapping
+inspection caused `This Edit has been deleted` during the 0.14.0 submission. Monitor
+the active upload with `eas submit:view SUBMISSION_ID --json`; only after it finishes
+create an inspection edit, read the track/bundle metadata and delete that edit
+without committing. Avoid concurrent Play Console changes too. See
+[Google's edit lifecycle](https://developers.google.com/android-publisher/edits).
+
 ## Release validation
 
 Before upload, record the source commit, app version, version code, AAB SHA256,
