@@ -1070,3 +1070,31 @@ test('shared answers exclude private instructions, memory, skills and sessions',
   assert.throws(() => codexRunConfig({ userPrompt: 'x', noTools: true, isolateContext: true, resume: 'private' }, {}));
   assert.equal(connection.closed, true);
 });
+
+test('isolated shared requests retain the complete explicit MCP catalog without inherited access', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-shared-mcp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, 'mcp.json');
+  writeFileSync(configPath, JSON.stringify({ mcpServers: {
+    lucidity: { command: process.execPath, args: ['/fixture/mcp.js'] },
+  } }));
+  const input = { userPrompt: 'Delete the specified task', isolateContext: true,
+    mcp: { configPath, allowedTools: ['mcp__lucidity__*'] } };
+  const config = codexRunConfig(input, { mcp_servers: {
+    personal: { command: 'private-server' }, lucidity: { command: 'old', disabled_tools: ['delete_task'] },
+  } });
+  assert.deepEqual(config.mcp_servers, {
+    personal: { command: 'private-server', enabled: false },
+    lucidity: { command: process.execPath, args: ['/fixture/mcp.js'], enabled: true,
+      required: true, default_tools_approval_mode: 'approve' },
+  });
+  assert.equal(config.web_search, 'disabled');
+  assert.equal(config['features.shell_tool'], false);
+  assert.equal(config['features.apply_patch_freeform'], false);
+  assert.equal(config['memories.use_memories'], false);
+  assert.equal(config.project_doc_max_bytes, 0);
+  assert.throws(() => codexRunConfig({ ...input, resume: 'private' }, {}));
+  assert.throws(() => codexRunConfig({ ...input, permissionMode: 'auto' }, {}));
+  assert.throws(() => codexRunConfig({ ...input, readTools: ['Read'] }, {}));
+  assert.throws(() => codexRunConfig({ ...input, allowedTools: ['Bash'] }, {}));
+});

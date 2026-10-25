@@ -42,7 +42,7 @@ export interface ExecutorRunInput {
   images?: ExecutorImage[];
   /** Structured interpretation: disable native tools as well as MCP. */
   noTools?: boolean;
-  /** Shared-surface answers: a fresh, tool-free session without private instructions or memory. */
+  /** Fresh shared-surface session without inherited instructions, memory or native tools. Explicit MCP is allowed. */
   isolateContext?: boolean;
   /** JSON Schema for a machine-readable final answer. Callers still validate it. */
   outputSchema?: Record<string, unknown>;

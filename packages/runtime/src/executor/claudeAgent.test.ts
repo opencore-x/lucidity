@@ -734,3 +734,26 @@ test('shared answers exclude private settings, memory, tools and resumed session
   assert.deepEqual(options.mcpServers, {});
   assert.throws(() => claudeAgentOptions({ userPrompt: 'x', noTools: true, isolateContext: true, resume: 'private' }));
 });
+
+test('isolated shared requests expose all explicit MCP tools, including deletes, without native tools', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-shared-mcp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, 'mcp.json');
+  const lucidity = { command: process.execPath, args: ['/fixture/mcp.js'] };
+  writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity } }));
+  const input = { userPrompt: 'Delete the specified task', isolateContext: true,
+    mcp: { configPath, allowedTools: ['mcp__lucidity__*'] } };
+  const options = claudeAgentOptions(input);
+  assert.deepEqual(options.mcpServers, { lucidity });
+  assert.deepEqual(options.allowedTools, ['mcp__lucidity__*']);
+  assert.ok(!options.disallowedTools?.includes('mcp__lucidity__delete_task'));
+  assert.deepEqual(options.tools, []);
+  assert.deepEqual(options.settingSources, []);
+  assert.equal(options.strictMcpConfig, true);
+  assert.equal(options.persistSession, false);
+  assert.equal(options.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  assert.throws(() => claudeAgentOptions({ ...input, resume: 'private' }));
+  assert.throws(() => claudeAgentOptions({ ...input, permissionMode: 'auto' }));
+  assert.throws(() => claudeAgentOptions({ ...input, readTools: ['Read'] }));
+  assert.throws(() => claudeAgentOptions({ ...input, allowedTools: ['Bash'] }));
+});
