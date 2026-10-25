@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Platform } from 'react-native';
 import {
   Flag,
+  Folder,
   FolderKanban,
   LayoutGrid,
   ListTodo,
@@ -131,7 +132,7 @@ export const TAB_DESTINATIONS: readonly TabDestination[] = [
   {
     key: 'projects',
     label: 'Projects',
-    icon: FolderKanban,
+    icon: Platform.OS === 'ios' ? Folder : FolderKanban,
     sfSymbol: 'folder.fill',
     route: '(projects)',
     href: '/projects',
