@@ -8,6 +8,8 @@ EXPO_PUBLIC_API_URL=http://127.0.0.1:4230 EXPO_PUBLIC_TASK_SYNC_ENABLED=0 node s
 
 Metro listens on 4231. Launch a compatible iOS simulator debug client with `-RCT_jsLocation 127.0.0.1:4231`. This fixture uses the production chat route, task sheet, comment/message composers, invocation status, mention picker, query hooks and sheet store. Authentication, API responses, people, tasks, voice and notification registration are synthetic; no real account, message, push service or daemon is contacted. It reuses the mention preview's fallback API and resolver. Keep task sync disabled.
 
+On 25 October, the older Android debug client kept its splash visible even though fonts were loaded and the fixture had rendered. The root safe-area provider now also dismisses the splash after its first layout, covering font readiness before the native content view is ready. This correction is limited to preview startup; no timer or diagnostic entry is required.
+
 The menu selects comment/chat requests in queued, running, completed, failed and invalidated states. Stop updates the synthetic request. Completed replies link back to their exact source; “Older request link” puts the source behind 55 later messages to exercise the exact-message query. Another person's request must have no Stop control. “Handle collision” supplies a human named Lucid instead of the assistant. Type `@lu` in either composer and select the distinctly labelled assistant. Sending records a synthetic request in the fixture's `writes` array.
 
 ## Native checks
@@ -134,3 +136,9 @@ physical phones and current production native builds remain release checks.
 
 See the [follow-up handoff](../../../../docs/contextual-followups.md) for backend
 checks, migration prerequisites, reply-resolution semantics and live-delivery limits.
+
+### Android design review, 25 October
+
+The updated chat and focused comments passed the native Android runner on API 36.1, 1080×2400, installed debug client 0.2.6 (1338), using a disposable data image. Checks covered cancellation, source/reply links including an older source, invoker controls, both mention composers, send/clear and both appearances at 1.4 text scale. Visual inspection confirmed keyboard spacing and complete answer text. An A/B send check reproduced missing message bubbles with Android list clipping enabled; `de699aa5` disables clipping and passes the same check. Mobile types and lint passed (zero errors, 105 existing warnings). This is synthetic UI coverage using an older native client, not current production Android or live file/delivery validation.
+
+The full native Activity waiting/cancel/reply flow also passed in both appearances at 1.0 and 1.4 text scale. Run it separately with `LUCID_CHECK_ACTIVITY_ONLY=1` and the Android command above. The runner scrolls to Activity, expands it and uses the native Close task button before returning to the fixture menu. Inspected captures show the complete waiting explanation and reply, separate requester metadata and a 16-point Lucid mark.

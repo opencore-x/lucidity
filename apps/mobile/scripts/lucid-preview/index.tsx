@@ -180,7 +180,7 @@ function Preview() {
       </View>
     );
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider onLayout={() => { void SplashScreen.hideAsync(); }}>
       <NavigationContainer ref={navigationRef} theme={NAV_THEME[colorScheme]}>
         <Stack.Navigator>
           <Stack.Screen

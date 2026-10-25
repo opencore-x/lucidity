@@ -2,6 +2,8 @@
 
 The API shares the existing Singapore host with PowerSync. Neon remains the source database. It uses one Node process because the phone/computer WebSocket relay keeps its room registry in memory. Running two live API origins splits those rooms even when both use the same database.
 
+The latest verified release is `bcfddae99925ddc9c7f04775a17e5c0b0af1e8a4`, deployed manually on 25 October 2026 after PRs #485 and #486. Its source tree matches main merge `f1d6ed34`. The [deployment receipt](test/results/production-2026-10-25.json) records the Linux build, 485 API tests, 17 deployment tests, packaged runtime checks and live verification. Production runtime settings and the migration ledger were preserved; Lucid endpoints, sync credentials and daemon reconnection passed. Hosted Actions still cannot start because of account billing.
+
 DigitalOcean explicitly sets `JEV_CAPTURE_ALLOW_REMOTE_DATABASE=true`. Smart Capture previously relied on Render's built-in `RENDER=true` to allow its production Neon database. Copying only saved environment variables would leave the worker disabled even though `JEV_CAPTURE_ENABLED=true`; the existing provider key and daily limit remain unchanged.
 
 `compose.yaml` binds port 3001 to loopback, runs as an unprivileged user with a read-only filesystem, caps memory at 512 MiB and rotates logs. It runs the existing API entry point, including Smart Capture, retention, recurrence, reminders and account deletion. Preserve the production feature settings rather than enabling disabled workers during a hosting change. The raw `api.env` file preserves signing-key escapes and other secrets exactly; keep it mode 0600 outside Git.
