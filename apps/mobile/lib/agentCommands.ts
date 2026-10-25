@@ -6,17 +6,19 @@ export function agentCommandHints(text: string, commands: AgentCommandOption[]) 
   if (!match) return null;
   const prefix = match[1]!.toLowerCase();
   return commands
-    .filter((command) =>
-      [command.name, ...(command.aliases ?? [])].some((name) =>
-        name.toLowerCase().startsWith(prefix)
-      )
-    )
+    .flatMap((command) => {
+      const names = [command.name, ...(command.aliases ?? [])];
+      const name = names.find((name) => name.toLowerCase().startsWith(prefix));
+      return name ? [{ ...command, name, aliases: names.filter((alias) => alias !== name) }] : [];
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function agentCommandCompletion(name: string, commands: AgentCommandOption[]) {
   const command = findAgentCommand(commands, name);
-  return `/${command?.name ?? name}${command?.argumentHint ? ' ' : ''}`;
+  const completion = command && [command.name, ...(command.aliases ?? [])]
+    .find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+  return `/${completion ?? name}${command?.argumentHint ? ' ' : ''}`;
 }
 
 /** Keep failed/unsupported command drafts editable; never submit them as model prompts. */

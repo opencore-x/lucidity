@@ -62,7 +62,7 @@ test('slash hints filter names and aliases without intercepting arguments or pat
   assert.equal(agentCommandHints('/', commands)?.length, 3);
   assert.deepEqual(
     agentCommandHints('/NE', commands)?.map((c) => c.name),
-    ['clear']
+    ['new']
   );
   assert.deepEqual(
     agentCommandHints(' /project:A', commands)?.map((c) => c.name),
@@ -71,7 +71,7 @@ test('slash hints filter names and aliases without intercepting arguments or pat
   assert.deepEqual(agentCommandHints('/missing', commands), []);
   for (const text of ['ordinary /text', '/compact keep tests', '/Users/name/project', '/clear '])
     assert.equal(agentCommandHints(text, commands), null);
-  assert.equal(agentCommandCompletion('AUDIT', commands), '/project:Audit_tests ');
+  assert.equal(agentCommandCompletion('AUDIT', commands), '/audit ');
   assert.equal(agentCommandCompletion('clear', commands), '/clear');
   assert.equal(commandDraftProblem('/project:Audit_tests src', { ...ready, commands }), undefined);
   assert.equal(
@@ -90,4 +90,21 @@ test('a computer-advertised review can start a conversation without enabling nat
       { name: 'compact', description: 'Compact', argumentHint: '' }] };
   assert.equal(commandDraftProblem('/review the current change', state), undefined);
   assert.match(commandDraftProblem('/compact', state)!, /Start a conversation/);
+});
+
+test('Codex clear alias stays visible and completes as typed', () => {
+  const commands = [
+    { name: 'new', aliases: ['clear'], description: 'Start fresh context', argumentHint: '', clearsContext: true },
+    { name: 'compact', description: 'Free context', argumentHint: '' },
+  ];
+  for (const draft of ['/cl', '/clear', '/CLEAR']) {
+    const hints = agentCommandHints(draft, commands)!;
+    assert.equal(hints.length, 1);
+    assert.equal(hints[0]!.name, 'clear');
+    const completion = agentCommandCompletion(hints[0]!.name, commands);
+    assert.equal(completion, '/clear');
+    assert.equal(commandDraftProblem(completion, { ...ready, commands }), undefined);
+  }
+  assert.equal(agentCommandCompletion('NEW', commands), '/new');
+  assert.equal(agentCommandHints('/new', commands)?.[0]?.name, 'new');
 });
