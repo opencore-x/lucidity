@@ -789,16 +789,15 @@ const styles = StyleSheet.create({
   thumbRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   thumbClose: { position: 'absolute', top: -4, right: -4 },
   field: {
-    minHeight: CONTROL_BOX,
-    maxHeight: FIELD_MAX_HEIGHT,
+    minHeight: CONTROL_BOX + 8,
+    maxHeight: FIELD_MAX_HEIGHT + 8,
     fontSize: 16,
-    // Android's EditText carries its own padding from the platform style, which would sit the
-    // text off-centre in the min-height box and widen the whole card.
-    padding: 0,
+    // Match the iOS field's extra inset while preserving the space available for text.
+    padding: 4,
     textAlignVertical: 'center',
   },
   controls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  codeField: { minHeight: 48, lineHeight: 24, textAlignVertical: 'top' },
+  codeField: { minHeight: 56, lineHeight: 24, textAlignVertical: 'top' },
   sendControls: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   spacer: { flex: 1 },
   attach: { alignItems: 'center', justifyContent: 'center' },
