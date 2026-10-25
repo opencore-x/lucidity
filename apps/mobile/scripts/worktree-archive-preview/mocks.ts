@@ -45,4 +45,8 @@ export const restoreCount = () => restores;
 export const useLocalSearchParams = () => ({ repoId: 'example' });
 export const usePathname = () => '/code';
 export const Stack = { Screen: () => null };
+export const useBarReserve = () => 64;
 export const useChromeInsets = () => ({ bottom: 64, left: 0, safeAreaExtra: 0 });
+
+export const useOrganizations = () => ({ data: [] });
+export const useNavPrefsStore = create(() => ({ barSlots: ['dash', 'code', 'chat', 'search'] }));

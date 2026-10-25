@@ -1,9 +1,11 @@
 import { Stack } from 'expo-router';
 
+import { LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
 import { NATIVE_FONTS } from '@/lib/fonts';
 import { WorktreesProvider } from '@/hooks/useWorktreesContext';
 
-// One chat screen selects Main and sibling worktrees without pushing a route.
+// Keep settings inside Code so the shared tab navigation stays visible.
+export const unstable_settings = { initialRouteName: 'index' };
 export default function CodeLayout() {
   return (
     <WorktreesProvider>
@@ -13,7 +15,9 @@ export default function CodeLayout() {
           headerShadowVisible: false,
           headerTitleStyle: { fontFamily: NATIVE_FONTS.bold, fontSize: 19 },
         }}
-      />
+      >
+        <Stack.Screen name="repo-settings" options={LARGE_TITLE_SCREEN_OPTIONS} />
+      </Stack>
     </WorktreesProvider>
   );
 }

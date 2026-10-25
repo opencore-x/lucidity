@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { ArchivedWorktrees } from './ArchivedWorktrees';
 import { Switch, View } from 'react-native';
 import { Action, Copy, Field, Panel } from '@/components/automations/controls';
@@ -141,6 +142,7 @@ export default function RepoSettingsScreen() {
           ) : null}
         </Panel>
       )}
+      <ListBottomInset />
     </ListScreen>
   );
 }

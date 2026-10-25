@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { ArchivedWorktrees } from './ArchivedWorktrees';
 import {
   Button,
@@ -241,6 +242,7 @@ export default function RepoSettingsScreen() {
           ) : null}
         </Section>
       )}
+      <ListBottomInset />
     </ListScreen>
   );
 }

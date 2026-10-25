@@ -26,3 +26,11 @@ were not run.
 The compact-toast follow-up also verified both icon callbacks, dismissal, and
 44-point native accessibility targets in light and dark. Three toast-store tests
 cover action isolation, dismissal and replacement by an ordinary Undo toast.
+
+To check the actual bottom navigation and native stack, start Metro with
+`ARCHIVE_NAV_PREVIEW=1` before the same command. This entry uses the production
+Repo settings route and LucidTabBar, with synthetic Code/Dashboard destinations
+and repository data. Open Repo settings from Code, switch to Dash and back, then
+tap Code again to pop to its home screen. Scroll to Save to check bar clearance.
+On 25 October 2026 these interactions passed on the same iOS simulator in light
+and dark; Save ended above the bar at y=648–707 points on the 874-point screen.

@@ -20,15 +20,19 @@ config.server.rewriteRequestUrl = (url) => {
   )
     return result;
   const target = new URL(result, 'http://localhost:4271');
-  target.pathname = '/apps/mobile/scripts/worktree-archive-preview/index.bundle';
+  target.pathname = process.env.ARCHIVE_NAV_PREVIEW
+    ? '/apps/mobile/scripts/worktree-archive-preview/navigation.bundle'
+    : '/apps/mobile/scripts/worktree-archive-preview/index.bundle';
   return result.startsWith('/') ? target.pathname + target.search : target.toString();
 };
 const resolve = config.resolver.resolveRequest;
 const mocks = {
-  'expo-router': 'mocks.ts',
+  'expo-router': process.env.ARCHIVE_NAV_PREVIEW ? 'router.ts' : 'mocks.ts',
   '@/lib/roomClient': 'mocks.ts',
   '@/stores/computerStore': 'mocks.ts',
-  '@/components/tabbar/chrome': 'mocks.ts',
+  ...(!process.env.ARCHIVE_NAV_PREVIEW ? { '@/components/tabbar/chrome': 'mocks.ts' } : {}),
+  '@/hooks/useOrganizations': 'mocks.ts',
+  '@/stores/navPrefsStore': 'mocks.ts',
 };
 config.resolver.resolveRequest = (context, name, platform) => {
   if (name === '@react-native/assets-registry/registry' || name.startsWith('@babel/runtime/'))
