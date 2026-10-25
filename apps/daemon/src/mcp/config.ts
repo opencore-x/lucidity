@@ -117,3 +117,8 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
     allowedTools: ['mcp__lucidity__*'],
   };
 }
+
+/** Explicit shared requests have the complete configured Lucidity catalog, independent of the companion dial. */
+export function buildInvocationMcpConfig(config: DaemonConfig, directory: string): McpWiring {
+  return buildCodingMcpConfig({ ...config, capabilities: { ...config.capabilities, memory: true } }, directory);
+}

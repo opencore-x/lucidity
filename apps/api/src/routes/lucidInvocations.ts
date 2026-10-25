@@ -4,7 +4,7 @@ import { lucidInvocations, eq, and, inArray, desc, sql } from '@lucidity/db';
 import { db, withDatabaseTransaction } from '../lib/db.js';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { socialMutation } from '../lib/messagingSafety.js';
-import { assertInvocationAccess, contextHash, lucidIdentityAvailable, publicInvocation,
+import { assertInvocationAccess, invocationContextHash, lucidIdentityAvailable, publicInvocation,
   publishInvocation, validInvocation } from '../lib/lucidInvocations.js';
 import { routingOf, saveRouting, writeRoutingEvent } from '../lib/repositoryRouting.js';
 
@@ -81,7 +81,7 @@ router.post('/invocations/:id', async (c) => {
       if (context) {
         if (action.action === 'claim') {
           if (row.status === 'queued') await db.update(lucidInvocations).set({ status: 'running', claimToken: action.claimToken,
-            contextHash: contextHash(context), heartbeatAt: new Date(), updatedAt: new Date(), detail: 'Lucid is working on this request.' }).where(eq(lucidInvocations.id, id));
+            contextHash: invocationContextHash(context), heartbeatAt: new Date(), updatedAt: new Date(), detail: 'Lucid is working on this request.' }).where(eq(lucidInvocations.id, id));
           else await db.update(lucidInvocations).set({ heartbeatAt: new Date() }).where(eq(lucidInvocations.id, id));
           const [updated] = await db.select().from(lucidInvocations).where(eq(lucidInvocations.id, id));
           return c.json({ invocation: publicInvocation(updated!), context, routing: routingOf(updated!) });

@@ -43,9 +43,9 @@ function fixture() {
     },
   };
   const executor: AgentExecutor = { name: 'fake', run: (input) => { inputs.push(input); return execute(input); } };
-  const worker = (coding?: InvocationCoding) => new LucidInvocationWorker({ coding, account: () => account, store, executor,
+  const worker = (coding?: InvocationCoding, mcp?: ConstructorParameters<typeof LucidInvocationWorker>[0]['mcp']) => new LucidInvocationWorker({ coding, mcp, account: () => account, store, executor,
     api: () => client, signal: controller.signal, heartbeatMs: 5 });
-  return { worker, invocation, inputs, calls, account, controller,
+  return { worker, invocation, context, inputs, calls, account, controller,
     set execute(value: typeof execute) { execute = value; },
     set offline(value: boolean) { offline = value; },
     set loseClaim(value: boolean) { loseClaim = value; },
@@ -75,6 +75,39 @@ test('offline requests recover once with source-only context and no tools or rep
     assert.equal(f.inputs.length, 1); assert.equal(f.published, 1);
     assert.equal(existsSync(f.inputs[0]!.cwd!), false);
   } finally { f.close(); }
+});
+
+test('shared requests get the invoker MCP catalog with writes and deletes and never replay successful actions', async () => {
+  for (const kind of ['message', 'comment'] as const) {
+    const f = fixture();
+    try {
+      let configured = 0;
+      const mcp = { configPath: '/synthetic/mcp.json', allowedTools: ['mcp__lucidity__*'] };
+      if (kind === 'comment') f.context.source = f.invocation.source = { kind, taskId: uuidv7(), commentId: uuidv7() };
+      f.execute = async (input) => {
+        assert.equal(input.noTools, false);
+        assert.equal(input.isolateContext, true);
+        assert.deepEqual(input.mcp, mcp);
+        assert.equal(input.resume, undefined);
+        assert.match(input.systemPrompt!, /explicitly requested writes and deletes/);
+        assert.match(input.systemPrompt!, /does not make all of its contents shareable/);
+        return { text: 'Moved the requested task to Trash.' };
+      };
+      const worker = f.worker(undefined, (account, directory) => {
+        configured++;
+        assert.deepEqual(account, f.account);
+        assert.ok(existsSync(directory));
+        return mcp;
+      });
+      f.loseCompletion = true;
+      await assert.rejects(worker.tick());
+      await worker.tick();
+      assert.equal(configured, 1);
+      assert.equal(f.inputs.length, 1);
+      assert.equal(f.published, 1);
+      assert.equal(existsSync(f.inputs[0]!.cwd!), false);
+    } finally { f.close(); }
+  }
 });
 
 test('lost claim and completion responses recover across restarts without duplicate inference or output', async () => {

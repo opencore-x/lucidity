@@ -3,7 +3,7 @@ import { computers, lucidInvocations, repositoryRoutingConsents, repositoryRouti
 import { InvocationRoutingSchema, RepositoryRoutingEventSchema, ROUTING_CONSENT_VERSION, type InvocationRouting, type RepositoryRoutingEvent } from '@lucidity/shared';
 import { db, withDatabaseTransaction } from './db.js';
 import { createError } from './errors.js';
-import { contextHash, invocationContext, type InvocationRow } from './lucidInvocations.js';
+import { invocationContextHash, invocationContext, type InvocationRow } from './lucidInvocations.js';
 
 export const routingOf = (row: InvocationRow) => row.routing ? InvocationRoutingSchema.parse(row.routing) : null;
 export const routingConflict = () => createError('ROUTING_CHANGED', 'This request changed. Refresh its repository controls.', 409);
@@ -24,7 +24,7 @@ export async function ownedInvocation(userId: string, id: string, lock = false) 
 export async function currentRoutingContext(row: InvocationRow) {
   if (!['queued', 'running'].includes(row.status)) throw routingConflict();
   const context = await invocationContext(row);
-  if (row.contextHash && contextHash(context) !== row.contextHash) throw routingConflict();
+  if (row.contextHash && invocationContextHash(context) !== row.contextHash) throw routingConflict();
   return context;
 }
 export async function assertRoutingComputer(row: InvocationRow, computerId: string, claimToken: string) {
