@@ -72,3 +72,14 @@ test('long and Unicode filenames preserve the extension used by native viewers',
     assert.equal(await readFile(join(f.vault, artifact.path), 'utf8'), '%PDF-1.4');
   }
 });
+
+test('video outputs retain their media types for native playback', async (t) => {
+  const f = await fixture(t);
+  for (const [extension, mediaType] of [['mp4', 'video/mp4'], ['mov', 'video/quicktime'], ['m4v', 'video/x-m4v']]) {
+    const source = join(f.checkout, `Clip.${extension}`);
+    await writeFile(source, 'synthetic video bytes');
+    const artifact = await saveArtifact(f.vault, source, f);
+    assert.equal(artifact.mediaType, mediaType);
+    assert.equal(await readFile(join(f.vault, artifact.path), 'utf8'), 'synthetic video bytes');
+  }
+});

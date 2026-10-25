@@ -1,3 +1,4 @@
+import { restoreVideoDraft } from '@/lib/videoDraft';
 import { withArtifact, type Artifact } from '@lucidity/shared';
 import { compactDiff, compactDiffs, type DiffChanges } from '@/lib/diffChanges';
 import { perf } from '@/lib/perfMeter';
@@ -62,10 +63,9 @@ export interface AskMessage {
   handoffContext?: string;
   /** Notices only: this conversation moves to another provider from here (see providerHandoff). */
   handoff?: { to: 'claude' | 'codex'; from: 'claude' | 'codex' };
-  /** User turns only: local file uris of the photos attached to this message, echoed as
-   *  thumbnails in the sent bubble. Only the (downscaled) uri is kept — the base64 vision
-   *  payload is sent once and not retained. */
-  images?: { uri: string }[];
+  /** User turns only: thumbnail URIs and optional video metadata for local playback.
+   * The base64 thumbnail payload is sent once and not retained in the transcript. */
+  images?: import('@/lib/videoTypes').AttachmentEcho[];
   // 'interrupted' = a drop/timeout cut the turn off but it's still recoverable (the client
   //   is reconnecting; the daemon may replay it) → the UI keeps the partial reply and shows
   //   a reconnecting spinner, never a red failure.
@@ -130,15 +130,15 @@ const CHAT_SESSION = ''; // the general (no-repo) Chat session — the Lucid pod
 // image-only send). The wire schema requires a non-empty prompt, and Claude reads better
 // with a nudge than with a lone image; the on-screen bubble still shows only the photos.
 const IMAGE_ONLY_ASK_PROMPT = 'What do you make of this?';
-const IMAGE_ONLY_CODE_PROMPT = 'Take a look at this screenshot.';
+const IMAGE_ONLY_CODE_PROMPT = 'Inspect the attached media.';
 
 /** Split picked attachments into the wire payload (base64, sent once) and the local echo
  *  (uri only, kept on the user bubble). Returns undefineds when there are no images. */
 function splitImages(images?: ComposerImage[]) {
   if (!images?.length) return { wire: undefined, echo: undefined };
   return {
-    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64 })),
-    echo: images.map((i) => ({ uri: i.uri })),
+    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64, video: i.video })),
+    echo: images.map((i) => ({ uri: i.uri, video: i.video })),
   };
 }
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
@@ -787,7 +787,7 @@ function useLucidAskState() {
   // Hand every message to the computer immediately. The predecessor identifies continuity;
   // the daemon resolves its final provider session when this turn actually starts.
   const runTurn = React.useCallback(
-    (session: string, userLabel: string, invoke: TurnInvoke, userImages?: { uri: string }[], handoffContext?: string) => {
+    (session: string, userLabel: string, invoke: TurnInvoke, userImages?: import('@/lib/videoTypes').AttachmentEcho[], handoffContext?: string) => {
       const userId = `u-${nextStamp()}`;
       const lucidId = `l-${nextStamp()}`;
       const history = sessionsRef.current[session] ?? [];
@@ -1049,6 +1049,10 @@ function useLucidAskState() {
         .reverse()
         .find((m) => m.role === 'user');
       const prompt = userMessage?.text;
+      if (userMessage?.images?.some(image => image.video)) {
+        void restoreVideoDraft(`code:${session}`, prompt ?? '', userMessage.images);
+        return;
+      }
       if (!prompt) return;
       // Retire this reply's Resend affordance the instant we retry, so it can't be tapped again to
       // spawn duplicate turns (it otherwise stays 'incomplete'/'error' forever and keeps the button).

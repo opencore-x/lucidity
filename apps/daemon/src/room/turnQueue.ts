@@ -322,7 +322,7 @@ export class DurableTurnQueue {
       throw new Error('This message has already started or left the queue.');
     if (action === 'steer') {
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');
-      if (entry.request.images?.length)
+      if (entry.request.images?.length || (entry.request.kind === 'code' && entry.request.videos?.length))
         throw new Error('Attachments must run as a separate turn.');
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');

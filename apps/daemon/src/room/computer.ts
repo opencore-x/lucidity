@@ -39,6 +39,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
     protocol: COMPUTER_PROTOCOL,
     features: [
       'ask',
+      ...(opts.codeHandler && opts.videos?.available ? ['video-upload'] : []),
       'project-plan',
       'day-plan',
       'briefing',

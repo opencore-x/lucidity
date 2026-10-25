@@ -1,3 +1,9 @@
+import {
+  VIDEO_MAX_CLIPS,
+  VideoIdSchema,
+  VideoUploadCommandSchema,
+  VideoUploadReceiptSchema,
+} from '../videos.js';
 import { ArtifactSchema } from '../artifacts.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
@@ -117,6 +123,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   recoveryOf: z.uuidv7().optional(),
   recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
+  videos: z.array(VideoIdSchema).max(VIDEO_MAX_CLIPS).optional(),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
   /** Photos attached to the request (e.g. a screenshot of the bug). Optional. */
@@ -449,6 +456,7 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({ kind: z.literal('video-upload'), command: VideoUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspaces'), command: WorkspaceCommandSchema }),
   HarnessRequestBase.extend({
     kind: z.literal('voice-capture'),
@@ -746,6 +754,7 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('video-upload'), receipt: VideoUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspaces'), snapshot: WorkspaceSnapshotSchema }),
   HarnessResponseBase.extend({
     kind: z.literal('voice-capture'),

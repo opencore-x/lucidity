@@ -2,7 +2,7 @@ import * as React from 'react';
 import { AccessibilityInfo, ActivityIndicator, AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useRouter } from 'expo-router';
-import { FileText } from 'lucide-react-native';
+import { Play, FileText } from 'lucide-react-native';
 import type { Artifact } from '@lucidity/shared';
 import { notesBackend, type NotesBackend } from '@/lib/notes';
 import type { ArtifactPreview } from '@/modules/icloud-vault/src/ICloudVault.types';
@@ -97,7 +97,7 @@ function ArtifactCard({ artifact, dark, backend, glass }: { artifact: Artifact; 
         onPress={() => void present('preview')} style={({ pressed }) => [styles.open, { opacity: pressed ? 0.6 : 1 }]}>
         <View accessible={false} style={[styles.thumbnail, { backgroundColor: dark ? '#FFFFFF0C' : '#00000006' }]}>
           {preview?.thumbnailUri ? <Image source={{ uri: preview.thumbnailUri }} accessible={false}
-            style={styles.thumbnailImage} resizeMode="contain" /> : <FileText size={24} color={muted} />}
+            style={styles.thumbnailImage} resizeMode="contain" /> : artifact.mediaType.startsWith('video/') ? <Play size={24} color={muted} /> : <FileText size={24} color={muted} />}
         </View>
         <View style={styles.identity}>
           <Text numberOfLines={expanded ? undefined : 2} style={[styles.name, { color: foreground }]}>{artifact.name}</Text>

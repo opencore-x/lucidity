@@ -9,6 +9,7 @@ import { ARTIFACT_MAX_BYTES, ArtifactSchema, type Artifact } from '@lucidity/sha
 const mediaTypes: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.webp': 'image/webp', '.gif': 'image/gif', '.heic': 'image/heic',
+  '.mp4': 'video/mp4', '.m4v': 'video/x-m4v', '.mov': 'video/quicktime',
   '.pdf': 'application/pdf', '.zip': 'application/zip', '.txt': 'text/plain',
   '.md': 'text/markdown', '.csv': 'text/csv', '.json': 'application/json',
 };

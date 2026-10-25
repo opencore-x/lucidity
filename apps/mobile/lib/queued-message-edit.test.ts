@@ -10,7 +10,13 @@ const messages: AskMessage[] = [
     text: '  Pack for Goa\nBring sunscreen  ',
     images: [{ uri: 'photo.jpg' }],
   },
-  { id: 'queued', role: 'lucid', text: '', state: 'queued', requestId: 'request' },
+  {
+    id: 'queued',
+    role: 'lucid',
+    text: '',
+    state: 'queued',
+    requestId: 'request',
+  },
 ];
 
 test('editing waits for cancellation and restores the exact prompt and photo', async () => {
@@ -45,7 +51,9 @@ test('editing waits for cancellation and restores the exact prompt and photo', a
   accept();
   assert.deepEqual(await editing, {
     text: messages[0]?.text,
-    images: [{ uri: 'photo.jpg', mediaType: 'image/jpeg', dataBase64: 'jpeg-bytes' }],
+    images: [
+      { uri: 'photo.jpg', mediaType: 'image/jpeg', dataBase64: 'jpeg-bytes' },
+    ],
   });
 });
 
@@ -60,8 +68,51 @@ test('a failed cancellation never restores a duplicate draft', async () => {
         throw new Error('The turn has already started');
       },
     }),
-    /already started/
+    /already started/,
   );
+});
+
+test('editing retains video metadata and checks the clip before cancelling', async () => {
+  const video = {
+    id: 'video-id',
+    computerId: 'computer',
+    uri: 'clip.mp4',
+    name: 'clip.mp4',
+    size: 100,
+    duration: 2,
+  };
+  const withVideo: AskMessage[] = [
+    { ...messages[0]!, images: [{ uri: 'thumbnail.jpg', video }] },
+    messages[1]!,
+  ];
+  let cancelled = false;
+  const options = {
+    id: 'queued',
+    messages: withVideo,
+    assertDraftAvailable: () => {},
+    readImage: async () => 'jpeg',
+    cancel: async () => {
+      cancelled = true;
+    },
+  };
+  await assert.rejects(
+    takeQueuedDraft({
+      ...options,
+      validateVideo: async () => {
+        throw new Error('Video is missing');
+      },
+    }),
+    /Video is missing/,
+  );
+  assert.equal(cancelled, false);
+  const draft = await takeQueuedDraft({
+    ...options,
+    validateVideo: async (value) => {
+      assert.deepEqual(value, video);
+    },
+  });
+  assert.equal(cancelled, true);
+  assert.deepEqual(draft.images[0]?.video, video);
 });
 
 test('unreadable attachments leave the message queued', async () => {
@@ -76,7 +127,7 @@ test('unreadable attachments leave the message queued', async () => {
         cancelled = true;
       },
     }),
-    /photo is no longer available/
+    /photo is no longer available/,
   );
   assert.equal(cancelled, false);
 });
@@ -99,7 +150,7 @@ test('a draft arriving during photo recovery prevents cancellation', async () =>
         cancelled = true;
       },
     }),
-    /Keep the newer draft/
+    /Keep the newer draft/,
   );
   assert.equal(cancelled, false);
 });
@@ -122,7 +173,7 @@ test('sending, started, observed and unpaired turns cannot be edited', async () 
           assert.fail('must not cancel');
         },
       }),
-      /no longer queued/
+      /no longer queued/,
     );
   }
   await assert.rejects(
@@ -135,6 +186,6 @@ test('sending, started, observed and unpaired turns cannot be edited', async () 
         assert.fail('must not cancel');
       },
     }),
-    /no longer queued/
+    /no longer queued/,
   );
 });

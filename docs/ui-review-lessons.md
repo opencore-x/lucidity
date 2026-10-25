@@ -143,6 +143,12 @@ The Android comment editor replaced `@lu` with `@lucid ` but retained the old na
 
 The same review found an accessible but visually blank Post comment button. The task sheet's Text wrapper explicitly applies the surface foreground, overriding Compose Button's inherited content color. Pass the action's `onPrimary` color to its child text, with the disabled foreground when unavailable. Checking the accessibility label alone missed white text on a white fill; inspect the native screenshot too. At 1.4 text scale, Cancel also touched the adjacent action because its shared wrapper removes horizontal padding. Restore padding on that editor action; both appearances then kept the labels visibly separated with the keyboard open.
 
+Video attachment code review on 25 October found that a shared thumbnail wrapper gave
+ordinary photos a disabled “Play attached video” button label. Make the role and label
+conditional on the media actually being playable. On iOS, a thumbnail tap gesture also
+needs an explicit accessible Play control. These were code-review corrections; native
+screen-reader and full composer validation remain pending in task #521.
+
 ## Android chat clipping after sending
 
 The 25 October Android review found a sent message missing from both pixels and the accessibility tree after the keyboard resized the list. Its request status remained visible. Native MenuView hosts inside FlatList lost their message view when Android detached clipped children. Disabling `removeClippedSubviews` restored the bubble while retaining FlatList virtualization. The same native send sequence failed without the flag and passed with it. Capture the composer with the keyboard before Send, then separately verify the persisted message after Send; a screenshot name is not evidence that the keyboard was visible.
