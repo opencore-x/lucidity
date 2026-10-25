@@ -17,6 +17,7 @@ import type { HarnessImage } from '@lucidity/shared';
 /** A picked, downscaled image ready to attach: `uri` drives the on-device thumbnail,
  *  `dataBase64` (+ `mediaType`) is the vision payload sent to the daemon. */
 export interface ComposerImage {
+  video?: import('./videoTypes').ComposerVideo;
   uri: string;
   /** Always `image/jpeg` after downscale — typed as the wire union so it flows straight to the room. */
   mediaType: HarnessImage['mediaType'];

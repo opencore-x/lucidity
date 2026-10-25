@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["VideoAttachmentsModule"] },
+  "android": { "modules": ["my.lucidity.video.VideoAttachmentsModule"] }
+}

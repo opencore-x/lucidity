@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { VideoStore } from './video/store.js';
+import { videoContext } from './video/context.js';
+import { createHash as videoAccountHash } from 'node:crypto';
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
@@ -455,7 +458,9 @@ async function main(): Promise<void> {
     ...configView(config),
     speech: speech.view(),
   });
+  const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
+    videos,
     speech,
     config,
     automations,
@@ -496,6 +501,7 @@ async function main(): Promise<void> {
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
             runCodeTurn({ ...req, resume: workspaces.resume(req) }, {
+              videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),
               executor,

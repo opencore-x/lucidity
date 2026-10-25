@@ -2,6 +2,9 @@ import { ArtifactSchema, type Artifact } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
+  VideoUploadReceiptSchema,
+  type VideoUploadCommand,
+  type VideoUploadReceipt,
   AiUsageSchema,
   type AiUsage,
   type AgentCommandOption,
@@ -192,6 +195,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onVideoUpload?: (receipt: VideoUploadReceipt) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
@@ -388,6 +392,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'prs' ||
       k === 'config' ||
       k === 'transcription' ||
+      k === 'video-upload' ||
       k === 'automations' ||
       k === 'workspaces' ||
       k === 'incident' ||
@@ -1081,7 +1086,7 @@ export class LucidRoomClient {
     resume?: string,
     mode?: WorkspaceMode,
     expectedBranch?: string,
-    images?: HarnessImage[],
+    images?: (HarnessImage & { video?: { id: string } })[],
     /** The worktree this turn belongs to. Absent → the repository's main session. */
     workerId?: string,
     afterRequestId?: string,
@@ -1095,7 +1100,8 @@ export class LucidRoomClient {
         resume,
         mode,
         expectedBranch,
-        images,
+        images: images?.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })),
+        videos: images?.flatMap(image => image.video ? [image.video.id] : []),
         workerId,
         queue: true,
         afterRequestId,
@@ -1207,6 +1213,30 @@ export class LucidRoomClient {
   }
   permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
+  }
+
+  uploadVideo(command: VideoUploadCommand): Promise<VideoUploadReceipt> {
+    const availability = this.availability('video-upload');
+    if (!availability.canSend) return Promise.reject(new Error(availability.detail));
+    return new Promise((resolve, reject) => {
+      const failed = (message: string) => {
+        // markLost installs its recovery timer after invoking onInterrupted.
+        queueMicrotask(() => this.finish(id));
+        reject(new Error(message || 'Video upload interrupted. Tap Send to retry.'));
+      };
+      const id = this.enqueue(
+        { kind: 'video-upload', command },
+        {
+          onDelta: () => {},
+          onDone: () => {},
+          onError: failed,
+          onInterrupted: failed,
+          onGaveUp: () => failed('Upload interrupted. Tap Send to retry.'),
+          onVideoUpload: resolve,
+        },
+        command.action === 'finish' ? 30_000 : 15_000,
+      );
+    });
   }
 
   /** Transcribe a complete recording on the paired computer without executing an action. */
@@ -1707,6 +1737,10 @@ export class LucidRoomClient {
       cb.onUsage?.(resp.usage);
     } else if (resp.kind === 'models') {
       cb.onModels?.(resp.models);
+    } else if (resp.kind === 'video-upload') {
+      const result = VideoUploadReceiptSchema.safeParse(resp.receipt);
+      if (result.success) cb.onVideoUpload?.(result.data);
+      else cb.onError('The computer returned an invalid video receipt. Retry the upload.');
     } else if (resp.kind === 'transcription') {
       const result = SpeechTranscriptSchema.safeParse(resp.transcript);
       if (result.success) cb.onTranscription?.(result.data);

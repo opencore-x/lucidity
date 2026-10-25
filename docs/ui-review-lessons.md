@@ -142,3 +142,9 @@ prioritizes clickable controls when labels match.
 The Android comment editor replaced `@lu` with `@lucid ` but retained the old native caret position. Continued typing produced `@lusummarize thiscid `, so the apparent successful selection did not produce a valid mention. Separate binding and selection writes also raced during a later check. Use the field's native `setText` method, which updates text and the end selection together, then restore focus when it resolves. Native verification must wait for the inserted mention and type more text, not merely assert that the suggestion disappeared. The Lucid preview verified `@lucid summarize this` with the Android software keyboard after this correction.
 
 The same review found an accessible but visually blank Post comment button. The task sheet's Text wrapper explicitly applies the surface foreground, overriding Compose Button's inherited content color. Pass the action's `onPrimary` color to its child text, with the disabled foreground when unavailable. Checking the accessibility label alone missed white text on a white fill; inspect the native screenshot too. At 1.4 text scale, Cancel also touched the adjacent action because its shared wrapper removes horizontal padding. Restore padding on that editor action; both appearances then kept the labels visibly separated with the keyboard open.
+
+Video attachment code review on 25 October found that a shared thumbnail wrapper gave
+ordinary photos a disabled “Play attached video” button label. Make the role and label
+conditional on the media actually being playable. On iOS, a thumbnail tap gesture also
+needs an explicit accessible Play control. These were code-review corrections; native
+screen-reader and full composer validation remain pending in task #521.
