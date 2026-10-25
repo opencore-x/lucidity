@@ -124,9 +124,10 @@ export function codexRunConfig(
   );
   if (input.noTools) config.web_search = 'disabled';
   if (input.isolateContext) {
-    if (!input.noTools || input.resume || input.permissionMode)
-      throw new Error('Isolated context requires a fresh, tool-free session.');
+    if (input.resume || input.permissionMode || input.readTools?.length || input.allowedTools?.length || (!input.noTools && !input.mcp))
+      throw new Error('Isolated context requires a fresh session with only explicit MCP tools.');
     Object.assign(config, {
+      web_search: 'disabled',
       project_doc_max_bytes: 0,
       'memories.use_memories': false,
       'memories.generate_memories': false,
@@ -486,7 +487,7 @@ export class CodexExecutor implements AgentExecutor {
         { includeLayers: false, cwd: input.cwd },
       );
       const params: ThreadStartParams = {
-        ...(input.isolateContext ? { ephemeral: true, baseInstructions: 'You are Lucid. Answer using only the supplied conversation context.' } : {}),
+        ...(input.isolateContext ? { ephemeral: true, baseInstructions: 'You are Lucid. Use the supplied context and explicitly connected tools to fulfill the invoking user\'s request.' } : {}),
         cwd: input.cwd,
         model: input.model,
         modelProvider: 'openai',
