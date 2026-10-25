@@ -1,3 +1,5 @@
+import PrivateReplyScreen from '../../components/lucid-reply/screen';
+import { privateReplyScenario } from './api';
 import * as React from 'react';
 import { registerRootComponent } from 'expo';
 import * as SplashScreen from 'expo-splash-screen';
@@ -74,6 +76,11 @@ function Menu() {
           setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')
         }
       />
+      {(['message', 'comment'] as const).map(kind => <Button key={kind} title={`Private ${kind} reply`} onPress={() => {
+        client.clear(); privateReplyScenario(kind, true);
+        if (kind === 'message') navigationRef.navigate('chat', { id: 'thread' });
+        else { useSheetStore.getState().openSheet(tasks[0], undefined, sourceId); }
+      }} />)}
       {(['queued', 'completed'] as const).map(status => <Button key={status} title={`Activity ${status}`} onPress={() => {
         client.clear(); activityScenario(status); useSheetStore.getState().openSheet(tasks[0]);
       }} />)}
@@ -189,6 +196,7 @@ function Preview() {
             options={{ title: 'Lucid preview' }}
           />
           <Stack.Screen name="chat" component={ThreadScreen} options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="privateReply" component={PrivateReplyScreen} />
           <Stack.Screen name="followup" component={FollowupScreen} />
           <Stack.Screen name="followups" component={FollowupsScreen} />
           <Stack.Screen name="notification" component={NotificationResponseScreen} />

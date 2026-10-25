@@ -21,6 +21,7 @@ export function LucidMessageStatus({ mine, ...props }: LucidInvocationStatusProp
     </Pressable>
   );
 
+  if (!state.visible) return null;
   return <View testID={`lucid-status-${props.rowId}`} style={{ gap: 2 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 6 }}>
       {!state.reply ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 28, flexShrink: 1 }}>
@@ -33,6 +34,7 @@ export function LucidMessageStatus({ mine, ...props }: LucidInvocationStatusProp
       </View> : null}
       {state.canStop ? action(state.stopping ? 'Stopping…' : props.run.status === 'queued' ? 'Cancel' : 'Stop',
         props.run.status === 'queued' ? 'Cancel Lucid request' : 'Stop Lucid', state.onStop, state.stopping) : null}
+      {state.canOpenPrivate ? action('View private reply', 'View private reply', state.onPrivateReply) : null}
       {state.link ? action(state.reply ? 'View request' : 'View reply', state.link.label, () => props.onOpen(state.link!.id)) : null}
     </View>
     {detail ? <Text style={{ color: colors.mutedForeground, fontFamily: FONTS.regular, fontSize: 13, lineHeight: 19 }}>{detail}</Text> : null}

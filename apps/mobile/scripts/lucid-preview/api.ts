@@ -22,6 +22,8 @@ export const commentId = sourceId;
 let run: LucidInvocation;
 let comments: Comment[] = [],
   messages: MessageWithAuthor[] = [];
+let privateResponse: string | null = null;
+let failShare = false;
 let collision = false;
 let followup: FollowupDetails | null = null;
 let failFollowupSave = false;
@@ -33,6 +35,17 @@ let routing: any = null,
 let learning: RepositoryLearning | null = null;
 const defaultTask = { ...tasks[0] };
 export const writes: { path: string; body: unknown }[] = [];
+
+export function privateReplyScenario(kind: 'message' | 'comment', failure = false) {
+  scenario('completed', kind);
+  comments = comments.slice(0, 1);
+  messages = messages.slice(0, 1);
+  privateResponse = 'The checklist is ready. Private note: keep the budget discussion between us.';
+  run.hasPrivateReply = true;
+  run.sharedReplyId = null;
+  run.detail = 'Your private reply is ready.';
+  failShare = failure;
+}
 
 export function activityScenario(status: 'queued' | 'completed') {
   scenario(status, 'comment');
@@ -49,6 +62,8 @@ export function scenario(
   older = false,
 ) {
   Object.assign(tasks[0], defaultTask);
+  privateResponse = null;
+  failShare = false;
   collision = false;
   followup = null;
   routing = null;
@@ -325,6 +340,16 @@ export async function apiClient<T>(
   if (url.pathname === '/api/lucid/identity')
     return { available: !collision } as T;
   if (url.pathname.startsWith('/api/lucid/invocations/')) {
+    if (!options?.method || options.method === 'GET') return { invocation: { ...run }, response: privateResponse } as T;
+    if (body.action === 'share') {
+      if (failShare) { failShare = false; throw new Error('Synthetic failed share'); }
+      if (!run.sharedReplyId) {
+        run.sharedReplyId = replyId;
+        if (run.source.kind === 'comment') comments.push({ ...comments[0], id: replyId, content: body.content, authorKind: 'agent', source: 'claude', agentClient: 'Lucid' });
+        else messages.push({ ...messages[0], id: replyId, content: body.content, senderKind: 'agent' });
+      }
+      return { invocation: { ...run } } as T;
+    }
     run.status = 'stopped';
     if (routing?.runs.length) routing.runs.at(-1).state = 'stopped';
     run.detail = 'Stopped. Lucid will not publish a reply.';
