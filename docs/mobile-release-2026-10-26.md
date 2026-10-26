@@ -91,19 +91,33 @@ logs and the exact API archive are in `.context/release-2026-10-26/`. Verify the
 exact IDs and store receipts before retrying a submission. No public-store
 promotion or tester invitations were performed.
 
-## Daemon restart handoff
+## Daemon restart incident and recovery
 
 The daemon and its workspace dependencies rebuilt successfully from `e39b9367`.
-Later commits only document this release. Restarting the daemon also terminates
-the coding session delivering this release, so the final restart must run after
-this chat turn completes. The prepared one-shot launchd job waits for running or
-queued chat turns and automations to clear, restarts `my.lucidity.daemon`, verifies
-a new PID and checks the production API/daemon relay. It times out without
-interrupting work if no idle window appears within four hours.
+Later commits only document this release. To avoid terminating the coding session
+before release completion, the restart was delegated to an idle-waiting helper
+submitted as `my.lucidity.release-restart.20261026`.
 
-The restart is not yet verified at the time of this record. Its final local
-receipt is `.context/release-2026-10-26/daemon-restart.json`; only `status: verified`
-confirms the new daemon and relay check. The companion
-`api-after-restart.json` records endpoint results. The one-shot job label is
-`my.lucidity.release-restart.20261026`; do not start a second daemon alongside the
-managed service.
+That helper was incorrectly described as one-shot. Inspection on 26 October found
+the submitted launchd job had `keepalive` enabled and had run 157 times. Each new
+invocation waited for idle and restarted the daemon again. The daemon consequently
+started and shut down approximately once per minute; these were requested shutdowns,
+not application crashes. The helper also overwrote its previous receipt on each run.
+
+The helper was removed with `launchctl bootout`, leaving daemon PID `64483` running.
+Its absence was verified, and no corresponding persistent LaunchAgent/LaunchDaemon
+plist was found. The local helper entry point now exits without restarting anything;
+the original script and last overwritten receipt are retained for diagnosis.
+`daemon-restart.json` now records `helper_removed`, rather than claiming a successful
+one-shot restart. Recovery checks are stored in
+`.context/release-2026-10-26/api-after-restart-loop-fix.json` and
+`daemon-restart-loop-recovery.json`.
+Authenticated API and daemon relay checks passed after removal. Observation across
+the previous restart intervals found the same PID and launch count, with no new
+shutdown or startup log entries. Executing the retired helper confirmed it refuses
+to perform another restart.
+
+Do not use `launchctl submit` for a presumed one-shot restart. Any future deferred
+restart must explicitly disable KeepAlive and acquire a durable, exclusive execution
+marker before sending a restart command, so a relaunched helper cannot repeat it.
+Verify the loaded job configuration and ensure the helper is unloaded after use.
