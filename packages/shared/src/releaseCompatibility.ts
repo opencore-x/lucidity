@@ -63,6 +63,22 @@ export type ReleaseCatalog = z.infer<typeof ReleaseCatalogSchema>;
 export const DaemonUpdatePolicySchema = z.union([DaemonReleaseManifestSchema, ReleaseCatalogSchema]);
 export type DaemonUpdatePolicy = z.infer<typeof DaemonUpdatePolicySchema>;
 
+/** Retire releases explicitly; removing and later reusing an identity must not rewrite history. */
+export function assertCatalogEvolution(previous: ReleaseCatalog, next: ReleaseCatalog): void {
+  if (previous.channel !== next.channel) throw new Error('Release channel mismatch');
+  for (const old of previous.clients) {
+    const current = next.clients.find((client) => client.id === old.id);
+    if (!current) throw new Error('Published mobile releases must be retained or explicitly retired');
+    if (JSON.stringify({ ...old, supported: true }) !== JSON.stringify({ ...current, supported: true }))
+      throw new Error('Published mobile compatibility declarations are immutable');
+  }
+  for (const old of previous.daemons) {
+    const current = next.daemons.find((daemon) => daemon.artifact.version === old.artifact.version);
+    if (!current || JSON.stringify(old) !== JSON.stringify(current))
+      throw new Error('Published daemon compatibility declarations are immutable');
+  }
+}
+
 export const ComputerClientSchema = z.object({
   deviceId: z.string().min(1).max(128),
   releaseId: z.string().regex(/^[a-zA-Z0-9._-]{1,120}$/),

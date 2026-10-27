@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { z } from 'zod';
-import { DaemonReleaseManifestSchema, type DaemonUpdateChannel } from '@lucidity/shared';
+import { DaemonUpdatePolicySchema, type DaemonUpdateChannel } from '@lucidity/shared';
 
 const MAX_MANIFEST_BYTES = 128 * 1024;
 const EnvelopeSchema = z.object({
@@ -32,7 +32,7 @@ export function verifyReleaseManifest(raw: string, options: {
   if (payload.toString('base64') !== envelope.payload) throw new Error('Invalid manifest encoding');
   if (!verify(null, payload, key, Buffer.from(envelope.signature, 'base64')))
     throw new Error('Release signature verification failed');
-  const manifest = DaemonReleaseManifestSchema.parse(JSON.parse(payload.toString('utf8')));
+  const manifest = DaemonUpdatePolicySchema.parse(JSON.parse(payload.toString('utf8')));
   if (manifest.channel !== options.channel) throw new Error('Release channel mismatch');
   const now = options.now ?? Date.now();
   if (!Number.isFinite(now)) throw new Error('Invalid verification clock');
