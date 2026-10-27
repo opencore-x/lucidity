@@ -171,3 +171,22 @@ test('legacy metadata without client requirements cannot authorize routine upgra
   assert.equal(journal.decision(environment, now).reason, 'no_client_requirement');
   assert.throws(() => journal.recordStaged(policy.release!, environment, now), /not eligible/);
 }));
+
+test('legacy policy changes during startup cannot mark an unsupported candidate healthy', () => {
+  for (const replacement of [
+    { ...policy, sequence: 8, release: null, withdrawnVersions: ['0.10.0'] },
+    { ...policy, sequence: 8, release: null, minimumVersion: '0.11.0' },
+  ]) fixture((journal) => {
+    staged(journal);
+    journal.beginActivation(environment, now);
+    journal.selectCandidate();
+    journal.acceptManifest(signed(replacement), keys, now);
+    assert.throws(() => journal.commitHealthy('0.10.0'), /release policy/);
+    assert.equal(journal.recoveryAction(), 'rollback');
+    assert.equal(journal.allowNewWork(), false);
+    journal.beginRollback();
+    journal.selectPrevious();
+    journal.completeRollback('0.9.5');
+    assert.equal(journal.allowNewWork(), replacement.minimumVersion === '0.9.5');
+  });
+});

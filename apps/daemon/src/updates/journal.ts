@@ -159,6 +159,8 @@ export class UpdateJournal {
   commitHealthy(version: string): void {
     const state = this.read();
     if (state.pending?.phase !== 'verifying' || version !== state.current.version) throw new Error('Candidate readiness does not match this transaction');
+    if (state.policy?.schema === 1 && !daemonVersionSupported(version, state.policy))
+      throw new Error('Candidate no longer satisfies release policy');
     if (state.policy?.schema === 2 && (!catalogDaemonSupported(state.policy, version) ||
       computerClientCompatibility(state.policy, version, state.clients).some((device) => ['unknown_release', 'update_computer'].includes(device.state))))
       throw new Error('Candidate no longer satisfies enrolled device compatibility');
