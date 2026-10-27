@@ -22,6 +22,9 @@ function Settings() {
     <Host style={{ flex: 1 }}>
       <Column style={{ padding: 24 }}>
         <Button label="Report a message" onPress={() => navigationRef.navigate('safety', { userId: person.userId, handle: person.handle, messageId: '01900000-0000-7000-8000-0000000000b1' })} />
+        <Button label="Report a profile" onPress={() => navigationRef.navigate('safety', { contentType: 'profile', contentId: person.userId })} />
+        <Button label="Report a shared task" onPress={() => navigationRef.navigate('safety', { contentType: 'task', contentId: '01900000-0000-7000-8000-0000000000b2' })} />
+        <Button label="Unavailable content" onPress={() => navigationRef.navigate('safety', { contentType: 'task', contentId: '01900000-0000-7000-8000-0000000000b3' })} />
         <Button label="Blocked people" onPress={() => navigationRef.navigate('safety')} />
         <Button label="Toggle theme" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
         <Button label="Reset fixture" onPress={() => { reset(); client.clear(); }} />
