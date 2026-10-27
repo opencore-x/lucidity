@@ -1,0 +1,1 @@
+ALTER TABLE "account_deletions" ADD COLUMN "provider_cleanup" jsonb DEFAULT '{}'::jsonb NOT NULL;

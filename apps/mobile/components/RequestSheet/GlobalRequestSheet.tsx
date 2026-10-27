@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import { Alert } from 'react-native';
 import {
@@ -428,6 +429,7 @@ export function GlobalRequestSheet() {
                   </Text>
                 </Section>
               ) : null}
+            {existing && <Section><Button label="Report request" onPress={() => { close(); openContentReport('task', existing.taskId); }} /></Section>}
             </List>
           </VStack>
         </Group>

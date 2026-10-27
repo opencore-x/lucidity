@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import { useMyUserId } from '@/hooks/useMe';
 import { useSheetStore } from '@/stores/sheetStore';
 import { TaskRecurrenceSection } from './TaskRecurrenceSection.android';
@@ -871,6 +872,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
             label="Task actions"
             enabled={!busy}
             actions={[
+              { label: 'Report task', enabled: !busy, run: () => openContentReport('task', task.id) },
               ...(canEdit
                 ? [
                     {
@@ -1342,6 +1344,9 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                       dark={props.dark}
                       onOpenAuthor={props.onOpenAuthor}
                     />
+                    <TextButton onClick={() => openContentReport('comment', entry.comment.id)}>
+                      <Text>Report comment</Text>
+                    </TextButton>
                     {canEdit && entry.comment.userId === props.currentUserId ? (
                       <TextButton enabled={!busy} onClick={() => props.onDeleteComment(entry.comment.id)}>
                         <Text>Delete comment</Text>

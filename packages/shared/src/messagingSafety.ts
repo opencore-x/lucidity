@@ -9,3 +9,13 @@ export const MessageReportSchema = z.object({
 });
 export type MessageReportInput = z.infer<typeof MessageReportSchema>;
 export type MessagingSafetyState = { blockedByMe: boolean; canMessage: boolean };
+
+export const CONTENT_REPORT_TYPES = ['profile', 'organization', 'project', 'task', 'comment', 'notification', 'task_event', 'standup'] as const;
+export const ContentReportTargetSchema = z.object({
+  contentType: z.enum(CONTENT_REPORT_TYPES),
+  contentId: z.uuid(),
+});
+export const ContentReportSchema = MessageReportSchema.omit({ messageId: true }).extend(ContentReportTargetSchema.shape);
+export type ContentReportTarget = z.infer<typeof ContentReportTargetSchema>;
+export type ContentReportInput = z.infer<typeof ContentReportSchema>;
+export type ContentReportPreview = { userId: string | null; evidence: string };

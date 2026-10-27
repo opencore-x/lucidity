@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import { View, ActivityIndicator, Alert } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -392,6 +393,7 @@ export default function ProfileScreen() {
 
                   {!isSelf && person ? (
                     <Section>
+                      <ActionRow label="Report profile" color={BLUE} onPress={() => openContentReport('profile', person.id)} />
                       <ActionRow label="Messaging safety" color={BLUE} onPress={() => router.push({ pathname: '/messaging-safety', params: { userId: person.id, handle: person.handle ?? '' } })} />
                     </Section>
                   ) : null}

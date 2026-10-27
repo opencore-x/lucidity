@@ -6,13 +6,13 @@ local cleanup and sign-out are replaced with fixtures, so this cannot delete an 
 From `apps/mobile`, run:
 
 ```sh
-APP_ENV=development node scripts/account-deletion-preview/start.cjs
+APP_ENV=development EXPO_PUBLIC_API_URL=http://127.0.0.1:3001 node scripts/account-deletion-preview/start.cjs
 ```
 
 Launch a compatible Lucidity simulator development build against `localhost:8096`:
 
 ```sh
-xcrun simctl launch --terminate-running-process booted com.lucidity.app -RCT_jsLocation localhost:8096
+xcrun simctl launch --terminate-running-process booted com.lucidity.app.dev -RCT_jsLocation localhost:8096
 ```
 
 Open Delete account. The destructive button stays disabled for an empty or incorrect
