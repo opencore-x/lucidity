@@ -39,6 +39,19 @@ export function AccountDeletionForm(props: AccountDeletionFormProps) {
     !props.step &&
     !props.needsSignIn;
   const textStyle = { fontFamily: 'DMSans-Regular', fontSize: 16 };
+  const errorSection = props.error && (
+    <FieldGroup.Section>
+      <Text
+        textStyle={{
+          ...textStyle,
+          color: colorScheme === 'dark' ? '#FF453A' : '#C62828',
+        }}
+        testID="account-deletion-error"
+      >
+        {props.error}
+      </Text>
+    </FieldGroup.Section>
+  );
   return (
     <Host style={{ flex: 1 }} colorScheme={colorScheme}>
       <FieldGroup key={props.step ? 'verification' : 'confirmation'}>
@@ -51,6 +64,7 @@ export function AccountDeletionForm(props: AccountDeletionFormProps) {
             onRestart={props.onRestartVerification}
           />
         )}
+        {props.step && errorSection}
         <FieldGroup.Section title="This is permanent">
           <Text textStyle={textStyle}>
             Your account, personal projects and tasks, hosted journal, messages,
@@ -87,19 +101,7 @@ export function AccountDeletionForm(props: AccountDeletionFormProps) {
             />
           </FieldGroup.Section>
         )}
-        {props.error && (
-          <FieldGroup.Section>
-            <Text
-              textStyle={{
-                ...textStyle,
-                color: colorScheme === 'dark' ? '#FF453A' : '#C62828',
-              }}
-              testID="account-deletion-error"
-            >
-              {props.error}
-            </Text>
-          </FieldGroup.Section>
-        )}
+        {!props.step && errorSection}
         {props.needsSignIn && (
           <FieldGroup.Section>
             <Button

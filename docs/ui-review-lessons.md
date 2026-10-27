@@ -212,3 +212,11 @@ keeping the list's message keys stable. The same live change then expanded the
 short message from 22 to 142 points high and the multiline message from 89 to 427;
 scrolling and returning to the default size also passed. Check screenshots as well
 as accessibility text: the old tree exposed complete labels despite clipped pixels.
+
+## Keep verification errors beside verification
+
+The 27 October deletion preview placed an incorrect-code error below the permanent
+deletion disclosure, at the bottom of the screen while verification controls were
+at the top. During verification, render the error immediately after that section;
+keep request failures beside the final confirmation action. Native error-state
+checks must inspect where the explanation appears, not only whether it exists.
