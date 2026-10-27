@@ -41,36 +41,7 @@ export function AccountDeletionForm(props: AccountDeletionFormProps) {
   const textStyle = { fontFamily: 'DMSans-Regular', fontSize: 16 };
   return (
     <Host style={{ flex: 1 }} colorScheme={colorScheme}>
-      <FieldGroup>
-        <FieldGroup.Section title="This is permanent">
-          <Text textStyle={textStyle}>
-            Your account, personal projects and tasks, hosted journal, messages,
-            habits and saved preferences will be deleted. You will be signed out
-            and your connected computers and API keys will lose access.
-          </Text>
-          <Text textStyle={textStyle}>
-            Work in other people’s projects and organizations stays with
-            anonymous attribution. Notes and Journal files in your personal
-            vault stay on your devices or iCloud. Copies on connected computers
-            are not erased remotely.
-          </Text>
-        </FieldGroup.Section>
-        <FieldGroup.Section title="Confirm your account">
-          <Text
-            textStyle={textStyle}
-          >{`Type ${props.email} exactly to continue.`}</Text>
-          <TextInput
-            value={confirmation}
-            onChangeText={setTyped}
-            placeholder="Account email"
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="off"
-            keyboardType="email-address"
-            editable={!props.busy}
-            testID="account-deletion-confirmation"
-          />
-        </FieldGroup.Section>
+      <FieldGroup key={props.step ? 'verification' : 'confirmation'}>
         {props.step && (
           <VerificationField
             key={props.step.strategy}
@@ -79,6 +50,42 @@ export function AccountDeletionForm(props: AccountDeletionFormProps) {
             onVerify={props.onVerify}
             onRestart={props.onRestartVerification}
           />
+        )}
+        <FieldGroup.Section title="This is permanent">
+          <Text textStyle={textStyle}>
+            Your account, personal projects and tasks, hosted journal, messages,
+            habits and saved preferences will be deleted. You will be signed out
+            and your connected computers and API keys will lose access.
+          </Text>
+          <Text textStyle={textStyle}>
+            Tasks and projects in other people’s projects and organizations stay
+            with anonymous attribution. Your comments and time entries are
+            deleted. Safety reports and their evidence stay for up to 90 days,
+            with links to your account removed. Notes and Journal files in your
+            personal vault stay on your devices or iCloud. Copies on connected
+            computers are not erased remotely.
+          </Text>
+        </FieldGroup.Section>
+        {!props.step && (
+          <FieldGroup.Section title="Confirm your account">
+            <Text
+              textStyle={textStyle}
+            >{`Type ${props.email} exactly to continue.`}</Text>
+            <Text textStyle={textStyle}>
+              You may need to verify your sign-in before confirming deletion.
+            </Text>
+            <TextInput
+              value={confirmation}
+              onChangeText={setTyped}
+              placeholder="Account email"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="off"
+              keyboardType="email-address"
+              editable={!props.busy}
+              testID="account-deletion-confirmation"
+            />
+          </FieldGroup.Section>
         )}
         {props.error && (
           <FieldGroup.Section>
@@ -161,7 +168,7 @@ function VerificationField({
   useNativeTextChange(value, setText);
   return (
     <FieldGroup.Section title="Verify it is you">
-      <Text>{step.label}</Text>
+      <Text>{`Your account has not been deleted. ${step.label}`}</Text>
       <TextInput
         value={value}
         onChangeText={setText}
