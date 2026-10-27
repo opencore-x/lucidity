@@ -226,11 +226,44 @@ final class LucidInvocationUITests: XCTestCase {
       XCTAssertGreaterThanOrEqual(gap, 0, "Send overlaps the keyboard")
       // iOS excludes the prediction strip from Keyboard.frame. Allow that strip
       // plus the composer's padding, but never an additional navigation header.
-      XCTAssertLessThanOrEqual(gap, 64, "Composer is floating \(gap) points above the keyboard")
+      XCTAssertLessThanOrEqual(gap, UIDevice.current.userInterfaceIdiom == .pad ? 76 : 64, "Composer is floating \(gap) points above the keyboard")
       send.tap()
       XCTAssertTrue(text(app, "@lucid are you here").waitForExistence(timeout: 10))
       XCTAssertFalse(String(describing: field.value).contains("@lucid"))
       app.navigationBars.buttons.firstMatch.tap()
+    }
+  }
+  func testMessageKeyboardDismissAndResumeOnIPad() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Exercises the iPad system keyboard's down arrow")
+    let app = launch()
+    defer { XCUIDevice.shared.orientation = .portrait }
+    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+      XCUIDevice.shared.orientation = orientation
+      for appearance in 1...2 {
+        app.buttons["Appearance"].tap()
+        app.buttons["Chat queued"].tap()
+        let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap(); field.typeText("Draft to keep")
+        let hide = app.buttons["Hide keyboard"]
+        XCTAssertTrue(hide.waitForExistence(timeout: 10))
+        capture(app, "message-keyboard-\(orientation.rawValue)-\(appearance)")
+        hide.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "Draft to keep")
+        capture(app, "message-dismissed-\(orientation.rawValue)-\(appearance)")
+        field.tap()
+        XCTAssertTrue(hide.waitForExistence(timeout: 10))
+        field.typeText(" and finish")
+        let continued = field.value as? String ?? ""
+        // Tapping to resume may place the caret before the preserved draft.
+        XCTAssertTrue(continued.contains("Draft to keep"))
+        XCTAssertTrue(continued.contains(" and finish"))
+        app.buttons["Send message"].tap()
+        XCTAssertTrue(text(app, continued.trimmingCharacters(in: .whitespacesAndNewlines)).waitForExistence(timeout: 10))
+        XCTAssertFalse(String(describing: field.value).contains("Draft to keep"))
+        app.navigationBars.buttons.firstMatch.tap()
+      }
     }
   }
   func testLinkedMessageReply() {

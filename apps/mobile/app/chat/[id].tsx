@@ -158,6 +158,8 @@ export default function ThreadScreen() {
   React.useEffect(() => setFocusedId(messageId), [id, messageId]);
   const { colorScheme: scheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const [composerHeight, setComposerHeight] = React.useState(0);
+  const floatingComposer = Platform.OS === 'ios';
   const router = useRouter();
 
   const myUserId = useMyUserId();
@@ -285,103 +287,98 @@ export default function ThreadScreen() {
         // The transparent header overlays this full-window screen, so its origin
         // already matches keyboard coordinates. A header offset adds a blank gap.
         style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-        {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
-          Could not load messages. Tap to retry.
-        </Text>}
-        {focusedId && (anchor.isError || anchor.data === null) ? <Text accessibilityRole="alert"
-          style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void anchor.refetch(); }}>
-          {anchor.isError ? 'Could not load the linked message. Tap to retry.' : 'This message was deleted or is no longer available.'}
-        </Text> : null}
-        {focusedId ? <Pressable accessibilityRole="button" onPress={() => { setFocusedId(undefined); listRef.current?.scrollToEnd({ animated: false }); }}
-          style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 16 }}>
-          <Text style={{ color: COLORS[scheme].foreground, fontSize: 15 }}>Latest messages</Text>
-        </Pressable> : null}
-        {isLoading ? (
-          <View style={[layout.flex1, { justifyContent: 'center' }]}>
-            <ActivityIndicator />
-          </View>
-        ) : (
-          <FlatList
-            ref={listRef}
-            data={messages}
-            keyExtractor={(m) => m.id}
-            // Native menu hosts lose their message view when Android clips a keyboard resize.
-            removeClippedSubviews={false}
-            renderItem={renderItem}
-            style={{ flex: 1 }}
-            // Anchor to the BOTTOM. `flexGrow: 1` + `justifyContent: 'flex-end'` makes a
-            // short thread sit above the composer the way every chat app does, instead of
-            // starting at the top — where, with this stack's translucent header, the first
-            // message rendered at y=66 and was completely hidden behind the nav bar. It
-            // was drawing all along; it just wasn't visible.
-            //
-            // Do NOT add `contentInsetAdjustmentBehavior="automatic"` here. It adds a
-            // header-sized top inset that fights `flexGrow: 1` — content ends up taller
-            // than the viewport while the offset stays at the top, so with more than one
-            // message everything but the first drops below the fold. Older messages
-            // scrolling under the translucent header is the normal iOS look anyway.
-            contentContainerStyle={{
-              flexGrow: 1,
-              justifyContent: 'flex-end',
-              paddingVertical: 12,
-            }}
-            onContentSizeChange={() => {
-              if (focusedIndex >= 0 && !touched.current) listRef.current?.scrollToIndex({ index: focusedIndex, viewPosition: 0.3, animated: false });
-              else if (!focusedId) listRef.current?.scrollToEnd({ animated: false });
-            }}
-            onScrollBeginDrag={() => { touched.current = true; }}
-            onScrollToIndexFailed={({ index, averageItemLength }) => {
-              if (scrollAttempts.current++ >= 3) return;
-              listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
-              clearTimeout(scrollTimer.current);
-              scrollTimer.current = setTimeout(() => listRef.current?.scrollToIndex({ index, viewPosition: 0.3, animated: false }), 100);
-            }}
-            ListEmptyComponent={
-              <Text
-                style={{
-                  color: MUTED,
-                  textAlign: 'center',
-                  marginTop: 48,
-                }}>
-                Say something
-              </Text>
-            }
-          />
-        )}
-
-        {/* The same glass composer the task lists and the task sheet use, in its chat mode:
-            no ✕, no autofocus, clears itself on send. Docked rather than floated over the
-            transcript, so the last bubble is never behind it.
-
-            `matchContents` is VERTICAL ONLY. A plain `matchContents` sizes both axes from the
-            SwiftUI content, and the composer's `frame({ maxWidth: Infinity })` has nothing to
-            fill in that case — it collapses to the width of the placeholder. Height from the
-            content, width from RN's flex, which is the full screen.
-
-            `ignoreSafeArea="keyboard"`: the KeyboardAvoidingView above already lifts this
-            above the keys. Left to itself SwiftUI would apply its OWN keyboard avoidance on
-            top of that and the composer would ride a whole keyboard too high. */}
-        <View style={{ paddingBottom: keyboardUp ? 0 : insets.bottom }}>
-          {replyTo ? <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
-            <Text style={{ color: COLORS[scheme].foreground, fontSize: 15 }} numberOfLines={2}>Replying to {replyTo.authorName}: {replyTo.content}</Text>
-            <Pressable accessibilityRole="button" onPress={() => setReplyTo(null)} style={{ minHeight: 44, justifyContent: 'center' }}>
-              <Text style={{ color: COLORS[scheme].foreground }}>Cancel reply</Text>
-            </Pressable>
-          </View> : null}
-          {safety.data?.canMessage ? <Host
-            matchContents={{ vertical: true }}
-            ignoreSafeArea="keyboard"
-            colorScheme={scheme}>
-            <TaskComposer
-              persistent
-              mentionLucid
-              placeholder="Message"
-              onSubmit={onSubmit}
-              onChangeText={onChangeText}
-            />
-          </Host> : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void safety.refetch(); }}>
-            {safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Tap their name above, then Privacy settings to unblock.' : 'Messaging is unavailable. You may need to reconnect.'}
+        <View style={layout.flex1}>
+          {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
+            Could not load messages. Tap to retry.
           </Text>}
+          {focusedId && (anchor.isError || anchor.data === null) ? <Text accessibilityRole="alert"
+            style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void anchor.refetch(); }}>
+            {anchor.isError ? 'Could not load the linked message. Tap to retry.' : 'This message was deleted or is no longer available.'}
+          </Text> : null}
+          {focusedId ? <Pressable accessibilityRole="button" onPress={() => { setFocusedId(undefined); listRef.current?.scrollToEnd({ animated: false }); }}
+            style={{ minHeight: 48, justifyContent: 'center', paddingHorizontal: 16 }}>
+            <Text style={{ color: COLORS[scheme].foreground, fontSize: 15 }}>Latest messages</Text>
+          </Pressable> : null}
+          {isLoading ? (
+            <View style={[layout.flex1, { justifyContent: 'center' }]}>
+              <ActivityIndicator />
+            </View>
+          ) : (
+            <FlatList
+              ref={listRef}
+              data={messages}
+              keyExtractor={(m) => m.id}
+              // Native menu hosts lose their message view when Android clips a keyboard resize.
+              removeClippedSubviews={false}
+              renderItem={renderItem}
+              style={{ flex: 1 }}
+              scrollIndicatorInsets={{ bottom: floatingComposer ? composerHeight : 0 }}
+              // Anchor to the BOTTOM. `flexGrow: 1` + `justifyContent: 'flex-end'` makes a
+              // short thread sit above the composer the way every chat app does, instead of
+              // starting at the top — where, with this stack's translucent header, the first
+              // message rendered at y=66 and was completely hidden behind the nav bar. It
+              // was drawing all along; it just wasn't visible.
+              //
+              // Do NOT add `contentInsetAdjustmentBehavior="automatic"` here. It adds a
+              // header-sized top inset that fights `flexGrow: 1` — content ends up taller
+              // than the viewport while the offset stays at the top, so with more than one
+              // message everything but the first drops below the fold. Older messages
+              // scrolling under the translucent header is the normal iOS look anyway.
+              contentContainerStyle={{
+                flexGrow: 1,
+                justifyContent: 'flex-end',
+                paddingTop: 12,
+                paddingBottom: 12 + (floatingComposer ? composerHeight : 0),
+              }}
+              onContentSizeChange={() => {
+                if (focusedIndex >= 0 && !touched.current) listRef.current?.scrollToIndex({ index: focusedIndex, viewPosition: 0.3, animated: false });
+                else if (!focusedId) listRef.current?.scrollToEnd({ animated: false });
+              }}
+              onScrollBeginDrag={() => { touched.current = true; }}
+              onScrollToIndexFailed={({ index, averageItemLength }) => {
+                if (scrollAttempts.current++ >= 3) return;
+                listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+                clearTimeout(scrollTimer.current);
+                scrollTimer.current = setTimeout(() => listRef.current?.scrollToIndex({ index, viewPosition: 0.3, animated: false }), 100);
+              }}
+              ListEmptyComponent={
+                <Text
+                  style={{
+                    color: MUTED,
+                    textAlign: 'center',
+                    marginTop: 48,
+                  }}>
+                  Say something
+                </Text>
+              }
+            />
+          )}
+
+          {/* Float the iOS glass over the transcript. Measure the entire footer, including
+              reply context and the safe area, so the newest bubble clears a growing draft.
+              The parent owns keyboard avoidance; the SwiftUI host must not apply it twice. */}
+          <View
+            onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
+            style={[
+              floatingComposer && { position: 'absolute', bottom: 0, left: 0, right: 0 },
+              { paddingBottom: keyboardUp ? 0 : insets.bottom },
+            ]}>
+            {safety.data?.canMessage ? <Host
+              matchContents={{ vertical: true }}
+              ignoreSafeArea="keyboard"
+              colorScheme={scheme}>
+              <TaskComposer
+                persistent
+                mentionLucid
+                placeholder="Message"
+                replyContext={replyTo ? { label: `Replying to ${replyTo.authorName}: ${replyTo.content}`, onCancel: () => setReplyTo(null) } : undefined}
+                onSubmit={onSubmit}
+                onChangeText={onChangeText}
+              />
+            </Host> : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void safety.refetch(); }}>
+              {safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Tap their name above, then Privacy settings to unblock.' : 'Messaging is unavailable. You may need to reconnect.'}
+            </Text>}
+          </View>
         </View>
       </KeyboardAvoidingView>
     </>

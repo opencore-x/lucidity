@@ -146,3 +146,19 @@ The full native Activity waiting/cancel/reply flow also passed in both appearanc
 ## Private replies, 26 October 2026
 
 “Private message reply” and “Private comment reply” open requester-only answers through the production controls. The first share fails deliberately; the edited draft must remain available for retry. `testPrivateReplyPreviewAndShare` covers opening, preview, cancel, editing and retry. This new native check has not completed: device validation was stopped at the owner's request due to low disk space. Do not treat the earlier shared-reply captures above as evidence for this private flow.
+
+## Floating message composer, 28 October 2026
+
+Messages now shares the native glass card with Code/Lucid and floats it over the
+iOS transcript. Reply context is inside the measured card. The bottom content
+reserve tracks its height so the latest message remains readable.
+
+`testMessageKeyboardDismissAndResumeOnIPad` exercises the system Hide keyboard
+button, intact drafts, reopening and sending in both orientations and appearances.
+It passed on the disposable iPad Pro 13-inch (M5), iOS 26.5, alongside
+`testMessageKeyboardGap` and `testLinkedMessageReply`. The keyboard-gap check
+allows the iPad's taller prediction strip, which is excluded from its accessible
+keyboard frame. Inspected portrait captures retain the six-point visible gap.
+The reported system-arrow failure was not reproduced, including before this
+layout change; these checks do not establish a fix for that report. Physical
+devices and Android have not been rerun for this change.

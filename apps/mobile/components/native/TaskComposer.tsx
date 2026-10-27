@@ -5,7 +5,6 @@ import * as React from 'react';
 import { Alert, Keyboard } from 'react-native';
 import {
   HStack,
-  VStack,
   Spacer,
   Button,
   Image,
@@ -18,16 +17,15 @@ import type { TextFieldRef } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
-  glassEffect,
   buttonStyle,
   textFieldStyle,
-  background,
   contentShape,
   font,
   foregroundStyle,
   shapes,
   disabled,
   accessibilityLabel,
+  lineLimit,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -35,13 +33,11 @@ import { useEnvStore } from '@/stores/envStore';
 import { useQuickAdd, type QuickAddConfig } from '@/hooks/useQuickAdd';
 import type { QuickAddDraft } from '@/lib/quickAdd';
 import { QuickAddBar } from './QuickAddBar';
+import { ComposerCard } from './ComposerCard';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF';
 const STOP_RED = '#FF3B30';
-// Opaque card drawn behind the glass for the inline composers, which float over a
-// transparent list host (the in-sheet composer sits on the opaque sheet, so it opts out).
-const COMPOSER_SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
 /** Min height for the field's single-line state — see the same constant in LucidComposer — so an
  *  empty composer reads as one comfortable text row before the controls sit beneath it. */
 const CONTROL_BOX = 30;
@@ -93,10 +89,12 @@ export function TaskComposer({
   quickAdd,
   mentionTaskId,
   mentionLucid = false,
+  replyContext,
 }: {
   placeholder: string;
   mentionTaskId?: string;
   mentionLucid?: boolean;
+  replyContext?: { label: string; onCancel: () => void };
   initialText?: string;
   /** With `quickAdd`, `text` is the first paragraph's title. `draft` carries the description
    *  and recognised due date and project. */
@@ -261,24 +259,17 @@ export function TaskComposer({
   const showMic = voiceReady && (busy || !hasText);
 
   return (
-    <VStack
-      spacing={10}
-      alignment="leading"
+    <ComposerCard
+      opaque={surface}
       modifiers={[
-        frame({ maxWidth: Infinity }),
-        padding({ horizontal: 16, vertical: 12 }),
-        // Inline composers float over a transparent list host, so the glass has nothing
-        // opaque behind it and reads as "no background". An explicit surface gives it a
-        // visible card; in the task sheet the opaque sheet already does this (surface off).
-        ...(surface
-          ? [background(COMPOSER_SURFACE[scheme], shapes.roundedRectangle({ cornerRadius: 22 }))]
-          : []),
-        // Rounded rectangle (not capsule) so multi-line text doesn't bleed past the
-        // rounded ends; cornerRadius keeps it soft for a single line too. interactive:
-        // the glass springs/shimmers and tracks touch (press-hold-swipe) like a live material.
-        glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'roundedRectangle', cornerRadius: 22 }),
         padding({ leading: 8, trailing: 8, bottom: 6 + (keyboardUp ? 0 : bottomInset) }),
       ]}>
+      {replyContext ? <HStack spacing={12}>
+        <Text modifiers={[lineLimit(2), frame({ maxWidth: Infinity, alignment: 'leading' })]}>{replyContext.label}</Text>
+        <Button onPress={replyContext.onCancel} modifiers={[buttonStyle('plain'), accessibilityLabel('Cancel reply')]}>
+          <Image systemName="xmark.circle.fill" size={22} color={MUTED_GRAY} modifiers={micHitSlop()} />
+        </Button>
+      </HStack> : null}
       {/* Stacked like LucidComposer: the field owns the full width and grows upward, and the ✕ / ▲
           controls sit on their own row beneath it — so a wrapped title never runs behind them. */}
       {mentions.visible ? <CommentMentionSuggestions {...mentions} onSelect={(handle) => {
@@ -354,6 +345,6 @@ export function TaskComposer({
           </Button>
         )}
       </HStack>
-    </VStack>
+    </ComposerCard>
   );
 }
