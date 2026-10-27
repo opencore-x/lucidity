@@ -113,3 +113,33 @@ filter tests cover unauthorized message IDs and a small corpus of abusive and
 innocent text. `apps/mobile/scripts/messaging-safety-preview` renders the real
 native safety screen with synthetic API responses, including a failed first
 report submission. It cannot prove production delivery or operator response.
+
+## Public and shared content (#508)
+
+The existing moderator queue now also accepts `POST /api/messaging-safety/content-reports`
+with `{id, contentType, contentId, reason, details}`. Supported types are `profile`,
+`organization`, `project`, `task`, `comment`, `notification`, `task_event`, and `standup`.
+`GET /api/messaging-safety/content/:type/:id` checks access before returning a preview.
+Message reports accept both DMs and standup messages, only for participants.
+
+The server snapshots an allowlist of the visible text and avatar URL. It never
+accepts client-supplied evidence or snapshots email addresses, sign-in IDs,
+organization invitation tokens, member lists, or an entire project. Avatar URLs
+are evidence references; images themselves are not downloaded or retained.
+Project/task/comment/history access uses the same authorization as normal reads,
+including private requests and deleted tasks. Activity notifications belong only
+to their recipient. The combined limit is 20 new reports per person per day.
+Retries deduplicate open reports; a new report may be filed after moderation.
+
+Moderators can redact a reported surface or dismiss it. Shared work and memberships
+survive redaction. A shared object's creator is not a reliable last author, so
+restriction is offered only for profiles, comments and messages; it continues to
+stop direct contact, not shared-project access. A profile report stores its user
+link only in the nullable account FK so account deletion removes that link too.
+All evidence follows the existing 90-day retention policy. Review related copies
+and history separately when abusive text has been copied to another surface.
+
+Migration `0081_shared_content_reports.sql` and the API must land before the mobile
+Report actions. Verify a non-moderator cannot read the queue and exercise reports
+with view-only membership, revoked membership and a real allowlisted operator on
+the release candidate. Local integration tests use synthetic users and data.

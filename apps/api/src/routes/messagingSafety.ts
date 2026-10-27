@@ -3,12 +3,14 @@ import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import { userBlocks, messageReports, messagingRestrictions, messages, conversations, conversationParticipants,
   connections, users, eq, and, or, desc, sql } from '@lucidity/db';
-import { MessageReportSchema } from '@lucidity/shared';
+import { MessageReportSchema, ContentReportSchema, ContentReportTargetSchema } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { createError } from '../lib/errors.js';
 import { socialMutation, messagingState, requireModerator } from '../lib/messagingSafety.js';
 import { consumeRateLimit } from '../lib/rateLimit.js';
+
+import { contentReportPreview, removeReportedContent } from '../lib/contentReports.js';
 
 const router = new Hono();
 router.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
@@ -58,7 +60,7 @@ router.post('/reports', async c => {
   const [message] = await db.select({ id: messages.id, sender: messages.senderUserId, content: messages.content })
     .from(messages).innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .innerJoin(conversationParticipants, and(eq(conversationParticipants.conversationId, messages.conversationId), eq(conversationParticipants.userId, user.id)))
-    .where(and(eq(messages.id, input.messageId), eq(conversations.kind, 'dm')));
+    .where(eq(messages.id, input.messageId));
   if (!message || message.sender === user.id) return c.json({ error: 'Message not found.' }, 404);
   const [existing] = await db.select().from(messageReports).where(or(eq(messageReports.id, input.id),
     and(eq(messageReports.reporterId, user.id), eq(messageReports.messageId, input.messageId))));
@@ -73,6 +75,42 @@ router.post('/reports', async c => {
   if (recent[0]!.count >= 20) return c.json({ error: 'Report limit reached. Contact dev@opencore.in for help.' }, 429);
   await db.insert(messageReports).values({ id: input.id, reporterId: user.id, reportedUserId: message.sender,
     messageId: message.id, reason: input.reason, details: input.details, evidence: message.content });
+  return c.json({ id: input.id, status: 'open' }, 201);
+});
+
+// The preview and submission both authorize the current target. A stale UI cannot
+// report data after losing project access, and the server supplies the evidence.
+router.get('/content/:type/:id', async c => {
+  const user = await getCurrentUser(c);
+  const target = ContentReportTargetSchema.safeParse({ contentType: c.req.param('type'), contentId: c.req.param('id') });
+  if (!target.success) return c.json({ error: 'Invalid report target.' }, 400);
+  return c.json(await contentReportPreview(user.id, target.data));
+});
+
+router.post('/content-reports', async c => {
+  const user = await getCurrentUser(c);
+  const parsed = ContentReportSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Choose a reason and keep details under 2,000 characters.' }, 400);
+  const input = parsed.data;
+  const preview = await contentReportPreview(user.id, input);
+  const targetMatch = input.contentType === 'profile'
+    ? eq(messageReports.reportedUserId, input.contentId) : eq(messageReports.contentId, input.contentId);
+  const [existing] = await db.select().from(messageReports).where(or(eq(messageReports.id, input.id), and(
+    eq(messageReports.reporterId, user.id), eq(messageReports.contentType, input.contentType), targetMatch, eq(messageReports.status, 'open'),
+  )));
+  if (existing) {
+    const sameTarget = existing.contentType === input.contentType &&
+      (input.contentType === 'profile' ? existing.reportedUserId : existing.contentId) === input.contentId;
+    if (existing.reporterId !== user.id || !sameTarget) return c.json({ error: 'Report ID is already in use.' }, 409);
+    return c.json({ id: existing.id, status: existing.status }, 200);
+  }
+  const [recent] = await db.select({ count: sql<number>`count(*)::int` }).from(messageReports).where(and(
+    eq(messageReports.reporterId, user.id), sql`${messageReports.createdAt} > now() - interval '1 day'`,
+  ));
+  if (recent!.count >= 20) return c.json({ error: 'Report limit reached. Contact dev@opencore.in for help.' }, 429);
+  await db.insert(messageReports).values({ id: input.id, reporterId: user.id, reportedUserId: preview.userId,
+    contentType: input.contentType, contentId: input.contentType === 'profile' ? null : input.contentId,
+    reason: input.reason, details: input.details, evidence: preview.evidence });
   return c.json({ id: input.id, status: 'open' }, 201);
 });
 
@@ -97,11 +135,12 @@ router.post('/moderation/reports/:id', async c => {
   if (!report) return c.json({ error: 'Report not found.' }, 404);
   if (report.status !== 'open') return c.json({ error: 'This report has already been reviewed.' }, 409);
   const { action, note } = input.data;
-  if (action === 'restrict' && !report.reportedUserId)
-    return c.json({ error: 'This account was deleted. Remove the content or dismiss the report.' }, 409);
+  if (action === 'restrict' && (!report.reportedUserId || !['message', 'profile', 'comment'].includes(report.contentType)))
+    return c.json({ error: 'No attributable active author. Remove the content or dismiss the report.' }, 409);
   if (action !== 'dismiss' && report.messageId) {
     await db.update(messages).set({ content: 'Message removed after review.', taskId: null, commentId: null }).where(eq(messages.id, report.messageId));
   }
+  if (action !== 'dismiss' && report.contentType !== 'message') await removeReportedContent(report);
   if (action === 'restrict' && report.reportedUserId) {
     await db.insert(messagingRestrictions).values({ userId: report.reportedUserId, reviewerId: moderator.id, reason: note })
       .onConflictDoUpdate({ target: messagingRestrictions.userId, set: { reviewerId: moderator.id, reason: note } });
