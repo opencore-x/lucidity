@@ -50,8 +50,8 @@ block/filter enforcement but need the new UI to manage safety settings.
    Use a dedicated operator account/token and store credentials outside Git.
 4. Deploy the API, including the report-retention worker and policy text, then
    release the mobile code on the intended channel. The worker expires reports
-   after 90 days on startup and hourly. Account deletion cascades remove reports
-   involving either account, blocks and restrictions. A remaining restriction
+   after 90 days on startup and hourly. Account deletion removes identity links from retained reports, plus blocks
+   and restrictions. Report evidence still expires after 90 days. A remaining restriction
    does not expire with its originating report. Support must review appeals.
 5. Exercise the full report/review/block flow with disposable users on the actual
    deployed candidate, verify operator access, expiry monitoring and both iOS and

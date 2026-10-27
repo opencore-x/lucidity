@@ -97,10 +97,12 @@ router.post('/moderation/reports/:id', async c => {
   if (!report) return c.json({ error: 'Report not found.' }, 404);
   if (report.status !== 'open') return c.json({ error: 'This report has already been reviewed.' }, 409);
   const { action, note } = input.data;
+  if (action === 'restrict' && !report.reportedUserId)
+    return c.json({ error: 'This account was deleted. Remove the content or dismiss the report.' }, 409);
   if (action !== 'dismiss' && report.messageId) {
     await db.update(messages).set({ content: 'Message removed after review.', taskId: null, commentId: null }).where(eq(messages.id, report.messageId));
   }
-  if (action === 'restrict') {
+  if (action === 'restrict' && report.reportedUserId) {
     await db.insert(messagingRestrictions).values({ userId: report.reportedUserId, reviewerId: moderator.id, reason: note })
       .onConflictDoUpdate({ target: messagingRestrictions.userId, set: { reviewerId: moderator.id, reason: note } });
   }
