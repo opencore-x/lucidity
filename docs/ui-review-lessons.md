@@ -209,3 +209,15 @@ The 27 October report brought back the queue flash fixed in September. The earli
 ## Size ambient effects from their container
 
 The same day's aurora review found that stretching a width-sized disc vertically filled a landscape iPad but faded halfway down an iPhone. Measure the chat container and calculate vertical scale and position from its height, keeping horizontal coverage tied to width. A native iOS geometry fixture checked phone portrait, tablet portrait and tablet landscape proportions in both appearances; the revised columns fade around 70% without a mask. Android, physical devices and the full Code screen were not exercised in this check.
+
+## Check keyboard buttons and dismissal gestures separately
+
+The 28 October Messages check found that the iPad system Hide keyboard button
+already worked, while dragging downward through the transcript did not. Code's
+SwiftUI scroll view enables interactive dismissal; the Messages FlatList had no
+keyboard dismissal mode. Enable the native scroll-view behavior and verify an
+actual drag across the keyboard boundary, draft preservation and reopening.
+`testMessageDragDismissal` fails before the change and passes afterward on iPad.
+Do not describe that as reproducing or fixing a reported system-button failure;
+`testMessageKeyboardDismissAndResumeOnIPad` separately covers that button in both
+orientations and appearances, and passed before the gesture change.

@@ -312,6 +312,7 @@ export default function ThreadScreen() {
               removeClippedSubviews={false}
               renderItem={renderItem}
               style={{ flex: 1 }}
+              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
               scrollIndicatorInsets={{ bottom: floatingComposer ? composerHeight : 0 }}
               // Anchor to the BOTTOM. `flexGrow: 1` + `justifyContent: 'flex-end'` makes a
               // short thread sit above the composer the way every chat app does, instead of

@@ -162,3 +162,9 @@ keyboard frame. Inspected portrait captures retain the six-point visible gap.
 The reported system-arrow failure was not reproduced, including before this
 layout change; these checks do not establish a fix for that report. Physical
 devices and Android have not been rerun for this change.
+
+`testMessageDragDismissal` reproduced the separate missing downward-drag
+behavior: the keyboard remained visible. Enabling native `keyboardDismissMode`
+on the transcript makes the same check pass, preserving the draft and allowing
+it to be reopened. iOS follows the drag interactively; Android uses on-drag
+dismissal. This was exercised natively on iPad only.

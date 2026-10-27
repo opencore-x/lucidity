@@ -266,6 +266,23 @@ final class LucidInvocationUITests: XCTestCase {
       }
     }
   }
+  func testMessageDragDismissal() {
+    let app = launch()
+    app.buttons["Chat queued"].tap()
+    let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap(); field.typeText("Keep this draft")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    let origin = app.coordinate(withNormalizedOffset: .zero)
+    let start = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: field.frame.minY - 80))
+    let end = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: app.frame.maxY - 80))
+    start.press(forDuration: 0.05, thenDragTo: end)
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "Keep this draft")
+    capture(app, "message-drag-dismissed")
+    field.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+  }
   func testLinkedMessageReply() {
     let app = launch()
     app.buttons["Chat queued"].tap()
