@@ -78,7 +78,7 @@ function Bubble({
   onOpen: (id: string) => void;
   focused: boolean;
 }) {
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const dark = scheme === 'dark';
   const lucidReply = message.senderKind === 'agent' && !!message.lucidInvocation;
   const outgoing = mine && !lucidReply;
@@ -138,7 +138,8 @@ function Bubble({
     <MenuView shouldOpenOnLongPress actions={[...(onReply ? [{ id: 'reply', title: 'Reply' }] : []), ...(onReport ? [{ id: 'report', title: 'Report message' }] : [])]}
       onPressAction={({ nativeEvent }) => nativeEvent.event === 'reply' ? onReply?.() : onReport?.()}><View style={{ width }}>{bubble}</View></MenuView>
   ) : bubble;
-  return <View style={{ marginVertical: message.lucidInvocation ? 8 : 0 }}>
+  // Recreate native text measurement when Dynamic Type changes while the thread is open.
+  return <View key={fontScale} style={{ marginVertical: message.lucidInvocation ? 8 : 0 }}>
     {lucidReply ? <View style={{ marginHorizontal: 26, marginBottom: 5, maxWidth: '78%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 }}>
       <Text style={{ color: COLORS[scheme].foreground, fontFamily: FONTS.semibold, fontSize: 14 }}>Lucid</Text>
       <Text style={{ color: COLORS[scheme].mutedForeground, fontFamily: FONTS.regular, fontSize: 12 }}>

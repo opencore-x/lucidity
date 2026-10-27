@@ -201,3 +201,14 @@ The 26 October task-sheet audit found assignee, parent and clear-field controls 
 ## Keep assistant answers separate from shared discussion
 
 The 26 October privacy review found that styling an agent reply differently did not make it private: completion inserted an ordinary shared message or comment. Store requester-only answers separately, scope status metadata to the requester, and check realtime frames, inbox previews, receipts and notifications as well as the detail endpoint. Sharing needs its own editable preview and explicit post action. Already-published content remains shared history; hiding a new control cannot retract it.
+
+## Change text size while the screen stays open
+
+The 27 October iOS chat check passed at the default size and on a cold launch at
+accessibility-large, but changing Dynamic Type with the thread open enlarged text
+inside its old measurements. Both incoming and outgoing messages clipped. Recreate
+the bubble's native subtree when `useWindowDimensions().fontScale` changes, while
+keeping the list's message keys stable. The same live change then expanded the
+short message from 22 to 142 points high and the multiline message from 89 to 427;
+scrolling and returning to the default size also passed. Check screenshots as well
+as accessibility text: the old tree exposed complete labels despite clipped pixels.
