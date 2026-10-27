@@ -31,14 +31,14 @@ function fixture(run: (journal: UpdateJournal, directory: string) => void) {
   try { run(journal, directory); }
   finally { journal.close(); rmSync(directory, { recursive: true, force: true }); }
 }
-function staged(journal: UpdateJournal, minimumVersion = '0.9.5') {
+function staged(journal: UpdateJournal, minimumVersion = '0.10.0') {
   journal.acceptManifest(signed({ ...policy, minimumVersion }), keys, now);
   journal.recordStaged(policy.release!, environment, now);
 }
 
 test('healthy activation retains a previous version and only opens admission after readiness', () => fixture((journal) => {
   staged(journal);
-  assert.equal(journal.allowNewWork(), true);
+  assert.equal(journal.allowNewWork(), false);
   journal.beginActivation(environment, now);
   assert.equal(journal.allowNewWork(), false);
   assert.throws(() => journal.commitHealthy('0.10.0'));
@@ -103,7 +103,7 @@ test('a withdrawn, replaced or expired staged candidate cannot activate', () => 
 });
 
 test('preparation cannot claim a different artifact and transaction order is enforced', () => fixture((journal) => {
-  journal.acceptManifest(signed(), keys, now);
+  journal.acceptManifest(signed({ ...policy, minimumVersion: '0.10.0' }), keys, now);
   assert.throws(() => journal.recordStaged({ ...policy.release!, bytes: 99 }, environment, now), /Prepared release/);
   assert.throws(() => journal.selectCandidate());
   assert.throws(() => journal.selectPrevious());
@@ -158,10 +158,16 @@ test('abrupt process exit preserves each activation boundary and releases owners
           recovered.beginRollback();
           recovered.selectPrevious();
           recovered.completeRollback('0.9.5');
-          assert.equal(recovered.allowNewWork(), true);
+          assert.equal(recovered.allowNewWork(), false);
           assert.deepEqual(recovered.read().failedVersions, ['0.10.0']);
         }
       } finally { recovered.close(); }
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }
 });
+
+test('legacy metadata without client requirements cannot authorize routine upgrades', () => fixture((journal) => {
+  journal.acceptManifest(signed(), keys, now);
+  assert.equal(journal.decision(environment, now).reason, 'no_client_requirement');
+  assert.throws(() => journal.recordStaged(policy.release!, environment, now), /not eligible/);
+}));

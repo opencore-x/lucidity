@@ -24,9 +24,10 @@ test('numeric versions and strict public archive identity', () => {
   assert.equal(DaemonReleaseManifestSchema.safeParse({ ...manifest, expiresAt: '2026-12-31T00:00:00.000Z' }).success, false);
 });
 
-test('gradual rollout preserves work on supported versions', () => {
-  assert.equal(decideDaemonUpdate(manifest, installed).reason, 'rollout');
-  assert.deepEqual(decideDaemonUpdate(manifest, { ...installed, rolloutBucket: 0 }),
+test('a supported unchanged client does not follow latest; requested upgrades respect rollout', () => {
+  assert.equal(decideDaemonUpdate(manifest, installed).reason, 'no_client_requirement');
+  assert.equal(decideDaemonUpdate(manifest, installed, true).reason, 'rollout');
+  assert.deepEqual(decideDaemonUpdate(manifest, { ...installed, rolloutBucket: 0 }, true),
     { action: 'stage', reason: 'update', required: false, allowNewWork: true });
 });
 
@@ -53,8 +54,8 @@ test('failed releases, unsupported runtime and state migrations never install au
 
 test('development checkouts stay unmanaged and newer versions never downgrade', () => {
   assert.equal(decideDaemonUpdate(manifest, { ...installed, managed: false }).action, 'unmanaged');
-  assert.equal(decideDaemonUpdate(manifest, { ...installed, version: '1.0.0' }).reason, 'downgrade');
-  assert.equal(decideDaemonUpdate(manifest, { ...installed, version: '0.10.0' }).reason, 'current');
+  assert.equal(decideDaemonUpdate(manifest, { ...installed, version: '1.0.0' }, true).reason, 'downgrade');
+  assert.equal(decideDaemonUpdate(manifest, { ...installed, version: '0.10.0' }, true).reason, 'current');
   assert.throws(() => decideDaemonUpdate(manifest, { ...installed, channel: 'beta' }));
   assert.throws(() => decideDaemonUpdate(manifest, { ...installed, rolloutBucket: NaN }));
 });

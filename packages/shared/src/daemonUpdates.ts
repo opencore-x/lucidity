@@ -83,7 +83,7 @@ export interface DaemonUpdateDecision {
   action: 'none' | 'stage' | 'blocked' | 'unmanaged';
   required: boolean;
   allowNewWork: boolean;
-  reason: 'current' | 'rollout' | 'update' | 'unmanaged' | 'no_release' | 'platform' | 'runtime' | 'state_migration' | 'failed_release' | 'downgrade';
+  reason: 'current' | 'rollout' | 'update' | 'unmanaged' | 'no_release' | 'platform' | 'runtime' | 'state_migration' | 'failed_release' | 'downgrade' | 'no_client_requirement';
 }
 
 export function daemonVersionSupported(version: string, manifest: DaemonReleaseManifest): boolean {
@@ -91,7 +91,7 @@ export function daemonVersionSupported(version: string, manifest: DaemonReleaseM
 }
 
 /** Call only after authenticating and freshness-checking the manifest. */
-export function decideDaemonUpdate(manifest: DaemonReleaseManifest, installed: DaemonInstallation): DaemonUpdateDecision {
+export function decideDaemonUpdate(manifest: DaemonReleaseManifest, installed: DaemonInstallation, clientRequested = false): DaemonUpdateDecision {
   DaemonVersionSchema.parse(installed.version);
   DaemonVersionSchema.parse(installed.nodeVersion);
   if (manifest.channel !== installed.channel) throw new Error('Update channel mismatch');
@@ -101,6 +101,7 @@ export function decideDaemonUpdate(manifest: DaemonReleaseManifest, installed: D
   const decision = (action: DaemonUpdateDecision['action'], reason: DaemonUpdateDecision['reason']): DaemonUpdateDecision =>
     ({ action, reason, required, allowNewWork: !required });
   if (!installed.managed) return decision('unmanaged', 'unmanaged');
+  if (!required && !clientRequested) return decision('none', 'no_client_requirement');
   const release = manifest.release;
   if (!release) return decision(required ? 'blocked' : 'none', 'no_release');
   const order = compareDaemonVersions(release.version, installed.version);
