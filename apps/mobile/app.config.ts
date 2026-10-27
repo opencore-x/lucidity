@@ -4,6 +4,7 @@ import * as dotenv from 'dotenv';
 import * as path from 'path';
 import { version } from './package.json';
 import aurora from './assets/aurora.json';
+import privacyManifests from './privacy/ios-privacy.json';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { gitSource } = require('./scripts/gitSource.cjs');
@@ -131,6 +132,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // DocumentPicker adds native file selection for chat attachments on Android.
   runtimeVersion: '8-android-chat-artifacts',
   ios: {
+    // App-owned collection declarations survive clean prebuilds. SDK reason APIs still merge in.
+    privacyManifests,
     // ComposerKeyboard adds native modified-Return handling in both iOS variants.
     runtimeVersion: iCloudVaultEnabled ? '11-icloud-composer-keyboard' : '8-composer-keyboard',
     supportsTablet: true,
