@@ -133,3 +133,5 @@ On wide iPad chat layouts, keep the composer and bottom navigation visible while
 ## Code chat aurora, 27 October 2026
 
 Keep the active-work aurora full-width, naturally fading out around 70% of the chat area's height on phones and tablets, in both orientations. Size the light columns from the available height; do not mask off the existing width-based glow.
+
+While the selected worktree is archiving, use a distinct aurora with red shades to identify the archive operation. Clear it when archiving finishes or fails; ordinary coding work keeps its existing colors.

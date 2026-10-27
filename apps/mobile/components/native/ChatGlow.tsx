@@ -2,23 +2,25 @@ import * as React from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, runOnJS, Easing } from 'react-native-reanimated';
 import { useFocusEffect } from 'expo-router';
-import { AuroraGlow } from './glowVariants';
+import { AuroraGlow, type AuroraVariant } from './glowVariants';
 
 const FADE_IN_MS = 700;
 const FADE_OUT_MS = 900;
 
 /** Renders the Aurora ambient glow behind the Ask Lucid chat.
  *
- *  - While Lucid is thinking (`thinking`), the glow fades in to full strength;
- *    between messages it fades out and unmounts.
+ *  - While an operation is active, the glow fades in to full strength;
+ *    on completion it fades out and unmounts.
  *  - When the Ask tab isn't focused it fully unmounts, so nothing animates in the
  *    background. */
 export function ChatGlow({
-  thinking,
+  active,
   scheme,
+  variant = 'work',
 }: {
-  thinking: boolean;
+  active: boolean;
   scheme: 'dark' | 'light';
+  variant?: AuroraVariant;
 }) {
   const [focused, setFocused] = React.useState(true);
   useFocusEffect(
@@ -28,7 +30,7 @@ export function ChatGlow({
     }, []),
   );
 
-  const target = focused && thinking ? 1 : 0;
+  const target = focused && active ? 1 : 0;
 
   const level = useSharedValue(0);
   const [mounted, setMounted] = React.useState(false);
@@ -49,7 +51,7 @@ export function ChatGlow({
   if (!mounted) return null;
   return (
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, opacity]}>
-      <AuroraGlow scheme={scheme} />
+      <AuroraGlow scheme={scheme} variant={variant} />
     </Animated.View>
   );
 }

@@ -120,6 +120,7 @@ export default function CodeScreen() {
     activeRepo != null && (!computerId || !checkoutContexts[activeRepo] || checkoutContexts[activeRepo].computerId === computerId)
       ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages) || !!worker?.sending;
+  const archiving = !!workerId && worktrees.archivingWorkers.has(workerId);
   const workerClearDisabled = !worker?.resume || !commandAvailability.canSend || !!worker?.sending ||
     messages.some((message) => ['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? ''));
   React.useEffect(() => {
@@ -422,11 +423,9 @@ export default function CodeScreen() {
           ),
         }}
       />
-      {/* Ambient Aurora glow behind the coding transcript, while Lucid is thinking, plus a
-          traveling beam skimming the bottom edge under the composer. Two layers on purpose:
-          the wash reads as mood, the line reads as a pulse. */}
-      <ChatGlow thinking={sending} scheme={scheme} />
-      <ChatBeam thinking={sending} scheme={scheme} />
+      <ChatGlow active={sending && !archiving} scheme={scheme} />
+      <ChatGlow key={workerId ?? 'main'} active={archiving} scheme={scheme} variant="archive" />
+      <ChatBeam thinking={sending && !archiving} scheme={scheme} />
       {!wheelVisible ? (
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
         // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
@@ -576,7 +575,7 @@ export default function CodeScreen() {
       ) : null}
       <StatusBanner
         state={connState}
-        activityLabel={workerId && worktrees.archivingWorkers.has(workerId)
+        activityLabel={archiving
           ? 'Archiving worktree…'
           : worker?.setupState === 'creating'
           ? 'Preparing worktree…'
