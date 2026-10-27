@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -98,14 +98,15 @@ function Curtain({
     transform: [
       { translateX: interpolate(s.value, [0, 1], [-swayPx, swayPx]) },
       { rotate: `${interpolate(s.value, [0, 1], [-tiltDeg, tiltDeg])}deg` },
-      { scaleY: 2.6 },
+      // Center at 10% with a 60% vertical radius: the gradient ends around 70%.
+      { scaleY: (h * 1.2) / w },
       { scaleX: 0.55 },
     ],
     opacity: 0.6 + s.value * 0.4,
   }));
   const size = w;
   return (
-    <Animated.View style={[{ position: 'absolute', left: cx - size / 2, top: -h * 0.15, width: size, height: size }, style]}>
+    <Animated.View style={[{ position: 'absolute', left: cx - size / 2, top: h * 0.1 - size / 2, width: size, height: size }, style]}>
       <SoftDisc size={size} color={color} id={id} coreOpacity={0.5} />
     </Animated.View>
   );
@@ -114,14 +115,21 @@ function Curtain({
 /** The Ask Lucid chat's ambient glow — soft vertical light columns swaying.
  *  The one and only chat glow (the style picker was removed). */
 export function AuroraGlow({ scheme }: { scheme: 'dark' | 'light' }) {
-  const { width: w, height: h } = useWindowDimensions();
+  const [{ width: w, height: h }, setSize] = React.useState({ width: 0, height: 0 });
   const reduced = useReducedMotion();
   const a = scheme === 'dark' ? 1 : 0.7;
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: a }]}>
-      <Curtain w={w * 0.9} h={h} color={GREEN} cx={w * 0.22} swayPx={40} swayMs={5000} tiltDeg={6} id="au-a" reduced={reduced} />
-      <Curtain w={w * 0.8} h={h} color={TEAL} cx={w * 0.5} swayPx={55} swayMs={6200} tiltDeg={8} id="au-b" reduced={reduced} />
-      <Curtain w={w * 1.0} h={h} color={INDIGO} cx={w * 0.78} swayPx={48} swayMs={5600} tiltDeg={7} id="au-c" reduced={reduced} />
+    <View
+      pointerEvents="none"
+      onLayout={({ nativeEvent: { layout } }) => setSize((size) =>
+        size.width === layout.width && size.height === layout.height
+          ? size : { width: layout.width, height: layout.height })}
+      style={[StyleSheet.absoluteFill, { opacity: a }]}>
+      {w > 0 && h > 0 ? <>
+        <Curtain w={w * 1.1} h={h} color={GREEN} cx={w * 0.22} swayPx={w * 0.04} swayMs={5000} tiltDeg={6} id="au-a" reduced={reduced} />
+        <Curtain w={w * 0.8} h={h} color={TEAL} cx={w * 0.5} swayPx={w * 0.055} swayMs={6200} tiltDeg={8} id="au-b" reduced={reduced} />
+        <Curtain w={w * 1.1} h={h} color={INDIGO} cx={w * 0.78} swayPx={w * 0.048} swayMs={5600} tiltDeg={7} id="au-c" reduced={reduced} />
+      </> : null}
     </View>
   );
 }
