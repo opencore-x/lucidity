@@ -160,6 +160,8 @@ Deploy the API first; invitation IDs are optional for older API compatibility.
 
 27 October validation: API build, mobile type check, 15 report/safety integration
 checks, seven organization privacy checks and the full iOS JavaScript export passed.
-Focused mobile lint had no errors (seven existing warnings). Fresh native taps and
-appearance checks remain pending because no compatible simulator app was installed
-on the validation machine. Procurement's Android sheet remains an existing placeholder.
+Focused mobile lint had no errors (seven existing warnings). A fresh iOS simulator
+build subsequently passed report failure/retry, known-author block/unblock,
+unavailable-content, and light/dark/large-text checks. See
+[27 October validation](release-readiness-2026-10-27.md) for evidence and limits.
+Procurement's Android sheet remains an existing placeholder.

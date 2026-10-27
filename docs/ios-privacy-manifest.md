@@ -57,3 +57,7 @@ app's Xcode Resources phase. A second generation matched the configuration. Expo
 actual manifest merge preserved native required-reason declarations and produced
 no duplicate entries when repeated. Final signed-app and App Store Connect checks
 remain release steps, not claims made by this source validation.
+
+The fresh unsigned iOS simulator build 0.14.0 (2399) also passed. Its main app's
+PrivacyInfo.xcprivacy contains all 13 collection categories and four required-reason
+API categories after CocoaPods aggregation. This is not a signed release archive.
