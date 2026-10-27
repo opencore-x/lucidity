@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import {
   ActivityIndicator,
@@ -150,6 +151,7 @@ export function FocusedCommentThread({
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         {action('Task details', onDetails)}
         {onReply ? action('Reply', onReply) : null}
+        {anchor.data ? action('Report comment', () => openContentReport('comment', commentId)) : null}
       </View>
       {anchor.isError ? (
         <View style={{ padding: 16 }}>

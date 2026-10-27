@@ -143,3 +143,23 @@ Migration `0081_shared_content_reports.sql` and the API must land before the mob
 Report actions. Verify a non-moderator cannot read the queue and exercise reports
 with view-only membership, revoked membership and a real allowlisted operator on
 the release candidate. Local integration tests use synthetic users and data.
+
+Mobile entry points: Report profile beside Messaging safety; Report organization
+on the public profile and management screen; Report project in the project header;
+Report task and Report comment in task details (including the focused comment view);
+Report request in procurement details; Report activity on notifications and task
+history; Report on a standup header and Report message below incoming updates.
+Connection requests already open the sender profile. Signed-in invitation previews
+link to reports for the sender profile and organization whose fields they display.
+
+The shared report form obtains the author from the authorized server preview,
+reuses the existing reason/details flow, handles load/submission errors, and keeps
+a stable report ID for retries. Where there is a known author it also exposes the
+existing block control. Objects with multiple editors do not guess an author.
+Deploy the API first; invitation IDs are optional for older API compatibility.
+
+27 October validation: API build, mobile type check, 15 report/safety integration
+checks, seven organization privacy checks and the full iOS JavaScript export passed.
+Focused mobile lint had no errors (seven existing warnings). Fresh native taps and
+appearance checks remain pending because no compatible simulator app was installed
+on the validation machine. Procurement's Android sheet remains an existing placeholder.

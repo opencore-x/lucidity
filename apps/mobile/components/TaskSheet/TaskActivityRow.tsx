@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import { VStack, Text, Button } from '@expo/ui/swift-ui';
 import { deleteDisabled, frame, font, foregroundStyle, buttonStyle } from '@/lib/ui/modifiers';
@@ -22,6 +23,7 @@ export function TaskActivityRow({ event }: { event: TaskEvent }) {
           onPress={() => setExpanded((value) => !value)}
           modifiers={[buttonStyle('borderless')]} />
       ) : null}
+      <Button label="Report activity" onPress={() => openContentReport('task_event', event.id)} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} />
       {expanded ? event.changes.map((change) => (
         <Text key={change.field} modifiers={[font({ size: 14 })]}>
           {activityChangeLabel(change)}

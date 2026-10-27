@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import { View, ActivityIndicator, Alert } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
@@ -119,6 +120,7 @@ function NotificationRow({
           />
         }
       >
+        <Button label="Report activity" onPress={() => openContentReport('notification', item.id)} />
         <Button
           label={unread ? 'Mark read' : 'Mark unread'}
           onPress={onToggleRead}
