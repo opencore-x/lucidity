@@ -9,7 +9,7 @@ import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/li
 import { computerAvailability, sessionProvider, withArtifact, type ComputerProvider } from '@lucidity/shared';
 import { useWorktreeAttentionStore } from '@/stores/worktreeAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
-import { anchorSteering, settleQueuedMessage, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { anchorSteering, settleQueuedMessage, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
   useComputerDraftStore,
@@ -456,13 +456,7 @@ export function useWorktrees() {
                       m.id === resendId ? { ...m, resent: true } : m,
                     ),
                     { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(attachmentEcho) },
-                    {
-                      id: messageId,
-                      role: 'lucid',
-                      text: '',
-                      state: 'sending',
-                      requestId,
-                    },
+                    createSendingTurn(messageId, requestId, s.workers[workerId].messages),
                   ],
                 },
               },

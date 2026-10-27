@@ -4,6 +4,7 @@ import test, { type TestContext } from 'node:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { AskMessage } from './useLucidAsk';
 import { useVisibleQueue } from './useVisibleQueue';
+import { createSendingTurn, transcriptMessages } from '../lib/chat-transcript';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -14,9 +15,11 @@ function turn(id: string, state: AskMessage['state']): AskMessage {
 async function setup(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let visible: AskMessage[] = [];
+  let transcript: AskMessage[] = [];
   let root!: ReactTestRenderer;
   function Probe({ messages }: { messages: AskMessage[] }) {
     visible = useVisibleQueue(messages);
+    transcript = transcriptMessages(messages);
     return null;
   }
   await act(async () => {
@@ -27,6 +30,7 @@ async function setup(t: TestContext) {
   });
   return {
     ids: () => visible.map((message) => message.id),
+    chatIds: () => transcript.map((message) => message.id),
     update: async (...messages: AskMessage[]) => {
       await act(async () => root.update(React.createElement(Probe, { messages })));
     },
@@ -36,17 +40,22 @@ async function setup(t: TestContext) {
   };
 }
 
-test('an idle send can be acknowledged and start without ever flashing the queue', async (t) => {
+test('an idle send appears in chat immediately and never flashes the queue during slow startup', async (t) => {
   const queue = await setup(t);
-  await queue.update(turn('first', 'sending'));
+  const prompt: AskMessage = { id: 'prompt', role: 'user', text: 'Fix it', images: [{ uri: 'file:///photo.jpg' }] };
+  const first = createSendingTurn('first', 'request', []);
+  await queue.update(prompt, first);
   assert.deepEqual(queue.ids(), []);
-  await queue.tick(80);
-  await queue.update(turn('first', 'queued'));
-  assert.deepEqual(queue.ids(), []);
-  await queue.tick(80);
-  await queue.update(turn('first', 'streaming'));
+  assert.deepEqual(queue.chatIds(), ['prompt', 'first']);
   await queue.tick(1000);
   assert.deepEqual(queue.ids(), []);
+  await queue.update(prompt, { ...first, state: 'queued', lastSeq: 1 });
+  await queue.tick(60000);
+  assert.deepEqual(queue.ids(), []);
+  assert.deepEqual(queue.chatIds(), ['prompt', 'first']);
+  await queue.update(prompt, { ...first, state: 'streaming', lastSeq: 2 });
+  assert.deepEqual(queue.ids(), []);
+  assert.deepEqual(queue.chatIds(), ['prompt', 'first']);
 });
 
 test('actual follow-ups appear immediately and remain visible when the preceding turn ends', async (t) => {
@@ -61,26 +70,43 @@ test('actual follow-ups appear immediately and remain visible when the preceding
   assert.deepEqual(queue.ids(), []);
 });
 
-test('a sustained wait appears even without a visible active turn, without delaying receipt or errors', async (t) => {
+test('restored queues and held idle submissions remain visible without an active turn', async (t) => {
   const queue = await setup(t);
-  await queue.update(turn('waiting', 'sending'));
-  await queue.tick(200);
-  await queue.update({ ...turn('waiting', 'queued'), lastSeq: 1 });
-  await queue.tick(100);
+  await queue.update(turn('waiting', 'queued'));
   assert.deepEqual(queue.ids(), ['waiting']);
+  const held = { ...createSendingTurn('held', 'held-request', []), state: 'queued' as const, blockedBy: 'uncertain' };
+  await queue.update(held);
+  assert.deepEqual(queue.ids(), ['held']);
+  assert.deepEqual(queue.chatIds(), []);
   await queue.update(turn('waiting', 'error'));
   assert.deepEqual(queue.ids(), []);
+  assert.deepEqual(queue.chatIds(), ['waiting']);
 });
 
-test('switching conversations clears pending reveal timers and never flashes the previous queue', async (t) => {
+test('switching conversations never carries queue visibility into an idle submission', async (t) => {
   const queue = await setup(t);
   await queue.update(turn('previous', 'queued'));
   await queue.tick(200);
   await queue.update();
-  await queue.update(turn('new', 'sending'));
-  await queue.tick(100);
+  const next = createSendingTurn('new', 'new-request', []);
+  await queue.update(next);
+  await queue.tick(1000);
   assert.deepEqual(queue.ids(), []);
   await queue.update(turn('new', 'streaming'));
   await queue.tick(1000);
   assert.deepEqual(queue.ids(), []);
+});
+
+test('a rapid follow-up queues behind the idle send before either starts', async (t) => {
+  const queue = await setup(t);
+  const first = createSendingTurn('first', 'first-request', []);
+  const next = createSendingTurn('next', 'next-request', [first]);
+  await queue.update(first, next);
+  assert.deepEqual(queue.ids(), ['next']);
+  assert.deepEqual(queue.chatIds(), ['first']);
+  await queue.update({ ...first, state: 'done' }, { ...next, state: 'queued' });
+  assert.deepEqual(queue.ids(), ['next']);
+  await queue.update({ ...first, state: 'done' }, { ...next, state: 'streaming' });
+  assert.deepEqual(queue.ids(), []);
+  assert.deepEqual(queue.chatIds(), ['first', 'next']);
 });

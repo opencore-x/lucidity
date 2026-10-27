@@ -4,7 +4,7 @@ import { withArtifact, type Artifact } from '@lucidity/shared';
 import { compactDiff, compactDiffs, type DiffChanges } from '@/lib/diffChanges';
 import { perf } from '@/lib/perfMeter';
 import { observeTurn } from '@/lib/observedTurn';
-import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
@@ -91,6 +91,8 @@ export interface AskMessage {
   errorCode?: string;
   /** An uncertain predecessor keeps this queued instruction held for review. */
   blockedBy?: string;
+  /** Keep an idle submission in chat while delivery and startup are pending. */
+  submittedWhileIdle?: boolean;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
   requestId?: string;
   /** Highest daemon-authored `seq` whose content is already committed to this turn's
@@ -821,7 +823,7 @@ function useLucidAskState() {
             ...(handoffContext ? { handoffContext } : {}),
             ...(userImages?.length ? { images: userImages } : {}),
           },
-          { id: lucidId, role: 'lucid', text: '', state: 'sending', requestId },
+          createSendingTurn(lucidId, requestId, prev[session] ?? []),
         ],
       }));
       setCloseCode(null);

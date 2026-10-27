@@ -26,6 +26,7 @@ export function workerRunMessages(
     requestId: run.requestId,
     text: '',
     state: 'queued',
+    ...(previous?.submittedWhileIdle !== undefined ? { submittedWhileIdle: previous.submittedWhileIdle } : {}),
   };
   for (const frame of run.frames) {
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;

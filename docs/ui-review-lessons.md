@@ -201,3 +201,7 @@ The 26 October task-sheet audit found assignee, parent and clear-field controls 
 ## Keep assistant answers separate from shared discussion
 
 The 26 October privacy review found that styling an agent reply differently did not make it private: completion inserted an ordinary shared message or comment. Store requester-only answers separately, scope status metadata to the requester, and check realtime frames, inbox previews, receipts and notifications as well as the detail endpoint. Sharing needs its own editable preview and explicit post action. Already-published content remains shared history; hiding a new control cannot retract it.
+
+## Keep idle sends in chat throughout startup
+
+The 27 October report brought back the queue flash fixed in September. The earlier fix hid the queue for 300 ms but still hid the prompt from the transcript until processing began, so slower startup exposed the same jump. Choose placement when submitting, retain it through history refresh and reconnect, and keep delivery state separate. Explicitly held work still belongs in the queue. The queue and history regressions cover a minute-long startup and rapid follow-ups; native visual confirmation remains pending.

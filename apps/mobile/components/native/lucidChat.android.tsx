@@ -5,7 +5,7 @@ import type { DiffChanges } from '@/lib/diffChanges';
 import { noteChatRender, perf } from '@/lib/perfMeter';
 import { watchFrames } from '@/lib/perfMonitor';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
-import { canResendTurn, isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -776,7 +776,10 @@ const LucidBubble = React.memo(function LucidBubble({
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
 
-  if (isPendingTurn(msg)) return null;
+  if (isQueuedTurn(msg)) return null;
+  if (isPendingTurn(msg)) {
+    return <Text style={styles.thinking}>{msg.note || (msg.state === 'sending' ? 'Sending…' : 'Waiting for computer…')}</Text>;
+  }
   if (msg.state === 'cancelled' && !hasBody) {
     return <Text style={styles.stopped}>Stopped.</Text>;
   }
