@@ -4,6 +4,7 @@ import type { WebSocket as NodeWebSocket } from 'ws';
 import { RoomRegistry, type Role, type RoomStats } from './registry.js';
 import {
   ComputerHelloSchema,
+  DaemonUpdateProbeSchema,
   type Computer,
   type ComputerRuntime,
 } from '@lucidity/shared';
@@ -288,6 +289,20 @@ export function createRoomHandler(
         const raw = ws.raw as Aliveable | undefined;
         if (raw) raw.isAlive = true;
         const data = evt.data as string | ArrayBuffer | Uint8Array;
+        // Reserved server control frames never pass between phones and computers.
+        const controlText = typeof data === 'string' ? data
+          : data.byteLength < 32_768 ? new TextDecoder().decode(data) : '';
+        if (controlText.length < 32_768) {
+          try {
+            const frame = JSON.parse(controlText);
+            if (frame?.type === 'daemon_update_probe' || frame?.type === 'daemon_update_ready') {
+              const probe = DaemonUpdateProbeSchema.safeParse(frame);
+              if (role === 'daemon' && probe.success)
+                ws.send(JSON.stringify({ ...probe.data, type: 'daemon_update_ready' }));
+              return;
+            }
+          } catch { /* ordinary opaque frame */ }
+        }
         if (role === 'daemon' && captureBridge.receive(userId, data)) return;
         // Only the active authenticated daemon may publish computer metadata.
         if (

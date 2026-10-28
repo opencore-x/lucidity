@@ -3,6 +3,16 @@ import { z } from 'zod';
 /** Independent of COMPUTER_PROTOCOL: keep recovery usable across AI protocol changes. */
 export const DAEMON_UPDATE_PROTOCOL = 1;
 export const DaemonVersionSchema = z.string().regex(/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/);
+// A socket opening alone does not prove that the relay accepted its credentials.
+export const DaemonUpdateProbeSchema = z.object({
+  type: z.literal('daemon_update_probe'),
+  protocol: z.literal(DAEMON_UPDATE_PROTOCOL),
+  nonce: z.string().uuid(),
+  version: DaemonVersionSchema,
+}).strict();
+export const DaemonUpdateReadySchema = DaemonUpdateProbeSchema.extend({
+  type: z.literal('daemon_update_ready'),
+});
 export const DaemonUpdateChannelSchema = z.enum(['internal', 'beta', 'stable']);
 export type DaemonUpdateChannel = z.infer<typeof DaemonUpdateChannelSchema>;
 

@@ -765,3 +765,50 @@ test('room update drain preserves queued turns and refuses new execution over th
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+
+test('managed readiness requires a matching relay probe and is lost on disconnect', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const states: boolean[] = [], probes: Record<string, unknown>[] = [];
+  let first!: WebSocket, second!: WebSocket;
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 500 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(check());
+  };
+  wss.on('connection', (ws) => {
+    if (!first) first = ws; else second = ws;
+    ws.on('message', (data) => {
+      const frame = JSON.parse(data.toString());
+      if (frame.type === 'daemon_update_probe') probes.push(frame);
+    });
+  });
+  const client = startRoomClient({
+    computerId: 'readiness-fixture', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: tmpTurnStore(), logger: () => {},
+    updateReadiness: { version: '0.10.0', changed: (ready) => states.push(ready) },
+  });
+  try {
+    await until(() => probes.length === 1);
+    assert.equal(states.includes(true), false, 'open is not authenticated readiness');
+    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', version: '0.9.0' }));
+    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', nonce: randomUUID() }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(states.includes(true), false);
+    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready' }));
+    await until(() => states.at(-1) === true);
+    first.terminate();
+    await until(() => probes.length === 2);
+    assert.equal(states.at(-1), false);
+    assert.notEqual(probes[0]!.nonce, probes[1]!.nonce);
+    second.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready' }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(states.at(-1), false, 'old connection cannot acknowledge the new one');
+    second.send(JSON.stringify({ ...probes[1], type: 'daemon_update_ready' }));
+    await until(() => states.at(-1) === true);
+    client.stop();
+    assert.equal(states.at(-1), false);
+  } finally {
+    client.stop(); await client.drain(); wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

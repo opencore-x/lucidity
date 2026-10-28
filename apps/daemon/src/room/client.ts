@@ -9,6 +9,8 @@ import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
 import { WebSocket } from 'ws';
 import {
   HarnessRequestSchema,
+  DaemonUpdateReadySchema,
+  DAEMON_UPDATE_PROTOCOL,
   type HarnessRequest,
   type AgentCommandOption,
   type AgentCommandContext,
@@ -55,7 +57,7 @@ import type { SpeechService } from '../speech/service.js';
 import { VoiceCaptureService } from '../speech/captures.js';
 import { CONFIG_DIR } from '../config.js';
 import { handoffPrompt } from '../handoff.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
@@ -892,6 +894,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  updateReadiness?: { version: string; changed: (ready: boolean) => void };
   admission?: WorkAdmission;
   videos?: VideoStore;
   workspaces?: WorkspaceRegistry;
@@ -1335,6 +1338,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       headers: { Authorization: `Bearer ${config.apiKey}` },
     });
     socket = ws;
+    const readinessNonce = randomUUID();
+    opts.updateReadiness?.changed(false);
     const heartbeat = createHeartbeat(ws);
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -1343,6 +1348,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       telemetry.record('open', url);
       log(`connected to ${url}`);
       publishComputer();
+      if (opts.updateReadiness) ws.send(JSON.stringify({
+        type: 'daemon_update_probe', protocol: DAEMON_UPDATE_PROTOCOL,
+        nonce: readinessNonce, version: opts.updateReadiness.version,
+      }));
       refreshProviderHealth();
       // Watch our own liveness (#146): a half-open socket never fires 'close', so without
       // this ping loop a dropped network leaves the daemon falsely "connected" and offline
@@ -1359,6 +1368,15 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       const raw = Array.isArray(data)
         ? Buffer.concat(data).toString()
         : data.toString();
+      if (opts.updateReadiness && socket === ws && raw.length < 32_768) {
+        try {
+          const ready = DaemonUpdateReadySchema.safeParse(JSON.parse(raw));
+          if (ready.success && ready.data.nonce === readinessNonce && ready.data.version === opts.updateReadiness.version) {
+            opts.updateReadiness.changed(true);
+            return;
+          }
+        } catch { /* ordinary request */ }
+      }
       void dispatch(raw).catch((err) => {
         log(
           `dispatch error: ${err instanceof Error ? err.message : String(err)}`,
@@ -1370,7 +1388,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
       }
-      if (socket === ws) socket = null;
+      if (socket === ws) { socket = null; opts.updateReadiness?.changed(false); }
       const why = reason?.length
         ? `${code} ${reason.toString()}`
         : String(code);
@@ -1384,7 +1402,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       // error with an empty message and no close at all, and the daemon never re-dialed.
       // Arm it here too; scheduleReconnect is a no-op when an attempt is already pending,
       // so the ordinary error-then-close path still dials exactly once.
-      if (socket === ws) socket = null;
+      if (socket === ws) { socket = null; opts.updateReadiness?.changed(false); }
       scheduleReconnect();
     });
   }
@@ -1407,6 +1425,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    opts.updateReadiness?.changed(false);
     captures?.stop();
     durableQueue?.stop();
     for (const controller of inFlight.values()) controller.abort();

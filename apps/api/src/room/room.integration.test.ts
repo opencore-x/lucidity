@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { WebSocket } from 'ws';
 import { createRoomHandler } from './index.js';
 import { disconnectCredential } from './credentialSockets.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
 const savedComputers = new Map<string, Computer>();
 const computers = {
@@ -529,4 +529,30 @@ test('offline pull errors correlate with the original turn and defer only output
     .find((frame) => frame.requestId === 'original-id');
   assert.equal(error.retryable, true);
   phone.ws.close();
+});
+
+
+test('only an authenticated joined daemon receives update readiness, and phones cannot forge it', async () => {
+  const daemon = connect('daemon', 'update-readiness'), phone = connect('phone', 'update-readiness');
+  const probe = { type: 'daemon_update_probe', protocol: 1, version: '0.10.0', nonce: randomUUID() };
+  try {
+    await Promise.all([daemon.open, phone.open]);
+    phone.ws.send(JSON.stringify({ ...probe, type: 'daemon_update_ready' }));
+    phone.ws.send(Buffer.from(JSON.stringify({ ...probe, type: 'daemon_update_ready' })));
+    phone.ws.send(Buffer.from(JSON.stringify(probe)));
+    phone.ws.send(JSON.stringify(probe));
+    phone.ws.send('after-forgery');
+    await waitFor(() => daemon.inbox.includes('after-forgery'));
+    assert.equal(daemon.inbox.some((frame) => frame.includes(probe.nonce)), false);
+    assert.equal(phone.inbox.some((frame) => frame.includes(probe.nonce)), false);
+    daemon.ws.send(JSON.stringify(probe));
+    await waitFor(() => daemon.inbox.some((frame) => frame.includes(probe.nonce)));
+    assert.deepEqual(JSON.parse(daemon.inbox.find((frame) => frame.includes(probe.nonce))!), { ...probe, type: 'daemon_update_ready' });
+    assert.equal(phone.inbox.some((frame) => frame.includes(probe.nonce)), false);
+  } finally { daemon.ws.close(); phone.ws.close(); }
+  const rejected = connect('daemon', '');
+  rejected.ws.on('open', () => rejected.ws.send(JSON.stringify(probe)));
+  await rejected.open;
+  assert.equal(await rejected.closed, 4401);
+  assert.equal(rejected.inbox.some((frame) => frame.includes(probe.nonce)), false);
 });
