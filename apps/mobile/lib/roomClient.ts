@@ -1992,9 +1992,9 @@ export class LucidRoomClient {
  *  stable per-install id: it's how the relay tells this phone reconnecting (replace itself,
  *  silently) from a second device wanting in (turned away, so the two can't evict each other
  *  in a loop — #221). Omit it and the relay falls back to plain last-writer-wins. */
-export function roomWsUrl(apiUrl: string, deviceId?: string): string {
+export function roomWsUrl(apiUrl: string, deviceId?: string, releaseId?: string | null): string {
   const base = apiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
-  return `${base}/api/room?role=phone&observe=1${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}`;
+  return `${base}/api/room?role=phone&observe=1${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}`;
 }
 
 // The live room client, published by LucidProvider so screens mounted OUTSIDE the
