@@ -273,3 +273,14 @@ work-status accessory out of the composer's space. Check the actual bar with typ
 dismissal, tab switching and back navigation; a standalone chat preview cannot
 establish that the composer clears navigation. Test the router's generated paths
 too so existing conversation links keep their destination and a list to return to.
+
+## Trace a conversation picker through execution
+
+The 28 October worktree report exposed a picker scoped only to the global `code`
+role. Editing effort in one worktree updated every label and every same-provider
+worktree's next execution. A correct label alone is insufficient: pass the selected
+conversation to the mutation, persist choices by conversation and provider, and
+capture actual executor inputs for two worktrees and Main. Check a retained
+provider after changing shared defaults too. A stale read or late save must retain
+its original account, computer and conversation key. Older computers must require
+an update instead of silently falling back to the global settings write.
