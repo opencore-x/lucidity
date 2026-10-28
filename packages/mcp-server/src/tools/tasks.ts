@@ -22,6 +22,8 @@ interface Task {
   reviewedAt: string | null;
   projectId: string | null;
   parentTaskId: string | null;
+  subtaskTotal?: number;
+  subtaskCompleted?: number;
   assigneeId?: string | null;
   assignee?: { id: string; name: string; handle: string | null } | null;
   createdAt: string;
@@ -35,6 +37,30 @@ interface Comment {
   content: string;
   source: string | null;
   createdAt: string;
+}
+
+interface TaskPage {
+  tasks: Task[];
+  total: number;
+  hasMore: boolean;
+}
+
+// Keep list responses small while retaining the links needed to walk a task tree.
+function taskPageData(page: TaskPage, offset = 0) {
+  return {
+    tasks: page.tasks.map((t) => ({
+      id: t.id, title: t.title, taskNumber: t.taskNumber, status: t.status,
+      projectId: t.projectId, parentTaskId: t.parentTaskId,
+      subtaskTotal: t.subtaskTotal, subtaskCompleted: t.subtaskCompleted,
+      priority: t.priority, position: t.position, assigneeId: t.assigneeId,
+      assignee: t.assignee, dueDate: t.dueDate, reminderAt: t.reminderAt,
+      recurringFrequency: t.recurringFrequency, currentOccurrenceId: t.currentOccurrenceId,
+      createdAt: t.createdAt, updatedAt: t.updatedAt,
+    })),
+    total: page.total,
+    hasMore: page.hasMore,
+    nextOffset: page.hasMore ? offset + page.tasks.length : null,
+  };
 }
 
 /** What a voice-made task was heard as, and whether the phone or Jev read it. */
@@ -60,7 +86,8 @@ function formatTask(t: Task): string {
   const recurring = t.recurringFrequency ? ` 🔁${t.recurringFrequency}${t.currentOccurrenceId ? ` · occurrence_id: ${t.currentOccurrenceId}` : ''}` : '';
   const assignee = t.assignee ? ` · assigned to ${t.assignee.name}${t.assignee.handle ? ` (@${t.assignee.handle})` : ''} [${t.assignee.id}]`
     : t.assigneeId ? ` · assignee: ${t.assigneeId}` : '';
-  return `${status} ${t.title}${num}${due}${recurring}${assignee}`;
+  const progress = t.subtaskTotal ? ` · subtasks: ${t.subtaskCompleted ?? 0}/${t.subtaskTotal} completed` : '';
+  return `${status} ${t.title}${num}${due}${recurring}${assignee}${progress}`;
 }
 
 // Full multi-line rendering for a single task, including every field that the
@@ -109,7 +136,7 @@ async function resolveAssignee(id?: string | null, handle?: string): Promise<str
 export function registerTaskTools(server: McpServer) {
   server.tool(
     'get_task',
-    'Get a single task in full — including its description, all fields, and comments (which list_tasks and search omit). Identify the task either by id, or by project_id + task_number (e.g. #133).',
+    'Get a task with its full fields, comments and first 50 direct subtasks when it has children. Follow subtasks.hasMore with list_tasks(parent_task_id, offset=nextOffset); get_task on each child reads its details and children. Identify by id or project_id + task_number.',
     {
       id: z.string().optional().describe('Task ID (UUID)'),
       project_id: z
@@ -120,6 +147,7 @@ export function registerTaskTools(server: McpServer) {
         .number()
         .optional()
         .describe('Task number within the project (the #N shown in listings)'),
+      include_subtasks: z.boolean().default(true).describe('Include the first page of direct children when present. False returns only the task and comments.'),
     },
     {
       readOnlyHint: true,
@@ -127,7 +155,7 @@ export function registerTaskTools(server: McpServer) {
       idempotentHint: true,
       openWorldHint: false,
     },
-    async ({ id, project_id, task_number }) => {
+    async ({ id, project_id, task_number, include_subtasks }) => {
       let taskId = id;
 
       if (!taskId) {
@@ -166,10 +194,26 @@ export function registerTaskTools(server: McpServer) {
         apiRequest<Comment[]>(`/api/tasks/${taskId}/comments`),
       ]);
 
+      const subtasks = include_subtasks && (task.subtaskTotal ?? 0) > 0
+        ? taskPageData(await apiRequest<TaskPage>(`/api/tasks?${new URLSearchParams({ parent_task_id: taskId, limit: '50' })}`))
+        : undefined;
+      let text = formatTaskDetail(task, comments);
+      if (subtasks) {
+        text += `\n\nDirect subtasks (${subtasks.tasks.length} of ${subtasks.total}):\n`;
+        text += subtasks.tasks.map((child) => `- ${child.title}${child.taskNumber != null ? ` #${child.taskNumber}` : ''} [${child.id}] · ${child.status ?? 'pending'}${child.subtaskTotal ? ` · subtasks: ${child.subtaskCompleted ?? 0}/${child.subtaskTotal} completed` : ''}`).join('\n');
+        text += `\nRead a child with get_task(id). ${subtasks.hasMore
+          ? `More children: list_tasks(parent_task_id="${taskId}", offset=${subtasks.nextOffset}).`
+          : 'All direct children are shown; nested children require a separate read.'}`;
+      } else if (task.subtaskTotal) {
+        text += `\n\nRead children with list_tasks(parent_task_id="${taskId}").`;
+      }
+      const data = { task, comments, ...(subtasks ? { subtasks } : {}) };
+
       return {
+        structuredContent: data,
         content: [
-          { type: 'text' as const, text: formatTaskDetail(task, comments) },
-          { type: 'text' as const, text: JSON.stringify({ task, comments }) },
+          { type: 'text' as const, text },
+          { type: 'text' as const, text: JSON.stringify(data) },
         ],
       };
     },
@@ -177,7 +221,7 @@ export function registerTaskTools(server: McpServer) {
 
   server.tool(
     'list_tasks',
-    'List tasks with server-side filtering and pagination. Returns task IDs for use with other tools. Default order is by position then oldest-first (created ascending); pass sort_by="created_desc" for the most recently added tasks. When sorting/filtering by creation, each row also shows its created date.',
+    'List tasks with filtering and pagination, including parent IDs and child progress. parent_task_id returns direct children, not all descendants. Follow hasMore/nextOffset until exhausted. Default order: position then oldest-first; sort_by="created_desc" shows newest tasks and their creation dates.',
     {
       status: z
         .enum(['pending', 'in_progress', 'completed', 'blocked', 'deferred'])
@@ -233,10 +277,12 @@ export function registerTaskTools(server: McpServer) {
         ),
       limit: z
         .number()
+        .int().min(1).max(200)
         .optional()
         .describe('Max results to return (default 50, max 200)'),
       offset: z
         .number()
+        .int().min(0)
         .optional()
         .describe('Number of results to skip (default 0)'),
     },
@@ -247,6 +293,9 @@ export function registerTaskTools(server: McpServer) {
       openWorldHint: false,
     },
     async ({ status, project_id, parent_task_id, open, assignee_id, assignee_handle, milestone_id, project, milestone, task_number, root_only, due_before, due_after, created_after, created_before, spoken_only, sort_by, limit, offset }) => {
+      if (parent_task_id && root_only) {
+        return { isError: true, content: [{ type: 'text' as const, text: 'Choose parent_task_id or root_only; direct children cannot also be root tasks.' }] };
+      }
       const projectFilter = project_id ?? project;
       const milestoneFilter = milestone_id ?? milestone;
       const params = new URLSearchParams();
@@ -269,7 +318,7 @@ export function registerTaskTools(server: McpServer) {
       if (offset !== undefined) params.set('offset', String(offset));
 
       const qs = params.toString();
-      const result = await apiRequest<{ tasks: Task[]; total: number; hasMore: boolean }>(
+      const result = await apiRequest<TaskPage>(
         `/api/tasks${qs ? `?${qs}` : ''}`,
       );
 
@@ -285,17 +334,19 @@ export function registerTaskTools(server: McpServer) {
                   ? ` · created ${new Date(t.createdAt).toLocaleDateString()}`
                   : '';
                 const heard = heardNote(t);
-                return `- ${formatTask(t)} [${t.id}]${created}${heard ? ` · ${heard}` : ''}`;
+                return `- ${formatTask(t)} [${t.id}]${t.parentTaskId ? ` · parent: ${t.parentTaskId}` : ''}${created}${heard ? ` · ${heard}` : ''}`;
               })
               .join('\n');
 
+      const data = taskPageData(result, offset);
       let text = `Found ${result.tasks.length} of ${result.total} task(s):\n\n${summary}`;
       if (result.hasMore) {
-        text += `\n\n(${result.total - (offset ?? 0) - result.tasks.length} more tasks available — use offset to paginate)`;
+        text += `\n\nMore tasks available; repeat the same filters with offset=${data.nextOffset}.`;
       }
 
       return {
-        content: [{ type: 'text' as const, text }],
+        structuredContent: data,
+        content: [{ type: 'text' as const, text }, { type: 'text' as const, text: JSON.stringify(data) }],
       };
     },
   );
@@ -319,7 +370,7 @@ export function registerTaskTools(server: McpServer) {
       parent_task_id: z
         .string()
         .optional()
-        .describe('Parent task ID (for subtasks)'),
+        .describe('Parent task ID. Also supply the parent\'s project_id, or omit project_id for an Inbox parent.'),
       due_date: z
         .string()
         .nullable()

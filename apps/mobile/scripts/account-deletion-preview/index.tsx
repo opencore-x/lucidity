@@ -8,6 +8,8 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import AiFeaturesScreen from '../../components/ai-features-screen';
+import { askAiConsent } from '../../hooks/useAiConsent';
 import AccountDeletionScreen from '../../components/account-deletion-screen';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
@@ -20,10 +22,14 @@ function Settings() {
   return (
     <Host style={{ flex: 1 }}>
       <Column style={{ padding: 24 }}>
+        <Button label="AI consent" onPress={() => navigationRef.navigate('consent')} />
         <Button
-          label="Delete account"
-          onPress={() => navigationRef.navigate('delete')}
+          label="Ask AI consent"
+          onPress={() => {
+            void askAiConsent().then(() => client.invalidateQueries({ queryKey: ['ai-consent'] }));
+          }}
         />
+        <Button label="Delete account" onPress={() => navigationRef.navigate('delete')} />
       </Column>
     </Host>
   );
@@ -46,15 +52,10 @@ function Preview() {
   return (
     <NavigationContainer ref={navigationRef} theme={NAV_THEME[colorScheme]}>
       <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
-      <Stack.Navigator
-        screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}
-      >
-        <Stack.Screen
-          name="settings"
-          component={Settings}
-          options={{ title: 'Account' }}
-        />
+      <Stack.Navigator screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
+        <Stack.Screen name="settings" component={Settings} options={{ title: 'Account' }} />
         <Stack.Screen name="delete" component={AccountDeletionScreen} />
+        <Stack.Screen name="consent" component={AiFeaturesScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );

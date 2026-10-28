@@ -27,9 +27,21 @@ export function stoppableTurn(messages: AskMessage[], runningId?: string): AskMe
   );
 }
 
-/** A pending turn belongs in the queue until the computer starts processing it. */
+/** Delivery state stays independent of where the pending prompt is displayed. */
 export function isPendingTurn(message: AskMessage | undefined): boolean {
   return message?.role === 'lucid' && (message.state === 'sending' || message.state === 'queued');
+}
+
+export function createSendingTurn(id: string, requestId: string, messages: AskMessage[]): AskMessage {
+  return {
+    id, requestId, role: 'lucid', text: '', state: 'sending',
+    submittedWhileIdle: !messages.some((message) => isActiveTurn(message) || isPendingTurn(message)),
+  };
+}
+
+/** Idle sends keep their place in chat through receipt and startup, unless explicitly held. */
+export function isQueuedTurn(message: AskMessage | undefined): boolean {
+  return isPendingTurn(message) && (!message?.submittedWhileIdle || !!message.blockedBy);
 }
 
 export function anchorSteering(user: AskMessage, active: AskMessage): AskMessage {
@@ -51,13 +63,13 @@ export function settleQueuedMessage(messages: AskMessage[], replyId: string, act
   });
 }
 
-/** Keep the durable message list intact; hide each waiting reply and its paired prompt.
+/** Keep the durable message list intact; hide each queued follow-up and its paired prompt.
  * Filter before windowing so a long queue cannot push the active response out of view.
  * A steered prompt has no reply placeholder after acknowledgement, so it becomes visible. */
 export function transcriptMessages(messages: AskMessage[]): AskMessage[] {
   const visible = messages.filter(
     (message, index) =>
-      !isPendingTurn(message) && !(message.role === 'user' && isPendingTurn(messages[index + 1]))
+      !isQueuedTurn(message) && !(message.role === 'user' && isQueuedTurn(messages[index + 1]))
   );
   const targets = new Set(visible.filter(m => m.role === 'lucid').map(m => m.requestId));
   const corrections = new Map<string, AskMessage[]>();

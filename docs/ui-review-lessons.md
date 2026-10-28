@@ -206,3 +206,56 @@ The 26 October privacy review found that styling an agent reply differently did 
 ## Constrain native status banners at larger text sizes
 
 The 28 October update-banner preview found that a SwiftUI Host matching content in both axes let a long failure message grow beyond the screen at accessibility text sizes. Give the Host the available React Native width and match only its vertical content size, so native text can wrap. Inspect both the longest failure message and progress text at large sizes, while the main daemon is offline. The isolated update preview verifies those states without a live account or computer. Changing simulator appearance alone did not override the app's dark default; switch the preview's native appearance explicitly before claiming light-mode coverage.
+
+## Keep idle sends in chat throughout startup
+
+The 27 October report brought back the queue flash fixed in September. The earlier fix hid the queue for 300 ms but still hid the prompt from the transcript until processing began, so slower startup exposed the same jump. Choose placement when submitting, retain it through history refresh and reconnect, and keep delivery state separate. Explicitly held work still belongs in the queue. The queue and history regressions cover a minute-long startup and rapid follow-ups; native visual confirmation remains pending.
+
+## Size ambient effects from their container
+
+The same day's aurora review found that stretching a width-sized disc vertically filled a landscape iPad but faded halfway down an iPhone. Measure the chat container and calculate vertical scale and position from its height, keeping horizontal coverage tied to width. A native iOS geometry fixture checked phone portrait, tablet portrait and tablet landscape proportions in both appearances; the revised columns fade around 70% without a mask. Android, physical devices and the full Code screen were not exercised in this check.
+
+## Check keyboard buttons and dismissal gestures separately
+
+The 28 October Messages check found that the iPad system Hide keyboard button
+already worked, while dragging downward through the transcript did not. Code's
+SwiftUI scroll view enables interactive dismissal; the Messages FlatList had no
+keyboard dismissal mode. Enable the native scroll-view behavior and verify an
+actual drag across the keyboard boundary, draft preservation and reopening.
+`testMessageDragDismissal` fails before the change and passes afterward on iPad.
+Do not describe that as reproducing or fixing a reported system-button failure;
+`testMessageKeyboardDismissAndResumeOnIPad` separately covers that button in both
+orientations and appearances, and passed before the gesture change.
+
+## Change text size while the screen stays open
+
+The 27 October iOS chat check passed at the default size and on a cold launch at
+accessibility-large, but changing Dynamic Type with the thread open enlarged text
+inside its old measurements. Both incoming and outgoing messages clipped. Recreate
+the bubble's native subtree when `useWindowDimensions().fontScale` changes, while
+keeping the list's message keys stable. The same live change then expanded the
+short message from 22 to 142 points high and the multiline message from 89 to 427;
+scrolling and returning to the default size also passed. Check screenshots as well
+as accessibility text: the old tree exposed complete labels despite clipped pixels.
+
+## Keep verification errors beside verification
+
+The 27 October deletion preview placed an incorrect-code error below the permanent
+deletion disclosure, at the bottom of the screen while verification controls were
+at the top. During verification, render the error immediately after that section;
+keep request failures beside the final confirmation action. Native error-state
+checks must inspect where the explanation appears, not only whether it exists.
+
+
+## Android fallback controls need interaction checks
+
+The 28 October audit found that exporting a SwiftUI fallback was not enough: menu-style
+pickers rendered as cramped segmented rows, and long action sheets did not scroll.
+Check the requested style, disabled behavior and the last option with a realistic
+number of items and larger text. Classify fallback usage separately from missing
+exports; a module without an Android twin is not automatically a broken screen.
+
+The 28 October assignment-card check also reproduced touch interception on an
+Android Open task link inside a message MenuView. Treat task/comment links as
+interactive descendants too: render them outside the native menu and keep a
+direct report action. Verify both the fetched task and the report message ID.

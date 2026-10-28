@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import {
   ActivityIndicator,
@@ -9,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Sparkles, ArrowUp } from 'lucide-react-native';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -83,6 +84,10 @@ function Update({
         <Text style={{ color: COLORS[scheme].foreground, fontSize: 16, lineHeight: 22 }}>
           {message.content}
         </Text>
+        {!mine && <Pressable accessibilityRole="button" accessibilityLabel="Report message" style={{ minHeight: 44, justifyContent: 'center' }}
+          onPress={() => router.push({ pathname: '/messaging-safety', params: { messageId: message.id, userId: message.senderUserId } })}>
+          <Text style={{ color: COLORS[scheme].foreground }}>Report message</Text>
+        </Pressable>}
       </View>
     </View>
   );
@@ -157,7 +162,11 @@ export default function StandupScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: thread?.title ?? 'Standup' }} />
+      <Stack.Screen options={{ title: thread?.title ?? 'Standup', headerRight: () => thread ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Report standup" onPress={() => openContentReport('standup', id)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}>
+          <Text style={{ color: COLORS[scheme].foreground }}>Report</Text>
+        </Pressable>
+      ) : null }} />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>

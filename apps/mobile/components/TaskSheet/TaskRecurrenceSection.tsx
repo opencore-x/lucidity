@@ -27,15 +27,14 @@ import type { Task, UpdateTask } from '@lucidity/shared';
 import { useSheetStore } from '@/stores/sheetStore';
 import { useTaskOccurrences, useUpdateOccurrence } from '@/hooks/useTaskOccurrences';
 import {
-  REMINDER_DAYS,
   dateLabel,
-  deviceTimeZone,
   localCalendarDate,
   localClockTime,
   reminderClock,
   visibleOccurrences,
 } from '@/lib/recurrenceDisplay';
 import { TaskOptionRow } from './TaskOptionRow';
+import { taskReminderOptions, taskReminderSelection, taskReminderUpdate } from '@/lib/taskReminder';
 
 type ReminderProps = {
   task: Task;
@@ -43,25 +42,10 @@ type ReminderProps = {
   onUpdate: (data: UpdateTask) => unknown;
 };
 
-const reminderOptions = [
-  { value: 'off', label: 'None' },
-  ...REMINDER_DAYS.map((day) => ({
-    value: String(day.value),
-    label: day.value === 0 ? 'On due date' : day.label,
-  })),
-  { value: 'once', label: 'Once' },
-];
-
 export function TaskReminderRows({ task, readOnly, onUpdate }: ReminderProps) {
   const rule = task.recurringReminder;
-  const once = !rule && !!task.reminderAt;
-  const selection = rule ? String(rule.daysBefore) : once ? 'once' : 'off';
-  const options = [
-    ...reminderOptions,
-    ...(rule && !REMINDER_DAYS.some((day) => day.value === rule.daysBefore)
-      ? [{ value: selection, label: `${rule.daysBefore} days before` }]
-      : []),
-  ];
+  const selection = taskReminderSelection(task);
+  const options = taskReminderOptions(task);
 
   return (
     <>
@@ -74,27 +58,7 @@ export function TaskReminderRows({ task, readOnly, onUpdate }: ReminderProps) {
             selection={selection}
             options={options}
             readOnly={readOnly}
-            onSelect={(value) => {
-              if (value === 'once') {
-                onUpdate({
-                  recurringReminder: null,
-                  reminderAt: new Date(Date.now() + 60 * 60 * 1000),
-                });
-                return;
-              }
-              onUpdate(
-                value === 'off'
-                  ? { recurringReminder: null, reminderAt: null }
-                  : {
-                      recurringReminder: {
-                        daysBefore: Number(value),
-                        time: rule?.time ?? '09:00',
-                      },
-                      recurrenceTimeZone: task.recurrenceTimeZone ?? deviceTimeZone(),
-                      reminderAt: null,
-                    }
-              );
-            }}
+            onSelect={(value) => onUpdate(taskReminderUpdate(task, value))}
           />
           {rule ? (
             <DatePicker

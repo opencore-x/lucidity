@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import { FocusedCommentView } from './FocusedCommentView';
 import { MentionCommentBody } from './MentionCommentBody';
 import { LucidCommentStatus } from './LucidCommentStatus';
@@ -430,6 +431,7 @@ function CommentRow({
       {comment.replyToId ? <Button label="View replied comment" onPress={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} /> : null}
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}
+      <Button label="Report comment" onPress={() => openContentReport('comment', comment.id)} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} />
       {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
     </VStack>
   );
@@ -1178,6 +1180,9 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               </Section>
             )}
 
+            <Section>
+              <Button label="Report task" onPress={() => openContentReport('task', task.id)} />
+            </Section>
             {/* Destructive delete — its own card at the end, centered red text */}
             <Section>
               <HStack

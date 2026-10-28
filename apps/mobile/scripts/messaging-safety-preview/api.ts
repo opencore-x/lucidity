@@ -6,7 +6,11 @@ let attemptedReport: string | undefined;
 export function reset() { blocked = false; connected = true; failed = false; attemptedReport = undefined; }
 export async function apiClient<T>(path: string, options: RequestInit = {}): Promise<T> {
   await new Promise(resolve => setTimeout(resolve, 250));
-  if (path.endsWith('/reports')) {
+  if (path.includes('/content/')) {
+    if (path.endsWith('b3')) throw new Error('Content not found or no longer available.');
+    return { userId: path.includes('/profile/') ? person.userId : null, evidence: 'Synthetic reported content' } as T;
+  }
+  if (path.endsWith('/reports') || path.endsWith('/content-reports')) {
     const input = JSON.parse(options.body as string);
     if (!failed) {
       failed = true; attemptedReport = input.id;

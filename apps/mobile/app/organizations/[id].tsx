@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import { Alert, Share } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
@@ -439,6 +440,9 @@ export default function OrganizationScreen() {
               </Button>
             </Section>
           ) : null}
+        <Section>
+            <Button label="Report organization" onPress={() => openContentReport('organization', id)} />
+          </Section>
         </List>
       </Host>
     </>

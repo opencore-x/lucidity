@@ -4,6 +4,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
 import { View, Text, Button, Modal } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import ThreadScreen from '../../app/chat/[id]';
@@ -14,6 +15,7 @@ import { FONT_ASSETS } from '../../lib/fonts';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '../../lib/headerConfig';
 import { navigationRef } from './mocks';
 const Stack = createNativeStackNavigator();
+const client = new QueryClient();
 function Menu() {
   const { colorScheme, setColorScheme } = useColorScheme();
   return <View style={{ flex: 1, justifyContent: 'center' }}>
@@ -45,4 +47,4 @@ function Preview() {
     </Modal>
   </NavigationContainer></SafeAreaProvider>;
 }
-registerRootComponent(Preview);
+registerRootComponent(() => <QueryClientProvider client={client}><Preview /></QueryClientProvider>);

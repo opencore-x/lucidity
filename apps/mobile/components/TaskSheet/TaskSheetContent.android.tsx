@@ -1,6 +1,7 @@
+import { openContentReport } from '@/lib/reportContent';
 import { useMyUserId } from '@/hooks/useMe';
 import { useSheetStore } from '@/stores/sheetStore';
-import { TaskRecurrenceSection } from './TaskRecurrenceSection.android';
+import { TaskRecurrenceSection, TaskReminderRows } from './TaskRecurrenceSection.android';
 import { formatCapturedDueDate, displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
 import { useCommentMentionSuggestions, completeCommentMention } from '@/hooks/useCommentMentionSuggestions';
@@ -17,7 +18,6 @@ import {
   type ImageSourcePropType,
 } from 'react-native';
 import {
-  Bell,
   Calendar,
   Check,
   ChevronDown,
@@ -55,7 +55,6 @@ import {
   Surface,
   Text as ComposeText,
   TextButton as ComposeTextButton,
-  TimePickerDialog,
   useMaterialColors as useNativeMaterialColors,
   useNativeState,
 } from '@expo/ui/jetpack-compose';
@@ -815,8 +814,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
   const [editor, setEditor] = React.useState<EditorMode | null>(null);
   const [commentsExpanded, setCommentsExpanded] = React.useState(false);
   const [detailsExpanded, setDetailsExpanded] = React.useState(false);
-  const [reminderExpanded, setReminderExpanded] = React.useState(false);
-  const [picker, setPicker] = React.useState<'due' | 'reminder-date' | 'reminder-time' | null>(
+  const [picker, setPicker] = React.useState<'due' | null>(
     null
   );
   const editable = canEdit && !busy;
@@ -871,6 +869,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
             label="Task actions"
             enabled={!busy}
             actions={[
+              { label: 'Report task', enabled: !busy, run: () => openContentReport('task', task.id) },
               ...(canEdit
                 ? [
                     {
@@ -1220,52 +1219,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                     }
                   />
                   <Divider />
-                  <PropertyRow
-                    label={task.recurringFrequency ? 'One-time reminder' : 'Reminder'}
-                    icon={Bell}
-                    value={
-                      task.reminderAt
-                        ? new Date(task.reminderAt).toLocaleString([], {
-                            month: 'short',
-                            day: 'numeric',
-                            hour: 'numeric',
-                            minute: '2-digit',
-                          })
-                        : 'Off'
-                    }
-                    enabled={editable}
-                    onClick={editable ? () => setReminderExpanded((open) => !open) : undefined}
-                    chevron={reminderExpanded ? ChevronUp : ChevronRight}
-                  />
-                  {reminderExpanded && canEdit ? (
-                    <Column modifiers={[padding(16, 0, 16, 8)]}>
-                      {task.reminderAt ? (
-                        <>
-                          <TextButton enabled={editable} onClick={() => setPicker('reminder-date')}>
-                            <Text>{`Date · ${new Date(task.reminderAt).toLocaleDateString()}`}</Text>
-                          </TextButton>
-                          <TextButton enabled={editable} onClick={() => setPicker('reminder-time')}>
-                            <Text>{`Time · ${new Date(task.reminderAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}</Text>
-                          </TextButton>
-                          <TextButton
-                            enabled={editable}
-                            onClick={() => void onUpdate({ reminderAt: null })}>
-                            <Text>Turn off reminder</Text>
-                          </TextButton>
-                        </>
-                      ) : (
-                        <TextButton
-                          enabled={editable}
-                          onClick={() =>
-                            void onUpdate({
-                              reminderAt: new Date(Date.now() + 60 * 60 * 1000),
-                            })
-                          }>
-                          <Text>Add reminder</Text>
-                        </TextButton>
-                      )}
-                    </Column>
-                  ) : null}
+                  <TaskReminderRows task={task} readOnly={!editable} onUpdate={onUpdate} />
                 </>
               ) : null}
             </PropertyGroup>
@@ -1298,7 +1252,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
 
           {canEdit && props.onCaptureUpdated ? <SmartCaptureSection task={task} onUpdated={props.onCaptureUpdated} onOpen={props.onOpenSubtask} /> : null}
           <Column verticalArrangement={{ spacedBy: 12 }} modifiers={[fillMaxWidth()]}>
-            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={!canEdit} onUpdate={onUpdate} /> : null}
+            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={!editable} /> : null}
             <Surface
               color="transparent"
               onClick={() => setCommentsExpanded((open) => !open)}
@@ -1342,6 +1296,9 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                       dark={props.dark}
                       onOpenAuthor={props.onOpenAuthor}
                     />
+                    <TextButton onClick={() => openContentReport('comment', entry.comment.id)}>
+                      <Text>Report comment</Text>
+                    </TextButton>
                     {canEdit && entry.comment.userId === props.currentUserId ? (
                       <TextButton enabled={!busy} onClick={() => props.onDeleteComment(entry.comment.id)}>
                         <Text>Delete comment</Text>
@@ -1372,32 +1329,14 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
         </Row>
       ) : null}
 
-      {picker === 'due' || picker === 'reminder-date' ? (
+      {picker === 'due' ? (
         <DatePickerDialog
           color={colors.primary}
-          initialDate={dateForPicker(
-            (picker === 'due' ? displayTaskDueDate(task) : task.reminderAt) ?? new Date()
-          )}
+          initialDate={dateForPicker(displayTaskDueDate(task) ?? new Date())}
           onDismissRequest={() => setPicker(null)}
           onDateSelected={(picked) => {
-            const field = picker === 'due' ? 'dueDate' : 'reminderAt';
             setPicker(null);
-            void onUpdate({
-              [field]: localDateFromPicker(picked, task[field]),
-            });
-          }}
-        />
-      ) : null}
-      {picker === 'reminder-time' && task.reminderAt ? (
-        <TimePickerDialog
-          color={colors.primary}
-          initialDate={new Date(task.reminderAt).toISOString()}
-          onDismissRequest={() => setPicker(null)}
-          onDateSelected={(picked) => {
-            const next = new Date(task.reminderAt!);
-            next.setHours(picked.getHours(), picked.getMinutes(), 0, 0);
-            setPicker(null);
-            void onUpdate({ reminderAt: next });
+            void onUpdate({ dueDate: localDateFromPicker(picked, task.dueDate) });
           }}
         />
       ) : null}

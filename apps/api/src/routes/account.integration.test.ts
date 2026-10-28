@@ -311,21 +311,26 @@ describe(
       const { processAccountDeletions } =
         await import('../lib/accountDeletion.js');
       const calls: string[] = [];
-      await processAccountDeletions(async (id, legacy) => {
+      await processAccountDeletions(async (id, legacy, checkpoint) => {
         calls.push(`${legacy}:${id}`);
+        await checkpoint.save({ prepared: true, tokens: [], clientId: legacy ? 'old-client' : 'new-client' });
         if (!legacy) throw new Error('Provider temporarily unavailable');
       });
       assert.deepEqual(calls, ['true:old_alice', 'false:clerk_alice']);
       const [failed] = await db.select().from(s.accountDeletions);
       assert.equal(failed?.completedAt, null);
+      assert.equal(failed?.providerCleanup.current?.clientId, 'new-client');
+      assert.equal(failed?.providerCleanup.legacy?.clientId, 'old-client');
       await db.update(s.accountDeletions).set({ nextAttemptAt: new Date(0) });
-      await processAccountDeletions(async (id, legacy) => {
+      await processAccountDeletions(async (id, legacy, checkpoint) => {
         calls.push(`${legacy}:${id}`);
+        assert.equal(checkpoint.state?.clientId, legacy ? 'old-client' : 'new-client');
       });
       const [finished] = await db.select().from(s.accountDeletions);
       assert.ok(finished?.completedAt);
       assert.equal(finished?.clerkId, null);
       assert.equal(finished?.legacyClerkId, null);
+      assert.deepEqual(finished?.providerCleanup, {});
       assert.equal((await request()).status, 202);
       const receipt = await app.request('/api/account/deletion', {
         headers: { Authorization: 'Bearer alice-session' },

@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import { useBarReserve } from '@/components/tabbar/chrome';
 import { View, ActivityIndicator, Platform, useWindowDimensions } from 'react-native';
@@ -212,12 +213,17 @@ export default function ProjectScreen() {
             onPress={isInbox ? undefined : () => router.push({ pathname: '/project/[id]/settings', params: { id } })}
           />,
           headerTintColor: project.color ?? undefined,
-          unstable_headerRightItems: Platform.OS === 'ios' ? () => readOnly ? [] : [{
+          unstable_headerRightItems: Platform.OS === 'ios' ? () => [
+            ...(!isInbox ? [{ type: 'button' as const, label: 'Report project', icon: { type: 'sfSymbol' as const, name: 'flag' as const }, onPress: () => openContentReport('project', id) }] : []),
+            ...(!readOnly ? [{
             type: 'button', label: 'Add task', icon: { type: 'sfSymbol', name: 'plus' },
             onPress: handleCreateTask,
-          }] : undefined,
-          headerRight: Platform.OS === 'ios' || readOnly ? undefined : () => (
-            <HeaderGlassButton systemImage="plus" accessibilityLabel="Add task" onPress={handleCreateTask} />
+          } as const] : [])] : undefined,
+          headerRight: Platform.OS === 'ios' ? undefined : () => (
+            <View style={{ flexDirection: 'row' }}>
+              {!isInbox && <HeaderGlassButton systemImage="flag" accessibilityLabel="Report project" onPress={() => openContentReport('project', id)} />}
+              {!readOnly && <HeaderGlassButton systemImage="plus" accessibilityLabel="Add task" onPress={handleCreateTask} />}
+            </View>
           ),
         }}
       />

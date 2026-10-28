@@ -129,3 +129,9 @@ Use one Gallery picker for photos and videos, Files for documents and media, and
 Use bottom navigation on iPad, matching the iPhone's placement. Show all destinations directly when the window has room, without grouping them inside the last button. Keep the bar compact and centered, sized around its icons rather than stretched edge to edge. Use the compact bar for narrow Split View windows.
 
 On wide iPad chat layouts, keep the composer and bottom navigation visible while scrolling. Place floating speaker/jump controls and session actions in the left and right margins, clear of the conversation. Preserve the phone layout and scroll behavior in compact windows.
+
+## Code chat aurora, 27 October 2026
+
+Keep the active-work aurora full-width, naturally fading out around 70% of the chat area's height on phones and tablets, in both orientations. Size the light columns from the available height; do not mask off the existing width-based glow.
+
+While the selected worktree is archiving, use a distinct aurora with red shades to identify the archive operation. Clear it when archiving finishes or fails; ordinary coding work keeps its existing colors.

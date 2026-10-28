@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import { Alert } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -181,6 +182,10 @@ export default function InviteScreen() {
           </VStack>
         </Section>
 
+        {isSignedIn && invite.organization.id && <Section>
+          {invite.invitedByUserId && <Button label="Report sender profile" onPress={() => openContentReport('profile', invite.invitedByUserId!)} />}
+          <Button label="Report organization" onPress={() => openContentReport('organization', invite.organization.id!)} />
+        </Section>}
         <Section
           footer={
             <UIText>

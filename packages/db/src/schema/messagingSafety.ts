@@ -14,9 +14,12 @@ export const userBlocks = pgTable('user_blocks', {
 
 export const messageReports = pgTable('message_reports', {
   id: uuid('id').primaryKey(),
-  reporterId: uuid('reporter_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  reportedUserId: uuid('reported_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  reporterId: uuid('reporter_id').references(() => users.id, { onDelete: 'set null' }),
+  reportedUserId: uuid('reported_user_id').references(() => users.id, { onDelete: 'set null' }),
   messageId: uuid('message_id').references(() => messages.id, { onDelete: 'set null' }),
+  contentType: text('content_type').notNull().default('message'),
+  // Profiles use reportedUserId so deletion removes the identity link.
+  contentId: uuid('content_id'),
   reason: text('reason').notNull(),
   details: text('details').notNull().default(''),
   evidence: text('evidence').notNull(),

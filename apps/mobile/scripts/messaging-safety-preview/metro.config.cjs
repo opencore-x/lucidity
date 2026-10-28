@@ -18,7 +18,7 @@ config.server.rewriteRequestUrl = (url) => {
   return result.startsWith('/') ? target.pathname + target.search : target.toString();
 };
 const resolve = config.resolver.resolveRequest;
-const mocks = { 'expo-router': 'router.ts', '@/api/client': 'api.ts' };
+const mocks = { 'expo-router': 'router.ts', '@/api/client': 'api.ts', '@/hooks/useMe': 'me.ts' };
 config.resolver.resolveRequest = (context, name, platform) => {
   if (name.startsWith('@babel/runtime/')) return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };
   if (name === '@react-native/assets-registry/registry') return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };

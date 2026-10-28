@@ -71,11 +71,13 @@ router.get('/invitations/:token', async (c) => {
     role: row.invitation.role,
     expiresAt: row.invitation.expiresAt,
     organization: {
+      id: row.invitation.organizationId,
       name: row.orgName,
       handle: row.orgHandle,
       avatarUrl: row.orgAvatarUrl,
     },
     invitedBy: row.inviterName,
+    invitedByUserId: row.invitation.invitedBy,
   });
 });
 

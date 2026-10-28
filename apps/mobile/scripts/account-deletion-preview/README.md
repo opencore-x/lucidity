@@ -6,13 +6,13 @@ local cleanup and sign-out are replaced with fixtures, so this cannot delete an 
 From `apps/mobile`, run:
 
 ```sh
-APP_ENV=development node scripts/account-deletion-preview/start.cjs
+APP_ENV=development EXPO_PUBLIC_API_URL=http://127.0.0.1:3001 node scripts/account-deletion-preview/start.cjs
 ```
 
 Launch a compatible Lucidity simulator development build against `localhost:8096`:
 
 ```sh
-xcrun simctl launch --terminate-running-process booted com.lucidity.app -RCT_jsLocation localhost:8096
+xcrun simctl launch --terminate-running-process booted com.lucidity.app.dev -RCT_jsLocation localhost:8096
 ```
 
 Open Delete account. The destructive button stays disabled for an empty or incorrect
@@ -22,3 +22,9 @@ simulates a server failure. Retry once more to reach the synthetic signed-out sc
 Keep my account returns to the preview's Account screen.
 
 The fixture does not exercise live Clerk credentials or on-device storage removal.
+
+The same preview also opens the production AI features screen and consent prompt.
+Its API starts with no answer and fails the first consent save; retry must retain
+the disclosure and persist the choice. Check Allow, Turn off, route reopen and the
+prompt's decline action. These requests stay in the fixture and do not contact an
+AI provider. They do not prove server-side cancellation or live account isolation.
