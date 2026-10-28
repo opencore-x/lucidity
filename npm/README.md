@@ -140,6 +140,8 @@ Run `npm run verify:managed` after packing a managed candidate. It installs the 
 
 The release workflow's manual `managed=true` input runs this check on Windows, macOS and Linux, alongside the existing global/local install matrix. It rejects `managed=true` with `publish=true`. This is a check-only candidate path until real released-client fixtures, service installation acceptance and production signing/enrollment are ready.
 
+After building the daemon, `npm run sign:updates -- CATALOG KEYS KEY_ID PRIVATE_KEY ARTIFACT_PATHS OUTPUT [PREVIOUS_ENVELOPE]` signs a local catalog without uploading it. `CATALOG` follows the version-2 shared schema; `KEYS` maps trusted key IDs to public PEM strings; `ARTIFACT_PATHS` maps each newly declared daemon version to its tested archive's local path. The signer checks archive bytes and SHA-512, key identity, sequence advancement, expiry and immutable prior declarations. Sequence 1 is the only allowed starting point without a predecessor. An authentic expired predecessor can still establish history, but the new catalog must be fresh. The output must be a new file. Keep the private PEM outside the checkout and never include it in a bootstrap seed or release artifact. These checks do not prove client compatibility or replace the install/rollback acceptance matrix.
+
 Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.
 
 ```sh

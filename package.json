@@ -21,6 +21,7 @@
     "pack:npm": "node scripts/pack-npm.mjs",
     "verify:npm": "node scripts/verify-npm.mjs",
     "verify:managed": "node scripts/verify-managed-runtime.mjs",
+    "sign:updates": "node scripts/sign-update-catalog.mjs",
     "test:npm-release": "node --test scripts/check-npm-release.test.mjs scripts/lock-npm.test.mjs",
     "fastmode:log": "pnpm --silent --filter @lucidity/mcp-server exec tsx scripts/fastmode-log.ts"
   },
