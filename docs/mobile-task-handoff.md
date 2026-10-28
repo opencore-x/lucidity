@@ -2,6 +2,10 @@
 
 For Play tester invitations and npm publishing, the [automation handoff](release-automation-handoff.md) records the completed Play CLI live test and remaining npm trusted-publisher setup. These are separate from mobile build and store-submission status below.
 
+## Mobile beta 0.15.0, 28 October 2026
+
+Both platforms are available for internal testing: iOS **0.15.0 (1214)** is `VALID` / `IN_BETA_TESTING`, and Android **0.15.0 (1215)** is `completed` on Play internal, with the signed bundle checksum independently matched. PR #503 is merged and both use source `d7b12851`. iOS uses native runtime `12-icloud-privacy`; Android retains `8-android-chat-artifacts`. Android used local EAS preparation because cloud quota was exhausted. API `ec42e40b` is deployed; daemon/MCP 0.9.6 is installed outside the checkout, and daemon restart/API/relay checks passed. See the [release receipt](mobile-release-2026-10-28.md) for exact IDs, retained artifacts and validation limits. Physical acceptance stays in #527; managed automatic-update activation stays in #524. Do not duplicate completed builds or submissions.
+
 ## Mobile beta 0.13.0, 25 October 2026
 
 Both platforms have **0.13.0 (1212)** available for internal testing. App Store Connect confirms `VALID` / `IN_BETA_TESTING`; Google Play confirms `internal` / `completed`, with the uploaded AAB matching the verified checksum. The release combines current main with the compact archive browser and restore toast on local branch `release/mobile-0.13.0`. iOS source is `5b49acb7`; Android source is `84be98b3`, which adds the missing native runtime boundary for the document picker. The branch is not pushed or PR-merged. The first Android build (1211) was canceled and replaced. See the [release receipt](mobile-release-2026-10-25.md) for exact build/submission IDs, artifact checks, source history and device-testing limits. Do not duplicate the completed builds or submissions.
