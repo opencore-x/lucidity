@@ -69,6 +69,7 @@ import {
 } from '@/stores/daemonConfigStore';
 import { PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { useEnvStore } from '@/stores/envStore';
+import { useWorkspaceModelSettings } from '@/hooks/useWorkspaceModelSettings';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import {
   type ComposerImage,
@@ -288,16 +289,21 @@ export const LucidComposer = React.forwardRef<
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   // Confirmed settings and the provider catalog are shared with the model picker.
   const daemonConfig = useDaemonConfigStore((s) => s.config);
-  const modelPreferences = composerModelPreferences(daemonConfig, role, provider, commandSessionId);
+  const inheritedPreferences = composerModelPreferences(daemonConfig, role, provider, commandSessionId);
+  const modelContext = role === 'code' ? commandContext : undefined;
+  const workspaceModels = useWorkspaceModelSettings(modelContext, inheritedPreferences.provider);
+  const modelPreferences = composerModelPreferences(daemonConfig, role, provider, commandSessionId, workspaceModels.preferences);
   const commandProvider = modelPreferences.provider ?? 'claude';
   const modelCatalog = useAgentModels(commandProvider, !!modelPreferences.provider);
-  const modelLabel = agentModelLabel(
+  const modelLabel = modelContext && !workspaceModels.ready
+    ? (workspaceModels.error || !workspaceModels.availability.canSend ? 'Model settings unavailable' : 'Loading model…')
+    : agentModelLabel(
     modelPreferences.provider,
     modelCatalog.models,
     modelPreferences.model,
     !daemonConfig || modelCatalog.loading
   );
-  const selectedEffort = modelPreferences.effort === 'auto' ? null : modelPreferences.effort;
+  const selectedEffort = (modelContext && !workspaceModels.ready) || modelPreferences.effort === 'auto' ? null : modelPreferences.effort;
   const alternative = otherProvider(commandProvider);
   const alternativeReady = useComputerAvailability(feature, alternative).canSend;
   const canHandOff = useComputerAvailability('provider-handoff').canSend;
@@ -779,7 +785,7 @@ export const LucidComposer = React.forwardRef<
             {/* Cached model names stay visible offline. Automatic effort is kept in the picker. */}
             <Button
               onPress={() => {
-                openModelSheet(role);
+                openModelSheet(role, modelContext ? { context: modelContext, provider: commandProvider, resume: commandSessionId } : undefined);
               }}
               modifiers={[
                 buttonStyle('plain'),
