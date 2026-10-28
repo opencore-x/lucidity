@@ -427,6 +427,8 @@ export { AgentModelOptionSchema } from './schemas/harness.js';
 export type { AgentModelOption } from './schemas/harness.js';
 
 export * from './computer.js';
+export * from './daemonUpdates.js';
+export * from './releaseCompatibility.js';
 export * from './cardStudio.js';
 export * from './habitContributions.js';
 export * from './speech.js';
@@ -459,3 +461,4 @@ export * from './repositoryRouting.js';
 export * from './lucidFollowups.js';
 
 export * from './videos.js';
+export * from './updateControl.js';

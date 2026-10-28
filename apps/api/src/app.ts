@@ -9,6 +9,7 @@ import { wakeTaskWorkersAfterWrite } from './lib/taskWorkers.js';
 import { taskSyncUpload } from './lib/taskSync.js';
 import { isAppError } from './lib/errors.js';
 import { createRoomHandler } from './room/index.js';
+import { createUpdateHandler } from './room/updates.js';
 
 // Router
 import taskRouter from './routes/tasks.js';
@@ -102,6 +103,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
 // Lucid harness room (#255): one WebSocket both the phone and the daemon dial out
 // to; bridges them by userId, relays frames without reading their content (TLS only, not end to end). Auth at the handshake.
   app.get('/api/room', createRoomHandler(upgradeWebSocket));
+  app.get('/api/computer-updates', createUpdateHandler(upgradeWebSocket));
 
 // Unauthenticated read-only access to public projects (anyone with the link).
   app.route('/api/public', publicRouter);

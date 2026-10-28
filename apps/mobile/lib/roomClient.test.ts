@@ -13,11 +13,20 @@ import {
   type TurnRecord,
   type DeviceYield,
   setSharedRoomClient,
+  roomWsUrl,
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
+
+test('the AI handshake carries the same immutable release identity used by update enrollment', () => {
+  const url = new URL(roomWsUrl('https://example.com/', 'iphone', 'ios-build-42'));
+  assert.equal(url.protocol, 'wss:');
+  assert.equal(url.searchParams.get('device'), 'iphone');
+  assert.equal(url.searchParams.get('release'), 'ios-build-42');
+  assert.equal(new URL(roomWsUrl('https://example.com', 'dev', null)).searchParams.has('release'), false);
+});
 
 test('attachment delivery validates paths and deduplicates replayed frames', async (t) => {
   const { client, socket } = await makeClient();

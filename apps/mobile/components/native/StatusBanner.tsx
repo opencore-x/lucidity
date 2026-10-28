@@ -3,6 +3,8 @@ import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { Button, Host, HStack, Image, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
 import { buttonStyle, glassEffect, padding, font } from '@/lib/ui/modifiers';
 import type { ConnState } from './connState';
+import { useComputerUpdates } from '@/hooks/useComputerUpdates';
+import { computerUpdateNotice } from '@/lib/computer-update-notice';
 
 // The state machine lives in `connState.ts` so the Android twin can share it rather than keep a
 // second copy of the debounce — see the note there. Re-exported so every call site keeps
@@ -27,6 +29,7 @@ const GAP = 8;
 export function StatusBanner({
   state,
   activityLabel,
+  machine,
   topInset,
   onReconnect,
   colorScheme,
@@ -38,7 +41,8 @@ export function StatusBanner({
   onReconnect: () => void;
   colorScheme: 'dark' | 'light';
 }) {
-  if ((state === 'healthy' && !activityLabel) || state === 'daemonOffline') return null;
+  const update = computerUpdateNotice(useComputerUpdates(), machine);
+  if (!update && ((state === 'healthy' && !activityLabel) || state === 'daemonOffline')) return null;
 
   let label: string;
   let icon: React.ReactNode;
@@ -46,7 +50,10 @@ export function StatusBanner({
   // The one state whose action isn't a retry: the connection is fine, it's just somewhere else.
   // So the button says what it does instead of showing a refresh arrow.
   let useHere = false;
-  if (state === 'healthy') {
+  if (update && state !== 'unauthorized') {
+    label = update.label;
+    icon = update.busy ? <ProgressView /> : <Image systemName="exclamationmark.triangle" size={13} color={WARN} />;
+  } else if (state === 'healthy') {
     label = activityLabel!;
     icon = <ProgressView />;
   } else if (state === 'otherDevice') {
@@ -78,7 +85,7 @@ export function StatusBanner({
         right: 16,
         alignItems: 'center',
       }}>
-      <Host matchContents colorScheme={colorScheme}>
+      <Host matchContents={{ vertical: true }} style={{ alignSelf: 'stretch' }} colorScheme={colorScheme}>
         <HStack
           spacing={6}
           modifiers={[

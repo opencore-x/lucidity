@@ -29,6 +29,8 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
+import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
+import { ComputerUpdateProvider } from './useComputerUpdates';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 import { checkoutMessages, checkoutCacheMatches, loadWorkspaceHistory, type CheckoutContext } from '@/lib/checkoutHistory';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
@@ -354,7 +356,7 @@ function useLucidAskState() {
     };
   }, []);
   const url = React.useMemo(
-    () => (deviceId ? roomWsUrl(ROOM_API_URL, deviceId) : null),
+    () => (deviceId ? roomWsUrl(ROOM_API_URL, deviceId, COMPUTER_RELEASE_ID) : null),
     [deviceId]
   );
 
@@ -1573,7 +1575,7 @@ const LucidContext = React.createContext<LucidValue | null>(null);
 /** Mount above the tab navigator so the Lucid pod and Code tab share one room socket. */
 export function LucidProvider({ children }: { children: React.ReactNode }) {
   const value = useLucidAskState();
-  return <LucidContext.Provider value={value}><ProjectCaptureProvider>{children}</ProjectCaptureProvider></LucidContext.Provider>;
+  return <LucidContext.Provider value={value}><ComputerUpdateProvider><ProjectCaptureProvider>{children}</ProjectCaptureProvider></ComputerUpdateProvider></LucidContext.Provider>;
 }
 
 export function useLucid(): LucidValue {

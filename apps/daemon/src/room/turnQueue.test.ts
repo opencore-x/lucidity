@@ -7,6 +7,7 @@ import { uuidv7 } from 'uuidv7';
 import type { HarnessRequest } from '@lucidity/shared';
 type CodeRequest = Extract<HarnessRequest, { kind: 'code' }>;
 import { LaneQueue } from '../queue.js';
+import { WorkAdmission } from '../updates/admission.js';
 import { TurnLogStore } from '../turnLog.js';
 import { DurableTurnQueue } from './turnQueue.js';
 
@@ -37,7 +38,7 @@ function request(afterRequestId?: string): CodeRequest {
     afterRequestId,
   };
 }
-function fixture() {
+function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-durable-queue-'));
   const logs = new TurnLogStore({ dir });
   const calls: CodeRequest[] = [];
@@ -49,7 +50,8 @@ function fixture() {
     const queue = new DurableTurnQueue({
       dir: logs.queueDirectory(),
       logs,
-      lanes: new LaneQueue(),
+      lanes: lanes ?? new LaneQueue(),
+      admission,
       steer,
       sendRaw: (frame) => {
         if (phoneConnected) received.push(frame);
@@ -357,4 +359,60 @@ test('restart preserves an uncertain outcome saved just before its terminal even
     assert.equal(f.logs.read(req.id).frames.at(-1)?.code, failure.code);
     assert.equal(f.logs.read(req.id).frames.at(-1)?.message, failure.message);
   } finally { f.close(); }
+});
+
+
+test('update drain finishes the running turn and resumes saved follow-ups after restart', async () => {
+  const admission = new WorkAdmission();
+  admission.resume();
+  const f = fixture(admission);
+  try {
+    const queue = f.create(), a = request(), b = request(a.id);
+    const finish = deferred();
+    f.gates.set(a.id, finish);
+    queue.enqueue(a);
+    queue.enqueue(b);
+    await until(() => f.calls.length === 1);
+    let drained = false;
+    const pause = admission.pause().then(() => { drained = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(drained, false);
+    finish.resolve();
+    await pause;
+    assert.equal(f.logs.read(a.id).terminated, true);
+    assert.equal(f.logs.read(b.id).terminated, false);
+    assert.equal(f.calls.length, 1);
+    queue.stop();
+    const restarted = f.create();
+    restarted.wake();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(f.calls.length, 1);
+    admission.resume();
+    await until(() => f.logs.read(b.id).terminated);
+    assert.deepEqual(f.calls.map((call) => call.id), [a.id, b.id]);
+    assert.equal(f.calls[1]?.resume, `session-${a.id}`);
+  } finally { f.close(); }
+});
+
+test('a queued lane callback rechecks admission before marking a turn running', async () => {
+  const admission = new WorkAdmission();
+  admission.resume();
+  const lanes = new LaneQueue(), occupied = deferred();
+  const lane = lanes.run('room:code:repo', () => occupied.promise);
+  const f = fixture(admission, lanes);
+  try {
+    const queue = f.create(), a = request();
+    queue.enqueue(a);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await admission.pause();
+    occupied.resolve();
+    await lane;
+    await lanes.drain();
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.logs.read(a.id).terminated, false);
+    assert.equal(f.received.some((frame) => frame.state === 'running'), false);
+    admission.resume();
+    await until(() => f.logs.read(a.id).terminated);
+    assert.equal(f.calls.length, 1);
+  } finally { occupied.resolve(); f.close(); }
 });

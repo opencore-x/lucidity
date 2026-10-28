@@ -10,6 +10,7 @@ import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { startRoomClient } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
+import { WorkAdmission } from '../updates/admission.js';
 import { SpeechService } from '../speech/service.js';
 import { randomUUID } from 'node:crypto';
 import type { VoiceCaptureReceipt } from '@lucidity/shared';
@@ -709,3 +710,105 @@ test(
     }
   },
 );
+
+
+test('room update drain preserves queued turns and refuses new execution over the socket', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const store = tmpTurnStore(), admission = new WorkAdmission();
+  admission.resume();
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+  const started = deferred(), finish = deferred(), accepted = deferred(), rejected = deferred(), completed = deferred();
+  const calls: string[] = [];
+  let socket!: WebSocket;
+  wss.on('connection', (ws) => {
+    socket = ws;
+    ws.on('message', (data) => {
+      const frame = JSON.parse(data.toString());
+      if (frame.requestId === rid(1401) && frame.state === 'queued') accepted.resolve();
+      if (frame.requestId === rid(1402) && frame.code === 'daemon_updating') rejected.resolve();
+      if (frame.requestId === rid(1401) && frame.type === 'done') completed.resolve();
+    });
+    ws.send(JSON.stringify({ id: rid(1400), kind: 'code', repoId: 'fixture', prompt: 'first', queue: true, stream: true }));
+    ws.send(JSON.stringify({ id: rid(1401), kind: 'code', repoId: 'fixture', prompt: 'follow up', queue: true, stream: true, afterRequestId: rid(1400) }));
+  });
+  const client = startRoomClient({
+    admission, computerId: 'update-fixture', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: store, logger: () => {},
+    async codeHandler(req, ctx) {
+      calls.push(req.id);
+      if (req.id === rid(1400)) { started.resolve(); await finish.promise; }
+      assert.equal(ctx.signal?.aborted, false);
+      ctx.send({ type: 'done', requestId: req.id, text: 'completed', sessionId: 'saved-session' });
+    },
+  });
+  try {
+    await Promise.all([started.promise, accepted.promise]);
+    const drain = admission.pause();
+    socket.send(JSON.stringify({ id: rid(1402), kind: 'code', repoId: 'fixture', prompt: 'new work', queue: true }));
+    await rejected.promise;
+    finish.resolve();
+    await drain;
+    assert.deepEqual(calls, [rid(1400)]);
+    assert.equal(store.read(rid(1400)).terminated, true);
+    assert.equal(store.read(rid(1401)).terminated, false);
+    assert.equal(store.read(rid(1402)).frames.length, 0);
+    admission.resume();
+    await completed.promise;
+    await admission.pause();
+    assert.deepEqual(calls, [rid(1400), rid(1401)]);
+  } finally {
+    finish.resolve(); client.stop(); await client.drain(); wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+
+test('managed readiness requires a matching relay probe and is lost on disconnect', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const states: boolean[] = [], probes: Record<string, unknown>[] = [];
+  let first!: WebSocket, second!: WebSocket;
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 500 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(check());
+  };
+  wss.on('connection', (ws) => {
+    if (!first) first = ws; else second = ws;
+    ws.on('message', (data) => {
+      const frame = JSON.parse(data.toString());
+      if (frame.type === 'daemon_update_probe') probes.push(frame);
+    });
+  });
+  const client = startRoomClient({
+    computerId: 'readiness-fixture', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: tmpTurnStore(), logger: () => {},
+    updateReadiness: { version: '0.10.0', changed: (ready) => states.push(ready) },
+  });
+  try {
+    await until(() => probes.length === 1);
+    assert.equal(states.includes(true), false, 'open is not authenticated readiness');
+    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', version: '0.9.0' }));
+    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', nonce: randomUUID() }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(states.includes(true), false);
+    first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready' }));
+    await until(() => states.at(-1) === true);
+    first.terminate();
+    await until(() => probes.length === 2);
+    assert.equal(states.at(-1), false);
+    assert.notEqual(probes[0]!.nonce, probes[1]!.nonce);
+    second.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready' }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(states.at(-1), false, 'old connection cannot acknowledge the new one');
+    second.send(JSON.stringify({ ...probes[1], type: 'daemon_update_ready' }));
+    await until(() => states.at(-1) === true);
+    client.stop();
+    assert.equal(states.at(-1), false);
+  } finally {
+    client.stop(); await client.drain(); wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

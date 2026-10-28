@@ -12,6 +12,7 @@ import {
 } from '@lucidity/shared';
 import { AutomationStore } from './store.js';
 import { WorkflowInterrupted } from './workflow.js';
+import type { WorkAdmission } from '../updates/admission.js';
 
 export function nextOccurrence(
   schedule: AutomationSchedule,
@@ -38,6 +39,7 @@ export function nextOccurrence(
 
 export interface AutomationServiceDeps {
   store: AutomationStore;
+  admission?: WorkAdmission;
   resumable?: (job: AutomationJob) => boolean;
   execute: (
     job: AutomationJob,
@@ -63,6 +65,7 @@ export class AutomationService {
     { runId: string; controller: AbortController; done: Promise<void> }
   >();
   private timer?: ReturnType<typeof setInterval>;
+  private unsubscribeResume?: () => void;
   private readonly now: () => Date;
   constructor(private readonly deps: AutomationServiceDeps) {
     this.now = deps.now ?? (() => new Date());
@@ -113,6 +116,7 @@ export class AutomationService {
         this.deps.logger?.(`Automations: ${String(error)}`);
       }
     };
+    this.unsubscribeResume = this.deps.admission?.onResume(tick);
     tick();
     this.timer = setInterval(tick, 30_000);
     this.timer.unref();
@@ -120,6 +124,8 @@ export class AutomationService {
   async stop() {
     clearInterval(this.timer);
     this.timer = undefined;
+    this.unsubscribeResume?.();
+    this.unsubscribeResume = undefined;
     const active = [...this.active.values()];
     for (const entry of active) entry.controller.abort();
     await Promise.allSettled(active.map((entry) => entry.done));
@@ -195,6 +201,13 @@ export class AutomationService {
   }
   async command(raw: AutomationCommand | unknown): Promise<AutomationSnapshot> {
     const command = AutomationCommandSchema.parse(raw);
+    const execute = () => this.executeCommand(command);
+    if (!this.deps.admission) return execute();
+    return command.action === 'cancel'
+      ? this.deps.admission.control(execute)
+      : this.deps.admission.run(execute);
+  }
+  private async executeCommand(command: AutomationCommand): Promise<AutomationSnapshot> {
     let runId: string | undefined,
       jobId: string | undefined,
       message: string | undefined;
@@ -392,6 +405,7 @@ export class AutomationService {
     };
   }
   tick() {
+    if (this.deps.admission?.accepting === false) return;
     const now = this.now();
     this.resumeAccepted(now);
     for (const job of this.deps.store.jobs()) {
@@ -496,7 +510,7 @@ export class AutomationService {
   private executeAccepted(job: AutomationJob, run: AutomationRun) {
     const controller = new AbortController();
     // Microtask admission makes the active marker visible before any executor can finish.
-    const done = Promise.resolve()
+    const execute = () => Promise.resolve()
       .then(async () => {
         try {
           const result = await this.deps.execute(job, run, controller.signal);
@@ -518,6 +532,7 @@ export class AutomationService {
           `Could not persist automation result ${run.id}: ${String(error)}`,
         );
       });
+    const done = this.deps.admission ? this.deps.admission.run(execute) : execute();
     this.active.set(job.id, { runId: run.id, controller, done });
     this.deps.changed?.();
   }

@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { WorkAdmission } from '../updates/admission.js';
 import {
   MAX_CAPTURE_BYTES,
   MAX_CAPTURE_SECONDS,
@@ -32,6 +33,7 @@ const StoredSchema = z.object({
 type Stored = z.infer<typeof StoredSchema>;
 type Options = {
   directory: string;
+  admission?: WorkAdmission;
   transcribe: (
     audio: SpeechAudio,
     signal: AbortSignal,
@@ -47,6 +49,7 @@ export class VoiceCaptureService {
   private readonly controller = new AbortController();
   private running = false;
   private faulted = false;
+  private readonly unsubscribeResume?: () => void;
   constructor(private readonly opts: Options) {
     mkdirSync(opts.directory, { recursive: true, mode: 0o700 });
     for (const name of readdirSync(opts.directory)) {
@@ -74,6 +77,7 @@ export class VoiceCaptureService {
       this.records.set(key, record);
       if (this.terminal(record.receipt)) this.removeAudio(key);
     }
+    this.unsubscribeResume = opts.admission?.onResume(() => this.wake());
     // Remove incomplete writes left before acceptance, never accepted recordings.
     for (const name of readdirSync(opts.directory)) {
       if (
@@ -141,6 +145,8 @@ export class VoiceCaptureService {
         );
       return { ...previous.receipt };
     }
+    if (this.opts.admission?.accepting === false)
+      throw new Error('Computer update in progress. Keep the recording and retry.');
     if (this.faulted)
       throw new Error(
         'Voice capture storage needs attention on your computer.',
@@ -172,7 +178,7 @@ export class VoiceCaptureService {
     return { ...record.receipt };
   }
   wake() {
-    if (this.running || this.faulted || this.controller.signal.aborted) return;
+    if (this.running || this.faulted || this.controller.signal.aborted || this.opts.admission?.accepting === false) return;
     this.running = true;
     // Defer so acceptance can reach the client before model loading starts.
     void Promise.resolve()
@@ -212,54 +218,60 @@ export class VoiceCaptureService {
   }
   private async drain() {
     for (const [key, original] of this.records) {
-      if (this.controller.signal.aborted) return;
+      if (this.controller.signal.aborted || this.opts.admission?.accepting === false) return;
       if (original.receipt.state !== 'queued') continue;
-      let record = original;
-      let actionStarted = false;
-      try {
-        const signal = this.controller.signal;
-        record = this.update(key, record, { state: 'transcribing' });
-        const audio = readFileSync(join(this.opts.directory, `${key}.m4a`));
-        const transcript = await this.opts.transcribe(
-          { format: 'm4a', base64: audio.toString('base64') },
-          signal,
-        );
-        signal.throwIfAborted();
-        if (
-          transcript.durationSeconds > MAX_CAPTURE_SECONDS ||
-          !transcript.text.trim() ||
-          transcript.text.length > 8000
-        )
-          throw new Error('Record a shorter instruction, up to two minutes.');
-        record = this.update(key, record, {
-          state: 'acting',
-          transcript: transcript.text,
-        });
-        actionStarted = true;
-        this.removeAudio(key);
-        const result = await this.opts.act(transcript.text, signal);
-        signal.throwIfAborted();
-        record = this.update(key, record, {
-          state: 'done',
-          result: result.slice(0, 4000),
-        });
-      } catch {
-        if (this.controller.signal.aborted && !actionStarted) {
-          this.update(key, record, { state: 'queued' });
-          return;
-        }
-        // An action may already have caused effects. Do not offer automatic retry.
-        record = this.update(key, record, {
-          state: actionStarted ? 'uncertain' : 'failed',
-          message: actionStarted
-            ? 'The action could not be confirmed. Check Lucidity before recording it again.'
-            : 'The recording could not be processed. Check speech recognition on your computer.',
-        });
-      }
-      if (this.terminal(record.receipt)) this.removeAudio(key);
+      const execute = () => this.processCapture(key, original);
+      if (this.opts.admission) await this.opts.admission.run(execute);
+      else await execute();
     }
   }
+  private async processCapture(key: string, original: Stored) {
+    let record = original;
+    let actionStarted = false;
+    try {
+      const signal = this.controller.signal;
+      record = this.update(key, record, { state: 'transcribing' });
+      const audio = readFileSync(join(this.opts.directory, `${key}.m4a`));
+      const transcript = await this.opts.transcribe(
+        { format: 'm4a', base64: audio.toString('base64') },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (
+        transcript.durationSeconds > MAX_CAPTURE_SECONDS ||
+        !transcript.text.trim() ||
+        transcript.text.length > 8000
+      )
+        throw new Error('Record a shorter instruction, up to two minutes.');
+      record = this.update(key, record, {
+        state: 'acting',
+        transcript: transcript.text,
+      });
+      actionStarted = true;
+      this.removeAudio(key);
+      const result = await this.opts.act(transcript.text, signal);
+      signal.throwIfAborted();
+      record = this.update(key, record, {
+        state: 'done',
+        result: result.slice(0, 4000),
+      });
+    } catch {
+      if (this.controller.signal.aborted && !actionStarted) {
+        this.update(key, record, { state: 'queued' });
+        return;
+      }
+      // An action may already have caused effects. Do not offer automatic retry.
+      record = this.update(key, record, {
+        state: actionStarted ? 'uncertain' : 'failed',
+        message: actionStarted
+          ? 'The action could not be confirmed. Check Lucidity before recording it again.'
+          : 'The recording could not be processed. Check speech recognition on your computer.',
+      });
+    }
+    if (this.terminal(record.receipt)) this.removeAudio(key);
+  }
   stop() {
+    this.unsubscribeResume?.();
     this.controller.abort();
   }
 }

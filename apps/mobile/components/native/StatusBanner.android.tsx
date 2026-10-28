@@ -4,6 +4,8 @@ import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
 import type { ConnState } from './connState';
+import { useComputerUpdates } from '@/hooks/useComputerUpdates';
+import { computerUpdateNotice } from '@/lib/computer-update-notice';
 
 // Shared with the iOS file rather than copied — see connState.ts. Re-exported here too so the
 // two modules present the same names on both platforms; a twin that exports less than the file
@@ -41,6 +43,7 @@ const GAP = 8;
 export function StatusBanner({
   state,
   activityLabel,
+  machine,
   topInset,
   onReconnect,
 }: {
@@ -51,7 +54,8 @@ export function StatusBanner({
   onReconnect: () => void;
   colorScheme: 'dark' | 'light';
 }) {
-  if ((state === 'healthy' && !activityLabel) || state === 'daemonOffline') return null;
+  const update = computerUpdateNotice(useComputerUpdates(), machine);
+  if (!update && ((state === 'healthy' && !activityLabel) || state === 'daemonOffline')) return null;
 
   let label: string;
   let icon: React.ReactNode;
@@ -59,7 +63,10 @@ export function StatusBanner({
   // The one state whose action isn't a retry: the connection is fine, it's just somewhere else.
   // So the button says what it does instead of showing a refresh arrow.
   let useHere = false;
-  if (state === 'healthy') {
+  if (update && state !== 'unauthorized') {
+    label = update.label;
+    icon = update.busy ? <ActivityIndicator size="small" color={BAR_FG} /> : <SfIcon name="exclamationmark.triangle" size={16} color={WARN} />;
+  } else if (state === 'healthy') {
     label = activityLabel!;
     icon = <ActivityIndicator size="small" color={BAR_FG} />;
   } else if (state === 'otherDevice') {

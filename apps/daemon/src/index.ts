@@ -28,6 +28,10 @@ import {
   CONFIG_DIR,
 } from './config.js';
 import { LaneQueue } from './queue.js';
+import { WorkAdmission } from './updates/admission.js';
+import { ManagedDaemonLifecycle } from './updates/managedLifecycle.js';
+import { readFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { LucidRepositoryWorker } from './coding/lucidRouting.js';
 import { computerId } from './room/computer.js';
 import { startLucidInvocations } from './lucidInvocations.js';
@@ -115,6 +119,13 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  const managedLaunch = process.env['LUCIDITY_SUPERVISOR_TOKEN'] !== undefined;
+  if (managedLaunch && process.argv.length > 2)
+    throw new Error('Managed daemon does not accept CLI commands');
+  const managedVersion = managedLaunch
+    ? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string
+    : undefined;
+  const managed = managedLaunch ? new ManagedDaemonLifecycle(managedVersion!) : undefined;
   if (args.command === 'decisions') {
     process.exitCode = await runDecisionsCli(process.argv.slice(3));
     return;
@@ -257,6 +268,7 @@ async function main(): Promise<void> {
   }
 
   if (!turnLogs) throw new Error('Daemon storage is unavailable.');
+  const admission = managed?.admission ?? new WorkAdmission();
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config));
@@ -275,6 +287,7 @@ async function main(): Promise<void> {
     providers,
   });
   const automations = new AutomationService({
+    admission,
     computerName: config.machineName,
     supportedSources: agentAutomation.supportedSources,
     validateInput: (input) => {
@@ -405,21 +418,24 @@ async function main(): Promise<void> {
     daily('09:30'),
   );
   importJobHistory(automationStore, join(CONFIG_DIR, 'runs'));
+  if (!managed) admission.resume();
   automations.start();
 
   // Interactive chat server (lite local gateway): loopback + token auth.
   const roomController = new AbortController();
   const lucidInvocations = startLucidInvocations({
+    admission,
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     mcp: (account, directory) => buildInvocationMcpConfig({ ...config, ...account }, directory),
     executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
-    coding: new LucidRepositoryWorker({ store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
+    coding: new LucidRepositoryWorker({ admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
       computerId: computerId(), executor, queue, signal: roomController.signal, mcp: codingMcp,
       model: config.codeModel, effort: config.codeEffort,
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
   });
   const chatServer = createChatServer({
+    admission,
     signal: roomController.signal,
     config,
     executor: chatExecutor,
@@ -429,6 +445,7 @@ async function main(): Promise<void> {
     chatAgent,
     automations,
   });
+  const chatListening = once(chatServer, 'listening');
   chatServer.listen(config.chatPort, '127.0.0.1');
 
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
@@ -461,6 +478,8 @@ async function main(): Promise<void> {
   });
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
+    admission,
+    updateReadiness: managed ? { version: managedVersion!, changed: (ready) => managed.relayChanged(ready) } : undefined,
     videos,
     speech,
     config,
@@ -575,7 +594,8 @@ async function main(): Promise<void> {
   // Archive-on-merge has no event to hang on (the merge happens on GitHub), so look every few
   // minutes. It asks gh only for worktrees in repositories that turned the setting on.
   const mergedSweep = setInterval(() => {
-    void workspaces.archiveMerged(mergedPrHead).catch(() => {});
+    if (!admission.accepting) return;
+    void admission.run(() => workspaces.archiveMerged(mergedPrHead)).catch(() => {});
   }, 5 * 60_000);
   mergedSweep.unref();
 
@@ -604,10 +624,11 @@ async function main(): Promise<void> {
       `Room dialing ${config.apiUrl}. ${tools}.${shell} ${runtimeVersions}.`,
   );
 
-  let shuttingDown: Promise<void> | undefined;
-  const shutdown = (): Promise<void> => {
-    if (shuttingDown) return shuttingDown;
+  let cleaningUp: Promise<void> | undefined;
+  const cleanup = (): Promise<void> => {
+    if (cleaningUp) return cleaningUp;
     console.error('[daemon] shutting down.');
+    const drained = admission.pause();
     speech.dispose();
     const stoppedAutomations = automations.stop();
     chatServer.close();
@@ -615,8 +636,9 @@ async function main(): Promise<void> {
     clearInterval(mergedSweep);
     roomClient.stop();
     roomController.abort();
-    shuttingDown = (async () => {
+    cleaningUp = (async () => {
       await Promise.all([
+        drained,
         stoppedAutomations,
         roomClient.drain(),
         lucidInvocations.drain(),
@@ -625,15 +647,19 @@ async function main(): Promise<void> {
       await queue.drain();
       turnLogs.close();
       lease?.close();
-      process.exit(0);
-    })().catch((error) => {
+    })();
+    return cleaningUp;
+  };
+  let shuttingDown: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => shuttingDown ??= (managed ? managed.shutdown() : cleanup())
+    .then(() => { process.exit(0); }).catch((error) => {
       console.error(`[daemon] shutdown failed: ${String(error)}`);
       process.exit(1);
     });
-    return shuttingDown;
-  };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  await chatListening;
+  managed?.initialize(cleanup);
 }
 
 main().catch((err) => {

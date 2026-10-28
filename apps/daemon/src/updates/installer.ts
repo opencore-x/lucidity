@@ -1,0 +1,159 @@
+import { createReadStream } from 'node:fs';
+import { mkdir, mkdtemp, readFile, writeFile, rename, rm, rmdir, stat, realpath } from 'node:fs/promises';
+import { join, resolve, relative, isAbsolute } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify, isDeepStrictEqual } from 'node:util';
+import { pipeline } from 'node:stream/promises';
+import { Unpack } from 'tar';
+import { DaemonReleaseSchema, type DaemonRelease, DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
+import { downloadDaemonRelease } from './download.js';
+
+const exec = promisify(execFile);
+const PACKAGE = '@opencorelabs/lucidity';
+const MAX_JSON = 20 * 1024 * 1024;
+
+function safePath(path: string): boolean {
+  return !!path && !/[\\:\0]/.test(path) && path.split('/').every((part) =>
+    !!part && part !== '.' && part !== '..' && !/[. ]$/.test(part) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
+}
+
+async function json(path: string): Promise<any> {
+  if ((await stat(path)).size > MAX_JSON) throw new Error('Runtime metadata exceeds size limit');
+  return JSON.parse(await readFile(path, 'utf8'));
+}
+
+/** Signed archives contain files/directories only, never links, device nodes or local config. */
+async function unpack(archive: string, destination: string, signal?: AbortSignal): Promise<void> {
+  let bytes = 0;
+  let count = 0;
+  const paths = new Set<string>();
+  const output = new Unpack({ cwd: destination, strip: 1, strict: true, noMtime: true, preservePaths: false,
+    maxDecompressionRatio: 100, filter(path, entry) {
+      const clean = path.replace(/\/$/, '');
+      const key = clean.toLowerCase();
+      const type = 'type' in entry ? entry.type : undefined;
+      const allowed = safePath(clean) && (clean === 'package' || clean.startsWith('package/')) &&
+        !clean.split('/').some((part) => /^(?:node_modules|\.npmrc|\.git|\.env(?:\..*)?)$/i.test(part)) &&
+        (type === 'File' || type === 'Directory') && !paths.has(key) &&
+        Number.isSafeInteger(entry.size) && entry.size >= 0 && ++count <= 100_000 && (bytes += entry.size) <= 2 * 1024 ** 3;
+      if (!allowed) { output.abort(new Error('Release archive contains an unsafe or oversized entry')); return false; }
+      paths.add(key);
+      return true;
+    } });
+  await pipeline(createReadStream(archive), output, { signal });
+}
+
+/** Validate the signed lock before invoking npm. Registry packages need immutable integrity. */
+export async function validateRuntimePackage(directory: string, release: DaemonRelease): Promise<void> {
+  const manifest = await json(join(directory, 'package.json'));
+  if (manifest.name !== PACKAGE || manifest.version !== release.version || manifest.type !== 'module')
+    throw new Error('Runtime package identity differs from release');
+  if (manifest.lucidityUpdate?.protocol !== DAEMON_UPDATE_PROTOCOL || manifest.lucidityUpdate?.stateEpoch !== release.stateEpoch)
+    throw new Error('Runtime does not declare the managed update contract');
+  const lock = await json(join(directory, 'npm-shrinkwrap.json'));
+  if (lock.lockfileVersion !== 3 || lock.name !== PACKAGE || lock.version !== release.version || !lock.packages || typeof lock.packages !== 'object')
+    throw new Error('Runtime requires a version-3 published dependency lock');
+  const root = lock.packages[''];
+  if (root?.name !== PACKAGE || root?.version !== release.version ||
+      !isDeepStrictEqual(root.dependencies ?? {}, manifest.dependencies ?? {}) ||
+      !isDeepStrictEqual(root.optionalDependencies ?? {}, manifest.optionalDependencies ?? {}))
+    throw new Error('Runtime dependency lock does not match its manifest');
+  for (const [path, value] of [['', manifest], ...Object.entries(lock.packages)] as [string, any][]) {
+    for (const deps of [value?.dependencies, value?.optionalDependencies, value?.devDependencies]) {
+      for (const spec of Object.values(deps ?? {})) {
+        if (typeof spec !== 'string' || /[\\\0]/.test(spec) ||
+            (/[/:]/.test(spec) && !(path === '' && spec.startsWith('file:vendor/') && safePath(spec.slice(5))) && !/^npm:[@a-zA-Z0-9/_.-]+@[^:/]+$/.test(spec)))
+          throw new Error('Dependency specifier must use the registry or a root vendored package');
+      }
+    }
+  }
+  for (const [path, raw] of Object.entries(lock.packages)) {
+    if (!path) continue;
+    if (!safePath(path) || (!path.startsWith('node_modules/') && !path.startsWith('vendor/')))
+      throw new Error('Dependency lock escapes the runtime');
+    const entry = raw as Record<string, unknown>;
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid locked dependency');
+    if (entry.link) {
+      if (entry.link !== true || typeof entry.resolved !== 'string' || !safePath(entry.resolved) || !entry.resolved.startsWith('vendor/'))
+        throw new Error('Only vendored runtime links are allowed');
+      const target = await realpath(join(directory, entry.resolved));
+      const inside = relative(await realpath(directory), target);
+      if (inside.startsWith('..') || isAbsolute(inside)) throw new Error('Vendored runtime link escapes installation');
+    } else if (path.startsWith('vendor/') && entry.resolved === undefined) {
+      await stat(join(directory, path, 'package.json'));
+    } else {
+      if (typeof entry.resolved !== 'string' || typeof entry.integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.integrity))
+        throw new Error('Every registry dependency needs locked SHA-512 integrity');
+      const url = new URL(entry.resolved);
+      if (url.origin !== 'https://registry.npmjs.org' || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('.tgz'))
+        throw new Error('Dependency lock contains an unsupported download origin');
+    }
+  }
+  for (const entry of ['bin/lucidity.js', 'dist/index.js'])
+    if (!(await stat(join(directory, entry))).isFile()) throw new Error('Runtime entry point is missing');
+}
+
+/** Never install into the global npm prefix or change the current installation. */
+export async function prepareDaemonRuntime(release: DaemonRelease, store: string, options: {
+  /** Bootstrap supplies the npm CLI entry; invoke through Node, never a shell/.cmd file. */
+  npmCli: string;
+  fetch?: typeof fetch;
+  signal?: AbortSignal;
+}): Promise<{ entry: string; cwd: string }> {
+  DaemonReleaseSchema.parse(release);
+  if (!isAbsolute(options.npmCli)) throw new Error('Bootstrap must supply an absolute npm CLI path');
+  const root = resolve(store);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const staging = await mkdtemp(join(root, '.prepare-'));
+  const runtime = join(staging, 'runtime');
+  const destination = join(root, release.version);
+  const signal = AbortSignal.any([AbortSignal.timeout(15 * 60_000), ...(options.signal ? [options.signal] : [])]);
+  try {
+    await mkdir(runtime, { mode: 0o700 });
+    const archive = join(staging, 'release.tgz');
+    await downloadDaemonRelease(release, archive, { fetch: options.fetch, signal });
+    await unpack(archive, runtime, signal);
+    await validateRuntimePackage(runtime, release);
+    const lockBefore = await readFile(join(runtime, 'npm-shrinkwrap.json'));
+    const userConfig = join(staging, 'user.npmrc');
+    const globalConfig = join(staging, 'global.npmrc');
+    await writeFile(userConfig, '', { mode: 0o600 });
+    await writeFile(globalConfig, '', { mode: 0o600 });
+    // Do not inherit npm overrides, auth tokens, NODE_OPTIONS or custom script shells.
+    const env: NodeJS.ProcessEnv = {};
+    for (const key of ['PATH', 'HOME', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'])
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+    const common = ['--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', '--registry=https://registry.npmjs.org/',
+      `--userconfig=${userConfig}`, `--globalconfig=${globalConfig}`, `--cache=${join(staging, 'cache')}`];
+    await exec(process.execPath, [options.npmCli, 'ci', '--install-links=false', ...common],
+      { cwd: runtime, env, signal, timeout: 10 * 60_000, maxBuffer: 1024 * 1024, windowsHide: true });
+    await exec(process.execPath, [options.npmCli, 'ls', '--all', '--json', ...common],
+      { cwd: runtime, env, signal, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    if (!(await readFile(join(runtime, 'npm-shrinkwrap.json'))).equals(lockBefore)) throw new Error('Installer modified the signed dependency lock');
+    await validateRuntimePackage(runtime, release);
+    signal.throwIfAborted();
+    await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(release), { mode: 0o600, flag: 'wx' });
+    // Reclaim only an empty reservation left by a crash before rename. rmdir never
+    // removes an installed runtime, a symlink or any other non-empty directory.
+    try { await mkdir(destination, { mode: 0o700 }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      await rmdir(destination);
+      await mkdir(destination, { mode: 0o700 });
+    }
+    const installed = join(destination, 'runtime');
+    try { await rename(runtime, installed); }
+    catch (error) { await rmdir(destination).catch(() => {}); throw error; }
+    return { entry: join(installed, 'dist/index.js'), cwd: installed };
+  } finally { await rm(staging, { recursive: true, force: true }); }
+}
+
+/** Read a prepared slot against the current signed declaration before launching it. */
+export async function preparedDaemonRuntime(store: string, release: DaemonRelease): Promise<{ entry: string; cwd: string }> {
+  DaemonReleaseSchema.parse(release);
+  const cwd = join(resolve(store), release.version, 'runtime');
+  const receipt = DaemonReleaseSchema.parse(await json(join(cwd, '.lucidity-release.json')));
+  if (!isDeepStrictEqual(receipt, release)) throw new Error('Prepared runtime differs from signed release');
+  await validateRuntimePackage(cwd, release);
+  return { cwd, entry: join(cwd, 'dist/index.js') };
+}
