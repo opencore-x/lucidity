@@ -69,16 +69,12 @@ export class WorkspaceRegistry {
     const key = worker ? conversationId : `${conversationId}:${checkout?.revision ?? '0'}`;
     const legacy = worker?.legacyMessages ?? checkout?.legacyMessages ?? [];
     const entries: OverviewEntry[] = legacy.filter(m => m.role !== 'notice' && m.text.trim()).map(m => ({ role: m.role, text: m.text }));
-    const runs = this.store.commands(conversationId);
-    const cleared = checkout?.clearedThrough ? runs.findIndex(run => run.request.id === checkout.clearedThrough) : -1;
-    for (const run of runs.slice(cleared + 1)) {
-      if (!run.state.terminated || run.request.kind !== 'code') continue;
-      const last = run.state.frames.at(-1)!;
-      if (last.queueAction === 'cancel') continue;
-      entries.push({ role: 'user', text: run.request.prompt });
-      const corrections = this.store.get<Record<string, string>>('overview-steering', run.request.id) ?? {};
+    for (const run of this.store.completedText(conversationId, checkout?.clearedThrough)) {
+      if (run.queueAction === 'cancel') continue;
+      entries.push({ role: 'user', text: run.prompt });
+      const corrections = this.store.get<Record<string, string>>('overview-steering', run.id) ?? {};
       for (const text of Object.values(corrections)) entries.push({ role: 'user', text });
-      entries.push({ role: 'assistant', outcome: String(last.type), text: String(last.text ?? last.message ?? 'No final reply was recorded.') });
+      entries.push({ role: 'assistant', outcome: run.outcome, text: run.text });
     }
     return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry) ?? { status: 'error' } };
   }

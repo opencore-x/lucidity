@@ -185,6 +185,14 @@ export class RuntimeStore {
       AND runs.rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
       ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation, after ?? '')?.session;
   }
+  /** Summary refreshes need prompts and final replies, without decoding tool logs or attachments. */
+  completedText(conversation: string, after?: string): Array<{ id: string; prompt: string; text: string; outcome: string; queueAction: string | null }> {
+    return this.db.prepare(`SELECT id, json_extract(command, '$.prompt') AS prompt,
+      COALESCE(json_extract(terminal, '$.text'), json_extract(terminal, '$.message'), 'No final reply was recorded.') AS text,
+      json_extract(terminal, '$.type') AS outcome, json_extract(terminal, '$.queueAction') AS queueAction
+      FROM runs WHERE conversation=? AND terminal IS NOT NULL AND json_extract(command, '$.kind')='code'
+      AND rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0) ORDER BY rowid`).all(conversation, after ?? '');
+  }
   lastCommand(conversation: string): string | undefined {
     return this.db.prepare('SELECT id FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid DESC LIMIT 1').get(conversation)?.id;
   }
