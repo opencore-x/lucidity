@@ -4,6 +4,7 @@ import {
   type AgentModelOption,
   type ComputerProvider,
   type DaemonConfigView,
+  type WorkspaceModelPreferences,
 } from '@lucidity/shared';
 import { PROVIDER_NAMES } from './providerHandoff';
 
@@ -58,15 +59,17 @@ export function composerModelPreferences(
   config: Pick<DaemonConfigView, `${'chat' | 'code'}${'Provider' | 'Model' | 'Effort'}`> | null,
   role: 'chat' | 'code',
   provider?: ComputerProvider,
-  resume?: string
+  resume?: string,
+  scoped?: WorkspaceModelPreferences | null
 ) {
   const session = sessionPreferences(resume);
   const configuredProvider = config ? (config[`${role}Provider`] ?? 'claude') : undefined;
   const activeProvider = provider ?? session?.provider ?? configuredProvider;
   const retained = session?.provider === activeProvider ? session : undefined;
   const sameProvider = configuredProvider === activeProvider;
-  const model = sameProvider ? config?.[`${role}Model`] : undefined;
-  const effort = sameProvider ? config?.[`${role}Effort`] : undefined;
+  const overrides = scoped?.provider === activeProvider ? scoped : undefined;
+  const model = overrides?.model ?? (sameProvider ? config?.[`${role}Model`] : undefined);
+  const effort = overrides?.effort ?? (sameProvider ? config?.[`${role}Effort`] : undefined);
   return {
     provider: activeProvider,
     model: model && model !== 'default' ? model : (retained?.model ?? model ?? 'default'),
