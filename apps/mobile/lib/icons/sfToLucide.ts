@@ -110,6 +110,8 @@ const MAP: Record<string, LucideIcon> = {
   'text.alignleft': Lucide.AlignLeft,
   'square.stack': Lucide.Layers,
   'tray.full': Lucide.Inbox,
+  archivebox: Lucide.Archive,
+  'chart.bar': Lucide.ChartColumn,
   'shippingbox.fill': Lucide.Package,
   paintpalette: Lucide.Palette,
   camera: Lucide.Camera,
