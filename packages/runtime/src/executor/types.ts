@@ -51,6 +51,8 @@ export interface ExecutorRunInput {
   /** Reasoning-effort level (`--effort`): `low | medium | high | xhigh | max`.
    *  Falls back to the executor default; unset leaves the CLI's own default. */
   effort?: string;
+  /** Choices explicitly scoped to a conversation and its provider. */
+  modelPreferences?: import('@lucidity/shared').WorkspaceModelPreferences;
   /** Hard timeout in ms; the run is aborted/killed if exceeded. */
   timeoutMs?: number;
   /**

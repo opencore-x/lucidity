@@ -56,16 +56,16 @@ export class ProviderRouter implements AgentExecutor {
     const provider = session?.provider ?? input.provider ?? defaults.provider;
     const switched = provider !== defaults.provider;
     // Never pass the newly selected provider's model alias into an existing other-provider thread.
-    const model = switched ? session?.model : (input.model ?? defaults.model);
-    const effort = switched
-      ? session?.effort
-      : (input.effort ?? defaults.effort);
+    const scoped = input.modelPreferences?.provider === provider ? input.modelPreferences : undefined;
+    const model = scoped?.model ?? (switched ? session?.model : (input.model ?? defaults.model));
+    const effort = scoped?.effort ?? (switched ? session?.effort : (input.effort ?? defaults.effort));
     return {
       provider,
       model,
       effort,
       input: {
         ...input,
+        modelPreferences: undefined,
         // These are Lucidity settings, not provider model IDs or effort levels.
         // Omitting overrides also preserves the model on a resumed native thread.
         model: model === 'default' ? undefined : model,
