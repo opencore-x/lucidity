@@ -1,0 +1,33 @@
+import { appendFileSync } from 'node:fs';
+import { DaemonLease } from '../../daemonLease.js';
+import { WorkAdmission } from '../admission.js';
+import { attachUpdateControl } from '../processControl.js';
+
+const trace = (event: string) => appendFileSync(process.env['TEST_TRACE']!, `${JSON.stringify({ event, pid: process.pid, version: process.env['TEST_VERSION'] })}\n`);
+const lease = new DaemonLease(process.env['TEST_CONFIG']!);
+const admission = new WorkAdmission();
+trace('started_paused');
+if (process.env['TEST_MODE'] === 'fail_start') process.exit(23);
+let ran = false;
+const control = attachUpdateControl({
+  version: process.env['TEST_MODE'] === 'wrong_version' ? '99.0.0' : process.env['TEST_VERSION']!,
+  pause() { trace('pause'); return admission.pause(); },
+  resume() {
+    admission.resume();
+    trace('resume');
+    if (!ran && process.env['TEST_WORK_MS']) {
+      ran = true;
+      const finish = admission.enter();
+      trace('work_started');
+      setTimeout(() => { trace('work_finished'); finish(); }, Number(process.env['TEST_WORK_MS']));
+    }
+  },
+  async shutdown() {
+    trace('shutdown');
+    if (process.env['TEST_MODE'] === 'hold_shutdown') await new Promise(() => {});
+    lease.close();
+  },
+});
+if (process.env['TEST_MODE'] === 'fail_relay') process.exit(24);
+trace('relay_ready');
+control.announceReady();

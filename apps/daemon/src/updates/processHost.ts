@@ -1,0 +1,153 @@
+import { fork, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { isAbsolute } from 'node:path';
+import { ControlReplySchema, type ControlReply } from './processControl.js';
+
+export interface RuntimeHost {
+  /** Start with all work sources paused; resolve after process + relay readiness. */
+  start(version: string): Promise<void>;
+  quiesce(): Promise<void>;
+  resume(): Promise<void>;
+  /** Resolve only after process death and proof that no orphan owns the daemon lock. */
+  stop(): Promise<void>;
+}
+
+type Pending = { resolve: (reply: ControlReply) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+
+/** A process driver, not a service installer. Paths must come from a verified runtime store. */
+export class ProcessRuntimeHost implements RuntimeHost {
+  private child?: ChildProcess;
+  private token = '';
+  private version = '';
+  private state: 'stopped' | 'starting' | 'paused' | 'running' | 'draining' = 'stopped';
+  private exited: Promise<void> = Promise.resolve();
+  private pending = new Map<string, Pending>();
+  private busy = false;
+  constructor(private readonly options: {
+    resolveRuntime: (version: string) => Promise<{ entry: string; cwd: string; env?: NodeJS.ProcessEnv }>;
+    /** Acquire/release the daemon's real ownership lock, not a PID existence check. */
+    assertStopped: () => void | Promise<void>;
+    startupTimeoutMs?: number;
+    drainTimeoutMs?: number;
+    commandTimeoutMs?: number;
+    execArgv?: string[];
+  }) {}
+
+  private wait(id: string, timeout: number): Promise<ControlReply> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Daemon ${id === 'ready' ? 'readiness' : 'control'} timed out`));
+      }, timeout);
+      this.pending.set(id, { resolve, reject, timer });
+    });
+  }
+
+  private rejectPending(error: Error) {
+    for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
+    this.pending.clear();
+  }
+
+  private async exclusively(action: () => Promise<void>): Promise<void> {
+    if (this.busy) throw new Error('Another process control operation is in progress');
+    this.busy = true;
+    try { await action(); } finally { this.busy = false; }
+  }
+
+  start(version: string): Promise<void> { return this.exclusively(() => this.startProcess(version)); }
+  quiesce(): Promise<void> { return this.exclusively(() => this.quiesceProcess()); }
+  resume(): Promise<void> { return this.exclusively(() => this.resumeProcess()); }
+  stop(): Promise<void> { return this.exclusively(() => this.stopProcess()); }
+
+  private async startProcess(version: string): Promise<void> {
+    if (this.child) throw new Error('Previous daemon process has not exited');
+    await this.options.assertStopped();
+    const runtime = await this.options.resolveRuntime(version);
+    if (!isAbsolute(runtime.entry) || !isAbsolute(runtime.cwd)) throw new Error('Runtime paths must be absolute');
+    this.version = version;
+    this.token = randomUUID();
+    this.state = 'starting';
+    const ready = this.wait('ready', this.options.startupTimeoutMs ?? 60_000);
+    // Attach the rejection handler before forking; synchronous fork failure also settles ready.
+    void ready.catch(() => {});
+    let child: ChildProcess;
+    try {
+      child = fork(runtime.entry, [], { cwd: runtime.cwd, execPath: process.execPath,
+        execArgv: this.options.execArgv ?? [], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token } });
+    } catch (error) {
+      this.state = 'stopped';
+      this.rejectPending(new Error('Could not launch daemon process', { cause: error }));
+      throw error;
+    }
+    this.child = child;
+    this.exited = new Promise((resolve) => {
+      // close also covers failure to spawn; an error alone is not proof of process death.
+      child.once('close', () => {
+        this.child = undefined;
+        this.state = 'stopped';
+        this.rejectPending(new Error('Daemon exited before completing process control'));
+        resolve();
+      });
+    });
+    child.on('error', (error) => this.rejectPending(error));
+    child.on('message', (raw) => {
+      const parsed = ControlReplySchema.safeParse(raw);
+      if (!parsed.success || parsed.data.token !== this.token || parsed.data.version !== this.version) return;
+      const reply = parsed.data;
+      const id = reply.event === 'ready' && !reply.id ? 'ready' : reply.id;
+      if (!id) return;
+      const pending = this.pending.get(id);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      this.pending.delete(id);
+      if (reply.event === 'error') pending.reject(new Error(reply.message ?? 'Daemon process control failed'));
+      else pending.resolve(reply);
+    });
+    await ready;
+    if (!this.child) throw new Error('Daemon exited after readiness');
+    this.state = 'paused';
+  }
+
+  private async command(command: 'quiesce' | 'resume', timeout: number): Promise<void> {
+    const child = this.child;
+    if (!child?.connected) throw new Error('Daemon control channel is unavailable');
+    const id = randomUUID();
+    const result = this.wait(id, timeout);
+    child.send({ protocol: 1, token: this.token, id, command }, (error) => {
+      if (error) {
+        const pending = this.pending.get(id);
+        if (pending) { clearTimeout(pending.timer); this.pending.delete(id); pending.reject(error); }
+      }
+    });
+    const reply = await result;
+    if (reply.event !== (command === 'quiesce' ? 'quiescent' : 'resumed')) throw new Error('Unexpected process control reply');
+  }
+
+  private async quiesceProcess(): Promise<void> {
+    if (!this.child || this.state === 'starting') throw new Error('Daemon is not ready to drain');
+    this.state = 'draining';
+    await this.command('quiesce', this.options.drainTimeoutMs ?? 10 * 60_000);
+    this.state = 'paused';
+  }
+
+  private async resumeProcess(): Promise<void> {
+    if (!this.child || this.state === 'starting') throw new Error('Daemon is not ready to resume');
+    await this.command('resume', this.options.commandTimeoutMs ?? 10_000);
+    this.state = 'running';
+  }
+
+  private async stopProcess(): Promise<void> {
+    if (this.child) {
+      if (this.state === 'running' || this.state === 'draining') throw new Error('Cannot stop an undrained daemon');
+      if (this.child.connected) this.child.send({ protocol: 1, token: this.token, id: randomUUID(), command: 'shutdown' }, () => {});
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([this.exited, new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Daemon process did not exit; refusing to switch versions')), this.options.commandTimeoutMs ?? 10_000);
+        })]);
+      } finally { clearTimeout(timer); }
+    }
+    await this.options.assertStopped();
+  }
+}

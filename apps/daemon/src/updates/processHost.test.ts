@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { fork } from 'node:child_process';
+import { WorkAdmission } from './admission.js';
+import { ProcessRuntimeHost } from './processHost.js';
+import { DaemonLease } from '../daemonLease.js';
+
+test('admission closes synchronously and drains successes and failures without cancelling them', async () => {
+  const gate = new WorkAdmission();
+  assert.throws(() => gate.enter(), /paused/);
+  gate.resume();
+  const finish = gate.enter();
+  const rejected = gate.run(async () => { throw new Error('work failed'); });
+  let drained = false;
+  const pause = gate.pause().then(() => { drained = true; });
+  assert.equal(gate.accepting, false);
+  await assert.rejects(rejected, /work failed/);
+  assert.equal(drained, false);
+  assert.throws(() => gate.enter(), /paused/);
+  finish(); finish();
+  await pause;
+  assert.equal(gate.activeCount, 0);
+  gate.resume();
+  assert.equal(await gate.run(async () => 42), 42);
+});
+
+async function fixture(run: (host: ProcessRuntimeHost, trace: () => { event: string; pid: number }[], directory: string) => Promise<void>, env: NodeJS.ProcessEnv = {}, timeouts = {}) {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-managed-process-'));
+  const config = join(directory, 'config');
+  const tracePath = join(directory, 'trace');
+  const trace = () => existsSync(tracePath) ? readFileSync(tracePath, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  const host = new ProcessRuntimeHost({
+    resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL('./__fixtures__/managedDaemon.ts', import.meta.url)), cwd: directory,
+      env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, ...env } }),
+    assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
+    execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))],
+    startupTimeoutMs: 5_000, commandTimeoutMs: 2_000, drainTimeoutMs: 2_000, ...timeouts,
+  });
+  try { await run(host, trace, directory); }
+  finally {
+    // Only test-owned PIDs from this isolated fixture. No production process is touched.
+    for (const pid of new Set<number>(trace().map((event) => event.pid))) {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+    }
+    await host.stop().catch(() => {});
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('real child starts paused, drains active work, and exits before the lock becomes available', () => fixture(async (host, trace) => {
+  await host.start('0.10.0');
+  assert.deepEqual(trace().map((item) => item.event), ['started_paused', 'relay_ready']);
+  await host.resume();
+  await assert.rejects(host.stop(), /undrained/);
+  await host.quiesce();
+  assert.deepEqual(trace().map((item) => item.event).slice(-3), ['work_started', 'pause', 'work_finished']);
+  await host.stop();
+  assert.equal(trace().at(-1)?.event, 'shutdown');
+}, { TEST_WORK_MS: '150' }));
+
+test('a timed-out drain resumes the same process without killing active work', () => fixture(async (host, trace) => {
+  await host.start('0.10.0');
+  await host.resume();
+  await assert.rejects(host.quiesce(), /timed out/);
+  await host.resume();
+  assert.equal(new Set(trace().map((item) => item.pid)).size, 1);
+  assert.equal(trace().some((item) => item.event === 'shutdown'), false);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await host.quiesce();
+  await host.stop();
+}, { TEST_WORK_MS: '150' }, { drainTimeoutMs: 40 }));
+
+test('startup and relay failures never open admission', async () => {
+  for (const mode of ['fail_start', 'fail_relay', 'wrong_version']) await fixture(async (host, trace) => {
+    await assert.rejects(host.start('0.10.0'), /exited|timed out/);
+    assert.equal(trace().some((item) => item.event === 'resume'), false);
+    await host.stop();
+  }, { TEST_MODE: mode }, { startupTimeoutMs: 1_500 });
+});
+
+test('shutdown acknowledgement is not process-death proof', () => fixture(async (host, trace) => {
+  await host.start('0.10.0');
+  await assert.rejects(host.stop(), /did not exit/);
+  assert.equal(trace().at(-1)?.event, 'shutdown');
+  await assert.rejects(host.start('0.11.0'), /not exited/);
+}, { TEST_MODE: 'hold_shutdown' }, { commandTimeoutMs: 100 }));
+
+test('an orphan holding the daemon lock prevents a replacement launch', () => fixture(async (host, trace, directory) => {
+  const other = new DaemonLease(join(directory, 'config'));
+  try { await assert.rejects(host.start('0.10.0'), /already running/); assert.deepEqual(trace(), []); }
+  finally { other.close(); }
+}));
+
+test('concurrent launch attempts cannot start two children', () => fixture(async (host, trace) => {
+  const starting = host.start('0.10.0');
+  await assert.rejects(host.start('0.11.0'), /in progress/);
+  await starting;
+  assert.equal(trace().filter((event) => event.event === 'started_paused').length, 1);
+  await host.stop();
+}));
+
+test('supervisor death closes admission and lets the orphan finish active work before exit', () => fixture(async (host, trace, directory) => {
+  const child = fork(fileURLToPath(new URL('./__fixtures__/crashingSupervisor.ts', import.meta.url)), [], {
+    cwd: directory, execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))], stdio: 'ignore',
+    env: { ...process.env, TEST_CONFIG: join(directory, 'config'), TEST_TRACE: join(directory, 'trace'), TEST_VERSION: '0.10.0', TEST_WORK_MS: '600' },
+  });
+  const exit = await new Promise<number | null>((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
+  assert.equal(exit, 77);
+  // Parent death is not proof of daemon death: its work and ownership are still alive.
+  await assert.rejects(host.start('0.10.0'), /already running/);
+  const deadline = Date.now() + 5_000;
+  while (!trace().some((event) => event.event === 'shutdown') && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(trace().map((event) => event.event).slice(-3), ['pause', 'work_finished', 'shutdown']);
+  await host.stop();
+}));
