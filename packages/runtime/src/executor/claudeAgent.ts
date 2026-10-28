@@ -1,3 +1,5 @@
+import { ClaudeSession } from './claudeSession.js';
+import { RetainedSessions, sessionBindingFingerprint, reportSession, type SessionRetention, type SessionObserver } from './sessionRetention.js';
 import { artifactFromToolResult } from '@lucidity/shared';
 import { claudeUsage } from './usage.js';
 import {
@@ -6,7 +8,6 @@ import {
   type AgentCommandOption,
 } from '@lucidity/shared';
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import {
   query,
@@ -210,14 +211,19 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     return { status: 'unsupported', reason: 'Claude SDK 0.3.287 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
   }
   private readonly turns = new LiveTurns();
+  private readonly sessions: RetainedSessions<ClaudeSession>;
   constructor(
     private readonly options: {
       oauthToken?: string;
+      sessionRetention?: SessionRetention;
+      onSessionEvent?: SessionObserver;
       query?: typeof query;
       /** How long to wait for a closing loop after the last background task ends. */
       backgroundGraceMs?: number;
     } = {},
-  ) {}
+  ) {
+    this.sessions = new RetainedSessions((s) => s.close(), (s) => s.isConnected, options.sessionRetention, options.onSessionEvent);
+  }
 
   steer(requestId: string, text: string) {
     return this.turns.steer(requestId, text);
@@ -226,7 +232,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     return this.turns.interrupt(requestId);
   }
   async dispose() {
-    await this.turns.dispose();
+    await Promise.all([this.turns.dispose(), this.sessions.dispose()]);
   }
 
   async usage() {
@@ -348,7 +354,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       throw new Error('Start a conversation before using commands.');
     if (command && input.images?.length)
       throw new Error('Send commands without image attachments.');
-    const incoming = new AsyncQueue<SDKUserMessage>();
+    let session: ClaudeSession | undefined;
+    let reusable = false;
+    let hadAmbientTasks = false;
     let commandOutput = '';
     let compacted = false;
     let cleared = false;
@@ -372,28 +380,36 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         throw new Error('Claude has no active turn to steer.');
       const update = message({ userPrompt: text }, 'now');
       pending.add(update.uuid!);
-      incoming.push(update);
+      session!.incoming.push(update);
     });
     const toolNames = new Map<string, string>();
     let initial = message(input);
     try {
       owner.check();
-      active = (this.options.query ?? query)({
-        prompt: incoming,
-        options: {
-          ...claudeAgentOptions(input, this.options.oauthToken),
-          abortController: owner.controller,
-          ...(input.onRecovery ? { spawnClaudeCodeProcess: (options: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => {
-            const child = spawn(options.command, options.args, { cwd: options.cwd, env: options.env, signal: options.signal, stdio: ['pipe', 'pipe', 'pipe'] });
-            child.stderr.on('data', () => {});
-            try { input.onRecovery!({ pid: child.pid }); }
-            catch (error) { child.kill('SIGKILL'); throw error; }
-            return child;
-          } } : {}),
-        },
-      });
+      const setupStarted = performance.now();
+      const options = claudeAgentOptions(input, this.options.oauthToken);
+      const { resume: _resume, sessionId: _id, canUseTool: _approve, ...binding } = options;
+      const fingerprint = sessionBindingFingerprint(binding);
+      session = await this.sessions.take(input.resume);
+      if (session && session.fingerprint !== fingerprint) {
+        await session.close();
+        reportSession(this.options.onSessionEvent, { action: 'closed', sessionId: input.resume, reason: 'configuration' });
+        session = undefined;
+      }
+      owner.check();
+      const reused = !!session;
+      if (session) session.bind(input, owner.controller.signal, options.canUseTool);
+      else session = new ClaudeSession(this.options.query ?? query, options, fingerprint, input, owner.controller.signal);
+      active = session.query;
       requireClaudeSubscription(await active.accountInfo());
       owner.check();
+      input.onRecovery?.({ ...(session.pid ? { pid: session.pid } : {}),
+        ...(session.sessionId ? { sessionId: session.sessionId } : {}), inspectionDisabled: !!command });
+      if (session.sessionId) yield { type: 'session', sessionId: session.sessionId };
+      reportSession(this.options.onSessionEvent, {
+        action: reused ? 'reused' : input.resume ? 'resumed' : 'started',
+        sessionId: session.sessionId ?? input.resume, durationMs: Math.round(performance.now() - setupStarted),
+      });
       if (command) {
         const supported = findAgentCommand(
           chatCommands(await active.supportedCommands()),
@@ -411,20 +427,22 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         yield { type: 'tool_call', name: `/${commandName}`, phase: 'start' };
       }
       input.onRecovery?.({ turnId: initial.uuid, inspectionDisabled: !!command });
-      incoming.push(initial);
+      session.incoming.push(initial);
       ready = true;
-      for await (const event of active) {
+      for await (const event of session.events()) {
         owner.check();
         if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
+          hadAmbientTasks ||= event.tasks.some((task) => task.ambient);
           background = event.tasks.filter((task) => !task.ambient).length;
           // Finished work normally starts another loop. If none follows (a task was stopped,
           // say), close the input so the query ends and the turn settles with what it has.
           if (!background && carried.length && !grace)
-            grace = setTimeout(() => incoming.end(), this.options.backgroundGraceMs ?? 90_000);
+            grace = setTimeout(() => session!.incoming.end(), this.options.backgroundGraceMs ?? 90_000);
           continue;
         }
         if (grace) { clearTimeout(grace); grace = undefined; }
         if (event.type === 'system' && event.subtype === 'init') {
+          session.sessionId = event.session_id;
           input.onRecovery?.({ sessionId: event.session_id });
           yield { type: 'session', sessionId: event.session_id };
         }
@@ -498,6 +516,11 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           if (input.outputSchema && event.structured_output === undefined)
             throw new Error('Claude did not return the requested structured result.');
           ended = true;
+          session.sessionId = event.session_id;
+          reusable = !command && !hadAmbientTasks && !input.isolateContext && !input.outputSchema;
+          const costUsd = Math.max(0, event.total_cost_usd - session.totalCostUsd);
+          session.totalCostUsd = event.total_cost_usd;
+          session.detach();
           if (command)
             yield { type: 'tool_call', name: `/${commandName}`, phase: 'end' };
           yield {
@@ -514,7 +537,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
                     ? `/${commandName} completed.`
                     : ''),
             sessionId: event.session_id,
-            costUsd: event.total_cost_usd,
+            costUsd,
           };
           return;
         }
@@ -534,10 +557,11 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     } finally {
       ended = true;
       clearTimeout(grace);
-      incoming.end();
       try {
-        active?.close();
-        await active?.return();
+        if (session && reusable && session.sessionId && !owner.controller.signal.aborted) {
+          session.idle();
+          await this.sessions.keep(session.sessionId, session);
+        } else await session?.close();
       } finally { owner.close(); }
     }
   }

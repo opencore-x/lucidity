@@ -703,7 +703,7 @@ test('Claude awaits the query cleanup, not just the message iterator ending', as
     close() { closing = true; },
     async return() { await exit; return { done: true, value: undefined }; },
   })) as unknown as typeof query;
-  const executor = new ClaudeAgentExecutor({ query: fakeQuery });
+  const executor = new ClaudeAgentExecutor({ query: fakeQuery, sessionRetention: { maxIdleSessions: 0 } });
   let finished = false;
   const result = executor.run({ userPrompt: 'work' }).then(() => { finished = true; });
   await new Promise((resolve) => setImmediate(resolve));
