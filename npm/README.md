@@ -126,7 +126,9 @@ and MCP server from isolated global and local installations. A local publication
 uses `npm publish dist/npm/opencorelabs-lucidity-0.9.5.tgz --access public` and may
 require browser authentication. The GitHub publishing command below avoids that
 per-release login once npm trusts the workflow.
-The private workspace packages do not need separate npm publications.
+The private workspace packages do not need separate npm publications. Packing now generates a version-3 `npm-shrinkwrap.json` from the clean staging package with scripts disabled and optional dependencies included. That exact lock travels inside the archive; managed installations use `npm ci` against it.
+
+For local managed-update acceptance, `npm run pack:npm -- --managed` writes a separate candidate to `dist/npm-managed/` and adds the protocol-1 managed runtime declaration. The ordinary publication workflow does not select that directory or enable managed installation. This candidate still needs bootstrap, packaged update/rollback and platform acceptance before a release can enroll computers.
 
 Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.
 

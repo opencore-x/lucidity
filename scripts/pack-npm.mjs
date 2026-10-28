@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { lockNpmPackage } from './lock-npm.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const output = join(root, 'dist/npm');
+const managed = process.argv.includes('--managed');
+if (process.argv.slice(2).some((arg) => arg !== '--managed')) throw new Error('Usage: npm run pack:npm -- [--managed]');
+const output = join(root, managed ? 'dist/npm-managed' : 'dist/npm');
 const staging = mkdtempSync(join(tmpdir(), 'lucidity-npm-'));
 const npm = process.env.npm_execpath;
 if (!npm?.endsWith('npm-cli.js')) throw new Error('Run this script with npm run pack:npm.');
@@ -120,7 +123,8 @@ try {
   const publicManifest = readJson(join(root, 'npm/package.json'));
   const manifest = {
     ...publicManifest,
-    files: [...publicManifest.files, 'vendor', ...(hasSpeechHelper ? ['native'] : [])],
+    ...(managed ? { lucidityUpdate: { protocol: 1, stateEpoch: 1 } } : {}),
+    files: [...publicManifest.files, 'npm-shrinkwrap.json', 'vendor', ...(hasSpeechHelper ? ['native'] : [])],
     dependencies: { ...external, ...Object.fromEntries(internal.map((pkg) => [pkg.name, `file:${vendorPath(pkg.name)}`])) },
   };
   writeJson(join(destination, 'package.json'), manifest);
@@ -147,12 +151,13 @@ try {
     usePrivateZod(join(owner, 'dist'));
     usePrivateZod(join(owner, 'src'));
   }
+  lockNpmPackage(destination, npm, staging);
   const [archive] = JSON.parse(run(['pack', '--ignore-scripts', '--json', '--pack-destination', output], destination, true));
   const paths = archive.files.map((file) => file.path);
   for (const name of Object.keys(versions)) {
     if (!paths.includes(`${vendorPath(name)}/dist/index.js`)) throw new Error(`Archive is missing ${name}`);
   }
-  for (const required of ['bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/assets/lucid-icon.png', 'dist/skills/lucidity-automations/SKILL.md', 'vendor/runtime/dist/persona/lucid.md']) {
+  for (const required of ['npm-shrinkwrap.json', 'bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/updateService.js', 'dist/assets/lucid-icon.png', 'dist/skills/lucidity-automations/SKILL.md', 'vendor/runtime/dist/persona/lucid.md']) {
     if (!paths.includes(required)) throw new Error(`Archive is missing ${required}`);
   }
   if (hasSpeechHelper) {
