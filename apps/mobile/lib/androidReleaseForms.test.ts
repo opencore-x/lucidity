@@ -154,3 +154,102 @@ test('Android standup creation retains a failed draft and can select beyond the 
   assert.equal(root.root.findAllByType('TextField').length, 0);
   await act(async () => root.unmount());
 });
+
+test('Android request validates quantity, preserves a failed form, and saves the latest typed values once', async () => {
+  let closed = 0;
+  let fail = true;
+  const writes: any[] = [];
+  const state = {
+    isPresented: true,
+    organizationId: 'org',
+    request: null,
+    draft: null,
+    close: () => {
+      closed++;
+    },
+    onDismissed() {},
+  };
+  const store = Object.assign(() => state, { getState: () => state });
+  const mutation = {
+    isPending: false,
+    mutateAsync: async (data: any) => {
+      if (fail) {
+        fail = false;
+        throw new Error('Try again');
+      }
+      writes.push(data);
+    },
+  };
+  const { GlobalRequestSheet } = component(
+    '../components/RequestSheet/GlobalRequestSheet.android.tsx',
+    {
+      ...common,
+      'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+      '@react-native-community/datetimepicker': { DateTimePickerAndroid: { open() {} } },
+      '@lucidity/shared': { REQUEST_STATUS_LABELS: {} },
+      '@/stores/requestSheetStore': { useRequestSheetStore: store },
+      '@/lib/androidTheme': { SURFACES: { dark: {} } },
+      '@/lib/fonts': { FONTS: {} },
+      '@/hooks/useRequests': {
+        useRequests: () => ({ data: [] }),
+        useCreateRequest: () => mutation,
+        useUpdateRequest: () => mutation,
+      },
+      '@/hooks/useVoiceInput': { useVoiceInput: () => ({}) },
+      '@/lib/procurement/parseRequest': { parseRequest() {} },
+      '@/lib/reportContent': { openContentReport() {} },
+      './request-assignee-menu': { RequestAssigneeMenu: 'Assignee' },
+    },
+  );
+  let root: any;
+  await act(async () => {
+    root = create(React.createElement(GlobalRequestSheet));
+  });
+  const input = (label: string) =>
+    root.root
+      .findAllByType('TextInput')
+      .find((node: any) => node.props.accessibilityLabel === label);
+  const send = () =>
+    root.root
+      .findAllByType('Pressable')
+      .find((node: any) => node.props.accessibilityLabel === 'Send request');
+  assert.equal(send().props.disabled, true);
+  await act(async () => {
+    input('Request title').props.onChangeText('New lamps');
+    input('Quantity').props.onChangeText('0');
+  });
+  await act(async () => send().props.onPress());
+  assert.ok(
+    root.root
+      .findAllByType('Text')
+      .some((node: any) => String(node.props.children).includes('whole number')),
+  );
+  await act(async () => {
+    input('Quantity').props.onChangeText('4');
+    input('Request notes').props.onChangeText('Keep this draft');
+    root.root.findByType('Switch').props.onValueChange(true);
+  });
+  await act(async () => send().props.onPress());
+  assert.equal(closed, 0);
+  assert.equal(input('Request title').props.value, 'New lamps');
+  assert.ok(
+    root.root.findAllByType('Text').some((node: any) => node.props.children === 'Try again'),
+  );
+  await act(async () => {
+    send().props.onPress();
+    send().props.onPress();
+  });
+  assert.equal(writes.length, 1);
+  assert.equal(closed, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[0])), {
+    organizationId: 'org',
+    kind: 'procurement',
+    title: 'New lamps',
+    quantity: 4,
+    forProjectId: null,
+    dueDate: null,
+    notes: 'Keep this draft',
+    isPrivate: true,
+  });
+  await act(async () => root.unmount());
+});
