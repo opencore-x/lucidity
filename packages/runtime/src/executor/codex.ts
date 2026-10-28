@@ -546,7 +546,7 @@ export class CodexExecutor implements AgentExecutor {
       threadId = thread.thread.id;
       reportSession(this.options.onSessionEvent, {
         action: pooled?.fingerprint === fingerprint ? 'reused' : input.resume && !isEmptySession(input.resume) ? 'resumed' : 'started',
-        sessionId: threadId, durationMs: Math.round(performance.now() - setupStarted),
+        sessionId: threadId, durationMs: Math.round(performance.now() - setupStarted), requestId: input.requestId,
       });
       input.onRecovery?.({ sessionId: threadId });
       const sessionId =

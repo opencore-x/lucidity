@@ -187,11 +187,16 @@ async function main(): Promise<void> {
   process.once('exit', () => lease?.close());
   const ownership = new ExecutionOwnership();
   const turnLogs = args.runNow === undefined ? new TurnLogStore() : undefined;
+  const sessionOptions = (provider: 'claude' | 'codex') => ({
+    sessionRetention: config.sessionRetention?.[provider],
+    onSessionEvent: (event: import('@lucidity/runtime').SessionEvent) =>
+      console.info('[provider-session]', JSON.stringify({ provider, ...event })),
+  });
   const providers = {
     claude: new HealthAwareExecutor(
-      new OwnedExecutor(new RecoveryExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken }), 'claude', turnLogs?.runtime), 'claude', ownership),
+      new OwnedExecutor(new RecoveryExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken, ...sessionOptions('claude') }), 'claude', turnLogs?.runtime), 'claude', ownership),
     ),
-    codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(), 'codex', turnLogs?.runtime), 'codex', ownership)),
+    codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(sessionOptions('codex')), 'codex', turnLogs?.runtime), 'codex', ownership)),
   };
   const controls = new AgentControls(Object.values(providers));
   const executor = new ProviderRouter(providers, () => ({

@@ -1,3 +1,4 @@
+import { resolveSessionRetention, type SessionRetention } from '@lucidity/runtime';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -72,6 +73,8 @@ export interface Capabilities {
 }
 
 export interface DaemonConfig {
+  /** Idle provider process budgets, read at daemon startup. */
+  sessionRetention?: Partial<Record<'claude' | 'codex', SessionRetention>>;
   /** Local recording transcription, independent of the chat/code providers. */
   sttModel?: string;
   /** Master switch for proactive jobs. Existing installations retain their behavior. */
@@ -373,6 +376,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     fail(`${configPath}: "sttModel" must be a speech model ID.`);
 
   return {
+    sessionRetention: parseSessionRetention(obj['sessionRetention']),
     sttModel: sttModel.data,
     apiKey,
     apiUrl,
@@ -846,4 +850,26 @@ function parseDay(value: unknown): number {
     if (idx >= 0) return idx;
   }
   return 0;
+}
+
+/** Keep malformed process budgets from silently disabling or expanding retention. */
+function parseSessionRetention(value: unknown): DaemonConfig['sessionRetention'] {
+  if (value === undefined) return;
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('sessionRetention must be an object keyed by claude or codex.');
+  const result: NonNullable<DaemonConfig['sessionRetention']> = {};
+  for (const [provider, raw] of Object.entries(value)) {
+    if (provider !== 'claude' && provider !== 'codex')
+      throw new Error('sessionRetention supports only claude and codex.');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+        Object.keys(raw).some((key) => key !== 'maxIdleSessions' && key !== 'idleTtlMs'))
+      throw new Error(`sessionRetention.${provider} must contain maxIdleSessions and/or idleTtlMs.`);
+    for (const key of ['maxIdleSessions', 'idleTtlMs']) {
+      if (key in raw && typeof (raw as Record<string, unknown>)[key] !== 'number')
+        throw new Error(`sessionRetention.${provider}.${key} must be a number.`);
+    }
+    try { result[provider] = resolveSessionRetention(raw as SessionRetention); }
+    catch (error) { throw new Error(`sessionRetention.${provider}: ${(error as Error).message}`); }
+  }
+  return result;
 }

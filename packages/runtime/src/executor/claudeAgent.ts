@@ -408,7 +408,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       if (session.sessionId) yield { type: 'session', sessionId: session.sessionId };
       reportSession(this.options.onSessionEvent, {
         action: reused ? 'reused' : input.resume ? 'resumed' : 'started',
-        sessionId: session.sessionId ?? input.resume, durationMs: Math.round(performance.now() - setupStarted),
+        sessionId: session.sessionId ?? input.resume, durationMs: Math.round(performance.now() - setupStarted), requestId: input.requestId,
       });
       if (command) {
         const supported = findAgentCommand(

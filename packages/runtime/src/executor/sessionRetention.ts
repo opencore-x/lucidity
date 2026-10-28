@@ -9,6 +9,7 @@ export interface SessionRetention {
 export interface SessionEvent {
   action: 'started' | 'resumed' | 'reused' | 'retained' | 'closed';
   sessionId?: string;
+  requestId?: string;
   reason?:
     | 'idle'
     | 'capacity'
@@ -49,6 +50,22 @@ export function sessionBindingFingerprint(value: unknown): string {
     .digest('hex');
 }
 
+export function resolveSessionRetention(
+  retention: SessionRetention = {},
+): Required<SessionRetention> {
+  const maxIdleSessions = retention.maxIdleSessions ?? 2;
+  const idleTtlMs = retention.idleTtlMs ?? 3 * 60_000;
+  if (
+    !Number.isInteger(maxIdleSessions) ||
+    maxIdleSessions < 0 ||
+    maxIdleSessions > 32
+  )
+    throw new Error('maxIdleSessions must be an integer from 0 to 32.');
+  if (!Number.isInteger(idleTtlMs) || idleTtlMs < 0 || idleTtlMs > 3_600_000)
+    throw new Error('idleTtlMs must be an integer from 0 to 3600000.');
+  return { maxIdleSessions, idleTtlMs };
+}
+
 /** Idle process ownership. Reopening a session always waits for its old owner to exit. */
 export class RetainedSessions<T> {
   private idle = new Map<
@@ -66,16 +83,9 @@ export class RetainedSessions<T> {
     retention: SessionRetention = {},
     private readonly observer?: SessionObserver,
   ) {
-    this.limit = retention.maxIdleSessions ?? 2;
-    this.idleMs = retention.idleTtlMs ?? 3 * 60_000;
-    if (!Number.isInteger(this.limit) || this.limit < 0 || this.limit > 32)
-      throw new Error('maxIdleSessions must be an integer from 0 to 32.');
-    if (
-      !Number.isInteger(this.idleMs) ||
-      this.idleMs < 0 ||
-      this.idleMs > 3_600_000
-    )
-      throw new Error('idleTtlMs must be an integer from 0 to 3600000.');
+    const limits = resolveSessionRetention(retention);
+    this.limit = limits.maxIdleSessions;
+    this.idleMs = limits.idleTtlMs;
   }
 
   async take(id?: string): Promise<T | undefined> {
