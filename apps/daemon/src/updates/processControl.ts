@@ -82,7 +82,9 @@ export function attachUpdateControl(options: {
   process.on('disconnect', onDisconnect);
   return {
     announceReady() {
-      if (announced || state !== 'starting') throw new Error('Unexpected daemon readiness');
+      // Initialization may finish after the parent has requested shutdown or died.
+      if (announced || state === 'stopping') return;
+      if (state !== 'starting') throw new Error('Unexpected daemon readiness');
       announced = true;
       state = 'paused';
       send('ready');

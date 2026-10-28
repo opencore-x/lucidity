@@ -34,7 +34,7 @@ async function fixture(run: (host: ProcessRuntimeHost, trace: () => { event: str
   const tracePath = join(directory, 'trace');
   const trace = () => existsSync(tracePath) ? readFileSync(tracePath, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
   const host = new ProcessRuntimeHost({
-    resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL('./__fixtures__/managedDaemon.ts', import.meta.url)), cwd: directory,
+    resolveRuntime: async (version) => ({ entry: fileURLToPath(new URL(env['TEST_MANAGED_STARTUP'] ? './__fixtures__/managedStartup.ts' : './__fixtures__/managedDaemon.ts', import.meta.url)), cwd: directory,
       env: { TEST_TRACE: tracePath, TEST_CONFIG: config, TEST_VERSION: version, ...env } }),
     assertStopped: () => { const lease = new DaemonLease(config); lease.close(); },
     execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))],
@@ -117,4 +117,37 @@ test('supervisor death closes admission and lets the orphan finish active work b
     await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(trace().map((event) => event.event).slice(-3), ['pause', 'work_finished', 'shutdown']);
   await host.stop();
+}));
+
+test('managed lifecycle waits for initialization and drains before releasing the real lock', () => fixture(async (host, trace) => {
+  await host.start('0.10.0');
+  assert.deepEqual(trace().map((event) => event.event), ['started_paused', 'initialized']);
+  await host.resume();
+  await host.quiesce();
+  await host.stop();
+  assert.deepEqual(trace().map((event) => event.event), ['started_paused', 'initialized', 'resumed', 'work_started', 'work_finished', 'shutdown']);
+}, { TEST_MANAGED_STARTUP: '1' }));
+
+test('readiness timeout during initialization shuts down without admitting work', () => fixture(async (host, trace) => {
+  await assert.rejects(host.start('0.10.0'), /timed out/);
+  await host.stop();
+  assert.deepEqual(trace().map((event) => event.event), ['started_paused', 'initialized', 'shutdown']);
+}, { TEST_MANAGED_STARTUP: '1', TEST_INITIALIZE_MS: '1600' }, { startupTimeoutMs: 1200, commandTimeoutMs: 5000 }));
+
+test('parent disconnect during managed startup waits for initialization and closes the lease', () => fixture(async (host, trace, directory) => {
+  const child = fork(fileURLToPath(new URL('./__fixtures__/managedStartup.ts', import.meta.url)), [], {
+    cwd: directory, execArgv: ['--import', fileURLToPath(import.meta.resolve('tsx'))], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    env: { ...process.env, LUCIDITY_SUPERVISOR_TOKEN: '31ad44cd-499c-4cff-a2ad-7eb6b8d55c19', TEST_CONFIG: join(directory, 'config'), TEST_TRACE: join(directory, 'trace'), TEST_VERSION: '0.10.0', TEST_INITIALIZE_MS: '500' },
+  });
+  const exited = new Promise<number | null>((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
+  try {
+    const deadline = Date.now() + 5000;
+    while (!trace().some((event) => event.event === 'started_paused') && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(trace().some((event) => event.event === 'started_paused'), true);
+    child.disconnect();
+    assert.equal(await exited, 0);
+    assert.deepEqual(trace().map((event) => event.event), ['started_paused', 'initialized', 'shutdown']);
+    await host.stop();
+  } finally { if (child.exitCode === null) child.kill('SIGKILL'); }
 }));
