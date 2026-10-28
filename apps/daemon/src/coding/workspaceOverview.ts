@@ -69,7 +69,7 @@ export class WorkspaceOverviews {
         systemPrompt,
         userPrompt: JSON.stringify({ previous: overview ?? null, conversation: batch }),
         noTools: true, isolateContext: true, effort: 'low', timeoutMs: 90_000,
-        outputSchema: z.toJSONSchema(ConversationOverviewContentSchema),
+        outputSchema: z.toJSONSchema(ConversationOverviewContentSchema, { target: 'draft-7' }),
       });
       const text = result.text.trim().replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```$/, '');
       const content = ConversationOverviewContentSchema.parse(JSON.parse(text));

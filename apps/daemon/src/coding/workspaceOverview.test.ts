@@ -28,6 +28,7 @@ test('empty conversations do not infer and repeated reads share one isolated gen
   assert.equal(f.calls[0]!.noTools, true);
   assert.equal(f.calls[0]!.isolateContext, true);
   assert.equal(f.calls[0]!.resume, undefined);
+  assert.equal(f.calls[0]!.outputSchema?.$schema, 'http://json-schema.org/draft-07/schema#');
   const saved = f.service.read('a', [entry('Add an Aurora')]);
   assert.equal(saved.status, 'ready');
   assert.equal(saved.overview?.title, content.title);
