@@ -73,6 +73,12 @@ try {
   const help = execFileSync(process.execPath, [cli, '--help'], { cwd: consumer, encoding: 'utf8' });
   assert.match(help, /Run the MCP server over stdio/);
   assert.match(help, /Open guided computer setup/);
+  // Load the packaged update command graph without preparing or starting a service.
+  const updateHelp = spawnSync(process.execPath, [cli, 'updates', 'unknown', 'unused.json'], {
+    cwd: consumer, encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(updateHelp.status, 1);
+  assert.match(updateHelp.stderr, /Usage: lucidity updates prepare\|install\|run\|status/);
   const { RuntimeStore } = await import(pathToFileURL(join(installed, 'dist/runtimeStore.js')).href);
   const ledgerPath = join(consumer, 'run-ledger.sqlite');
   const ledger = new RuntimeStore(ledgerPath);
