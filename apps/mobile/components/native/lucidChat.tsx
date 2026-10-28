@@ -6,6 +6,7 @@ import { ArtifactCards } from '@/components/code/artifact-cards';
 import type { DiffChanges } from '@/lib/diffChanges';
 import { noteChatRender, perf } from '@/lib/perfMeter';
 import { watchFrames } from '@/lib/perfMonitor';
+import { useDockedKeyboard } from '@/hooks/useDockedKeyboard';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
@@ -19,7 +20,6 @@ import {
   TextInput,
   ScrollView as RNScrollView,
   useWindowDimensions,
-  Keyboard,
   Alert,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -1154,32 +1154,7 @@ export function ChatSurface({
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
 
-  // The composer + fabs float a bar's-height above the bottom while the keyboard is down, and ride
-  // flush above the keys while it's up (the keyboard covers the bar — see `bottomInset`). We watch
-  // the keyboard ourselves because SwiftUI owns the avoidance and won't surface it to RN; the
-  // `will` events lead the animation, so the lift eases out in step with the keys rising.
-  const { height: windowHeight } = useWindowDimensions();
-  const [keyboardUp, setKeyboardUp] = React.useState(false);
-  React.useEffect(() => {
-    if (!bottomInset) return;
-    // Sheet dismissal can emit willShow with a full keyboard height positioned
-    // below the screen (hardware keyboard). Only an occluding frame covers the
-    // dock; otherwise dropping its clearance puts Send under the global button.
-    const update = (frame: { screenY: number; height: number }) =>
-      setKeyboardUp(frame.height > 0 && frame.screenY < windowHeight - bottomInset &&
-        frame.screenY + frame.height >= windowHeight - 1);
-    const metrics = Keyboard.metrics();
-    if (metrics) update(metrics);
-    else setKeyboardUp(false);
-    const show = Keyboard.addListener('keyboardWillShow', (event) => update(event.endCoordinates));
-    const change = Keyboard.addListener('keyboardWillChangeFrame', (event) => update(event.endCoordinates));
-    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardUp(false));
-    return () => {
-      show.remove();
-      change.remove();
-      hide.remove();
-    };
-  }, [bottomInset, windowHeight]);
+  const keyboardUp = useDockedKeyboard(bottomInset);
   const liftInset = keyboardUp ? 0 : bottomInset;
   const navbarHasStop = useChatStopStore((state) => state.onStop !== null);
   const stopInNavbar = wide && bottomInset > 0 && !keyboardUp && navbarHasStop;
