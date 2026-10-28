@@ -5,6 +5,12 @@ keeps existing platform-appropriate features in scope. Public iOS and Android
 releases should land within 1–2 days of each other. Neither platform is cleared
 for publication by these checks.
 
+**Current checkpoint, 28 October:** [PR #501](https://github.com/opencore-x/lucidity/pull/501) is open, not merged. Its 11 implementation/evidence commits through `2fa1169a` are pushed on `wt/opencore-lucidity/01a1805f-930e-7323-ab83-ff4055689a92`. The publishing agent reran the complete mobile and SQLite suites at that exact revision: 564 and 46 pass. This handoff follow-up changes documentation only and reuses those results. GitHub's scope job did not start because of failed account payments/spending limits; downstream checks were skipped. No code-review comments were present when reviewed.
+
+Task #525 is the current Play status: English listing text/icon drafts, category/contact information and six declarations are saved and reload-verified. Four declarations remain (reviewer sign-in, content rating, target audience and Data safety), alongside final screenshots/feature graphic and candidate eligibility/permissions checks. The audience decision (adults versus ages 13+) is unresolved. Apple login is explicitly deferred until the owner has the computer. The Console snapshots below are earlier history, not the current outstanding-work list.
+
+Next owners: #522 retains the Android acceptance gaps below; #445/#527 own physical Play install/update and fresh signed candidates; #525 owns store material/privacy declarations; #526 owns working Code/Squad reviewer access; #509 owns final configuration; #508/#511/#512 retain live reporting, message and Apple acceptance; #528 owns authorized submission/publication. Review and integrate PR #501 before building candidates. No merge, candidate build or app publication is authorized by this checkpoint.
+
 This checkout started clean at PR #497 merge commit
 `7884a8477513dfa20322beaf5f04843be7186528`. The updated #522 handoff records the
 production API deployment at 02:57 UTC and verification of migrations 0079–0081.
@@ -37,8 +43,8 @@ and destructive effects; they cannot prove live delivery or backend authorizatio
 
 | Check | Result |
 | --- | --- |
-| Mobile unit tests | 562 pass in the full suite, plus 2 passing chat-action regressions added afterwards. Includes reminder/permission, failure/retry, disabled controls and ordering coverage. |
-| SQLite integration | 46 pass, including reopen, durable retry, account switching and `SQLITE_FULL` recovery. The simulated disk-full log is expected. |
+| Mobile unit tests | 564 pass in the publishing agent's complete rerun at `2fa1169a`, recorded in #522 and PR #501. The preserved original log has 562; two chat regressions were added afterwards and are included in the complete rerun. |
+| SQLite integration | 46 pass, including reopen, durable retry, account switching and `SQLITE_FULL` recovery; the publishing agent also reran all 46 at `2fa1169a`. The simulated disk-full log is expected. |
 | Mobile typecheck/lint | Final typecheck passes; lint has 0 errors and 109 existing warnings. |
 | Android export | Production-mode local Hermes export succeeds with real public mobile configuration, task sync off (before the final chat fix, which passed native Metro bundling and typechecking). No upload/publish. This is JavaScript validation, not a native AAB build. |
 | Reminder native fixture | Day before persists `daysBefore: 1`, `09:00`, `Asia/Kolkata`; None clears `recurringReminder` and `reminderAt`. One-time/readonly/permission contracts pass unit tests; native one-time, completion/undo and physical delivery remain open. Notification delivery is mocked. |
@@ -55,8 +61,7 @@ and destructive effects; they cannot prove live delivery or backend authorizatio
 
 Reproducible fixtures live in `apps/mobile/scripts/android-release-preview`,
 `android-task-preview`, `messaging-safety-preview`, `account-deletion-preview` and
-`chat-preview`. Logs, native accessibility trees and captures are retained under
-`.context/android-522/`. Debug DateTimePicker emits a deprecation warning for its
+`chat-preview`. Before worktree removal, all 47 top-level files from `.context/android-522/` were archived with provenance and a per-file SHA-256 manifest. The archive was hash-verified and saved using Lucidity `attach_file` to Notes at `Artifacts/Lucidity/8c71d63d-9f5a-4df3-9081-1e4d71ab552a/android-522-evidence-2026-10-28.zip` (1,517,874 bytes; SHA-256 `f233a37603b84fa10c29193e0722640d277d383b2d010c1da2aa4ac11cf78d18`). This durable copy contains screenshots, logs, accessibility trees and local test helpers. Rebuildable export assets/bundle are excluded; the export receipt is retained. The later 564-test rerun is recorded in #522/PR #501, not in this archive's older 562-test log. Debug DateTimePicker emits a deprecation warning for its
 supported `onChange` callback; the developer banner was dismissed before retrying.
 Free disk stayed above approximately 3.9 GiB and was around 6.3 GiB after export.
 The emulator became unresponsive during one deletion input attempt. After stopping unused preview servers, a fresh attempt completed the full synthetic flow. No unrelated caches, installed candidates or user work were removed.
@@ -108,9 +113,9 @@ be checked on the final workflows; the checker cannot certify modifiers. Generic
 List.ForEach move/delete gestures also remain unsupported; known reachable tab
 controls are handled explicitly. No blanket claim of 29 blank screens is valid.
 
-## Google Play read-only assessment
+## Historical Google Play read-only assessment
 
-On 28 October the signed-in Console showed an **organization account**, Lucidity
+This was the early 28 October snapshot, superseded by #525 and the current checkpoint above. At that time the signed-in Console showed an **organization account**, Lucidity
 as a **Draft app**, **production inactive**, and internal **0.14.0**, released
 October 26, available to testers but not reviewed. The initial setup dashboard
 locks production behind setup completion.
@@ -141,7 +146,7 @@ A policy checklist alone cannot establish review approval or a launch date.
 
 ## Remaining release gates
 
-Use disposable live accounts for reporting,
+The remaining work is tracked in the current checkpoint above. Use disposable live accounts for reporting,
 moderation, deletion/re-signup, consent/withdrawal, auth/history isolation,
 offline/reconnect, notifications and paired-computer workflows. Verify Notes and
 Journal storage availability explicitly. Build and inspect a fresh signed Android
