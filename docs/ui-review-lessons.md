@@ -229,3 +229,8 @@ pickers rendered as cramped segmented rows, and long action sheets did not scrol
 Check the requested style, disabled behavior and the last option with a realistic
 number of items and larger text. Classify fallback usage separately from missing
 exports; a module without an Android twin is not automatically a broken screen.
+
+The 28 October assignment-card check also reproduced touch interception on an
+Android Open task link inside a message MenuView. Treat task/comment links as
+interactive descendants too: render them outside the native menu and keep a
+direct report action. Verify both the fetched task and the report message ID.
