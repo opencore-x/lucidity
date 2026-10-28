@@ -21,6 +21,7 @@ import { Host } from '@expo/ui/swift-ui';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useDockedKeyboard } from '@/hooks/useDockedKeyboard';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
 import { FONTS } from '@/lib/fonts';
@@ -228,31 +229,20 @@ export default function ThreadScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, newestId]);
 
-  // The composer floats a home-indicator's height above the bottom while the keyboard is
-  // down, and sits flush on the keys while it's up — the keyboard already covers that
-  // space, so keeping the inset there would leave a dead band under the glass.
-  //
-  // iOS gets the `will` events, which lead the animation so the inset eases out in step with
-  // the keys. Android never fires them at all: it only has `did`, so subscribing to `will`
-  // there left `keyboardUp` stuck false for the life of the screen and the inset was never
-  // dropped. Nothing visibly broke, because `TaskComposer.android` measures its own overlap
-  // and lifted the bar correctly regardless — the inset just stayed as dead space behind the
-  // keys. This is a ROUTE, so it can't have a `.android.tsx` twin (`require.context` has no
-  // platform filter and the twin would ship in the iOS bundle); the branch lives here instead.
-  const [keyboardUp, setKeyboardUp] = React.useState(false);
+  // SwiftUI fields and route transitions can outlive a keyboard's will-event. Use the
+  // same completed-frame tracking as Code before removing the iOS safe-area clearance.
+  const iosKeyboardUp = useDockedKeyboard(Platform.OS === 'ios' ? insets.bottom : 0);
+  const [androidKeyboardUp, setAndroidKeyboardUp] = React.useState(false);
   React.useEffect(() => {
-    const ios = Platform.OS === 'ios';
-    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () =>
-      setKeyboardUp(true),
-    );
-    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () =>
-      setKeyboardUp(false),
-    );
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardUp(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardUp(false));
     return () => {
       show.remove();
       hide.remove();
     };
   }, []);
+  const keyboardUp = Platform.OS === 'ios' ? iosKeyboardUp : androidKeyboardUp;
 
   const [replyTo, setReplyTo] = React.useState<ThreadMessage | null>(null);
   const replyToId = replyTo?.id;
