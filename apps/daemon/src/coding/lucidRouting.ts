@@ -1,3 +1,4 @@
+import type { WorkAdmission } from '../updates/admission.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -64,6 +65,7 @@ export class LucidRepositoryWorker implements InvocationCoding {
     mcp?: ExecutorRunInput['mcp']; model?: string; effort?: string;
     onApproval?: (id: string, approval: Parameters<NonNullable<ExecutorRunInput['onApproval']>>[0], signal: AbortSignal, send: (frame: unknown) => void) => Promise<boolean>;
     heartbeatMs?: number;
+    admission?: WorkAdmission;
     request?: (account: InvocationAccount, id: string, action: string, body?: unknown) => Promise<{ routing: InvocationRouting }>;
   }) {}
   private async request(input: RoutingInput, action: string, body?: unknown): Promise<InvocationRouting> {
@@ -84,13 +86,18 @@ export class LucidRepositoryWorker implements InvocationCoding {
     return `repository-runs:${createHash('sha256').update(JSON.stringify(input.account)).digest('hex')}`;
   }
   async handle(input: RoutingInput): Promise<boolean> {
+    const route = () => this.route(input);
+    return this.options.admission ? this.options.admission.run(route) : route();
+  }
+  private async route(input: RoutingInput): Promise<boolean> {
     const key = `${this.bucket(input)}:${input.id}`;
     if (this.active.has(key)) return true;
     const routing = await this.request(input, 'decide', { claimToken: input.claimToken, computerId: this.options.computerId,
       revision: input.claimed.routing?.revision ?? 0, candidates: await routingCandidates(this.options.repos()) });
     if (routing.state === 'general') return false;
     if (routing.state !== 'code' || !input.current()) return true;
-    const work = this.execute(input, routing).catch(() => {
+    const execute = () => this.execute(input, routing);
+    const work = (this.options.admission ? this.options.admission.run(execute) : execute()).catch(() => {
       // Keep receipts and draft. A later tick retries delivery, never an uncertain code run.
     }).finally(() => this.active.delete(key));
     this.active.set(key, work);

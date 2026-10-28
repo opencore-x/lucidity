@@ -7,6 +7,7 @@ import { LucidInvocationSchema, type LucidInvocation, type LucidInvocationContex
 import type { InvocationCoding } from './coding/lucidRouting.js';
 import type { RuntimeStore } from './runtimeStore.js';
 import type { McpWiring } from './mcp/config.js';
+import type { WorkAdmission } from './updates/admission.js';
 
 export interface InvocationAccount { apiUrl: string; apiKey: string }
 export interface InvocationReply { invocation: LucidInvocation; context?: LucidInvocationContext; routing?: InvocationRouting }
@@ -50,13 +51,17 @@ export class LucidInvocationWorker {
   constructor(private readonly options: {
     account: () => InvocationAccount; executor: AgentExecutor; store: RuntimeStore; signal: AbortSignal;
     coding?: InvocationCoding;
+    admission?: WorkAdmission;
     mcp?: (account: InvocationAccount, directory: string) => McpWiring;
     api?: (account: InvocationAccount) => InvocationApi; heartbeatMs?: number;
   }) {}
 
   tick(): Promise<void> {
     if (this.pendingTick) return this.pendingTick;
-    const tick = this.consume().finally(() => { this.pendingTick = undefined; });
+    if (this.options.admission?.accepting === false) return Promise.resolve();
+    const consume = () => this.consume();
+    const work = this.options.admission ? this.options.admission.run(consume) : consume();
+    const tick = work.finally(() => { this.pendingTick = undefined; });
     this.pendingTick = tick;
     return tick;
   }
@@ -72,7 +77,7 @@ export class LucidInvocationWorker {
     const saved = store.list<Receipt>(bucket);
     const ids = new Set([...saved.map((r) => r.id), ...pending.map((r) => r.id)]);
     for (const id of ids) {
-      if (!current()) break;
+      if (!current() || this.options.admission?.accepting === false) break;
       let receipt = store.get<Receipt>(bucket, id) ?? { id, claimToken: randomUUID(), phase: 'claiming' as const };
       const persist = (patch: Partial<Receipt>) => { receipt = { ...receipt, ...patch }; store.set(bucket, id, receipt); };
       try {
@@ -140,7 +145,8 @@ export function startLucidInvocations(options: ConstructorParameters<typeof Luci
     unavailable = true;
   });
   const timer = setInterval(tick, 5000);
-  options.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+  const unsubscribe = options.admission?.onResume(tick);
+  options.signal.addEventListener('abort', () => { clearInterval(timer); unsubscribe?.(); }, { once: true });
   tick();
   return worker;
 }

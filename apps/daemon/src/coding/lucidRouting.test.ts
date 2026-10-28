@@ -9,10 +9,11 @@ import type { AgentExecutor, ExecutorRunInput } from '@lucidity/runtime';
 import type { InvocationRouting, LucidInvocation, LucidInvocationContext } from '@lucidity/shared';
 import { RuntimeStore } from '../runtimeStore.js';
 import { LaneQueue } from '../queue.js';
+import { WorkAdmission } from '../updates/admission.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { checkedEvidence, LucidRepositoryWorker, routingCandidates, type RoutingInput } from './lucidRouting.js';
 
-async function fixture() {
+async function fixture(admission?: WorkAdmission) {
   const root = mkdtempSync(join(tmpdir(), 'lucid-routing-'));
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
   const remote = join(root, 'remote'), repo = join(root, 'repo'), other = join(root, 'other');
@@ -44,7 +45,7 @@ async function fixture() {
     async *runStream(input) { streamCount++; await code(input); yield { type: 'done', text: 'Private code result' }; } };
   const client = { pending: async () => [invocation], act: async () => ({ invocation: { ...invocation }, context, routing: structuredClone(routing) }) };
   const input = (): RoutingInput => ({ account, client, id: invocation.id, claimToken: randomUUID(), claimed: { invocation, context, routing: structuredClone(routing) }, current: () => current && !controller.signal.aborted });
-  const worker = () => new LucidRepositoryWorker({ store, workspaces, repos: () => repos, computerId: routing.computerId, executor, queue: new LaneQueue(), signal: controller.signal, heartbeatMs: 5,
+  const worker = () => new LucidRepositoryWorker({ admission, store, workspaces, repos: () => repos, computerId: routing.computerId, executor, queue: new LaneQueue(), signal: controller.signal, heartbeatMs: 5,
     request: async (_account, _id, action, value) => {
       const body = value as Record<string, any>;
       if (action === 'progress') {
@@ -173,4 +174,30 @@ test('alternative repository context excludes README links outside its root', as
     assert.ok(!f.inputs[0]!.userPrompt.includes('OUTSIDE_REPOSITORY_PRIVATE_CONTENT'));
     assert.ok(f.inputs[0]!.userPrompt.includes('Safe alternative repository reference.'));
   } finally { f.close(); }
+});
+
+
+test('detached repository work remains in the update drain after routing returns', async () => {
+  const admission = new WorkAdmission(), f = await fixture(admission);
+  let finish!: () => void, started!: () => void;
+  const completion = new Promise<void>((resolve) => { finish = resolve; });
+  const running = new Promise<void>((resolve) => { started = resolve; });
+  const worker = f.worker();
+  try {
+    await assert.rejects(worker.handle(f.input()), /paused/);
+    assert.equal(f.inputs.length, 0);
+    admission.resume();
+    f.code = async (input) => { started(); await completion; assert.equal(input.signal?.aborted, false); };
+    await worker.handle(f.input());
+    await running;
+    let drained = false;
+    const drain = admission.pause().then(() => { drained = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(drained, false);
+    finish();
+    await drain;
+    await worker.drain();
+    assert.equal(f.invocation.status, 'completed');
+    assert.deepEqual(f.stages, ['verifying', 'working', 'completed']);
+  } finally { finish(); await worker.drain(); f.close(); }
 });

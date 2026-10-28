@@ -8,9 +8,10 @@ import type { AgentExecutor, ExecutorRunInput } from '@lucidity/runtime';
 import type { LucidInvocation, LucidInvocationContext } from '@lucidity/shared';
 import type { InvocationCoding } from './coding/lucidRouting.js';
 import { RuntimeStore } from './runtimeStore.js';
+import { WorkAdmission } from './updates/admission.js';
 import { LucidInvocationWorker, type InvocationApi } from './lucidInvocations.js';
 
-function fixture() {
+function fixture(admission?: WorkAdmission) {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-invocations-test-'));
   let store = new RuntimeStore(join(dir, 'runtime.sqlite'));
   const account = { apiUrl: 'https://synthetic.invalid', apiKey: 'alice' };
@@ -43,7 +44,7 @@ function fixture() {
     },
   };
   const executor: AgentExecutor = { name: 'fake', run: (input) => { inputs.push(input); return execute(input); } };
-  const worker = (coding?: InvocationCoding, mcp?: ConstructorParameters<typeof LucidInvocationWorker>[0]['mcp']) => new LucidInvocationWorker({ coding, mcp, account: () => account, store, executor,
+  const worker = (coding?: InvocationCoding, mcp?: ConstructorParameters<typeof LucidInvocationWorker>[0]['mcp']) => new LucidInvocationWorker({ admission, coding, mcp, account: () => account, store, executor,
     api: () => client, signal: controller.signal, heartbeatMs: 5 });
   return { worker, invocation, context, inputs, calls, account, controller,
     set execute(value: typeof execute) { execute = value; },
@@ -187,4 +188,37 @@ test('repository routing waits durably without publishing, and general requests 
       assert.ok(!f.calls.some((call) => call.action === 'routing'));
     } finally { f.close(); }
   }
+});
+
+
+test('update pause stops claims while allowing the current invocation to persist and deliver its result', async () => {
+  const admission = new WorkAdmission(), f = fixture(admission);
+  let finish!: () => void, started!: () => void;
+  const completion = new Promise<void>((resolve) => { finish = resolve; });
+  const running = new Promise<void>((resolve) => { started = resolve; });
+  try {
+    const worker = f.worker();
+    await worker.tick();
+    assert.equal(f.calls.length, 0);
+    admission.resume();
+    f.execute = async (input) => {
+      started(); await completion;
+      assert.equal(input.signal?.aborted, false);
+      return { text: 'Finished before restart' };
+    };
+    const tick = worker.tick();
+    await running;
+    let drained = false;
+    const drain = admission.pause().then(() => { drained = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(drained, false);
+    finish();
+    await drain;
+    await tick;
+    assert.equal(f.published, 1);
+    assert.equal(f.invocation.status, 'completed');
+    await worker.tick();
+    assert.equal(f.inputs.length, 1);
+    assert.equal(existsSync(f.inputs[0]!.cwd!), false);
+  } finally { finish(); f.close(); }
 });
