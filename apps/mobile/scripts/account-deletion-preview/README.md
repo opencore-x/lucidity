@@ -22,3 +22,9 @@ simulates a server failure. Retry once more to reach the synthetic signed-out sc
 Keep my account returns to the preview's Account screen.
 
 The fixture does not exercise live Clerk credentials or on-device storage removal.
+
+The same preview also opens the production AI features screen and consent prompt.
+Its API starts with no answer and fails the first consent save; retry must retain
+the disclosure and persist the choice. Check Allow, Turn off, route reopen and the
+prompt's decline action. These requests stay in the fixture and do not contact an
+AI provider. They do not prove server-side cancellation or live account isolation.

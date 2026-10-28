@@ -22,6 +22,9 @@ const mocks = { '@clerk/clerk-expo': 'clerk.ts', 'expo-router': 'router.ts', '@/
 config.resolver.resolveRequest = (context, name, platform) => {
   if (name.startsWith('@babel/runtime/')) return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };
   if (name === '@react-native/assets-registry/registry') return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };
+  if (name === './client' && path.dirname(context.originModulePath) === path.resolve(__dirname, '../../api')) {
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'api.ts') };
+  }
   if (mocks[name]) return { type: 'sourceFile', filePath: path.join(__dirname, mocks[name]) };
   return resolve(context, name.startsWith('@/') ? path.resolve(__dirname, '../..', name.slice(2)) : name, platform);
 };
