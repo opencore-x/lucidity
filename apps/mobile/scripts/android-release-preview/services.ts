@@ -60,3 +60,33 @@ export function RequestAssigneeMenu() {
 export function openContentReport(type: string, id: string) {
   usePreview.setState((state) => ({ writes: [...state.writes, { type, id }] }));
 }
+
+const destinations = ['dash', 'chat', 'search', 'code'].map((key) => ({
+  key,
+  label: key,
+  sfSymbol: 'checkmark',
+  pinned: key === 'dash',
+}));
+export const MIN_BAR_SLOTS = 2;
+export const MAX_BAR_SLOTS = 5;
+export const useNavPrefsStore = create<{
+  barSlots: string[];
+  setBarSlots: (keys: string[]) => void;
+  addSlot: (key: string) => void;
+  removeSlot: (key: string) => void;
+}>((set) => ({
+  barSlots: ['dash', 'chat', 'search'],
+  setBarSlots: (barSlots) => set({ barSlots }),
+  addSlot: (key) => set((state) => ({ barSlots: [...state.barSlots, key] })),
+  removeSlot: (key) =>
+    set((state) => ({ barSlots: state.barSlots.filter((value) => value !== key) })),
+}));
+export function useTabSlots() {
+  const keys = useNavPrefsStore((state) => state.barSlots);
+  return {
+    destinations: keys.map((key) => destinations.find((item) => item.key === key)!),
+    overflow: destinations.filter((item) => !keys.includes(item.key)),
+  };
+}
+export const TabBarPreview = () => null;
+export const useRNBarReserve = () => 0;
