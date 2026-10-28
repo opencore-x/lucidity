@@ -4,6 +4,8 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+// @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
+import { DatabaseSync } from 'node:sqlite';
 import { type ReleaseCatalog, type CompatibleDaemon } from '@lucidity/shared';
 import { UpdateJournal } from './journal.js';
 
@@ -45,7 +47,8 @@ test('client-triggered target survives updater restart and late reports from an 
   journal.recordClient(iphone);
   journal.recordClient({ ...iphone, releaseId: 'ios-old' });
   journal.recordClient(iphone); // Idempotent reconnect.
-  assert.equal(journal.read().clients.length, 3);
+  assert.equal(journal.read().clients.length, 2);
+  assert.equal(journal.allowNewWork({ ...iphone, releaseId: 'ios-old' }), false);
   assert.equal(journal.allowNewWork(ipad), true);
   assert.equal(journal.allowNewWork(iphone), false);
   journal.close();
@@ -60,6 +63,35 @@ test('client-triggered target survives updater restart and late reports from an 
     resumed.commitHealthy('0.10.0');
     assert.equal(resumed.allowNewWork(ipad), true);
     assert.equal(resumed.allowNewWork(iphone), true);
+  } finally { resumed.close(); }
+}));
+
+test('upgrading one device replaces its obsolete constraint but keeps the sleeping iPad', () => fixture((journal) => {
+  journal.recordClient({ ...iphone, releaseId: 'ios-old' });
+  journal.recordClient(ipad);
+  assert.equal(journal.recordClient(iphone), true);
+  assert.deepEqual(journal.read().clients, [iphone, ipad]);
+  assert.equal(journal.recordClient({ ...iphone, releaseId: 'ios-old' }), false);
+  assert.equal(journal.recordClient(iphone), false);
+  assert.deepEqual(journal.read().clients, [iphone, ipad]);
+  const android = { ...catalog.clients[1]!, id: 'android-new', platform: 'android' as const };
+  journal.acceptManifest(signed({ ...catalog, sequence: 2, clients: [...catalog.clients, android] }), keys, now);
+  assert.throws(() => journal.recordClient({ ...iphone, releaseId: android.id }), /platform cannot change/);
+  assert.deepEqual(journal.read().clients, [iphone, ipad]);
+}));
+
+test('restart compacts legacy observations to the highest generation without losing another device', () => fixture((journal, directory) => {
+  // Seed the previous journal format, which retained every observed build.
+  const state = journal.read();
+  journal.close();
+  const db = new DatabaseSync(join(directory, 'updates.sqlite'));
+  db.prepare('UPDATE journal SET value=? WHERE id=1').run(JSON.stringify({ ...state,
+    clients: [{ ...iphone, releaseId: 'ios-old' }, ipad, iphone] }));
+  db.close();
+  const resumed = new UpdateJournal(directory, bootstrap);
+  try {
+    assert.deepEqual(resumed.read().clients, [iphone, ipad]);
+    assert.equal(resumed.decision(environment, now).target?.version, '0.10.0');
   } finally { resumed.close(); }
 }));
 

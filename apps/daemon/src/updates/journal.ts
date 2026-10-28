@@ -8,6 +8,7 @@ import {
   daemonVersionSupported, decideDaemonUpdate, type DaemonInstallation, type DaemonRelease,
   ComputerClientSchema, catalogDaemonSupported, computerClientCompatibility, selectDaemonRelease, assertCatalogEvolution,
   type ComputerClient, type CoordinatedUpdateDecision,
+  type ReleaseCatalog,
 } from '@lucidity/shared';
 import { DaemonLease } from '../daemonLease.js';
 import { ManifestCheckpointSchema, verifyReleaseManifest } from './releases.js';
@@ -34,6 +35,19 @@ const JournalSchema = z.object({
 export type UpdateJournalState = z.infer<typeof JournalSchema>;
 type InstallationEnvironment = Omit<DaemonInstallation, 'version' | 'stateEpoch' | 'channel' | 'failedVersions'>;
 
+function latestClients(policy: ReleaseCatalog, clients: ComputerClient[]): ComputerClient[] {
+  const latest = new Map<string, ComputerClient>();
+  for (const client of clients) {
+    const release = policy.clients.find((entry) => entry.id === client.releaseId);
+    if (!release) throw new Error('Unknown mobile release; refresh the compatibility catalog');
+    const previous = latest.get(client.deviceId);
+    const oldRelease = previous && policy.clients.find((entry) => entry.id === previous.releaseId)!;
+    if (oldRelease && oldRelease.platform !== release.platform) throw new Error('Device platform cannot change');
+    if (!oldRelease || release.generation > oldRelease.generation) latest.set(client.deviceId, client);
+  }
+  return [...latest.values()];
+}
+
 /**
  * Durable transaction journal only. The supervisor must close admissions and await
  * all active work before beginActivation(), and confirm process death before switching.
@@ -58,6 +72,10 @@ export class UpdateJournal {
       }
       const state = this.read();
       if (state.channel !== bootstrap.channel) throw new Error('Changing the installed update channel requires explicit migration');
+      if (state.policy?.schema === 2) {
+        const clients = latestClients(state.policy, state.clients);
+        if (clients.length !== state.clients.length) this.write({ ...state, clients });
+      }
     } catch (error) {
       this.db?.close();
       this.lease.close();
@@ -87,15 +105,17 @@ export class UpdateJournal {
   }
 
   /** Reports must come from the authenticated account's device, never a caller-selected account. */
-  recordClient(report: ComputerClient): void {
+  recordClient(report: ComputerClient): boolean {
     const device = ComputerClientSchema.parse(report);
     const state = this.read();
     const policy = state.policy;
     if (policy?.schema !== 2 || !policy.clients.some((client) => client.id === device.releaseId))
       throw new Error('Unknown mobile release; refresh the compatibility catalog');
-    if (state.clients.some((client) => client.deviceId === device.deviceId && client.releaseId === device.releaseId)) return;
-    // Retain observed releases until explicit retirement: a late old-device report cannot lower requirements.
-    this.write({ ...state, clients: [...state.clients, device] });
+    const clients = latestClients(policy, [...state.clients, device]);
+    if (JSON.stringify(clients) === JSON.stringify(state.clients)) return false;
+    // One latest generation per installation. Other sleeping devices still constrain selection.
+    this.write({ ...state, clients });
+    return true;
   }
 
   /** Explicit device removal only. Disconnect, sleep and socket takeover must not call this. */
