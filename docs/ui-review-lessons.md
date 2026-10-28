@@ -173,6 +173,10 @@ The 28 October conversation-overview preview caught the same issue in a navigati
 
 The subsequent phone review found that the custom overview button's 44-point label made the navigation bar's outer glass oval: UIKit adds horizontal padding around a custom header view. For a simple header icon, use a native symbol bar item so UIKit owns its glass and touch geometry. On iOS 26.5 the revised information item draws a 44-point circle but exposes a 36-point accessibility frame. The native test now verifies actual taps 21 points from the center in all four directions, in addition to square accessibility geometry and inspected dark/light captures. A square child frame alone does not prove circular outer chrome, and an accessibility frame alone does not establish a native bar item's full touch area.
 
+## Summary updates in a half-height sheet
+
+The 28 October phone report found the overview appearing idle until its latest summary arrived. Its progress row followed the saved summary, so a long summary could put the indicator below the visible part of the sheet. Keep loading/generation feedback in the fixed header, with the updated timestamp occupying that row when ready. The overview native fixture now uses a long saved summary, verifies visible feedback before scrolling and after scrolling, and exercises an update completing while the sheet stays open. A short fixture and a screenshot named “updating” did not establish that the feedback was actually visible.
+
 ## Android chat clipping after sending
 
 The 25 October Android review found a sent message missing from both pixels and the accessibility tree after the keyboard resized the list. Its request status remained visible. Native MenuView hosts inside FlatList lost their message view when Android detached clipped children. Disabling `removeClippedSubviews` restored the bubble while retaining FlatList virtualization. The same native send sequence failed without the flag and passed with it. Capture the composer with the keyboard before Send, then separately verify the persisted message after Send; a screenshot name is not evidence that the keyboard was visible.

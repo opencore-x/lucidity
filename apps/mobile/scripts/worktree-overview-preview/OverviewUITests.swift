@@ -45,11 +45,34 @@ final class OverviewUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Worktree experience"].waitForExistence(timeout: 5))
     app.buttons["Close overview"].tap()
     app.navigationBars.buttons.element(boundBy: 0).tap()
-    for state in ["Empty", "Updating", "Failed", "Offline"] {
+    for state in ["Empty", "Loading", "Creating", "Updating", "Refresh completes", "Failed", "Offline"] {
       app.buttons[state].tap()
       app.buttons["Conversation overview"].tap()
       XCTAssertTrue(app.buttons["Close overview"].waitForExistence(timeout: 5))
+      if state == "Loading" || state == "Creating" {
+        let feedback = app.staticTexts[state == "Loading" ? "Loading summary…" : "Creating summary…"]
+        XCTAssertTrue(feedback.waitForExistence(timeout: 5))
+        XCTAssertTrue(feedback.isHittable)
+      }
+      if state == "Updating" || state == "Refresh completes" {
+        let feedback = app.staticTexts["Updating summary…"]
+        XCTAssertTrue(feedback.waitForExistence(timeout: 5))
+        XCTAssertTrue(feedback.isHittable)
+        XCTAssertLessThan(feedback.frame.maxY, app.staticTexts["Worktree experience"].frame.minY)
+        capture(app, "overview-updating-visible")
+        if state == "Updating" {
+          app.swipeUp()
+          app.swipeUp()
+          XCTAssertTrue(feedback.isHittable)
+          capture(app, "overview-updating-scrolled")
+        } else {
+          XCTAssertTrue(app.staticTexts["The latest turn is now included in the summary."].waitForExistence(timeout: 15))
+          XCTAssertFalse(feedback.exists)
+          XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "AI summary · Updated")).firstMatch.isHittable)
+        }
+      }
       if state == "Failed" {
+        XCTAssertFalse(app.staticTexts["Updating summary…"].exists)
         app.buttons["Try again"].tap()
         XCTAssertFalse(app.staticTexts["Couldn’t update the overview."].exists)
       }
@@ -63,6 +86,12 @@ final class OverviewUITests: XCTestCase {
     app.buttons["Conversation overview"].tap()
     XCTAssertTrue(app.staticTexts["Worktree experience"].waitForExistence(timeout: 5))
     capture(app, "overview-other-appearance")
+    app.buttons["Close overview"].tap()
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["Updating"].tap()
+    app.buttons["Conversation overview"].tap()
+    XCTAssertTrue(app.staticTexts["Updating summary…"].waitForExistence(timeout: 5))
+    capture(app, "overview-updating-other-appearance")
     print("OVERVIEW_TREE\n" + app.debugDescription)
   }
 }

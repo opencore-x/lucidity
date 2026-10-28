@@ -30,6 +30,10 @@ const overview: ConversationOverview = {
     { title: 'Conversation summaries', summary: 'Use the top-right button to open a summary with a connected topic history.', decisions: ['Keep the worktree label in the header.', 'Keep the footer free for the composer.'] },
   ],
 };
+const longOverview: ConversationOverview = {
+  ...overview,
+  summary: 'Started with Aurora feedback and a distinct effect for worktree creation. The discussion then moved to the archive toast: preserve its height, leave more space above navigation, and keep the action available for longer. Next came an evolving overview to help identify worktrees and follow changes in direction. The worktree label stays in the header, and the top-right button opens a sheet with connected topics and expandable decisions. The latest refinement makes progress visible while AI updates the summary, keeping the previous version readable until the refreshed version is ready.',
+};
 const messages: AskMessage[] = [
   { id: '1', role: 'user', text: 'Keep the toast height, but give it more space above navigation.', state: 'done' },
   { id: '2', role: 'lucid', text: 'The toast keeps its height, stays for eight seconds, and has more clearance above navigation.', state: 'done' },
@@ -39,7 +43,7 @@ function Menu({ navigation }: any) {
   const { colorScheme, setColorScheme } = useColorScheme();
   return <View style={{ flex: 1, justifyContent: 'center' }}>
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
-    {['Overview', 'Empty', 'Updating', 'Failed', 'Offline'].map(state =>
+    {['Overview', 'Empty', 'Loading', 'Creating', 'Updating', 'Refresh completes', 'Failed', 'Offline'].map(state =>
       <Button key={state} title={state} onPress={() => navigation.navigate('chat', { state })} />)}
   </View>;
 }
@@ -48,7 +52,16 @@ function Chat({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const [open, setOpen] = React.useState(false);
   const [retried, setRetried] = React.useState(false);
+  const [refreshed, setRefreshed] = React.useState(false);
   const state = route.params.state;
+  React.useEffect(() => {
+    if (!open || state !== 'Refresh completes') return;
+    const timer = setTimeout(() => setRefreshed(true), 10_000);
+    return () => clearTimeout(timer);
+  }, [open, state]);
+  const updating = state === 'Updating' || (state === 'Refresh completes' && !refreshed);
+  const currentOverview = ['Empty', 'Loading', 'Creating'].includes(state) ? undefined
+    : updating ? longOverview : refreshed ? { ...overview, summary: 'The latest turn is now included in the summary.', updatedAt: new Date().toISOString() } : overview;
   React.useLayoutEffect(() => {
     navigation.setOptions({ headerTitle: () => <HeaderTitle title="Lucidity" subtitle="Worktree 12" scheme={colorScheme} />,
       ...getOverviewHeaderOptions(() => { Keyboard.dismiss(); setOpen(true); }) });
@@ -58,8 +71,9 @@ function Chat({ navigation, route }: any) {
       dark={colorScheme === 'dark'} scheme={colorScheme} composerRole="code" onSubmit={() => {}}
       topInset={insets.top + 44} placeholder="Ask Lucid" />}</ChatSwitchTransition>
     <ConversationOverviewSheet visible={open} onClose={() => setOpen(false)} label="Worktree 12" repoLabel="opencore/lucidity"
-      overview={state === 'Empty' ? undefined : overview}
-      status={state === 'Empty' ? 'empty' : state === 'Updating' ? 'updating' : 'ready'}
+      overview={currentOverview}
+      status={state === 'Empty' ? 'empty' : updating || state === 'Creating' ? 'updating' : 'ready'}
+      loading={state === 'Loading'}
       notice={state === 'Offline' ? 'Connect your computer to update the overview.' : state === 'Failed' && !retried ? 'Couldn’t update the overview.' : undefined}
       onRetry={state === 'Failed' ? () => setRetried(true) : undefined} />
   </View>;
