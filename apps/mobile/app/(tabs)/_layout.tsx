@@ -21,7 +21,7 @@ import { useAiConsentPrompt } from '@/hooks/useAiConsent';
 import { useEnvStore } from '@/stores/envStore';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { usePendingInviteStore } from '@/stores/pendingInviteStore';
-import { Redirect } from 'expo-router';
+import { Redirect, usePathname } from 'expo-router';
 
 /**
  * The tab shell.
@@ -96,6 +96,7 @@ export default function TabLayout() {
  * `LucidProvider`, so it sits outside its own context and can't call `useLucid()` itself.
  */
 function TabShell() {
+  const pathname = usePathname();
   // Captured above the inflated provider below, so the bar positions against the *real* home
   // indicator rather than against its own reserved height.
   const realInsets = useSafeAreaInsets();
@@ -120,7 +121,8 @@ function TabShell() {
   const attention = Array.from(needsAttention).some((s) => s !== '');
   // Worktrees run in the background; when one needs you, the accessory surfaces it from any tab.
   const worktreeNews = useWorktreeAttentionStore(worktreesHaveNews);
-  const showAccessory = viewing === null && (working || attention || worktreeNews);
+  // Conversation composers reserve the bar itself, so keep the status accessory out of their space.
+  const showAccessory = viewing === null && !pathname.startsWith('/chat/') && (working || attention || worktreeNews);
 
   // Every tab scene runs full-height so content scrolls *behind* the translucent bar; each screen
   // reserves the bar's footprint itself (dashboard pads its ScrollView, the lists add a

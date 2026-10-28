@@ -261,3 +261,15 @@ The 28 October assignment-card check also reproduced touch interception on an
 Android Open task link inside a message MenuView. Treat task/comment links as
 interactive descendants too: render them outside the native menu and keep a
 direct report action. Verify both the fetched task and the report message ID.
+
+
+## Reserve navigation space when moving conversations into tabs
+
+A conversation above the root stack never saw the tab bar. Moving it into Messages
+makes the bar visible, but also puts it inside a safe-area context with bottom zero.
+Pass `useRNBarReserve()` into the RN footer so both the bar and the real home-indicator
+inset are reserved. Keep keyboard avoidance with the existing parent, and keep the
+work-status accessory out of the composer's space. Check the actual bar with typing,
+dismissal, tab switching and back navigation; a standalone chat preview cannot
+establish that the composer clears navigation. Test the router's generated paths
+too so existing conversation links keep their destination and a list to return to.

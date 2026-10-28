@@ -69,9 +69,8 @@ function msSince(start: Date): number {
 /**
  * Voice journal (#368).
  *
- * Lives at the root of the stack rather than inside a tab group, for the reason
- * `app/chat/[id].tsx` gives: a screen whose whole job is a capture control shouldn't be
- * arguing with the tab bar over the bottom of the screen.
+ * Lives at the root of the stack so the voice capture control owns the bottom
+ * of the screen.
  *
  * The design constraint is the car. Nothing here should need reading — one target, one tap
  * to start, one tap to stop, and the words are safe the moment they're transcribed whether
