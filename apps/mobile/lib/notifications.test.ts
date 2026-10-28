@@ -6,9 +6,10 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; }
-function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, any> }) {
+function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, any> }, platform = 'ios') {
   const storage = saved?.storage ?? new Map<string, string>();
   const scheduled = saved?.scheduled ?? new Map<string, any>();
+  const channels: string[] = [];
   const requests: any[] = []; const alerts: unknown[] = [];
   let permissions: () => Promise<{ granted: boolean }> = async () => ({ granted: true });
   let token: () => Promise<{ data: string }> = async () => ({ data: 'ExpoPushToken[synthetic]' });
@@ -19,15 +20,15 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
   const mocks: Record<string, unknown> = {
     'expo-notifications': { setNotificationHandler() {}, AndroidImportance: { HIGH: 4 }, SchedulableTriggerInputTypes: { DATE: 'date' },
       getPermissionsAsync: () => permissions(), requestPermissionsAsync: () => { prompts++; return permissions(); },
-      getExpoPushTokenAsync: () => token(), setNotificationChannelAsync: async () => {},
+      getExpoPushTokenAsync: () => token(), setNotificationChannelAsync: async (id: string) => { channels.push(id); },
       getAllScheduledNotificationsAsync: async () => [...scheduled.values()],
       cancelScheduledNotificationAsync: async (id: string) => { scheduled.delete(id); },
       scheduleNotificationAsync: async (value: any) => { scheduled.set(value.identifier, value); },
     },
     'expo-secure-store': { getItemAsync: async (key: string) => storage.get(key) ?? null,
       setItemAsync: async (key: string, value: string) => { storage.set(key, value); }, deleteItemAsync: async (key: string) => { storage.delete(key); } },
-    'expo-constants': { default: { easConfig: { projectId: 'test-project' }, expoConfig: { ios: { bundleIdentifier: 'com.lucidity.app.dev' } } } },
-    'react-native': { Platform: { OS: 'ios' }, Alert: { alert: (...args: unknown[]) => alerts.push(args) } },
+    'expo-constants': { default: { easConfig: { projectId: 'test-project' }, expoConfig: { ios: { bundleIdentifier: 'com.lucidity.app.dev' }, android: { package: 'com.lucidity.app.dev' } } } },
+    'react-native': { Platform: { OS: platform }, Alert: { alert: (...args: unknown[]) => alerts.push(args) } },
     uuidv7: { uuidv7: () => 'device-id' },
     '@/api/client': { getApiUrl: () => 'https://example.test', apiClient: async () => ({ tasks: eligible ? [{ id: 'task', reminderAt }] : [] }),
       apiFetch: async (url: string, options: RequestInit) => { requests.push({ url, ...options }); return request(); } },
@@ -39,7 +40,7 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
   runInNewContext(output, { exports, require: (name: string) => {
     if (!(name in mocks)) throw new Error(`Unmocked dependency: ${name}`); return mocks[name];
   }, AbortController, setTimeout, clearTimeout, console });
-  return { api: exports as typeof import('./notifications'), scheduled, requests, storage, alerts, reminderAt,
+  return { api: exports as typeof import('./notifications'), scheduled, requests, storage, alerts, reminderAt, channels,
     setEligible: (value: boolean) => { eligible = value; },
     setPermissions: (fn: typeof permissions) => { permissions = fn; }, setToken: (fn: typeof token) => { token = fn; },
     setRequest: (fn: typeof request) => { request = fn; }, prompts: () => prompts };
@@ -122,4 +123,27 @@ test('a late registration response cannot restore signed-out notification state'
   assert.equal(f.storage.has('lucidity-reminder-owner'), false);
   assert.equal(f.storage.has('lucidity-reminder-pending-owner'), false);
   assert.ok(JSON.parse(f.requests[1].body).revision > JSON.parse(f.requests[0].body).revision);
+});
+
+
+test('Android creates the reminder channel before a denied permission and keeps delivery inactive', async () => {
+  const f = setup(undefined, 'android');
+  f.api.setReminderAccount('alice');
+  f.setPermissions(async () => ({ granted: false }));
+  await f.api.reconcileSavedTaskReminder({ id: 'task', title: 'Birthday', recurringReminder: { daysBefore: 1, time: '22:00' } } as any);
+  assert.deepEqual(f.channels, ['task-reminders']);
+  assert.equal(f.prompts(), 1);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.scheduled.size, 0);
+  assert.match(JSON.stringify(f.alerts), /Allow notifications in Settings/);
+});
+
+test('Android registers its package for permitted repeating reminders without a duplicate local alert', async () => {
+  const f = setup(undefined, 'android');
+  f.api.setReminderAccount('alice');
+  await f.api.reconcileSavedTaskReminder({ id: 'task', title: 'Birthday', recurringReminder: { daysBefore: 1, time: '22:00' } } as any);
+  assert.deepEqual(f.channels, ['task-reminders', 'task-mentions']);
+  assert.equal(JSON.parse(f.requests[0].body).appId, 'com.lucidity.app.dev');
+  assert.equal(f.scheduled.size, 0);
+  assert.equal(f.alerts.length, 0);
 });
