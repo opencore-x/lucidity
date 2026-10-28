@@ -457,6 +457,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           accepted: false,
           message: 'Live controls are unavailable on this daemon.',
         };
+    if (req.kind === 'steer' && result.accepted)
+      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt);
     send({ kind: 'control', requestId: req.id, ...result });
     return;
   }
@@ -890,6 +892,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     deferTerminal = false;
     if (signal?.aborted) send({ type: 'cancelled', requestId: req.id });
     else if (terminal) send(terminal);
+    if (req.kind === 'code') deps.workspaces?.refreshOverview(req);
   }
 }
 

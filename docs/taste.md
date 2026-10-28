@@ -135,3 +135,9 @@ On wide iPad chat layouts, keep the composer and bottom navigation visible while
 Keep the active-work aurora full-width, naturally fading out around 70% of the chat area's height on phones and tablets, in both orientations. Size the light columns from the available height; do not mask off the existing width-based glow.
 
 While the selected worktree is archiving, use a distinct aurora with red shades to identify the archive operation. Clear it when archiving finishes or fails; ordinary coding work keeps its existing colors.
+
+On 28 October, the owner liked the archive aurora and requested a third distinct variant while a worktree is created. Keep it scoped to the selected worktree's creation and setup; clear it on completion or failure. The initial implementation uses gold shades; that palette has not yet been reviewed.
+
+## Worktree overview, 28 October 2026
+
+Keep the worktree label beneath the repository name. Replace the top-right plus with an overview button that opens a bottom sheet. The owner approved a short evolving conversation summary with meaningful topic changes connected by fine vertical lines; earlier topics can expand to show decisions. Keep the footer available for the composer. The Notes-style footer and tapping the subtitle were earlier ideas, superseded by the top-right button. The initial implementation and icon still need visual feedback.

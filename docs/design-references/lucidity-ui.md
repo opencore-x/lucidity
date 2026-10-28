@@ -1,5 +1,15 @@
 # Lucidity native UI reference
 
+## Conversation overview, 28 October 2026
+
+iPhone 17 Pro simulator, iOS 26.5, existing development client; synthetic conversation and summary in the [overview fixture](../../apps/mobile/scripts/worktree-overview-preview/README.md). Source `7c494f25` plus the mobile overview patch in this commit. Native interactions passed in both appearances and at accessibility-large text, including opening, topic expansion, dismissal, reopening, retry and empty/offline states. Default-size captures below are from the final fixture with the production chat host. Android has bundle/static checks only; no physical-device or live-model acceptance is implied.
+
+| Surface | Inspected capture |
+| --- | --- |
+| Medium sheet and header launcher, dark | [Native capture](../assets/ui/2026-10-28/worktree-overview-medium-dark.png) |
+| Expanded topic and decisions, dark | [Native capture](../assets/ui/2026-10-28/worktree-overview-expanded-dark.png) |
+| Medium sheet and header launcher, light | [Native capture](../assets/ui/2026-10-28/worktree-overview-medium-light.png) |
+
 Updated 6 October 2026 with recovery and workflow source `99ec936b`; native status-menu source `9c81a6c2` and task-sheet source `a8c0e0d6`; revised planning source `2f1d499d` (iOS) and `f86920a9` (Android), earlier references reviewed against `91a7673f`. Start here before extending the app's visual design, then inspect the relevant source. These are dated native captures with synthetic content, not a promise that every screenshot shows the latest release. HTML and Figma concepts belong in their own studies.
 
 | Surface | Native screenshots | Capture context | What to inspect |

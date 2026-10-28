@@ -48,6 +48,7 @@ export interface WorkerLane {
   repoId: string;
   title: string;
   brief: string;
+  overview?: import('@lucidity/shared').ConversationOverview;
   status: WorkerStatus;
   detail?: string;
   diffStat?: { added: number; removed: number; files: number };
@@ -544,6 +545,7 @@ export function useWorktrees() {
         useToastStore.getState().showToast('Worktree archived', () => {
           void restoreWorker(workerId);
         }, {
+          durationMs: 8000,
           onSettings: () => router.push({ pathname: '/repo-settings', params: { repoId: lane.repoId } }),
         });
       } catch (error) {
@@ -826,6 +828,9 @@ export function useWorktrees() {
     submittedRef.current = {};
     setState(INITIAL);
   }, []);
+  const setOverview = React.useCallback((workerId: string, overview: import('@lucidity/shared').ConversationOverview) => {
+    patchWorker(workerId, { overview });
+  }, [patchWorker]);
   const visible = Object.fromEntries(
     Object.entries(state.workers).filter(
       ([, lane]) => !lane.computerId || lane.computerId === computerId,
@@ -848,6 +853,7 @@ export function useWorktrees() {
     hydrated,
     setViewingWorker,
     refreshWorkers,
+    setOverview,
     runSetup,
     createWorker,
     retrySetup,

@@ -5,6 +5,7 @@ import { createHash as videoAccountHash } from 'node:crypto';
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
+import { WorkspaceOverviews } from './coding/workspaceOverview.js';
 import { join } from 'node:path';
 import {
   ClaudeAgentExecutor,
@@ -271,7 +272,9 @@ async function main(): Promise<void> {
   const admission = managed?.admission ?? new WorkAdmission();
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
-  const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config));
+  const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
+    new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
+      chatExecutor.run({ ...input, signal: roomController.signal }))));
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({

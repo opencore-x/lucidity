@@ -1,0 +1,9 @@
+# Conversation overview preview
+
+From `apps/mobile`, run `LUCIDITY_PORT=4100 node scripts/worktree-overview-preview/metro.config.cjs`. This serves the fixture and its fonts on port 4101. Launch a compatible iOS debug client with `-RCT_jsLocation 127.0.0.1:4101`. The Android debug client needs its packager host set to `10.0.2.2:4101` and `adb reverse tcp:4101 tcp:4101` for fonts.
+
+The header button, header title, chat surface, composer and overview sheet are production components. The conversation and overview are synthetic, based on the Aurora/toast/overview discussion. The menu selects empty, updating, failed and offline states. Retry only changes fixture state. The fixture does not connect to an account, invoke a model or mutate a worktree. It omits the production bottom navigation and repository picker.
+
+On 28 October 2026, `OverviewUITests.swift` passed on the iPhone 17 Pro simulator with iOS 26.5. It checks the 44-point header target, opening, expanding and collapsing the archive topic, closing and reopening, empty/updating/offline states, retry and both appearances. The same interactions passed with accessibility-large text. A subsequent fixture correction added the chat's native host and asserted the sample message is present before opening the sheet; normal-size interactions passed again. Screenshots were inspected before copying them to `docs/assets/ui/2026-10-28`. Source is `7c494f25` plus the accompanying mobile overview change.
+
+Mobile types, focused lint, Android export coverage and both full JavaScript bundle exports pass. The Android emulator's existing client could not be configured during this check, so Android native interactions remain unverified. Physical devices, live model output and deployed app/computer compatibility are outside this fixture. Daemon tests cover incremental summaries, invalid output, cached results, per-conversation isolation, accepted corrections and clearing Main's history.

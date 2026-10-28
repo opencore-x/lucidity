@@ -15,6 +15,21 @@ const workers = {
   delhi: lane('delhi', 'jaquar'),
   chicago: lane('chicago', 'lucidity'),
 };
+test('worktree labels keep their identity alongside an evolving overview title', () => {
+  const worker = { ...lane('one', 'lucidity'), title: 'Worktree 12', overview: {
+    title: 'Worktree experience', summary: 'Now shaping conversation summaries.', updatedAt: '2026-10-28T12:00:00Z',
+    topics: [{ title: 'Overview', summary: 'Discussing the sheet.', decisions: [] }],
+  } };
+  const selected: string[] = [];
+  const groups = workspaceMenuGroups({ repoId: 'lucidity', repoLabel: 'Lucidity', workers: [worker],
+    selectedWorker: 'one', repos: [], attention: [], scrim: '', onWorker: id => selected.push(id),
+    onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
+  const item = groups[1]!.items.find(row => row.id === 'one')!;
+  assert.equal(item.title, 'Worktree 12 · Worktree experience');
+  assert.equal(item.selected, true);
+  item.action();
+  assert.deepEqual(selected, ['one']);
+});
 test('the shared menu puts Main first, scopes worktrees to the repo, and keeps repository switching separate', () => {
   const calls: unknown[] = [];
   const props: WorkspaceMenuProps = {

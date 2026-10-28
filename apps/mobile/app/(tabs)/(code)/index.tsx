@@ -1,6 +1,6 @@
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Keyboard, View } from 'react-native';
 import { sessionProvider, type WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,9 @@ import { pendingSwitch } from '@/lib/providerHandoff';
 import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { ChatSwitchTransition } from '@/components/code/ChatSwitchTransition';
+import { ConversationOverviewSheet } from '@/components/code/ConversationOverviewSheet';
+import { OverviewButton } from '@/components/code/OverviewButton';
+import { useConversationOverview } from '@/hooks/useConversationOverview';
 import { useEnvStore } from '@/stores/envStore';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
@@ -21,7 +24,6 @@ import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import {
   ChatSurface,
   CloneRepoSheet,
-  HeaderNewTabButton,
   HeaderTitle,
   shareConversation,
   promptFor,
@@ -121,6 +123,7 @@ export default function CodeScreen() {
       ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages) || !!worker?.sending;
   const archiving = !!workerId && worktrees.archivingWorkers.has(workerId);
+  const preparing = !worker?.archived && (worker?.setupState === 'creating' || worker?.setup === 'running');
   const workerClearDisabled = !worker?.resume || !commandAvailability.canSend || !!worker?.sending ||
     messages.some((message) => ['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? ''));
   React.useEffect(() => {
@@ -153,6 +156,16 @@ export default function CodeScreen() {
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
   const [prSheetOpen, setPrSheetOpen] = React.useState(false);
+  const [overviewTarget, setOverviewTarget] = React.useState<string | null>(null);
+  const overviewKey = `${computerId}:${draftKey}`;
+  const overviewOpen = overviewTarget === overviewKey;
+  const overview = useConversationOverview({ open: overviewOpen, repoId: activeRepo, workerId,
+    revision: workerId ? undefined : activeRepo ? checkoutContexts[activeRepo]?.revision : undefined });
+  const { setOverview } = worktrees;
+  const savedOverview = overview.data?.overview;
+  React.useEffect(() => {
+    if (workerId && savedOverview) setOverview(workerId, savedOverview);
+  }, [workerId, savedOverview, setOverview]);
 
   // The wheel lists repos only (no general "Lucid" spoke — that lives on its own tab).
   const wheelItems = React.useMemo(
@@ -332,6 +345,7 @@ export default function CodeScreen() {
   }, [voiceInput.error]);
 
   const leaveConversation = () => {
+    setOverviewTarget(null);
     voiceInput.closeSession();
     speak.stop();
     speakNextRef.current = false;
@@ -412,20 +426,20 @@ export default function CodeScreen() {
               getSnapshot={getSnapshot}
             />
           ),
-          headerRight: () => (
-            <HeaderNewTabButton
+          headerRight: () => activeRepo ? (
+            <OverviewButton
               onPress={() => {
-                leaveConversation();
-                setShowWheel(true);
+                Keyboard.dismiss();
+                setOverviewTarget(overviewKey);
               }}
-              scheme={scheme}
             />
-          ),
+          ) : null,
         }}
       />
-      <ChatGlow active={sending && !archiving} scheme={scheme} />
-      <ChatGlow key={workerId ?? 'main'} active={archiving} scheme={scheme} variant="archive" />
-      <ChatBeam thinking={sending && !archiving} scheme={scheme} />
+      <ChatGlow active={sending && !archiving && !preparing} scheme={scheme} />
+      <ChatGlow key={`archive:${workerId ?? 'main'}`} active={archiving} scheme={scheme} variant="archive" />
+      <ChatGlow key={`create:${workerId ?? 'main'}`} active={preparing && !archiving} scheme={scheme} variant="create" />
+      <ChatBeam thinking={sending && !archiving && !preparing} scheme={scheme} />
       {!wheelVisible ? (
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
         // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
@@ -596,6 +610,11 @@ export default function CodeScreen() {
         scheme={scheme}
         colors={colors}
       />
+      <ConversationOverviewSheet key={overviewKey}
+        visible={overviewOpen} label={worker?.title ?? 'Main'} repoLabel={activeRepo ?? ''}
+        overview={savedOverview ?? worker?.overview} status={overview.data?.status}
+        loading={overview.loading} notice={overview.notice}
+        onRetry={overview.retry} onClose={() => setOverviewTarget(null)} />
       {wheelVisible ? (
         <RepoWheel
           items={wheelItems}

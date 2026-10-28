@@ -8,6 +8,7 @@ import { uuidv7 } from 'uuidv7';
 import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry, nextPortBlock, nextWorkerTitle } from './workspaceRegistry.js';
 import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
+import { WorkspaceOverviews } from './workspaceOverview.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function fixture() {
@@ -25,6 +26,36 @@ function fixture() {
   return { root, remote, repo, base, store, registry, repos,
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
+
+test('overviews use completed history, accepted corrections and the current Main revision', async () => {
+  const f = fixture();
+  const prompts: string[] = [];
+  const overviews = new WorkspaceOverviews(f.store, async input => {
+    prompts.push(input.userPrompt);
+    return { text: JSON.stringify({ title: 'Main work', summary: 'Discussing the toast.', topics: [
+      { title: 'Toast', summary: 'Keep its height.', decisions: ['Keep the height.'] }] }) };
+  });
+  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, overviews);
+  try {
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
+      repoId: 'repo', prompt: 'Improve the toast', stream: true };
+    f.store.accept(request);
+    registry.recordOverviewSteering(request.id, 'correction', 'Keep the height');
+    registry.recordOverviewSteering(request.id, 'correction', 'Keep the height');
+    assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
+    f.store.append(request.id, { type: 'done', text: 'Spacing changed.' });
+    f.store.accept({ ...request, id: uuidv7(), workerId: uuidv7(), prompt: 'Other worktree' });
+    registry.refreshOverview(request);
+    await overviews.drain();
+    assert.equal(prompts.length, 1);
+    assert.deepEqual(JSON.parse(prompts[0]!).conversation.map((e: { text: string }) => e.text),
+      ['Improve the toast', 'Keep the height', 'Spacing changed.']);
+    assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'ready');
+    await assert.rejects(registry.command({ action: 'overview', repoId: 'repo', workerId: uuidv7() }), /not registered/);
+    await registry.command({ action: 'clear-history', checkout: true, repoId: 'repo' }, 'clear');
+    assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
+  } finally { await overviews.drain(); f.close(); }
+});
 
 test('Main history imports once, rebuilds after restart and stays separate from workers', async () => {
   const f = fixture();

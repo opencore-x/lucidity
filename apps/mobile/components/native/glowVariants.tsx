@@ -19,8 +19,27 @@ export const TEAL = '#2BC8C8';
 const GREEN = '#34C77B';
 const INDIGO = '#7A6BF0';
 export const VIOLET = '#A759F2';
-export type AuroraVariant = 'work' | 'archive';
-const ARCHIVE_COLORS = ['#FF6B57', '#E63A46', '#B51F3A'] as const;
+export type AuroraVariant = 'work' | 'archive' | 'create';
+const AURORA_STYLES = {
+  work: {
+    colors: [GREEN, TEAL, INDIGO],
+    sway: [0.04, 0.055, 0.048],
+    durations: [5000, 6200, 5600],
+    breathing: false,
+  },
+  archive: {
+    colors: ['#FF6B57', '#E63A46', '#B51F3A'],
+    sway: [0.025, 0.03, 0.025],
+    durations: [3600, 4400, 4000],
+    breathing: true,
+  },
+  create: {
+    colors: ['#FFD66B', '#F5B83D', '#D99524'],
+    sway: [0.035, 0.045, 0.04],
+    durations: [4200, 5200, 4600],
+    breathing: true,
+  },
+} as const;
 
 // ── Shared building blocks ─────────────────────────────────────────────────
 
@@ -116,13 +135,12 @@ function Curtain({
   );
 }
 
-/** Ambient light columns for active work and archive operations. */
+/** Ambient light columns for coding, archiving and preparing worktrees. */
 export function AuroraGlow({ scheme, variant = 'work' }: { scheme: 'dark' | 'light'; variant?: AuroraVariant }) {
   const [{ width: w, height: h }, setSize] = React.useState({ width: 0, height: 0 });
   const reduced = useReducedMotion();
   const a = scheme === 'dark' ? 1 : 0.7;
-  const archiving = variant === 'archive';
-  const colors = archiving ? ARCHIVE_COLORS : [GREEN, TEAL, INDIGO] as const;
+  const { colors, sway, durations, breathing } = AURORA_STYLES[variant];
   return (
     <View
       pointerEvents="none"
@@ -131,9 +149,9 @@ export function AuroraGlow({ scheme, variant = 'work' }: { scheme: 'dark' | 'lig
           ? size : { width: layout.width, height: layout.height })}
       style={[StyleSheet.absoluteFill, { opacity: a }]}>
       {w > 0 && h > 0 ? <>
-        <Curtain w={w * 1.1} h={h} color={colors[0]} cx={w * 0.22} swayPx={w * (archiving ? 0.025 : 0.04)} swayMs={archiving ? 3600 : 5000} tiltDeg={6} id={`au-${variant}-a`} reduced={reduced} breathing={archiving} />
-        <Curtain w={w * 0.8} h={h} color={colors[1]} cx={w * 0.5} swayPx={w * (archiving ? 0.03 : 0.055)} swayMs={archiving ? 4400 : 6200} tiltDeg={8} id={`au-${variant}-b`} reduced={reduced} breathing={archiving} />
-        <Curtain w={w * 1.1} h={h} color={colors[2]} cx={w * 0.78} swayPx={w * (archiving ? 0.025 : 0.048)} swayMs={archiving ? 4000 : 5600} tiltDeg={7} id={`au-${variant}-c`} reduced={reduced} breathing={archiving} />
+        <Curtain w={w * 1.1} h={h} color={colors[0]} cx={w * 0.22} swayPx={w * sway[0]} swayMs={durations[0]} tiltDeg={6} id={`au-${variant}-a`} reduced={reduced} breathing={breathing} />
+        <Curtain w={w * 0.8} h={h} color={colors[1]} cx={w * 0.5} swayPx={w * sway[1]} swayMs={durations[1]} tiltDeg={8} id={`au-${variant}-b`} reduced={reduced} breathing={breathing} />
+        <Curtain w={w * 1.1} h={h} color={colors[2]} cx={w * 0.78} swayPx={w * sway[2]} swayMs={durations[2]} tiltDeg={7} id={`au-${variant}-c`} reduced={reduced} breathing={breathing} />
       </> : null}
     </View>
   );

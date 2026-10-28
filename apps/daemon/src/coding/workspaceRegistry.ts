@@ -11,6 +11,7 @@ import { archiveWorktree, archivedHead, deleteArchivedWorktree, ensureWorkspace,
 import type { CodeTurnRequest } from './runCodeTurn.js';
 import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup.js';
 import { inspectRun, continuationRequest } from './runReview.js';
+import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 
 /** "Worktree 3": the next number this repository has not used. */
 export function nextWorkerTitle(titles: string[]): string {
@@ -37,7 +38,8 @@ type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages
 export class WorkspaceRegistry {
   private lanes = new LaneQueue();
   private setups = new Map<string, Promise<void>>();
-  constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string) {}
+  constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
+    private readonly overviews?: WorkspaceOverviews) {}
 
   private repo(id: string) {
     const repo = resolveRepo(id, this.repos());
@@ -47,12 +49,46 @@ export class WorkspaceRegistry {
   private public(worker: SavedWorker): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____, ...row } = worker;
     return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
+      overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
   }
   list(repoId?: string): WorkerWorkspace[] {
     return this.store.list<SavedWorker>('workers')
       .filter((w) => (!repoId || w.repoId === repoId) && this.repos().some((r) => r.id === w.repoId))
       .map((w) => this.public(w));
+  }
+
+  overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
+    if (!command.repoId) throw new Error('Select a repository.');
+    this.repo(command.repoId);
+    const worker = command.workerId ? this.store.get<SavedWorker>('workers', command.workerId) : undefined;
+    if (command.workerId && (!worker || worker.repoId !== command.repoId))
+      throw new Error('This worktree is not registered in this repository.');
+    const conversationId = worker?.conversationId ?? conversationKey({ kind: 'code', repoId: command.repoId, mode: 'in-place' });
+    const checkout = worker ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
+    const key = worker ? conversationId : `${conversationId}:${checkout?.revision ?? '0'}`;
+    const legacy = worker?.legacyMessages ?? checkout?.legacyMessages ?? [];
+    const entries: OverviewEntry[] = legacy.filter(m => m.role !== 'notice' && m.text.trim()).map(m => ({ role: m.role, text: m.text }));
+    for (const run of this.store.completedText(conversationId, checkout?.clearedThrough)) {
+      if (run.queueAction === 'cancel') continue;
+      entries.push({ role: 'user', text: run.prompt });
+      const corrections = this.store.get<Record<string, string>>('overview-steering', run.id) ?? {};
+      for (const text of Object.values(corrections)) entries.push({ role: 'user', text });
+      entries.push({ role: 'assistant', outcome: run.outcome, text: run.text });
+    }
+    return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry) ?? { status: 'error' } };
+  }
+
+  refreshOverview(request: CodeTurnRequest): void {
+    // Legacy single-session worktrees have no durable worker record to attach an overview to.
+    if (!request.workerId && request.mode !== 'in-place') return;
+    try { this.overview(request); } catch { /* Overview failures cannot change the coding result. */ }
+  }
+
+  recordOverviewSteering(targetId: string, id: string, prompt: string): void {
+    if (this.store.command(targetId)?.kind !== 'code') return;
+    const previous = this.store.get<Record<string, string>>('overview-steering', targetId) ?? {};
+    this.store.set('overview-steering', targetId, { ...previous, [id]: prompt });
   }
   /** How this repository's worktrees are prepared. Nothing is copied or run until the owner sets it. */
   settings(repoId: string): RepoSettings {
@@ -331,6 +367,7 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'overview') return this.overview(command);
     if (command.action === 'model-settings' || command.action === 'save-model-settings') return this.modelSettings(command);
     if (command.action === 'inspect-run' || command.action === 'continue-run') {
       if (!command.repoId) throw new Error('Select a repository.');
