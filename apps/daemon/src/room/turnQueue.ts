@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { HarnessRequestSchema, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
 import { LaneQueue } from '../queue.js';
+import type { WorkAdmission } from '../updates/admission.js';
 
 type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
 type Entry = {
@@ -32,16 +33,19 @@ export class DurableTurnQueue {
   private scheduled = new Set<string>();
   private stopped = false;
   private pumping = false;
+  private readonly unsubscribeResume?: () => void;
   constructor(
     private readonly deps: {
       dir: string;
       logs: TurnLogStore;
       lanes: LaneQueue;
+      admission?: WorkAdmission;
       sendRaw: (frame: unknown) => void;
       execute: (request: Request) => Promise<void>;
       steer?: (targetId: string, prompt: string) => Promise<void>;
     },
   ) {
+    this.unsubscribeResume = deps.admission?.onResume(() => this.wake());
     mkdirSync(deps.dir, { recursive: true, mode: 0o700 });
     for (const entry of deps.logs.runtime.list<Entry>('queue'))
       this.entries.set(entry.request.id, entry);
@@ -243,11 +247,11 @@ export class DurableTurnQueue {
     return { ready: true, resume };
   }
   wake(): void {
-    if (this.stopped || this.pumping || !this.deps.logs.runtime.writable) return;
+    if (this.stopped || this.pumping || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable) return;
     this.pumping = true;
     queueMicrotask(() => {
       this.pumping = false;
-      if (this.stopped || !this.deps.logs.runtime.writable) return;
+      if (this.stopped || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable) return;
       const occupied = new Set<string>();
       for (const [id, entry] of this.entries) {
         const lane = turnLane(entry.request);
@@ -273,31 +277,36 @@ export class DurableTurnQueue {
         void this.deps.lanes
           .run(turnLane(entry.request), async () => {
             const current = this.entries.get(id)!;
-            if (this.stopped || !this.deps.logs.runtime.writable || current.state !== 'queued') return;
-            const previous = this.predecessor(current);
-            if (!previous.ready) return;
-            this.save({ ...current, state: 'running' });
-            this.publish(id, { type: 'queue_state', state: 'running' });
-            await this.deps.execute({
-              ...current.request,
-              resume: previous.resume,
-              queue: false,
-              afterRequestId: undefined,
-            });
-            if (this.terminal(id)?.type === 'done')
-              this.save({
-                ...current,
-                state: 'done',
-                resume: this.session(id),
-              });
-            else
-              this.fail(
-                current,
-                'The turn ended before completion. Review it before resending.',
-              );
-          })
-          .catch((error) => {
-            if (this.deps.logs.runtime.writable) this.fail(this.entries.get(id)!, String(error.message));
+            if (this.stopped || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable || current.state !== 'queued') return;
+            const execute = async () => {
+              try {
+                const previous = this.predecessor(current);
+                if (!previous.ready) return;
+                this.save({ ...current, state: 'running' });
+                this.publish(id, { type: 'queue_state', state: 'running' });
+                await this.deps.execute({
+                  ...current.request,
+                  resume: previous.resume,
+                  queue: false,
+                  afterRequestId: undefined,
+                });
+                if (this.terminal(id)?.type === 'done')
+                  this.save({
+                    ...current,
+                    state: 'done',
+                    resume: this.session(id),
+                  });
+                else
+                  this.fail(
+                    current,
+                    'The turn ended before completion. Review it before resending.',
+                  );
+              } catch (error) {
+                if (this.deps.logs.runtime.writable) this.fail(this.entries.get(id)!, String((error as Error).message));
+              }
+            };
+            if (this.deps.admission) await this.deps.admission.run(execute);
+            else await execute();
           })
           .finally(() => {
             this.scheduled.delete(id);
@@ -351,5 +360,6 @@ export class DurableTurnQueue {
   }
   stop(): void {
     this.stopped = true;
+    this.unsubscribeResume?.();
   }
 }

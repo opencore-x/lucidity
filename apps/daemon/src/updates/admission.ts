@@ -1,13 +1,26 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 /** One gate per managed daemon. Register work before its first asynchronous step. */
 export class WorkAdmission {
   private open = false;
   private active = 0;
   private drained = new Set<() => void>();
+  private resumed = new Set<() => void>();
+  private scope = new AsyncLocalStorage<{ active: boolean }>();
 
   get accepting(): boolean { return this.open; }
   get activeCount(): number { return this.active; }
 
-  resume(): void { this.open = true; }
+  resume(): void {
+    if (this.open) return;
+    this.open = true;
+    for (const listener of this.resumed) listener();
+  }
+
+  onResume(listener: () => void): () => void {
+    this.resumed.add(listener);
+    return () => { this.resumed.delete(listener); };
+  }
 
   /** Closing admission is synchronous; already admitted work is never cancelled. */
   pause(): Promise<void> {
@@ -17,7 +30,12 @@ export class WorkAdmission {
   }
 
   enter(): () => void {
-    if (!this.open) throw new Error('Computer update in progress; new work is paused');
+    if (!this.open && !this.scope.getStore()?.active)
+      throw new Error('Computer update in progress; new work is paused');
+    return this.track();
+  }
+
+  private track(): () => void {
     this.active++;
     let finished = false;
     return () => {
@@ -32,6 +50,17 @@ export class WorkAdmission {
 
   async run<T>(work: () => Promise<T>): Promise<T> {
     const leave = this.enter();
+    const scope = { active: true };
+    return this.scope.run(scope, async () => {
+      try { return await work(); } finally { scope.active = false; leave(); }
+    });
+  }
+
+  /** Cancellation and approval may finish active work, but cannot admit new work. */
+  async control<T>(work: () => Promise<T>): Promise<T> {
+    if (!this.open && !this.active)
+      throw new Error('Computer update in progress; new work is paused');
+    const leave = this.track();
     try { return await work(); } finally { leave(); }
   }
 }
