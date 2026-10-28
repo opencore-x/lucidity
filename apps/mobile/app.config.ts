@@ -134,8 +134,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     // App-owned collection declarations survive clean prebuilds. SDK reason APIs still merge in.
     privacyManifests,
-    // ComposerKeyboard adds native modified-Return handling in both iOS variants.
-    runtimeVersion: iCloudVaultEnabled ? '11-icloud-composer-keyboard' : '8-composer-keyboard',
+    // The app-owned privacy manifest requires a new native iOS build.
+    runtimeVersion: iCloudVaultEnabled ? '12-icloud-privacy' : '9-privacy',
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,
