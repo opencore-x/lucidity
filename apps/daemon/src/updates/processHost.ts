@@ -23,6 +23,8 @@ export class ProcessRuntimeHost implements RuntimeHost {
   private exited: Promise<void> = Promise.resolve();
   private pending = new Map<string, Pending>();
   private busy = false;
+  get hasProcess(): boolean { return this.child !== undefined; }
+  get ready(): boolean { return this.hasProcess && this.state !== 'starting'; }
   constructor(private readonly options: {
     resolveRuntime: (version: string) => Promise<{ entry: string; cwd: string; env?: NodeJS.ProcessEnv }>;
     /** Acquire/release the daemon's real ownership lock, not a PID existence check. */
