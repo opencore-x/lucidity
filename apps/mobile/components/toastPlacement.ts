@@ -6,6 +6,7 @@ import { useChromeInsets } from '@/components/tabbar/chrome';
 // indicator; everywhere else it clears the floating glass tab bar. Anchored on the slash, or
 // the Projects TAB (`/projects`) reads as a pushed project and the toast lands on the bar.
 const PUSHED_ROUTE = /^\/(?:(?:project|milestone|note)\/|settings(?:\/|$))/;
+const TAB_BAR_TOAST_GAP = 16;
 
 /**
  * Where a root-level toast sits. Toasts mount at the root layout, *outside* the inflated
@@ -18,8 +19,9 @@ export function useToastPlacement() {
   const insets = useSafeAreaInsets();
   const chrome = useChromeInsets();
   const overChrome = !PUSHED_ROUTE.test(usePathname());
+  const barGap = overChrome && chrome.bottom > 0 ? TAB_BAR_TOAST_GAP : 0;
   return {
-    bottom: insets.bottom + (overChrome ? chrome.bottom : 8),
+    bottom: insets.bottom + (overChrome ? chrome.bottom : 8) + barGap,
     leading: overChrome ? chrome.left : 0,
   };
 }

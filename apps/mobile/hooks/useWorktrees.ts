@@ -544,6 +544,7 @@ export function useWorktrees() {
         useToastStore.getState().showToast('Worktree archived', () => {
           void restoreWorker(workerId);
         }, {
+          durationMs: 8000,
           onSettings: () => router.push({ pathname: '/repo-settings', params: { repoId: lane.repoId } }),
         });
       } catch (error) {

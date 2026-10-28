@@ -32,7 +32,7 @@ function Preview() {
           .workspaces({ action: 'restore' })
           .then(() => client.invalidateQueries());
       },
-      { onSettings: () => setSettingsOpened(true) }
+      { durationMs: 8000, onSettings: () => setSettingsOpened(true) }
     );
   return (
     <View

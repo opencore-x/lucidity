@@ -10,7 +10,7 @@ interface ToastState {
   showToast: (
     message: string,
     onUndo: () => void,
-    options?: { onSettings?: () => void; actionLabel?: string }
+    options?: { onSettings?: () => void; actionLabel?: string; durationMs?: number }
   ) => void;
   hideToast: () => void;
   handleUndo: () => void;
@@ -33,7 +33,7 @@ export const useToastStore = create<ToastState>((set, get) => ({
 
     const newTimerId = setTimeout(() => {
       set({ visible: false, message: '', actionLabel: 'Undo', onUndo: null, onSettings: null, timerId: null });
-    }, TOAST_DURATION);
+    }, options?.durationMs ?? TOAST_DURATION);
 
     set({
       visible: true,
