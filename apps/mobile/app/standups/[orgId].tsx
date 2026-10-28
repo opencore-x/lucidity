@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, ActivityIndicator, Alert } from 'react-native';
+import { View, ActivityIndicator, Alert, Platform, Keyboard } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Host,
@@ -11,6 +11,8 @@ import {
   Button,
   Image,
   Text as UIText,
+  TextField,
+  Picker,
 } from '@expo/ui/swift-ui';
 import {
   listStyle,
@@ -22,6 +24,9 @@ import {
   contentShape,
   shapes,
   padding,
+  disabled,
+  pickerStyle,
+  tag,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -62,9 +67,15 @@ export default function StandupsScreen() {
     [allProjects, orgId],
   );
 
+  const [creating, setCreating] = React.useState(false);
+  const [name, setName] = React.useState('');
+  const [projectId, setProjectId] = React.useState('');
+  const [createError, setCreateError] = React.useState<string | null>(null);
+  const saving = React.useRef(false);
+
   const isAdmin = org?.viewerRole === 'owner' || org?.viewerRole === 'admin';
 
-  // Name first, then which project it's for. Two prompts rather than a form,
+  // On iOS, name first, then which project it's for. Two prompts rather than a form,
   // because a standup is two facts and a sheet for it would be more screen than
   // decision. Multi-project standups exist server-side; this creates the common
   // one-project case and the rest can be added when someone actually needs it.
@@ -74,6 +85,13 @@ export default function StandupsScreen() {
         'No projects yet',
         'A standup covers a project — that is who ends up in it. Make one first.',
       );
+      return;
+    }
+    if (Platform.OS === 'android') {
+      setName('');
+      setProjectId(orgProjects[0].id);
+      setCreateError(null);
+      setCreating(true);
       return;
     }
     Alert.prompt('New standup', 'What is this team called?', [
@@ -108,6 +126,29 @@ export default function StandupsScreen() {
       },
     ]);
   }, [orgProjects, createStandup]);
+
+  const saveAndroidStandup = async () => {
+    if (
+      !isAdmin ||
+      !name.trim() ||
+      !orgProjects.some((project) => project.id === projectId) ||
+      saving.current
+    )
+      return;
+    saving.current = true;
+    setCreateError(null);
+    try {
+      await createStandup.mutateAsync({ title: name.trim(), projectIds: [projectId] });
+      setCreating(false);
+      Keyboard.dismiss();
+    } catch (error) {
+      setCreateError(
+        error instanceof Error ? error.message : 'Could not start it. Please try again.',
+      );
+    } finally {
+      saving.current = false;
+    }
+  };
 
   if (isLoading) {
     return (
@@ -184,7 +225,55 @@ export default function StandupsScreen() {
           {/* Admins only, and the server enforces it too. A standup is a place
               people are expected to show up to, so anyone being able to conjure one
               is how you end up with five overlapping threads. */}
-          {isAdmin ? (
+          {isAdmin && creating && Platform.OS === 'android' ? (
+            <Section
+              title="New standup"
+              footer={
+                <UIText>
+                  Everyone on the project gets added, including its owner, members and task
+                  assignees.
+                </UIText>
+              }>
+              <TextField
+                placeholder="Team name"
+                onTextChange={setName}
+                modifiers={[disabled(createStandup.isPending)]}
+              />
+              <Picker
+                label="Project"
+                selection={projectId}
+                onSelectionChange={(value) => setProjectId(String(value))}
+                modifiers={[pickerStyle('menu'), disabled(createStandup.isPending)]}>
+                {orgProjects.map((project) => (
+                  <UIText key={project.id} modifiers={[tag(project.id)]}>
+                    {project.name}
+                  </UIText>
+                ))}
+              </Picker>
+              {createError ? (
+                <UIText modifiers={[foregroundStyle(colorScheme === 'dark' ? '#FFB4A9' : '#B3261E')]}>{createError}</UIText>
+              ) : null}
+              <Button
+                label={createStandup.isPending ? 'Starting…' : 'Start standup'}
+                onPress={() => void saveAndroidStandup()}
+                modifiers={[
+                  disabled(
+                    createStandup.isPending ||
+                      !name.trim() ||
+                      !orgProjects.some((project) => project.id === projectId),
+                  ),
+                ]}
+              />
+              <Button
+                label="Cancel"
+                onPress={() => {
+                  setCreating(false);
+                  Keyboard.dismiss();
+                }}
+                modifiers={[disabled(createStandup.isPending)]}
+              />
+            </Section>
+          ) : isAdmin ? (
             <Section>
               <Button onPress={handleCreate} modifiers={[buttonStyle('plain')]}>
                 <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
