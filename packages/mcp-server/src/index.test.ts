@@ -550,13 +550,112 @@ test('task tools preserve bottom-sheet fields, explicit clears, assignee filters
   assert.ok(!clear.isError);
   assert.deepEqual(requests.at(-1)!.body, { description: null, projectId: null, milestoneId: null, parentTaskId: null,
     assigneeId: null, dueDate: null, recurringFrequency: null, recurrenceAnchor: null, reminderAt: null, recurringReminder: null });
-  const detail = await client.callTool({ name: 'get_task', arguments: { id } });
+  const detail = await client.callTool({ name: 'get_task', arguments: { id, include_subtasks: false } });
   assert.ok(!detail.isError);
   const contents = detail.content as { type: string; text: string }[];
   assert.deepEqual(JSON.parse(contents[1]!.text), { task, comments: [] });
   const before = requests.length;
   assert.equal((await client.callTool({ name: 'update_task', arguments: { id, assignee_id: id, assignee_handle: 'preeti' } })).isError, true);
   assert.equal(requests.length, before);
+});
+
+test('task hierarchy can be discovered, paginated and edited through the stdio tools', { timeout: 15000 }, async (t) => {
+  const parentId = '01900000-0000-7000-8000-0000000000a1';
+  const childId = '01900000-0000-7000-8000-0000000000a2';
+  const grandchildId = '01900000-0000-7000-8000-0000000000a3';
+  const projectId = '01900000-0000-7000-8000-0000000000b1';
+  const parent = { id: parentId, projectId, parentTaskId: null, title: 'Release', taskNumber: 460,
+    priority: 300, status: 'in_progress', subtaskTotal: 51, subtaskCompleted: 0 };
+  const child = { ...parent, id: childId, parentTaskId: parentId, title: 'Store setup', taskNumber: 525,
+    status: 'pending', subtaskTotal: 1, description: 'Read me through get_task' };
+  const grandchild = { ...child, id: grandchildId, parentTaskId: childId, title: 'Screenshots', taskNumber: 530, subtaskTotal: 0 };
+  const children = [child, ...Array.from({ length: 50 }, (_, i) => ({
+    ...grandchild, id: `01900000-0000-7000-8000-${(i + 100).toString(16).padStart(12, '0')}`,
+    title: `Sibling ${i}`, parentTaskId: parentId,
+  }))];
+  const requests: { url: URL; method: string; body: any }[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const url = new URL(req.url!, 'http://test');
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+    requests.push({ url, method: req.method!, body });
+    res.setHeader('Content-Type', 'application/json');
+    if (url.pathname.endsWith('/comments')) return res.end('[]');
+    if (url.pathname === '/api/tasks' && req.method === 'GET') {
+      const rows = url.searchParams.has('task_number') ? [parent]
+        : url.searchParams.get('parent_task_id') === parentId ? children
+        : url.searchParams.get('parent_task_id') === childId ? [grandchild] : [];
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      return res.end(JSON.stringify({ tasks: rows.slice(offset, offset + limit), total: rows.length, hasMore: offset + limit < rows.length }));
+    }
+    if (url.pathname === `/api/tasks/${childId}` && req.method === 'PATCH') {
+      Object.assign(child, body);
+      return res.end(JSON.stringify(child));
+    }
+    if (url.pathname === `/api/tasks/${grandchildId}/complete`) {
+      grandchild.status = body.state;
+      return res.end(JSON.stringify(grandchild));
+    }
+    const task = url.pathname === `/api/tasks/${parentId}` ? parent
+      : url.pathname === `/api/tasks/${childId}` ? child
+      : url.pathname === `/api/tasks/${grandchildId}` ? grandchild : undefined;
+    if (!task) { res.statusCode = 404; return res.end('{"error":"Task not found"}'); }
+    res.end(JSON.stringify(task));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { client } = await connect(t, { apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}` });
+  const data = (result: Awaited<ReturnType<typeof client.callTool>>) => {
+    assert.ok(!result.isError, JSON.stringify(result));
+    const content = result.content as { text: string }[];
+    const json = JSON.parse(content[1]!.text);
+    assert.deepEqual(result.structuredContent, json);
+    return json;
+  };
+  const detail = await client.callTool({ name: 'get_task', arguments: { project_id: projectId, task_number: 460 } });
+  const first = data(detail);
+  assert.equal(first.subtasks.tasks.length, 50);
+  assert.equal(first.subtasks.total, 51);
+  assert.equal(first.subtasks.hasMore, true);
+  assert.equal(first.subtasks.nextOffset, 50);
+  assert.equal(first.subtasks.tasks[0].parentTaskId, parentId);
+  assert.equal(first.subtasks.tasks[0].subtaskTotal, 1);
+  assert.equal(first.subtasks.tasks[0].description, undefined);
+  assert.match(JSON.stringify(detail.content), /offset=50/);
+  const last = data(await client.callTool({ name: 'list_tasks', arguments: { parent_task_id: parentId, offset: first.subtasks.nextOffset } }));
+  assert.equal(last.tasks.length, 1);
+  assert.equal(last.hasMore, false);
+  assert.equal(last.nextOffset, null);
+  assert.equal(new Set([...first.subtasks.tasks, ...last.tasks].map((row) => row.id)).size, 51);
+  const nested = data(await client.callTool({ name: 'get_task', arguments: { id: childId } }));
+  assert.equal(nested.task.description, child.description);
+  assert.equal(nested.subtasks.tasks[0].id, grandchildId);
+  assert.equal(nested.subtasks.tasks[0].parentTaskId, childId);
+  const leaf = data(await client.callTool({ name: 'get_task', arguments: { id: grandchildId } }));
+  assert.equal(leaf.subtasks, undefined);
+  assert.equal(requests.some((r) => r.url.searchParams.get('parent_task_id') === grandchildId), false);
+  assert.deepEqual(data(await client.callTool({ name: 'list_tasks', arguments: { parent_task_id: grandchildId } })), {
+    tasks: [], total: 0, hasMore: false, nextOffset: null,
+  });
+  const before = requests.length;
+  for (const args of [{ parent_task_id: parentId, root_only: true }, { offset: -1 }, { limit: 0 }, { limit: 201 }]) {
+    assert.equal((await client.callTool({ name: 'list_tasks', arguments: args })).isError, true);
+  }
+  assert.equal(requests.length, before);
+  for (const newParent of [null, parentId]) {
+    assert.ok(!(await client.callTool({ name: 'update_task', arguments: { id: childId, parent_task_id: newParent } })).isError);
+    assert.equal(data(await client.callTool({ name: 'get_task', arguments: { id: childId, include_subtasks: false } })).task.parentTaskId, newParent);
+  }
+  assert.ok(!(await client.callTool({ name: 'complete_task', arguments: { id: grandchildId } })).isError);
+  assert.equal(data(await client.callTool({ name: 'get_task', arguments: { id: grandchildId } })).task.status, 'completed');
+  assert.equal(parent.status, 'in_progress');
+  assert.equal(child.status, 'pending');
+  const beforeMissing = requests.length;
+  const missing = await client.callTool({ name: 'get_task', arguments: { id: '01900000-0000-7000-8000-000000000099' } });
+  assert.equal(missing.isError, true);
+  assert.equal(requests.slice(beforeMissing).some((r) => r.url.searchParams.has('parent_task_id')), false);
 });
 
 test('task-sheet action tools preserve reply links, goal revisions, suggestion decisions and partial failures', { timeout: 15000 }, async (t) => {
