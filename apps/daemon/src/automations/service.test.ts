@@ -11,6 +11,7 @@ import {
   type AutomationServiceDeps,
 } from './service.js';
 import { importJobHistory } from './history.js';
+import { WorkAdmission } from '../updates/admission.js';
 
 const input = () =>
   DeckDesignerInputSchema.parse({
@@ -482,4 +483,58 @@ test('an accepted briefing resumes its same identity even when missed-occurrence
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0]?.id, 'accepted');
   assert.equal(f.store.run('accepted').workflow?.attempts, 2);
+});
+
+
+test('update pause leaves scheduled occurrences untouched and resume starts them once', async (t) => {
+  let finish!: () => void;
+  const completion = new Promise<void>((resolve) => { finish = resolve; });
+  const f = fixture(t, async (_job, _run, signal) => {
+    await completion;
+    assert.equal(signal.aborted, false);
+    return { summary: 'finished safely' };
+  });
+  const admission = f.deps.admission = new WorkAdmission();
+  admission.resume();
+  await f.service.command({ action: 'save', input: { ...input(), enabled: true } });
+  f.service.start();
+  const scheduled = f.store.jobs()[0]!.nextRunAt;
+  await admission.pause();
+  f.advance('2026-09-20T04:30:01Z');
+  f.service.tick();
+  assert.equal(f.store.jobs()[0]!.nextRunAt, scheduled);
+  assert.equal(f.store.runs().length, 0);
+  admission.resume();
+  await settle();
+  assert.equal(f.calls.length, 1);
+  let drained = false;
+  const pause = admission.pause().then(() => { drained = true; });
+  await settle();
+  assert.equal(drained, false);
+  finish();
+  await pause;
+  assert.equal(f.store.runs()[0]!.status, 'completed');
+  assert.equal(f.store.runs()[0]!.summary, 'finished safely');
+  assert.equal(admission.activeCount, 0);
+});
+
+test('update pause rejects manual mutations but lets cancellation drain the active run', async (t) => {
+  const f = fixture(t, async (_job, _run, signal) => {
+    await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+    return { summary: 'cancelled' };
+  });
+  const admission = f.deps.admission = new WorkAdmission();
+  admission.resume();
+  const { jobId } = await f.service.command({ action: 'save', input: input() });
+  const { runId } = await f.service.command({ action: 'run', jobId });
+  await settle();
+  const pause = admission.pause();
+  await assert.rejects(f.service.command({ action: 'save', input: input() }), /paused/);
+  await assert.rejects(f.service.command({ action: 'run', jobId }), /paused/);
+  assert.equal(f.store.jobs().length, 1);
+  assert.equal(f.store.runs().length, 1);
+  await f.service.command({ action: 'cancel', runId });
+  await pause;
+  assert.equal(f.store.run(runId!).status, 'cancelled');
+  await assert.rejects(f.service.command({ action: 'cancel', runId }), /paused/);
 });
