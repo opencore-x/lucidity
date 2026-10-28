@@ -74,10 +74,12 @@ export function TaskComposer({
   quickAdd,
   mentionTaskId,
   mentionLucid = false,
+  replyContext,
 }: {
   placeholder: string;
   mentionTaskId?: string;
   mentionLucid?: boolean;
+  replyContext?: { label: string; onCancel: () => void };
   initialText?: string;
   /** With `quickAdd`, `text` is the first paragraph's title. `draft` carries the description
    *  and recognised due date and project. */
@@ -303,6 +305,13 @@ export function TaskComposer({
           elevation: surface ? 4 : 2,
         },
       ]}>
+      {replyContext ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Text numberOfLines={2} style={{ flex: 1, color: COLORS[scheme].foreground, fontSize: 15 }}>{replyContext.label}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Cancel reply" onPress={replyContext.onCancel}
+          style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <SfIcon name="xmark.circle.fill" size={22} color={MUTED_GRAY} />
+        </Pressable>
+      </View> : null}
       {/* Stacked like the iOS file: the field owns the full width and grows upward, and the ✕ / ▲
           controls sit on their own row beneath it, so a wrapped title never runs behind them. */}
       {mentions.visible ? <View>

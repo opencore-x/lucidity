@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, interruptTurn, isActiveTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
+import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, isActiveTurn, isQueuedTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
 
 test('a snapshot arriving during a delta batch does not duplicate buffered text or reopen a terminal', () => {
   const snapshot: AskMessage = { id: 'reply', role: 'lucid', text: 'one two', state: 'streaming', lastSeq: 2 };
@@ -31,6 +31,31 @@ function pending(id: string, state: 'sending' | 'queued' = 'queued'): AskMessage
 function ids(messages: AskMessage[]): string[] {
   return transcriptMessages(messages).map((message) => message.id);
 }
+
+test('idle delivery stays in chat across reconnects, failures and completion without claiming to be active', () => {
+  const prompt = pending('idle')[0]!;
+  const reply = createSendingTurn('idle', 'request-idle', []);
+  for (const state of ['sending', 'queued', 'streaming', 'done', 'error', 'incomplete', 'cancelled'] as const) {
+    const messages = [prompt, { ...reply, state }];
+    assert.deepEqual(transcriptMessages(messages), messages);
+    assert.equal(isQueuedTurn(messages[1]), false);
+  }
+  const recovering = interruptTurn({ ...reply, lastSeq: 1 }, 'Reconnecting');
+  assert.deepEqual(transcriptMessages([prompt, recovering]), [prompt, recovering]);
+  assert.equal(recovering.state, 'sending');
+  assert.equal(recovering.lastSeq, 1);
+  assert.equal(isActiveTurn(recovering), false);
+  assert.equal(stoppableTurn([recovering]), undefined);
+});
+
+test('active, recovering and waiting predecessors queue new input; settled turns allow direct chat', () => {
+  for (const state of ['sending', 'queued', 'streaming', 'interrupted', 'done', 'error', 'incomplete', 'cancelled'] as const) {
+    const previous = { ...active[1]!, state };
+    const next = createSendingTurn('next', 'request-next', [previous]);
+    assert.equal(isQueuedTurn(next), ['sending', 'queued', 'streaming', 'interrupted'].includes(state), state);
+  }
+  assert.equal(isQueuedTurn(createSendingTurn('next', 'request-next', [{ ...active[1]!, observed: true }])), true);
+});
 
 test('sending and queued pairs stay outside the transcript without losing saved input or receipts', () => {
   const messages = [...active, ...pending('next'), ...pending('sending', 'sending')];

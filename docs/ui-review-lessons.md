@@ -202,6 +202,26 @@ The 26 October task-sheet audit found assignee, parent and clear-field controls 
 
 The 26 October privacy review found that styling an agent reply differently did not make it private: completion inserted an ordinary shared message or comment. Store requester-only answers separately, scope status metadata to the requester, and check realtime frames, inbox previews, receipts and notifications as well as the detail endpoint. Sharing needs its own editable preview and explicit post action. Already-published content remains shared history; hiding a new control cannot retract it.
 
+## Keep idle sends in chat throughout startup
+
+The 27 October report brought back the queue flash fixed in September. The earlier fix hid the queue for 300 ms but still hid the prompt from the transcript until processing began, so slower startup exposed the same jump. Choose placement when submitting, retain it through history refresh and reconnect, and keep delivery state separate. Explicitly held work still belongs in the queue. The queue and history regressions cover a minute-long startup and rapid follow-ups; native visual confirmation remains pending.
+
+## Size ambient effects from their container
+
+The same day's aurora review found that stretching a width-sized disc vertically filled a landscape iPad but faded halfway down an iPhone. Measure the chat container and calculate vertical scale and position from its height, keeping horizontal coverage tied to width. A native iOS geometry fixture checked phone portrait, tablet portrait and tablet landscape proportions in both appearances; the revised columns fade around 70% without a mask. Android, physical devices and the full Code screen were not exercised in this check.
+
+## Check keyboard buttons and dismissal gestures separately
+
+The 28 October Messages check found that the iPad system Hide keyboard button
+already worked, while dragging downward through the transcript did not. Code's
+SwiftUI scroll view enables interactive dismissal; the Messages FlatList had no
+keyboard dismissal mode. Enable the native scroll-view behavior and verify an
+actual drag across the keyboard boundary, draft preservation and reopening.
+`testMessageDragDismissal` fails before the change and passes afterward on iPad.
+Do not describe that as reproducing or fixing a reported system-button failure;
+`testMessageKeyboardDismissAndResumeOnIPad` separately covers that button in both
+orientations and appearances, and passed before the gesture change.
+
 ## Change text size while the screen stays open
 
 The 27 October iOS chat check passed at the default size and on a cold launch at

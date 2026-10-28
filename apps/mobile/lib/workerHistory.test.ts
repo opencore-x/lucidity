@@ -2,6 +2,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workerHistory, workerRunMessages } from './workerHistory';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import { createSendingTurn, isQueuedTurn, transcriptMessages } from './chat-transcript';
+
+test('history refresh preserves idle placement through queued receipts, restart and explicit holds', () => {
+  const requestId = 'idle';
+  const run = { requestId, prompt: 'Fix it', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
+  let cached: AskMessage[] = [
+    { id: 'prompt', requestId, role: 'user', text: 'Fix it', images: [{ uri: 'file:///photo.jpg' }] },
+    createSendingTurn('reply', requestId, []),
+  ];
+  for (let refresh = 0; refresh < 3; refresh++) {
+    cached = workerHistory({ workers: [], runs: [run] }, JSON.parse(JSON.stringify(cached)));
+    assert.deepEqual(transcriptMessages(cached), cached);
+    assert.equal(isQueuedTurn(cached[1]), false);
+    assert.equal(cached[1]?.lastSeq, 1);
+    assert.equal(cached[1]?.state, 'queued');
+    assert.deepEqual(cached[0]?.images, [{ uri: 'file:///photo.jpg' }]);
+  }
+  const held = workerRunMessages({ ...run, frames: [...run.frames,
+    { seq: 2, type: 'queue_state', state: 'queued', blockedBy: 'uncertain' },
+  ] }, cached);
+  assert.equal(isQueuedTurn(held[1]), true);
+  assert.deepEqual(transcriptMessages(held), []);
+  assert.equal(isQueuedTurn(workerRunMessages(run)[1]), true, 'uncached remote work remains in the queue');
+});
 
 test('history refresh keeps a locally rejected attachment request before later replies', () => {
   const rejected = '01900000-0001-7000-8000-000000000001';

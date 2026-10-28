@@ -14,7 +14,7 @@ import {
 } from '@/lib/agentCommands';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useRouter } from 'expo-router';
-import { isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { ComposerCard } from './ComposerCard';
 import { composerKeyboard } from '../../modules/composer-keyboard';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
@@ -37,7 +37,6 @@ import {
 import {
   frame,
   padding,
-  glassEffect,
   buttonStyle,
   textFieldStyle,
   background,
@@ -83,8 +82,6 @@ import {
 const ICON_BLUE = '#0A84FF';
 const MUTED_GRAY = '#8E8E93';
 const STOP_RED = '#FF3B30';
-const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
-const HAS_LIQUID_GLASS = isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
 
 /** Min height for the field's single-line state (and the recording waveform), so an empty composer
  *  reads as one comfortable text row before the controls sit beneath it. */
@@ -624,24 +621,8 @@ export const LucidComposer = React.forwardRef<
           <Button label="Cancel queue · keep draft" onPress={cancelQueuedDraft} />
         </ComposerPanel>
       ) : null}
-      <VStack
-        spacing={10}
-        alignment="leading"
+      <ComposerCard
         modifiers={[
-          frame({ maxWidth: Infinity }),
-          padding({ horizontal: 16, vertical: 12 }),
-          // A solid fill hides the material's translucency. Keep it only for older iOS builds.
-          background(
-            HAS_LIQUID_GLASS ? 'transparent' : SURFACE[scheme],
-            shapes.roundedRectangle({ cornerRadius: 22 })
-          ),
-          // interactive: the glass springs/shimmers and tracks touch (press-hold-swipe),
-          // like the Claude Code iOS input — a live material instead of a flat card.
-          glassEffect({
-            glass: { variant: 'regular', interactive: true },
-            shape: 'roundedRectangle',
-            cornerRadius: 22,
-          }),
           accessibilityElement('contain'),
           accessibilityIdentifier('composer-input'),
           // Give typing and sending their full height before allocating space to hints.
@@ -867,7 +848,7 @@ export const LucidComposer = React.forwardRef<
             </HStack>
           </HStack>
         )}
-      </VStack>
+      </ComposerCard>
     </VStack>
   );
 });
