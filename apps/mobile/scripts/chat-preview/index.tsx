@@ -7,7 +7,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
-import ThreadScreen from '../../app/chat/[id]';
+import ThreadScreen from '../../components/chat/thread-screen';
+import { ConversationTabs } from './navigation-preview';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME, COLORS } from '../../lib/theme';
@@ -20,6 +22,7 @@ function Menu() {
   const { colorScheme, setColorScheme } = useColorScheme();
   return <View style={{ flex: 1, justifyContent: 'center' }}>
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
+    <Button title="Chat with navigation" onPress={() => navigationRef.navigate('tabs', { screen: '(chat)', params: { screen: 'conversation', params: { id: 'thread' }, initial: false } })} />
     <Button title="Open chat" onPress={() => navigationRef.navigate('chat', { id: 'thread' })} />
   </View>;
 }
@@ -37,6 +40,7 @@ function Preview() {
     <Stack.Navigator screenOptions={LARGE_TITLE_SCREEN_OPTIONS}>
       <Stack.Screen name="menu" component={Menu} options={{ title: 'Chat preview' }} />
       <Stack.Screen name="chat" component={ThreadScreen} />
+      <Stack.Screen name="tabs" component={ConversationTabs} options={{ headerShown: false }} />
       <Stack.Screen name="destination" component={Destination} />
     </Stack.Navigator>
     <Modal visible={!!task} onRequestClose={() => useSheetStore.getState().resetState()}>
@@ -47,4 +51,4 @@ function Preview() {
     </Modal>
   </NavigationContainer></SafeAreaProvider>;
 }
-registerRootComponent(() => <QueryClientProvider client={client}><Preview /></QueryClientProvider>);
+registerRootComponent(() => <GestureHandlerRootView style={{ flex: 1 }}><QueryClientProvider client={client}><Preview /></QueryClientProvider></GestureHandlerRootView>);

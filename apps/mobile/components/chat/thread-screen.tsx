@@ -160,12 +160,13 @@ function Bubble({
   </View>;
 }
 
-export default function ThreadScreen() {
+export default function ThreadScreen({ bottomInset }: { bottomInset?: number } = {}) {
   const { id, messageId } = useLocalSearchParams<{ id: string; messageId?: string }>();
   const [focusedId, setFocusedId] = React.useState(messageId);
   React.useEffect(() => setFocusedId(messageId), [id, messageId]);
   const { colorScheme: scheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const bottomClearance = bottomInset ?? insets.bottom;
   const [composerHeight, setComposerHeight] = React.useState(0);
   const floatingComposer = Platform.OS === 'ios';
   const router = useRouter();
@@ -231,7 +232,7 @@ export default function ThreadScreen() {
 
   // SwiftUI fields and route transitions can outlive a keyboard's will-event. Use the
   // same completed-frame tracking as Code before removing the iOS safe-area clearance.
-  const iosKeyboardUp = useDockedKeyboard(Platform.OS === 'ios' ? insets.bottom : 0);
+  const iosKeyboardUp = useDockedKeyboard(Platform.OS === 'ios' ? bottomClearance : 0);
   const [androidKeyboardUp, setAndroidKeyboardUp] = React.useState(false);
   React.useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -359,7 +360,7 @@ export default function ThreadScreen() {
             onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
             style={[
               floatingComposer && { position: 'absolute', bottom: 0, left: 0, right: 0 },
-              { paddingBottom: keyboardUp ? 0 : insets.bottom },
+              { paddingBottom: keyboardUp ? 0 : bottomClearance },
             ]}>
             {safety.data?.canMessage ? <Host
               matchContents={{ vertical: true }}

@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
-import ThreadScreen from '../../app/chat/[id]';
+import ThreadScreen from '../../components/chat/thread-screen';
 import NotificationsScreen from '../../app/notifications';
 import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet';
 import { useSheetStore } from '../../stores/sheetStore';

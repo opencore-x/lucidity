@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { createNavigationContainerRef, useNavigation, useRoute } from 'expo-router/react-navigation';
+import { createNavigationContainerRef, useNavigation, useRoute, useNavigationState } from 'expo-router/react-navigation';
 export const navigationRef = createNavigationContainerRef<any>();
 function Screen({ options }: { options: any }) {
   const navigation = useNavigation();
@@ -11,7 +11,7 @@ export const useLocalSearchParams = () => useRoute().params ?? {};
 const router = { push: (target: any) => navigationRef.navigate('destination', {
   title: typeof target === 'string' ? 'Profile' : 'Privacy settings', target: JSON.stringify(target),
 }) };
-export const useRouter = () => router;
+export const useRouter = () => ({ ...router, navigate: router.push });
 export const useMyUserId = () => '01900000-0000-7000-8000-0000000000a2';
 const other = { id: '01900000-0000-7000-8000-0000000000a1', name: 'Alice', handle: 'alice' };
 export const useConversations = () => ({ data: [{ id: 'thread', otherUser: other }] });
@@ -41,3 +41,12 @@ export const useVoiceInput = () => ({ supported: false });
 export const useQuickAdd = () => null;
 export const useEnvStore = (select: any) => select({ voiceMode: false });
 export const tasksApi = { get: async (id: string) => ({ id, title: 'Check the release notes before the team review' }) };
+
+export const useOrganizations = () => ({ data: [] });
+export function usePathname() {
+  return useNavigationState((state) => {
+    let route: any = state.routes[state.index ?? 0];
+    while (route?.state) route = route.state.routes[route.state.index ?? 0];
+    return route?.name === 'conversation' ? '/chat/thread' : route?.name === 'chat' ? '/chat' : '/';
+  });
+}
