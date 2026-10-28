@@ -16,10 +16,11 @@ final class OverviewUITests: XCTestCase {
     let button = app.buttons["Conversation overview"]
     XCTAssertTrue(button.waitForExistence(timeout: 15))
     XCTAssertTrue(app.staticTexts["Replace the plus with a button that opens the worktree overview."].waitForExistence(timeout: 10))
+    XCTAssertEqual(button.frame.width, 44, accuracy: 0.5)
+    XCTAssertEqual(button.frame.height, 44, accuracy: 0.5)
     XCTAssertEqual(button.frame.width, button.frame.height, accuracy: 1)
     print("OVERVIEW_BUTTON_FRAME \(button.frame)")
     capture(app, "overview-button")
-    // UIKit exposes a smaller accessibility frame than the glass/tap area.
     // Verify the full 44-point target with taps near all four edges of the disc.
     for offset in [CGVector(dx: -21, dy: 0), CGVector(dx: 21, dy: 0),
                    CGVector(dx: 0, dy: -21), CGVector(dx: 0, dy: 21)] {

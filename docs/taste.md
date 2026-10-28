@@ -142,6 +142,6 @@ On 28 October, the owner liked the archive aurora and requested a third distinct
 
 Keep the worktree label beneath the repository name. Replace the top-right plus with an overview button that opens a bottom sheet. The owner approved a short evolving conversation summary with meaningful topic changes connected by fine vertical lines; earlier topics can expand to show decisions. Keep the footer available for the composer. The Notes-style footer and tapping the subtitle were earlier ideas, superseded by the top-right button.
 
-After testing on the phone, the owner requested a simpler overview icon and a circular outer glass surface instead of the initial oval. The revised implementation uses an information symbol; that specific symbol still needs owner feedback.
+After testing on the phone, the owner requested a simpler overview icon and a circular outer glass surface instead of the initial oval. On seeing the information symbol, the owner asked for other icon options or a smaller “i”. The current refinement keeps the “i” at 17 points inside the same 44-point circle; that size still needs owner feedback.
 
 Show visible feedback while AI refreshes the summary. The owner saw the previous summary appear idle before the latest turn suddenly appeared. Keep the saved summary readable and expose the update state immediately when the sheet opens.
