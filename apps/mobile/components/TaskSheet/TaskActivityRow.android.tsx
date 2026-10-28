@@ -1,3 +1,4 @@
+import { openContentReport } from '@/lib/reportContent';
 import * as React from 'react';
 import { Column, Text, TextButton } from '@expo/ui/jetpack-compose';
 import { fillMaxWidth } from '@expo/ui/jetpack-compose/modifiers';
@@ -16,6 +17,7 @@ export function TaskActivityRow({ event }: { event: TaskEvent }) {
           <Text>{expanded ? 'Hide changes' : 'Show changes'}</Text>
         </TextButton>
       ) : null}
+      <TextButton onClick={() => openContentReport('task_event', event.id)}><Text>Report activity</Text></TextButton>
       {expanded ? event.changes.map((change) => (
         <Text key={change.field} style={{ fontSize: 14 }}>{activityChangeLabel(change)}</Text>
       )) : null}

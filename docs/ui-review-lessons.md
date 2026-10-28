@@ -221,3 +221,22 @@ actual drag across the keyboard boundary, draft preservation and reopening.
 Do not describe that as reproducing or fixing a reported system-button failure;
 `testMessageKeyboardDismissAndResumeOnIPad` separately covers that button in both
 orientations and appearances, and passed before the gesture change.
+
+## Change text size while the screen stays open
+
+The 27 October iOS chat check passed at the default size and on a cold launch at
+accessibility-large, but changing Dynamic Type with the thread open enlarged text
+inside its old measurements. Both incoming and outgoing messages clipped. Recreate
+the bubble's native subtree when `useWindowDimensions().fontScale` changes, while
+keeping the list's message keys stable. The same live change then expanded the
+short message from 22 to 142 points high and the multiline message from 89 to 427;
+scrolling and returning to the default size also passed. Check screenshots as well
+as accessibility text: the old tree exposed complete labels despite clipped pixels.
+
+## Keep verification errors beside verification
+
+The 27 October deletion preview placed an incorrect-code error below the permanent
+deletion disclosure, at the bottom of the screen while verification controls were
+at the top. During verification, render the error immediately after that section;
+keep request failures beside the final confirmation action. Native error-state
+checks must inspect where the explanation appears, not only whether it exists.

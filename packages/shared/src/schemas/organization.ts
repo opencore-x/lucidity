@@ -227,9 +227,11 @@ export const InvitationPreviewSchema = z.object({
   role: z.enum(ORG_ROLE_VALUES),
   expiresAt: z.coerce.date(),
   organization: z.object({
+    id: z.uuid().optional(),
     name: z.string(),
     handle: z.string(),
     avatarUrl: z.string().nullable(),
   }),
   invitedBy: z.string().nullable(),
+  invitedByUserId: z.uuid().nullable().optional(),
 });

@@ -119,3 +119,21 @@ The same API 36.1 / debug client 1338 setup above uses the production attachment
 | attachments-1.0-second | [Native capture](../assets/ui/2026-10-25/android-attachments-1.0-second.png) |
 | attachments-1.4-first | [Native capture](../assets/ui/2026-10-25/android-attachments-1.4-first.png) |
 | attachments-1.4-second | [Native capture](../assets/ui/2026-10-25/android-attachments-1.4-second.png) |
+
+## 27 October 2026 release readiness
+
+Fresh Debug 0.14.0 (2399), iPhone 17 Pro simulator, iOS 26.5. Synthetic identity and
+API fixtures; no production account operations. Chat captures use production fonts;
+safety/deletion use the previews' fallback native typography. Default-size chat
+captures precede the Dynamic Type correction, which does not change that layout;
+the scrolled large-text capture includes `f537b2c1`, and deletion includes
+`a07cef9a`. See [validation and limitations](../release-readiness-2026-10-27.md).
+
+| Surface | Capture |
+| --- | --- |
+| Ordinary incoming messages, dark | [Native capture](../assets/ui/2026-10-27/chat-dark.png) |
+| Ordinary incoming messages, light | [Native capture](../assets/ui/2026-10-27/chat-light.png) |
+| Live accessibility-large, scrolled after correction | [Native capture](../assets/ui/2026-10-27/chat-large-scrolled.png) |
+| Deletion verification error beside controls | [Native capture](../assets/ui/2026-10-27/deletion-error-fixed.png) |
+| Shared task report, dark | [Native capture](../assets/ui/2026-10-27/safety-task-dark.png) |
+| Shared task report, light/accessibility-large | [Native capture](../assets/ui/2026-10-27/safety-task-large.png) |

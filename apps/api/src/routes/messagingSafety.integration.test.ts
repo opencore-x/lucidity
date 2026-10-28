@@ -103,7 +103,7 @@ describe('direct messaging safety through real routes', { skip: !hasDb && 'set T
     await carol('DELETE', `${path}/moderation/restrictions/${BOB.id}`);
     assert.equal((await send()).status, 201);
   });
-  test('evidence expires after 90 days and account deletion removes private reports and blocks', async () => {
+  test('evidence expires after 90 days and account deletion removes identity links and blocks', async () => {
     const { messageReports, messagingRestrictions, userBlocks, users, eq, sql } = await import('@lucidity/db');
     const { purgeExpiredMessageReports } = await import('../lib/messageReportRetention.js');
     const first = await send('old evidence'); const second = await send('recent evidence');
@@ -119,6 +119,17 @@ describe('direct messaging safety through real routes', { skip: !hasDb && 'set T
     await carol('POST', `${path}/moderation/reports/${newId}`, { action: 'restrict', note: 'Synthetic review' });
     await db.update(users).set({ clerkId: 'clerk_bob' }).where(eq(users.id, BOB.id));
     await db.execute(sql`SELECT delete_lucidity_account(${BOB.id}::uuid, ${BOB.email}::text)`);
+    const [retained] = await db.select().from(messageReports);
+    assert.equal(retained?.id, newId);
+    assert.equal(retained?.reportedUserId, null);
+    assert.equal(retained?.messageId, null);
+    assert.equal(retained?.evidence, 'recent evidence');
+    await db.update(users).set({ clerkId: 'clerk_alice' }).where(eq(users.id, ALICE.id));
+    await db.execute(sql`SELECT delete_lucidity_account(${ALICE.id}::uuid, ${ALICE.email}::text)`);
+    assert.equal((await db.select().from(messageReports))[0]?.reporterId, null);
+    assert.equal((await carol('GET', `${path}/moderation/reports?status=restricted`)).body[0].evidence, 'recent evidence');
+    await db.update(messageReports).set({ createdAt: new Date(Date.now() - 91 * 86400000) });
+    await purgeExpiredMessageReports();
     assert.equal((await db.select().from(messageReports)).length, 0);
     assert.equal((await db.select().from(userBlocks)).length, 0);
     assert.equal((await db.select().from(messagingRestrictions)).length, 0);

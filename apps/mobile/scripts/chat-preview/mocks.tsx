@@ -19,6 +19,17 @@ const history = [{
   id: '01900000-0000-7000-8000-000000000011', conversationId: 'thread', senderUserId: other.id,
   senderKind: 'human', content: 'Alice assigned CT-1: Check the release notes before the team review',
   taskId: '01900000-0000-7000-8000-000000000001', authorName: 'Alice', authorHandle: 'alice',
+}, {
+  id: '01900000-0000-7000-8000-000000000012', conversationId: 'thread', senderUserId: other.id,
+  senderKind: 'human', content: 'Incoming messages are readable.',
+  authorName: 'Alice', authorHandle: 'alice',
+}, {
+  id: '01900000-0000-7000-8000-000000000013', conversationId: 'thread', senderUserId: other.id,
+  senderKind: 'human', content: 'This longer incoming message wraps across several lines and keeps its Report message action when you touch and hold it.',
+  authorName: 'Alice', authorHandle: 'alice',
+}, {
+  id: '01900000-0000-7000-8000-000000000014', conversationId: 'thread', senderUserId: '01900000-0000-7000-8000-0000000000a2',
+  senderKind: 'human', content: 'I can read both incoming messages.', authorName: 'Bob', authorHandle: 'bob',
 }];
 export const useMessages = () => ({ data: history, isLoading: false, refetch: async () => {} });
 export const useSendMessage = () => ({ mutateAsync: async () => {} });
