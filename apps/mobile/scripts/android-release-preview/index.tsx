@@ -8,6 +8,7 @@ import StandupsScreen from '../../app/standups/[orgId]';
 import { GlobalRequestSheet } from '../../components/RequestSheet/GlobalRequestSheet.android';
 import { useRequestSheetStore } from '../../stores/requestSheetStore';
 import { usePreview } from './services';
+import { SwipeActions, Text as UIText, Button as UIAction } from '@expo/ui/swift-ui';
 const client = new QueryClient();
 function Preview() {
   const [standups, setStandups] = React.useState(false);
@@ -32,6 +33,13 @@ function Preview() {
           <Text style={{ color }}>
             Synthetic services. No live accounts or writes. First save fails.
           </Text>
+          <SwipeActions>
+            <UIText>Sample project</UIText>
+            <SwipeActions.Actions>
+              <UIAction label="Edit sample project" onPress={() => usePreview.setState((value) => ({ writes: [...value.writes, { action: 'edit-project' }] }))} />
+              <UIAction label="Delete sample project" role="destructive" onPress={() => usePreview.setState((value) => ({ writes: [...value.writes, { action: 'delete-project' }] }))} />
+            </SwipeActions.Actions>
+          </SwipeActions>
           <Button title="Standups" onPress={() => setStandups(true)} />
           <Button
             title="New request"

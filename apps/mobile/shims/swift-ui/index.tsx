@@ -1090,12 +1090,28 @@ export function Section({ title, header, footer, children, modifiers }: Common &
   );
 }
 
-/** No swipe on the shim: the row renders, its actions are unreachable until the screen is twinned. */
+/** Android exposes the same actions through a visible menu beside the row. */
 export function SwipeActions({ children }: Common) {
-  const kids = React.Children.toArray(children).filter(
-    (c) => !(React.isValidElement(c) && (c.type as any) === SwipeActionsGroup)
+  const s = useSurface();
+  const [open, setOpen] = React.useState(false);
+  const kids = React.Children.toArray(children);
+  const isActions = (child: React.ReactNode) => React.isValidElement(child) && child.type === SwipeActionsGroup;
+  const actions = kids.filter(isActions).flatMap((child) => flattenMenu((child as React.ReactElement<Common>).props.children));
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      <View style={{ flex: 1 }}>{kids.filter((child) => !isActions(child))}</View>
+      {actions.length > 0 ? <>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Row actions"
+          onPress={() => setOpen(true)}
+          style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+          <SymbolIcon name="ellipsis" size={22} color={s.foreground} />
+        </Pressable>
+        <ActionSheet open={open} onClose={() => setOpen(false)} actions={actions} />
+      </> : null}
+    </View>
   );
-  return <>{kids}</>;
 }
 function SwipeActionsGroup(_: Common & { edge?: string; allowsFullSwipe?: boolean }) {
   return null;

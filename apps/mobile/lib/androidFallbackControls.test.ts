@@ -64,7 +64,7 @@ runInNewContext(code, {
     throw new Error(`Unmocked import ${name}`);
   },
 });
-const { Picker, Menu, Button, Text } = exports;
+const { Picker, Menu, Button, Text, SwipeActions } = exports;
 const option = (index: number) =>
   React.createElement(
     Text,
@@ -151,5 +151,25 @@ test('Android segmented pickers and menu actions cannot invoke disabled choices'
   assert.equal(action.props.disabled, true);
   await act(async () => action.props.onPress());
   assert.equal(writes, 0);
+  await act(async () => root.unmount());
+});
+
+
+test('Android fallback row actions retain the correct row callback and disabled state', async () => {
+  const writes: string[] = [];
+  let root: any;
+  await act(async () => { root = create(React.createElement(SwipeActions, {},
+    React.createElement(Text, {}, 'Project B'),
+    React.createElement(SwipeActions.Actions, {},
+      React.createElement(Button, { label: 'Edit', onPress: () => writes.push('edit-B') }),
+      React.createElement(Button, { label: 'Delete', role: 'destructive', modifiers: [{ $type: 'disabled', disabled: true }], onPress: () => writes.push('delete-B') })))); });
+  const trigger = root.root.findAllByType('Pressable').find((node: any) => node.props.accessibilityLabel === 'Row actions');
+  await act(async () => trigger.props.onPress());
+  assert.equal(root.root.findByType('Modal').props.visible, true);
+  const actions = root.root.findByType('ScrollView').findAllByType('Pressable');
+  assert.equal(actions[1].props.disabled, true);
+  await act(async () => actions[0].props.onPress());
+  assert.deepEqual(writes, ['edit-B']);
+  assert.equal(root.root.findByType('Modal').props.visible, false);
   await act(async () => root.unmount());
 });
