@@ -461,3 +461,4 @@ export * from './repositoryRouting.js';
 export * from './lucidFollowups.js';
 
 export * from './videos.js';
+export * from './updateControl.js';

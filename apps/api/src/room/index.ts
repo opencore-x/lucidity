@@ -11,6 +11,7 @@ import {
 import { computerStore, type ComputerStore } from './computers.js';
 import { trackCredential, credentialEpoch } from './credentialSockets.js';
 import { CaptureBridge } from './captureBridge.js';
+import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConnections } from './updates.js';
 
 /**
  * Resolves a handshake to a userId (or null to reject). The default uses the
@@ -46,6 +47,7 @@ const registry = new RoomRegistry();
 let accountEpoch = 0;
 export function closeAccountConnections(userId: string): void {
   accountEpoch++;
+  closeUpdateAccountConnections(userId);
   registry.forgetAccount(userId);
 }
 export const captureBridge = new CaptureBridge(registry);
@@ -56,6 +58,7 @@ const liveSockets = new Set<NodeWebSocket>();
 
 /** HTTP server.close() does not close upgraded WebSocket connections. */
 export function closeRoomConnections(force = false): void {
+  closeUpdateConnections(force);
   for (const socket of liveSockets) {
     if (force) socket.terminate();
     else socket.close(1012, 'Service restarting');
@@ -460,6 +463,7 @@ export function startRoomHeartbeat(
     // even for a user whose phone AND daemon are fully offline (no forward/replay
     // would otherwise sweep them). Lazy eviction on forward/replay covers the rest.
     registry.sweepExpired();
+    sweepUpdateConnections();
     for (const raw of liveSockets) {
       if ((raw as Aliveable).isAlive === false) {
         raw.terminate();
