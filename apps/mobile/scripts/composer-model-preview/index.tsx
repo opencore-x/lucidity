@@ -19,6 +19,7 @@ function Preview() {
   const [loaded] = useFonts(FONT_ASSETS);
   const { colorScheme, setColorScheme } = useColorScheme();
   const [session, setSession] = React.useState<string>();
+  const [workspace, setWorkspace] = React.useState<'a' | 'b' | 'main' | null>(null);
   const online = useComputerStore((s) => s.online);
   React.useEffect(() => {
     if (loaded) void SplashScreen.hideAsync();
@@ -42,6 +43,13 @@ function Preview() {
           Code
         </Text>
         <Text style={{ color: '#8E8E93' }}>Synthetic composer check. No messages are sent.</Text>
+        <Text style={{ color: '#8E8E93' }}>{workspace ? `Conversation: ${workspace}` : 'Global defaults'}</Text>
+        <View style={{ flexDirection: 'row' }}>
+          <Button title="Worktree A" onPress={() => setWorkspace('a')} />
+          <Button title="Worktree B" onPress={() => setWorkspace('b')} />
+          <Button title="Main checkout" onPress={() => setWorkspace('main')} />
+        </View>
+        <Button title="Global defaults" onPress={() => setWorkspace(null)} />
         <Button title="Use Codex" onPress={() => choose('codex')} />
         <Button title="Use Claude" onPress={() => choose('claude')} />
         <Button
@@ -81,6 +89,8 @@ function Preview() {
           placeholder="Ask Lucid to work on this repo"
           onSubmit={() => {}}
           commandSessionId={session}
+          commandContext={workspace ? { repoId: 'preview-repo', mode: workspace === 'main' ? 'in-place' : 'worktree',
+            ...(workspace !== 'main' ? { workerId: workspace === 'a' ? '01900000-0000-7000-8000-000000000001' : '01900000-0000-7000-8000-000000000002' } : {}) } : undefined}
         />
       </Host>
       <GlobalModelSheet />

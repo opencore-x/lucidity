@@ -11,7 +11,7 @@ import ts from 'typescript';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
 function loadBubble(platform: string) {
-  const source = readFileSync(new URL('../app/chat/[id].tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../components/chat/thread-screen.tsx', import.meta.url), 'utf8');
   const code = ts.transpileModule(source + '\nexports.Bubble = Bubble;', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;

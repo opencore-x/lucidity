@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EFFORT_LEVELS } from './constants.js';
 
 export const SavedChatMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'lucid', 'notice']), text: z.string(),
@@ -44,6 +45,14 @@ export const ConversationOverviewStateSchema = z.object({
 });
 export type ConversationOverviewState = z.infer<typeof ConversationOverviewStateSchema>;
 
+/** Explicit choices for one coding conversation, kept separate for each provider. */
+export const WorkspaceModelPreferencesSchema = z.object({
+  provider: z.enum(['claude', 'codex']),
+  model: z.string().trim().min(1).max(200),
+  effort: z.enum(EFFORT_LEVELS),
+});
+export type WorkspaceModelPreferences = z.infer<typeof WorkspaceModelPreferencesSchema>;
+
 export const WorkerWorkspaceSchema = z.object({
   workerId: z.uuidv7(), repoId: z.string().min(1), title: z.string().min(1).max(200),
   brief: z.string().max(8000).default(''),
@@ -62,7 +71,7 @@ export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'model-settings', 'save-model-settings']),
   /** Retry a failed overview without discarding the last saved one. */
   retry: z.boolean().optional(),
   requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
@@ -72,6 +81,8 @@ export const WorkspaceCommandSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   brief: z.string().max(8000).optional(), before: z.string().optional(),
   settings: RepoSettingsSchema.optional(),
+  provider: z.enum(['claude', 'codex']).optional(),
+  modelPreferences: WorkspaceModelPreferencesSchema.optional(),
   /** `delete` only: go ahead even though the worktree holds work that is not in the base branch. */
   force: z.boolean().optional(),
   legacy: z.object({
@@ -107,6 +118,7 @@ export const RunReviewSchema = z.object({
 });
 export type RunReview = z.infer<typeof RunReviewSchema>;
 export const WorkspaceSnapshotSchema = z.object({
+  modelPreferences: WorkspaceModelPreferencesSchema.nullable().optional(),
   workers: z.array(WorkerWorkspaceSchema),
   overviewState: ConversationOverviewStateSchema.optional(),
   review: RunReviewSchema.optional(),

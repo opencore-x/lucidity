@@ -3,9 +3,12 @@ import { registerRootComponent } from 'expo';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
 import { Button, Text, View } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import {
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { NavigationContainer } from 'expo-router/react-navigation';
+import { NavigationContainer, useHeaderHeight } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatSurface } from '../../components/native/lucidChat';
@@ -13,6 +16,12 @@ import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
 import type { AskMessage } from '../../hooks/useLucidAsk';
+import {
+  BAR_RESERVED,
+  BAR_SAFE_AREA_OVERLAP,
+  TAB_BAR_BOTTOM_PADDING,
+} from '../../components/tabbar/barGeometry';
+import { PILL_HEIGHT } from '../../components/tabbar/theme';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
 const fonts = Object.fromEntries(
@@ -55,6 +64,7 @@ function Menu({ navigation }: any) {
 }
 function Chat({ route, navigation }: any) {
   const { colorScheme } = useColorScheme();
+  const insets = useSafeAreaInsets();
   const [session, setSession] = React.useState(0);
   React.useLayoutEffect(() => {
     navigation.setOptions({
@@ -68,15 +78,38 @@ function Chat({ route, navigation }: any) {
     });
   }, [navigation, session]);
   return (
-    <ChatSwitchTransition key={session} scheme={colorScheme}>
-      {(onReady) => (
-        <PreviewTranscript
-          session={session}
-          slow={route.params.slow}
-          onReady={onReady}
-        />
-      )}
-    </ChatSwitchTransition>
+    <View style={{ flex: 1 }}>
+      <ChatSwitchTransition key={session} scheme={colorScheme}>
+        {(onReady) => (
+          <PreviewTranscript
+            session={session}
+            slow={route.params.slow}
+            onReady={onReady}
+          />
+        )}
+      </ChatSwitchTransition>
+      <View
+        accessible
+        accessibilityLabel="Preview bottom navigation"
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: 16,
+          right: 16,
+          bottom: Math.max(
+            0,
+            insets.bottom + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP,
+          ),
+          height: PILL_HEIGHT,
+          borderRadius: PILL_HEIGHT / 2,
+          backgroundColor: '#555',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text style={{ color: '#fff' }}>Preview bottom navigation</Text>
+      </View>
+    </View>
   );
 }
 function PreviewTranscript({
@@ -89,6 +122,7 @@ function PreviewTranscript({
   onReady: () => void;
 }) {
   const { colorScheme } = useColorScheme();
+  const headerHeight = useHeaderHeight();
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   React.useEffect(
     () => () => {
@@ -111,6 +145,8 @@ function PreviewTranscript({
       placeholder="Ask Lucid"
       onSubmit={() => {}}
       composerRole="code"
+      topInset={headerHeight}
+      bottomInset={BAR_RESERVED}
       onReady={ready}
     />
   );
@@ -135,7 +171,11 @@ function Preview() {
                 component={Menu}
                 options={{ title: 'Chat switch preview' }}
               />
-              <Stack.Screen name="chat" component={Chat} />
+              <Stack.Screen
+                name="chat"
+                component={Chat}
+                options={{ headerTransparent: true }}
+              />
             </Stack.Navigator>
           </NavigationContainer>
         </QueryClientProvider>

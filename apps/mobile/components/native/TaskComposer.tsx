@@ -2,7 +2,8 @@ import { useCommentMentionSuggestions, completeCommentMention } from '@/hooks/us
 import { CommentMentionSuggestions } from '@/components/TaskSheet/CommentMentionSuggestions';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import * as React from 'react';
-import { Alert, Keyboard } from 'react-native';
+import { Alert } from 'react-native';
+import { useDockedKeyboard } from '@/hooks/useDockedKeyboard';
 import {
   HStack,
   Spacer,
@@ -114,15 +115,7 @@ export function TaskComposer({
 }) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
-  const [keyboardUp, setKeyboardUp] = React.useState(Keyboard.isVisible());
-  React.useEffect(() => {
-    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardUp(true));
-    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardUp(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
+  const keyboardUp = useDockedKeyboard(bottomInset);
   const textState = useNativeState(initialText);
   const valueRef = React.useRef(initialText);
   const voiceMode = useEnvStore((s) => s.voiceMode);

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AgentModelOption, DaemonConfigPatch, DaemonConfigView } from '@lucidity/shared';
+import type { WorkspaceCommand, WorkspaceModelPreferences, AgentModelOption, DaemonConfigPatch, DaemonConfigView } from '@lucidity/shared';
 
 export const catalogs: Record<'codex' | 'claude', AgentModelOption[]> = {
   codex: [
@@ -75,7 +75,15 @@ export function useComputerAvailability() {
     detail: '',
   };
 }
+const workspaceModels = new Map<string, WorkspaceModelPreferences>();
 export const getSharedRoomClient = () => ({
+  async workspaces(command: WorkspaceCommand) {
+    const { account, presence } = useComputerStore.getState();
+    const key = JSON.stringify([account, presence.computer.id, command.repoId, command.workerId ?? 'main', command.provider]);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    if (command.action === 'save-model-settings' && command.modelPreferences) workspaceModels.set(key, command.modelPreferences);
+    return { workers: [], modelPreferences: workspaceModels.get(key) ?? null };
+  },
   async listModels(provider: 'codex' | 'claude') {
     await new Promise((resolve) => setTimeout(resolve, 1200));
     return catalogs[provider];

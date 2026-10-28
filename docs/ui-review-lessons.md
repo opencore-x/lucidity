@@ -124,6 +124,8 @@ A native usage-sheet test found all expected labels and passed, but its largest-
 
 The 24 October Lucid invocation preview exposed the DM composer behind the iOS software keyboard, but its opaque header differed from production. Adding `useHeaderHeight` fixed that fixture and introduced a header-sized gap in the real chat, whose transparent header overlays a full-window screen. The 25 October correction removes that offset and gives the fixture the production `LARGE_TITLE_SCREEN_OPTIONS`. Choose an offset from the screen's actual origin; a header's existence does not mean it displaces the screen. The regression reproduced 171 points between Send and the keyboard's accessibility frame before the fix and 55 afterward; iOS excludes the prediction strip from that frame, while the inspected screenshot shows the composer's normal six-point bottom spacing. Check pixels as well as frames, and verify type, suggestion, send and clear with the software keyboard visible.
 
+The 28 October composer-overlap report exposed a conversation-switch race: React Native retains the shown keyboard metrics until `keyboardDidHide`, but the newly mounted chat listened only to `will` events. Mounting after `willHide` therefore kept the bar clearance removed after dismissal. Observe completion events as well as animation events. The hook regression fails with the old listeners and passes with both sets; the isolated chat-switch preview also checks Send against a placeholder using the real bar geometry. Include bottom navigation in keyboard fixtures, since a preview without it cannot expose this overlap. This establishes a cause of the overlap, not every possible trigger on the reporting phone.
+
 ## Separate message content from Lucid's state
 
 The 25 October chat review found that request text, “Lucid · for …”, a waiting explanation and Stop inside one bubble looked like an assistant answer. Keep the human request in its normal outgoing bubble, with the run state, explanation and controls below it. Give the actual answer its own incoming bubble and a separate Lucid author label. A source-link action also belongs outside the answer text. Preserve specific server explanations for errors, routing and private follow-ups when shortening generic status copy. See the [chat status captures](design-references/lucidity-ui.md) and `testChatStatusHierarchy`, which checks that the state is below the message in both appearances; inspect the screenshots as well as the measured frames.
@@ -261,3 +263,26 @@ The 28 October assignment-card check also reproduced touch interception on an
 Android Open task link inside a message MenuView. Treat task/comment links as
 interactive descendants too: render them outside the native menu and keep a
 direct report action. Verify both the fetched task and the report message ID.
+
+
+## Reserve navigation space when moving conversations into tabs
+
+A conversation above the root stack never saw the tab bar. Moving it into Messages
+makes the bar visible, but also puts it inside a safe-area context with bottom zero.
+Pass `useRNBarReserve()` into the RN footer so both the bar and the real home-indicator
+inset are reserved. Keep keyboard avoidance with the existing parent, and keep the
+work-status accessory out of the composer's space. Check the actual bar with typing,
+dismissal, tab switching and back navigation; a standalone chat preview cannot
+establish that the composer clears navigation. Test the router's generated paths
+too so existing conversation links keep their destination and a list to return to.
+
+## Trace a conversation picker through execution
+
+The 28 October worktree report exposed a picker scoped only to the global `code`
+role. Editing effort in one worktree updated every label and every same-provider
+worktree's next execution. A correct label alone is insufficient: pass the selected
+conversation to the mutation, persist choices by conversation and provider, and
+capture actual executor inputs for two worktrees and Main. Check a retained
+provider after changing shared defaults too. A stale read or late save must retain
+its original account, computer and conversation key. Older computers must require
+an update instead of silently falling back to the global settings write.

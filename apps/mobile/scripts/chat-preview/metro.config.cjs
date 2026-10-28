@@ -27,8 +27,9 @@ config.server.rewriteRequestUrl = url => {
   return result.startsWith('/') ? target.pathname + target.search : target.toString();
 };
 const resolve = config.resolver.resolveRequest;
-const mocks = new Set(['expo-router', '@/hooks/useConversations', '@/hooks/useMe', '@/hooks/useMessagingSafety', '@/hooks/useVoiceInput', '@/hooks/useQuickAdd', '@/stores/envStore', '@/api/tasks']);
+const mocks = new Set(['expo-router', '@/hooks/useOrganizations', '@/hooks/useConversations', '@/hooks/useMe', '@/hooks/useMessagingSafety', '@/hooks/useVoiceInput', '@/hooks/useQuickAdd', '@/stores/envStore', '@/api/tasks']);
 config.resolver.resolveRequest = (context, name, platform) => {
+  if (name === 'expo-secure-store') return { type: 'sourceFile', filePath: path.join(__dirname, '../artifact-preview/secure-store.ts') };
   if (name === '@react-native/assets-registry/registry') return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };
   if (mocks.has(name)) return { type: 'sourceFile', filePath: path.join(__dirname, 'mocks.tsx') };
   return resolve(context, name.startsWith('@/') ? path.resolve(__dirname, '../..', name.slice(2)) : name, platform);

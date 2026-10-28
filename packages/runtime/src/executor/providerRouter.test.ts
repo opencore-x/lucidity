@@ -129,3 +129,20 @@ test('live High and XHigh settings reach the next message of an existing same-pr
     assert.equal(calls.at(-1)?.resume, 'thread');
   }
 });
+
+test('conversation overrides respect provider affinity and automatic selections', async () => {
+  const calls: ExecutorRunInput[] = [];
+  const engine: AgentExecutor = { name: 'fixture', async run(input) { calls.push(input); return { text: 'ok' }; } };
+  const router = new ProviderRouter({ claude: engine, codex: engine }, () => ({ provider: 'codex', model: 'global', effort: 'high' }));
+  const resume = encodeSession({ provider: 'claude', id: 'claude-thread', model: 'retained', effort: 'low' });
+  await router.run({ userPrompt: 'same conversation', resume, modelPreferences: { provider: 'claude', model: 'chosen', effort: 'max' } });
+  assert.equal(calls.at(-1)?.model, 'chosen');
+  assert.equal(calls.at(-1)?.effort, 'max');
+  assert.equal(calls.at(-1)?.resume, 'claude-thread');
+  await router.run({ userPrompt: 'wrong provider', resume, modelPreferences: { provider: 'codex', model: 'other', effort: 'high' } });
+  assert.equal(calls.at(-1)?.model, 'retained');
+  assert.equal(calls.at(-1)?.effort, 'low');
+  await router.run({ userPrompt: 'automatic', resume, modelPreferences: { provider: 'claude', model: 'default', effort: 'auto' } });
+  assert.equal(calls.at(-1)?.model, undefined);
+  assert.equal(calls.at(-1)?.effort, undefined);
+});

@@ -44,7 +44,7 @@ import {
 import { useAgentModels } from '@/hooks/useAgentModels';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
-import { useDaemonConfigStore, roleModel, roleEffort } from '@/stores/daemonConfigStore';
+import { useModelSheetSettings } from '@/hooks/useModelSheetSettings';
 
 /** A wrapping, full-width target with a reserved checkmark column. */
 function OptionRow({
@@ -117,18 +117,17 @@ export function GlobalModelSheet() {
   const muted = scheme === 'dark' ? '#AEAEB2' : '#48484A';
   const { isPresented, level, close, onDismissed, drillToEffort, back, role } =
     useModelSheetStore();
-  const { config, saving, setProvider, setModel, setEffort } = useDaemonConfigStore();
-  const provider = config?.[`${role}Provider`] ?? 'claude';
+  const {
+    ready, scoped, saving, provider, model: currentModel, effort: currentEffort, writable, setProvider, setModel, setEffort,
+    error: settingsError, refresh: refreshSettings,
+  } = useModelSheetSettings();
   const availability = useComputerAvailability('models');
-  const writable = useComputerAvailability('setConfig');
   const { models, error, loading, refresh } = useAgentModels(
     provider,
     isPresented && availability.canSend
   );
-  const currentModel = config ? roleModel(config, role) : 'default';
-  const currentEffort = config ? roleEffort(config, role) : 'auto';
   const selected = findAgentModel(models, currentModel);
-  const enabled = !!config && writable.canSend && !saving;
+  const enabled = ready && writable.canSend && !saving;
   const notice = !writable.canSend ? writable : !availability.canSend ? availability : null;
   const effortPage = level === 1;
 
@@ -163,7 +162,7 @@ export function GlobalModelSheet() {
                   ? 'Reasoning effort'
                   : role === 'chat'
                     ? 'Chat & Voice model'
-                    : 'Coding model'}
+                    : scoped ? 'Conversation model' : 'Coding model'}
               </Text>
               <Spacer />
               {saving ? <ProgressView /> : null}
@@ -183,9 +182,15 @@ export function GlobalModelSheet() {
                   </Text>
                 </Section>
               ) : null}
-              {!config && !notice ? (
+              {!ready && !notice && !settingsError ? (
                 <Section>
                   <Text>Loading settings…</Text>
+                </Section>
+              ) : null}
+              {settingsError ? (
+                <Section>
+                  <Text>{settingsError}</Text>
+                  <Button label="Retry loading settings" onPress={refreshSettings} />
                 </Section>
               ) : null}
               {error ? (
@@ -199,8 +204,9 @@ export function GlobalModelSheet() {
                   title={agentModelName(models, currentModel) ?? 'Reasoning effort'}
                   footer={
                     <Text>
-                      Higher effort spends more time reasoning. Applies to the next message using
-                      this provider.
+                      {scoped
+                        ? 'Higher effort spends more time reasoning. Applies only to this conversation.'
+                        : 'Higher effort spends more time reasoning. Applies to the next message using this provider.'}
                     </Text>
                   }>
                   {loading ? <ProgressView /> : null}
@@ -223,17 +229,21 @@ export function GlobalModelSheet() {
                   <Section
                     footer={
                       <Text>
-                        New conversations use this provider. Existing conversations keep theirs.
+                        {scoped
+                          ? 'Model and effort changes apply only to this conversation.'
+                          : 'New conversations use this provider. Existing conversations keep theirs.'}
                       </Text>
                     }>
-                    <Picker
-                      label="Provider"
-                      selection={provider}
-                      onSelectionChange={(value) => setProvider(role, value)}
-                      modifiers={[pickerStyle('segmented'), disabled(!enabled)]}>
-                      <Text modifiers={[tag('claude')]}>Claude</Text>
-                      <Text modifiers={[tag('codex')]}>Codex</Text>
-                    </Picker>
+                    {scoped ? <Text>{provider === 'claude' ? 'Claude' : 'Codex'}</Text> : (
+                      <Picker
+                        label="Provider"
+                        selection={provider}
+                        onSelectionChange={(value) => setProvider(role, value)}
+                        modifiers={[pickerStyle('segmented'), disabled(!enabled)]}>
+                        <Text modifiers={[tag('claude')]}>Claude</Text>
+                        <Text modifiers={[tag('codex')]}>Codex</Text>
+                      </Picker>
+                    )}
                     <Button
                       onPress={drillToEffort}
                       modifiers={[
