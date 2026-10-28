@@ -261,7 +261,7 @@ if (partial.size) {
   console.log(`check-android-twins: ${partial.size} module(s) import fallback controls with incomplete interactions (audit use sites)`);
   for (const [file, names] of partial) console.log(`  ${relative(ROOT, file)}: ${names.join(', ')}`);
 }
-console.log(`check-android-twins: ${fallback.size} module(s) use the Android SwiftUI fallback; native acceptance remains unverified`);
+console.log(`check-android-twins: ${fallback.size} module(s) use the Android SwiftUI fallback; native acceptance is outside this static check`);
 if (byRoute) {
   const routeMap = new Map();
   for (const [file, reached] of fallback) for (const route of reached) {
