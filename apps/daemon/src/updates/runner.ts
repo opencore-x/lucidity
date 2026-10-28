@@ -1,8 +1,6 @@
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { writeFileSync, renameSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { createPublicKey } from 'node:crypto';
-import { z } from 'zod';
-import { DaemonReleaseSchema, DaemonUpdateChannelSchema, DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
+import { DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
 import { CONFIG_DIR, loadConfig } from '../config.js';
 import { computerId } from '../room/computer.js';
 import { DaemonLease } from '../daemonLease.js';
@@ -10,30 +8,16 @@ import { UpdateJournal } from './journal.js';
 import { ProcessRuntimeHost } from './processHost.js';
 import { prepareDaemonRuntime, preparedDaemonRuntime } from './installer.js';
 import { daemonRolloutBucket } from './releases.js';
-import { fetchReleaseCatalog, releaseFeedUrl } from './feed.js';
+import { fetchReleaseCatalog } from './feed.js';
+import { readUpdateBootstrap } from './bootstrapConfig.js';
+export { UpdateBootstrapSchema } from './bootstrapConfig.js';
 import { UpdateService } from './service.js';
 import { connectUpdateControl } from './connection.js';
-
-const absolutePath = z.string().min(1).refine((value) => isAbsolute(value) && !value.includes('\0'), 'Expected an absolute path');
-export const UpdateBootstrapSchema = z.object({
-  schema: z.literal(1),
-  directory: absolutePath,
-  npmCli: absolutePath,
-  channel: DaemonUpdateChannelSchema,
-  feedUrl: z.string().max(2000).refine((value) => { try { releaseFeedUrl(value); return true; } catch { return false; } }),
-  keys: z.record(z.string().min(1).max(100), z.string().max(4096)).refine((keys) => {
-    try { return Object.keys(keys).length > 0 && Object.values(keys).every((key) =>
-      /^-----BEGIN PUBLIC KEY-----\s/.test(key) && createPublicKey(key).asymmetricKeyType === 'ed25519'); }
-    catch { return false; }
-  }, 'Expected bootstrap-trusted Ed25519 public keys'),
-  release: DaemonReleaseSchema,
-  pollSeconds: z.number().int().min(30).max(86400).default(300),
-}).strict();
 
 /** The bootstrap installer must prepare its initial slot before invoking this service. */
 export function startUpdateService(configPath: string) {
   if (!isAbsolute(configPath)) throw new Error('Expected an absolute bootstrap configuration path');
-  const config = UpdateBootstrapSchema.parse(JSON.parse(readFileSync(configPath, 'utf8')));
+  const config = readUpdateBootstrap(configPath);
   const identity = computerId(join(CONFIG_DIR, 'computer-id'));
   const journal = new UpdateJournal(join(config.directory, 'journal'), {
     version: config.release.version, stateEpoch: config.release.stateEpoch, channel: config.channel,
