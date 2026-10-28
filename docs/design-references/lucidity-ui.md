@@ -10,6 +10,8 @@ iPhone 17 Pro simulator, iOS 26.5, existing development client; synthetic conver
 | Expanded topic and decisions, dark | [Native capture](../assets/ui/2026-10-28/worktree-overview-expanded-dark.png) |
 | Medium sheet and header launcher, light | [Native capture](../assets/ui/2026-10-28/worktree-overview-medium-light.png) |
 
+The header launcher in those initial captures is superseded by the circular information button: [dark](../assets/ui/2026-10-28/worktree-overview-circle-dark.png) and [light](../assets/ui/2026-10-28/worktree-overview-circle-light.png). Captured 28 October, 21:39–21:40 IST, same iPhone 17 Pro / iOS 26.5 fixture, 1206 × 2622 pixels, default text size. Source `c58be504` plus the circular-button correction in this commit. The native runner passed opening from all four edges of the 44-point circle and the existing overview flow. The fixture omits bottom navigation and uses a placeholder model selector. Physical-phone and Android native acceptance remain outside this check.
+
 Updated 6 October 2026 with recovery and workflow source `99ec936b`; native status-menu source `9c81a6c2` and task-sheet source `a8c0e0d6`; revised planning source `2f1d499d` (iOS) and `f86920a9` (Android), earlier references reviewed against `91a7673f`. Start here before extending the app's visual design, then inspect the relevant source. These are dated native captures with synthetic content, not a promise that every screenshot shows the latest release. HTML and Figma concepts belong in their own studies.
 
 | Surface | Native screenshots | Capture context | What to inspect |

@@ -10,7 +10,7 @@ import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { ChatSwitchTransition } from '@/components/code/ChatSwitchTransition';
 import { ConversationOverviewSheet } from '@/components/code/ConversationOverviewSheet';
-import { OverviewButton } from '@/components/code/OverviewButton';
+import { getOverviewHeaderOptions } from '@/components/code/overviewHeader';
 import { useConversationOverview } from '@/hooks/useConversationOverview';
 import { useEnvStore } from '@/stores/envStore';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
@@ -426,14 +426,10 @@ export default function CodeScreen() {
               getSnapshot={getSnapshot}
             />
           ),
-          headerRight: () => activeRepo ? (
-            <OverviewButton
-              onPress={() => {
-                Keyboard.dismiss();
-                setOverviewTarget(overviewKey);
-              }}
-            />
-          ) : null,
+          ...getOverviewHeaderOptions(activeRepo ? () => {
+            Keyboard.dismiss();
+            setOverviewTarget(overviewKey);
+          } : undefined),
         }}
       />
       <ChatGlow active={sending && !archiving && !preparing} scheme={scheme} />

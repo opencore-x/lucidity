@@ -10,7 +10,7 @@ import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConversationOverviewSheet } from '../../components/code/ConversationOverviewSheet';
-import { OverviewButton } from '../../components/code/OverviewButton';
+import { getOverviewHeaderOptions } from '../../components/code/overviewHeader';
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
 import { ChatSurface, HeaderTitle } from '../../components/native/lucidChat';
 import { useColorScheme } from '../../hooks/useColorScheme';
@@ -51,7 +51,7 @@ function Chat({ navigation, route }: any) {
   const state = route.params.state;
   React.useLayoutEffect(() => {
     navigation.setOptions({ headerTitle: () => <HeaderTitle title="Lucidity" subtitle="Worktree 12" scheme={colorScheme} />,
-      headerRight: () => <OverviewButton onPress={() => { Keyboard.dismiss(); setOpen(true); }} /> });
+      ...getOverviewHeaderOptions(() => { Keyboard.dismiss(); setOpen(true); }) });
   }, [navigation, colorScheme]);
   return <View style={{ flex: 1 }}>
     <ChatSwitchTransition scheme={colorScheme}>{onReady => <ChatSurface onReady={onReady} messages={messages} sending={false} emptyHint="Start a conversation" draftKey="overview-preview"

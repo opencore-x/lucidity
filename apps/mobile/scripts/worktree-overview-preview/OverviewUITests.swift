@@ -16,8 +16,18 @@ final class OverviewUITests: XCTestCase {
     let button = app.buttons["Conversation overview"]
     XCTAssertTrue(button.waitForExistence(timeout: 15))
     XCTAssertTrue(app.staticTexts["Replace the plus with a button that opens the worktree overview."].waitForExistence(timeout: 10))
-    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+    XCTAssertEqual(button.frame.width, button.frame.height, accuracy: 1)
+    print("OVERVIEW_BUTTON_FRAME \(button.frame)")
     capture(app, "overview-button")
+    // UIKit exposes a smaller accessibility frame than the glass/tap area.
+    // Verify the full 44-point target with taps near all four edges of the disc.
+    for offset in [CGVector(dx: -21, dy: 0), CGVector(dx: 21, dy: 0),
+                   CGVector(dx: 0, dy: -21), CGVector(dx: 0, dy: 21)] {
+      button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        .withOffset(offset).tap()
+      XCTAssertTrue(app.staticTexts["Worktree experience"].waitForExistence(timeout: 5))
+      app.buttons["Close overview"].tap()
+    }
     button.tap()
     XCTAssertTrue(app.staticTexts["Worktree experience"].waitForExistence(timeout: 10))
     capture(app, "overview-medium")
@@ -49,6 +59,7 @@ final class OverviewUITests: XCTestCase {
     }
     app.buttons["Appearance"].tap()
     app.buttons["Overview"].tap()
+    capture(app, "overview-button-other-appearance")
     app.buttons["Conversation overview"].tap()
     XCTAssertTrue(app.staticTexts["Worktree experience"].waitForExistence(timeout: 5))
     capture(app, "overview-other-appearance")
