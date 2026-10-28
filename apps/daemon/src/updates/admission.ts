@@ -1,5 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+export class WorkPausedError extends Error {
+  constructor() { super('Computer update in progress; new work is paused'); }
+}
+
 /** One gate per managed daemon. Register work before its first asynchronous step. */
 export class WorkAdmission {
   private open = false;
@@ -31,7 +35,7 @@ export class WorkAdmission {
 
   enter(): () => void {
     if (!this.open && !this.scope.getStore()?.active)
-      throw new Error('Computer update in progress; new work is paused');
+      throw new WorkPausedError();
     return this.track();
   }
 
@@ -59,7 +63,7 @@ export class WorkAdmission {
   /** Cancellation and approval may finish active work, but cannot admit new work. */
   async control<T>(work: () => Promise<T>): Promise<T> {
     if (!this.open && !this.active)
-      throw new Error('Computer update in progress; new work is paused');
+      throw new WorkPausedError();
     const leave = this.track();
     try { return await work(); } finally { leave(); }
   }

@@ -17,12 +17,14 @@ import {
 import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig, ChatAgentWiring } from '../config.js';
 import { LaneQueue } from '../queue.js';
+import type { WorkAdmission } from '../updates/admission.js';
 import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
 import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
 
 export interface ChatServerDeps {
+  admission?: WorkAdmission;
   signal?: AbortSignal;
   automations?: AutomationService;
   config: DaemonConfig;
@@ -156,6 +158,11 @@ export function createChatServer(deps: ChatServerDeps): Server {
       return;
     }
 
+    if (deps.admission?.accepting === false) {
+      res.writeHead(503, { 'Retry-After': '5' });
+      res.end('Computer update in progress. Retry after reconnecting.');
+      return;
+    }
     const resume = parsed.sessionId;
     const sessionId = resume ?? randomUUID();
 
@@ -173,24 +180,28 @@ export function createChatServer(deps: ChatServerDeps): Server {
 
     await queue.run(sessionId, async () => {
       try {
-        const input = await buildChatInput();
-        for await (const ev of executor.runStream!({
-          ...input,
-          signal: deps.signal ? AbortSignal.any([ac.signal, deps.signal]) : ac.signal,
-        })) {
-          if (ev.type === 'session')
-            send({ type: 'session', sessionId: ev.sessionId });
-          else if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
-          else if (ev.type === 'artifact') send(ev);
-          else if (ev.type === 'tool_call')
-            send({ type: 'tool_call', name: ev.name, phase: ev.phase });
-          else
-            send({
-              type: 'done',
-              sessionId: ev.sessionId ?? sessionId,
-              costUsd: ev.costUsd,
-            });
-        }
+        const execute = async () => {
+          const input = await buildChatInput();
+          for await (const ev of executor.runStream!({
+            ...input,
+            signal: deps.signal ? AbortSignal.any([ac.signal, deps.signal]) : ac.signal,
+          })) {
+            if (ev.type === 'session')
+              send({ type: 'session', sessionId: ev.sessionId });
+            else if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
+            else if (ev.type === 'artifact') send(ev);
+            else if (ev.type === 'tool_call')
+              send({ type: 'tool_call', name: ev.name, phase: ev.phase });
+            else
+              send({
+                type: 'done',
+                sessionId: ev.sessionId ?? sessionId,
+                costUsd: ev.costUsd,
+              });
+          }
+        };
+        if (deps.admission) await deps.admission.run(execute);
+        else await execute();
       } catch (err) {
         send({
           type: 'error',

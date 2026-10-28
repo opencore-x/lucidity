@@ -18,6 +18,7 @@ import { AgentControls } from '../agentControls.js';
 import { AutomationService } from '../automations/service.js';
 import { AutomationStore } from '../automations/store.js';
 import { LaneQueue } from '../queue.js';
+import { WorkAdmission } from '../updates/admission.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -1301,4 +1302,49 @@ test('daily planning is isolated from chat context, resume and handoff', async (
   assert.equal(received.prompt, 'Clean my room');
   assert.deepEqual(received.dayPlan, dayPlan);
   assert.ok(sent.every((frame) => (frame as { purpose?: string }).purpose === 'day-plan'));
+});
+
+
+test('update pause rejects new room work without overwriting an accepted receipt', async () => {
+  const store = tmpStore(), { deps, sent } = harness({}, store);
+  deps.admission = new WorkAdmission();
+  deps.recordAcceptance = true;
+  const id = rid(1200);
+  store.append(id, { type: 'accepted', requestId: id });
+  const before = store.read(id);
+  deps.send = (frame) => { throw new Error(`Rejected work must not be logged: ${JSON.stringify(frame)}`); };
+  let executed = false;
+  deps.codeHandler = async () => { executed = true; };
+  await dispatchRequest(JSON.stringify({ id, kind: 'code', repoId: 'repo', prompt: 'work' }), deps);
+  assert.equal(executed, false);
+  assert.deepEqual(store.read(id), before);
+  assert.equal((sent.at(-1) as { code: string }).code, 'daemon_updating');
+});
+
+test('room cancellation remains available while an update waits for turn teardown', async () => {
+  const store = tmpStore(), { deps, sent } = harness({}, store);
+  const admission = deps.admission = new WorkAdmission();
+  admission.resume();
+  deps.inFlight = new Map();
+  deps.recordAcceptance = true;
+  let started!: () => void, release!: () => void;
+  const running = new Promise<void>((resolve) => { started = resolve; });
+  const teardown = new Promise<void>((resolve) => { release = resolve; });
+  deps.codeHandler = async (_req, ctx) => {
+    started();
+    await new Promise<void>((resolve) => ctx.signal!.addEventListener('abort', () => resolve(), { once: true }));
+    await teardown;
+  };
+  const id = rid(1201);
+  const work = dispatchRequest(JSON.stringify({ id, kind: 'code', repoId: 'repo', prompt: 'work' }), deps);
+  await running;
+  let drained = false;
+  const drain = admission.pause().then(() => { drained = true; });
+  await dispatchRequest(JSON.stringify({ id: rid(1202), kind: 'cancel', targetId: id }), deps);
+  assert.equal(drained, false);
+  release();
+  await work;
+  await drain;
+  assert.equal(sent.some((frame: any) => frame.type === 'cancelled' && frame.requestId === id), true);
+  assert.equal(admission.activeCount, 0);
 });

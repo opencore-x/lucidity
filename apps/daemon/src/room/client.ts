@@ -3,11 +3,13 @@ import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue } from './turnQueue.js';
+import { WorkPausedError, type WorkAdmission } from '../updates/admission.js';
 import type { AgentControls } from '../agentControls.js';
 import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
 import { WebSocket } from 'ws';
 import {
   HarnessRequestSchema,
+  type HarnessRequest,
   type AgentCommandOption,
   type AgentCommandContext,
   computerAvailability,
@@ -128,6 +130,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  admission?: WorkAdmission;
   videos?: VideoStore;
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
@@ -231,17 +234,6 @@ export async function dispatchRequest(
   raw: string,
   deps: DispatchDeps,
 ): Promise<void> {
-  const {
-    harness,
-    askContext,
-    briefingContext,
-    send: sendFrame,
-    signal: outerSignal,
-    inFlight,
-    attention,
-  } = deps;
-  const log = deps.logger ?? ((m: string) => console.error(`[room] ${m}`));
-
   let json: unknown;
   try {
     json = JSON.parse(raw);
@@ -258,7 +250,7 @@ export async function dispatchRequest(
         invalid.id,
       )
     ) {
-      sendFrame({
+      deps.sendRaw({
         type: 'error',
         requestId: invalid.id,
         message: 'Use a supported audio recording under 10 MB.',
@@ -267,6 +259,32 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
+  const execute = () => dispatchParsedRequest(req, deps);
+  if (!deps.admission) return execute();
+  try {
+    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control'].includes(req.kind)
+      || (req.kind === 'automation' && req.command.action === 'cancel');
+    if (control) await deps.admission.control(execute);
+    else await deps.admission.run(execute);
+  } catch (error) {
+    if (!(error instanceof WorkPausedError)) throw error;
+    // Rejection must not write a terminal into an already accepted turn's log.
+    deps.sendRaw({ type: 'error', requestId: req.id, code: 'daemon_updating', message: error.message });
+  }
+}
+
+async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): Promise<void> {
+  const {
+    harness,
+    askContext,
+    briefingContext,
+    send: sendFrame,
+    signal: outerSignal,
+    inFlight,
+    attention,
+  } = deps;
+  const log = deps.logger ?? ((m: string) => console.error(`[room] ${m}`));
+
   const structured = req.kind === 'ask' && (req.dayPlan ? 'day-plan' : req.projectPlan ? 'project-plan' : undefined);
   let deferTerminal = false;
   let terminal: Record<string, unknown> | undefined;
@@ -874,6 +892,7 @@ export async function dispatchRequest(
 }
 
 export interface RoomClientOptions {
+  admission?: WorkAdmission;
   videos?: VideoStore;
   workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
@@ -1143,7 +1162,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   // checkout moves, so the phone's header updates without waiting for its next `repos` poll. A raw
   // push — no requestId, like the attention board (#320); a dropped one heals on the next poll.
   const pushRepos = async (): Promise<void> => {
-    sendRaw({ kind: 'repos', repos: await listRepos() });
+    if (opts.admission?.accepting === false) return;
+    const refresh = async () => { sendRaw({ kind: 'repos', repos: await listRepos() }); };
+    if (opts.admission) await opts.admission.run(refresh);
+    else await refresh();
   };
 
   function scheduleReconnect(): void {
@@ -1174,6 +1196,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const dispatch = (raw: string, overrides: Partial<DispatchDeps> = {}): Promise<void> => {
     if (stopped) return Promise.resolve();
     const pending = dispatchRequest(raw, {
+      admission: opts.admission,
       harness,
       recordAcceptance: true,
       runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
@@ -1221,6 +1244,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     return pending;
   };
   durableQueue = new DurableTurnQueue({
+    admission: opts.admission,
     dir: turnLogs.queueDirectory(),
     logs: turnLogs,
     lanes: executionLanes,
@@ -1244,6 +1268,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       .digest('hex');
     try {
       captures = new VoiceCaptureService({
+        admission: opts.admission,
         directory:
           opts.capturesDir ?? join(CONFIG_DIR, 'voice-captures', account),
         logger: log,
@@ -1294,6 +1319,16 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     }
   }
 
+  const refreshProviderHealth = () => {
+    if (stopped || opts.admission?.accepting === false) return;
+    for (const provider of ['claude', 'codex'] as const) {
+      const check = async () => { await opts.models?.(provider); };
+      void (opts.admission ? opts.admission.run(check) : check())
+        .catch(() => {}).finally(publishComputer);
+    }
+  };
+  const unsubscribeResume = opts.admission?.onResume(refreshProviderHealth);
+
   function connect(): void {
     if (stopped) return;
     const ws = new WebSocket(url, {
@@ -1308,12 +1343,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       telemetry.record('open', url);
       log(`connected to ${url}`);
       publishComputer();
-      // Authentication checks only; these do not send an inference prompt.
-      for (const provider of ['claude', 'codex'] as const)
-        void opts
-          .models?.(provider)
-          .catch(() => {})
-          .finally(publishComputer);
+      refreshProviderHealth();
       // Watch our own liveness (#146): a half-open socket never fires 'close', so without
       // this ping loop a dropped network leaves the daemon falsely "connected" and offline
       // to the phone. A terminate() from the watchdog surfaces as 'close' → reconnect.
@@ -1382,6 +1412,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     for (const controller of inFlight.values()) controller.abort();
     clearInterval(redialWatchdog);
     unsubscribeHealth?.();
+    unsubscribeResume?.();
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
