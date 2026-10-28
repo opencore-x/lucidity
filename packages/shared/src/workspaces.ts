@@ -26,6 +26,24 @@ export const RepoPlacesSchema = z.object({
 export type RepoPlaces = z.infer<typeof RepoPlacesSchema>;
 export type RepoSettings = z.infer<typeof RepoSettingsSchema>;
 
+export const ConversationOverviewContentSchema = z.object({
+  title: z.string().trim().min(1).max(100),
+  summary: z.string().trim().min(1).max(700),
+  /** Oldest topic first. Related refinements belong in the same topic. */
+  topics: z.array(z.object({
+    title: z.string().trim().min(1).max(100),
+    summary: z.string().trim().min(1).max(500),
+    decisions: z.array(z.string().trim().min(1).max(300)).max(5),
+  })).min(1).max(12),
+});
+export const ConversationOverviewSchema = ConversationOverviewContentSchema.extend({ updatedAt: z.string() });
+export type ConversationOverview = z.infer<typeof ConversationOverviewSchema>;
+export const ConversationOverviewStateSchema = z.object({
+  status: z.enum(['empty', 'updating', 'ready', 'error']),
+  overview: ConversationOverviewSchema.optional(),
+});
+export type ConversationOverviewState = z.infer<typeof ConversationOverviewStateSchema>;
+
 export const WorkerWorkspaceSchema = z.object({
   workerId: z.uuidv7(), repoId: z.string().min(1), title: z.string().min(1).max(200),
   brief: z.string().max(8000).default(''),
@@ -38,12 +56,15 @@ export const WorkerWorkspaceSchema = z.object({
   /** First of the ten ports reserved for this worktree's servers. */
   port: z.number().int().min(1024).max(65525).optional(),
   createdAt: z.string(), updatedAt: z.string(),
+  overview: ConversationOverviewSchema.optional(),
 });
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview']),
+  /** Retry a failed overview without discarding the last saved one. */
+  retry: z.boolean().optional(),
   requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
   instruction: z.string().trim().min(1).max(8000).optional(),
   repoId: z.string().min(1).optional(), workerId: z.uuidv7().optional(),
@@ -87,6 +108,7 @@ export const RunReviewSchema = z.object({
 export type RunReview = z.infer<typeof RunReviewSchema>;
 export const WorkspaceSnapshotSchema = z.object({
   workers: z.array(WorkerWorkspaceSchema),
+  overviewState: ConversationOverviewStateSchema.optional(),
   review: RunReviewSchema.optional(),
   checkout: z.object({
     repoId: z.string(), conversationId: z.string(), revision: z.string(),
