@@ -21,6 +21,10 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
     return () => sheet?.dismiss();
   }, [visible]);
   const topics = overview ? [...overview.topics].reverse() : [];
+  const updating = !notice && status === 'updating';
+  const busy = !notice && (loading || updating);
+  const feedback = updating ? (overview ? 'Updating summary…' : 'Creating summary…')
+    : busy ? 'Loading summary…' : overview ? overviewTimestamp(overview.updatedAt) : 'AI summary';
   return <BottomSheetModal ref={ref => { modal.current = ref; }} onDismiss={onClose}
     snapPoints={fontScale > 1.3 ? ['92%'] : ['55%', '92%']} enableDynamicSizing={false}
     backgroundStyle={{ backgroundColor: colors.card }} handleIndicatorStyle={{ backgroundColor: colors.muted }}
@@ -34,21 +38,21 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
         <SfIcon name="xmark" size={20} color={colors.muted} />
       </Pressable>
     </View>
+    <View style={styles.feedback}>
+      {busy ? <ActivityIndicator size="small" color={colors.muted} /> : null}
+      <Text accessibilityLiveRegion="polite" style={[styles.meta, { color: colors.muted, flex: 1 }]}>{feedback}</Text>
+    </View>
     <BottomSheetScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
       {overview ? <View style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.foreground }]}>{overview.title}</Text>
         <Text style={[styles.body, { color: colors.foreground }]}>{overview.summary}</Text>
-        <Text style={[styles.meta, { color: colors.muted }]}>{overviewTimestamp(overview.updatedAt)}</Text>
       </View> : null}
       {notice ? <View style={{ gap: 8 }}>
         <Text style={[styles.detail, { color: colors.muted }]}>{notice}</Text>
         {onRetry ? <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retry}>
           <Text style={[styles.topic, { color: colors.accent }]}>Try again</Text>
         </Pressable> : null}
-      </View> : loading || status === 'updating' ? <View style={styles.updating}>
-        <ActivityIndicator color={colors.muted} />
-        <Text style={[styles.detail, { color: colors.muted, flex: 1 }]}>{overview ? 'Updating overview…' : 'Reading the conversation…'}</Text>
-      </View> : !overview ? <Text style={[styles.body, { color: colors.muted }]}>
+      </View> : !overview && !busy ? <Text style={[styles.body, { color: colors.muted }]}>
         An overview will appear after the first reply. It follows the conversation as its direction changes.
       </Text> : null}
       <View>
@@ -95,7 +99,7 @@ const styles = StyleSheet.create({
   meta: { fontFamily: FONTS.regular, fontSize: 12 },
   action: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   retry: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start' },
-  updating: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  feedback: { minHeight: 36, paddingHorizontal: 24, paddingBottom: 16, flexDirection: 'row', alignItems: 'center', gap: 8 },
   topicHeader: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 },
   marker: { width: 12, alignItems: 'center', paddingTop: 20, gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4, borderWidth: 1 },

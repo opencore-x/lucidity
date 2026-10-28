@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useWindowDimensions } from 'react-native';
 import { Host, BottomSheet, Group, VStack, HStack, Spacer, Text, Button, Image, Rectangle, ProgressView, ScrollView } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, contentShape, fixedSize, font, foregroundStyle, frame, padding,
+import { accessibilityLabel, buttonStyle, contentShape, controlSize, fixedSize, font, foregroundStyle, frame, padding,
   presentationDetents, presentationDragIndicator, shapes } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { overviewTimestamp, type ConversationOverviewSheetProps } from './overviewTypes';
@@ -13,6 +13,10 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
   const muted = colorScheme === 'dark' ? '#AEAEB2' : '#636366';
   const line = colorScheme === 'dark' ? '#48484A' : '#D1D1D6';
   const topics = overview ? [...overview.topics].reverse() : [];
+  const updating = !notice && status === 'updating';
+  const busy = !notice && (loading || updating);
+  const feedback = updating ? (overview ? 'Updating summary…' : 'Creating summary…')
+    : busy ? 'Loading summary…' : overview ? overviewTimestamp(overview.updatedAt) : 'AI summary';
   const wrap = fixedSize({ horizontal: false, vertical: true });
   return <Host style={{ position: 'absolute' }} pointerEvents="none" colorScheme={colorScheme}>
     <BottomSheet isPresented={visible} onIsPresentedChange={open => { if (!open) onClose(); }}>
@@ -28,20 +32,20 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
               <Image systemName="xmark" size={17} color={muted} modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
             </Button>
           </HStack>
+          <HStack spacing={8} modifiers={[frame({ minHeight: 20, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 24, bottom: 16 })]}>
+            {busy ? <ProgressView modifiers={[controlSize('small')]} /> : null}
+            <Text modifiers={[font({ size: 12 }), foregroundStyle(muted), wrap]}>{feedback}</Text>
+          </HStack>
           <ScrollView>
             <VStack alignment="leading" spacing={24} modifiers={[padding({ horizontal: 24, bottom: 32 }), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
               {overview ? <VStack alignment="leading" spacing={12}>
                 <Text modifiers={[font({ size: 26, weight: 'bold' }), wrap]}>{overview.title}</Text>
                 <Text modifiers={[font({ size: 17 }), wrap]}>{overview.summary}</Text>
-                <Text modifiers={[font({ size: 12 }), foregroundStyle(muted), wrap]}>{overviewTimestamp(overview.updatedAt)}</Text>
               </VStack> : null}
               {notice ? <VStack alignment="leading" spacing={8}>
                 <Text modifiers={[font({ size: 15 }), foregroundStyle(muted), wrap]}>{notice}</Text>
                 {onRetry ? <Button label="Try again" onPress={onRetry} modifiers={[frame({ minHeight: 44 })]} /> : null}
-              </VStack> : loading || status === 'updating' ? <HStack spacing={12}>
-                <ProgressView />
-                <Text modifiers={[font({ size: 15 }), foregroundStyle(muted), wrap]}>{overview ? 'Updating overview…' : 'Reading the conversation…'}</Text>
-              </HStack> : !overview ? <Text modifiers={[font({ size: 17 }), foregroundStyle(muted), wrap]}>
+              </VStack> : !overview && !busy ? <Text modifiers={[font({ size: 17 }), foregroundStyle(muted), wrap]}>
                 An overview will appear after the first reply. It follows the conversation as its direction changes.
               </Text> : null}
               {topics.length ? <VStack alignment="leading" spacing={0}>
