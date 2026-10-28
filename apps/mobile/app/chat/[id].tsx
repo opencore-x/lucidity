@@ -83,8 +83,8 @@ function Bubble({
   const lucidReply = message.senderKind === 'agent' && !!message.lucidInvocation;
   const outgoing = mine && !lucidReply;
   const author = message.authorHandle ? `@${message.authorHandle}` : message.authorName || (mine ? 'you' : 'the author');
-  // Lucid actions sit outside the menu; inline reply links still need direct touches.
-  const inlineActions = Platform.OS === 'android' && !!message.replyToId;
+  // Android native menus intercept descendant presses, including task and reply links.
+  const inlineActions = Platform.OS === 'android' && !!(message.replyToId || message.taskId);
   const bubble = message.taskId ? <TaskAssignmentNotice message={message} scheme={scheme} /> : (
     <View
       testID={`message-content-${message.id}`}
@@ -137,7 +137,13 @@ function Bubble({
   const messageContent = !inlineActions && (onReport || onReply) ? (
     <MenuView shouldOpenOnLongPress actions={[...(onReply ? [{ id: 'reply', title: 'Reply' }] : []), ...(onReport ? [{ id: 'report', title: 'Report message' }] : [])]}
       onPressAction={({ nativeEvent }) => nativeEvent.event === 'reply' ? onReply?.() : onReport?.()}><View style={{ width }}>{bubble}</View></MenuView>
-  ) : bubble;
+  ) : message.taskId && inlineActions ? <View>
+    {bubble}
+    {onReport ? <Pressable accessibilityRole="button" onPress={onReport}
+      style={{ minHeight: 48, justifyContent: 'center', marginHorizontal: 26 }}>
+      <Text style={{ color: COLORS[scheme].foreground }}>Report message</Text>
+    </Pressable> : null}
+  </View> : bubble;
   // Recreate native text measurement when Dynamic Type changes while the thread is open.
   return <View key={fontScale} style={{ marginVertical: message.lucidInvocation ? 8 : 0 }}>
     {lucidReply ? <View style={{ marginHorizontal: 26, marginBottom: 5, maxWidth: '78%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 }}>

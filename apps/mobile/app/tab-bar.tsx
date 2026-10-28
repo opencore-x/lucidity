@@ -1,11 +1,12 @@
 import * as React from 'react';
-import { useWindowDimensions } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 import {
   Button,
   Host,
   HStack,
   Image,
   List,
+  Menu,
   RNHostView,
   Section,
   Spacer,
@@ -70,7 +71,7 @@ export default function TabBarScreen() {
   // the width it actually gets rather than assuming the full screen.
   const previewWidth = Math.max(
     0,
-    windowWidth - gutter * 2 - LIST_H_INSET * 2 - PREVIEW_PADDING * 2
+    windowWidth - gutter * 2 - LIST_H_INSET * 2 - PREVIEW_PADDING * 2,
   );
 
   const atMin = destinations.length <= MIN_BAR_SLOTS;
@@ -88,7 +89,7 @@ export default function TabBarScreen() {
       next.splice(src < to ? to - 1 : to, 0, moved);
       setBarSlots(next);
     },
-    [destinations, setBarSlots]
+    [destinations, setBarSlots],
   );
 
   const onDelete = React.useCallback(
@@ -98,7 +99,7 @@ export default function TabBarScreen() {
         if (d && !d.pinned) removeSlot(d.key);
       }
     },
-    [destinations, removeSlot]
+    [destinations, removeSlot],
   );
 
   return (
@@ -133,14 +134,36 @@ export default function TabBarScreen() {
           title="On the bar"
           footer={
             <Text>
-              {atMin
-                ? `Drag to reorder. Two is the fewest the bar can hold — add another before taking one off.`
-                : `Drag to reorder, swipe left to move one into the menu. Up to ${MAX_BAR_SLOTS}.`}
+              {Platform.OS === 'android'
+                ? `Use each row's menu to reorder or move it off the bar. Keep at least ${MIN_BAR_SLOTS} and at most ${MAX_BAR_SLOTS}.`
+                : atMin
+                  ? `Drag to reorder. Two is the fewest the bar can hold — add another before taking one off.`
+                  : `Drag to reorder, swipe left to move one into the menu. Up to ${MAX_BAR_SLOTS}.`}
             </Text>
           }>
           <List.ForEach onMove={onMove} onDelete={onDelete}>
-            {destinations.map((d) => (
-              <SlotRow key={d.key} destination={d} accent={accent} locked={d.pinned || atMin} />
+            {destinations.map((d, index) => (
+              <SlotRow
+                key={d.key}
+                destination={d}
+                accent={accent}
+                locked={d.pinned || atMin}
+                actions={
+                  Platform.OS === 'android' ? (
+                    <Menu label="Actions" modifiers={[frame({ minHeight: 48 })]}>
+                      {index > 0 ? (
+                        <Button label="Move up" onPress={() => onMove([index], index - 1)} />
+                      ) : null}
+                      {index < destinations.length - 1 ? (
+                        <Button label="Move down" onPress={() => onMove([index], index + 2)} />
+                      ) : null}
+                      {!d.pinned && !atMin ? (
+                        <Button label="Move to menu" onPress={() => onDelete([index])} />
+                      ) : null}
+                    </Menu>
+                  ) : undefined
+                }
+              />
             ))}
           </List.ForEach>
         </Section>
@@ -188,10 +211,12 @@ function SlotRow({
   destination,
   accent,
   locked,
+  actions,
 }: {
   destination: TabDestination;
   accent: string;
   locked?: boolean;
+  actions?: React.ReactNode;
 }) {
   return (
     <HStack spacing={12} modifiers={[deleteDisabled(locked === true)]}>
@@ -206,7 +231,7 @@ function SlotRow({
       {/* The drag affordance. SwiftUI draws no handle outside edit mode, so without this the row
           gives no hint it can be moved — and a long-press-to-drag nobody knows about is a feature
           that doesn't exist. */}
-      <Image systemName="line.3.horizontal" size={15} color={MUTED_GRAY} />
+      {actions ?? <Image systemName="line.3.horizontal" size={15} color={MUTED_GRAY} />}
     </HStack>
   );
 }

@@ -848,16 +848,38 @@ export function RNHostView({ children }: { children: React.ReactElement; matchCo
 // pickers
 // ---------------------------------------------------------------------------
 
-/**
- * A segmented control, which is what every `Picker` in this app is: the call sites all pass
- * `pickerStyle('segmented')` or `('palette')` and a short list of `Text` children tagged with
- * `tag(...)`. The selection comes back through the child's tag, so the options are read off
- * the children rather than from a prop.
- */
+/** Tagged options render as a menu or segmented control, matching the requested style. */
 export function Picker({ selection, onSelectionChange, children, label, modifiers }: Common & { selection?: any; onSelectionChange?: (v: any) => void; label?: string | React.ReactNode }) {
   const s = useSurface();
   const i = useInterpreted(modifiers);
   const options = React.Children.toArray(children).filter(React.isValidElement) as React.ReactElement<any>[];
+  const [open, setOpen] = React.useState(false);
+  const valueOf = (child: React.ReactElement<any>, index: number) =>
+    (child.props.modifiers as ModifierConfig[] | undefined)?.find((m) => m?.$type === 'tag')?.tag ?? index;
+  if (i.pickerStyle === 'menu') {
+    const selected = options.find((child, index) => valueOf(child, index) === selection);
+    const selectedLabel = selected ? labelOf(selected) : 'Choose';
+    return (
+      <View style={i.view}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={typeof label === 'string' ? `${label}: ${selectedLabel}` : String(selectedLabel)}
+          accessibilityState={{ disabled: i.disabled, expanded: open }}
+          disabled={i.disabled}
+          onPress={() => setOpen(true)}
+          style={{ minHeight: 48, justifyContent: 'center', paddingVertical: 10 }}>
+          {label && !i.labelsHidden ? <RNText style={{ color: s.muted, fontSize: 13 }}>{label}</RNText> : null}
+          <RNText style={{ color: s.foreground, fontSize: 17 }}>{selectedLabel}</RNText>
+        </Pressable>
+        <ActionSheet open={open && !i.disabled} onClose={() => setOpen(false)} actions={options.map((child, index) => ({
+          key: String(valueOf(child, index)),
+          label: String(labelOf(child)),
+          systemImage: valueOf(child, index) === selection ? 'checkmark' : undefined,
+          onPress: () => { if (!i.disabled) onSelectionChange?.(valueOf(child, index)); },
+        }))} />
+      </View>
+    );
+  }
 
   return (
     <View style={[{ gap: 6 }, i.view]}>
@@ -872,7 +894,10 @@ export function Picker({ selection, onSelectionChange, children, label, modifier
           return (
             <Pressable
               key={String(value)}
-              onPress={() => onSelectionChange?.(value)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: active, disabled: i.disabled }}
+              disabled={i.disabled}
+              onPress={() => { if (!i.disabled) onSelectionChange?.(value); }}
               android_ripple={{ color: '#FFFFFF1A', borderless: false }}
               style={{
                 flex: 1,
@@ -1065,12 +1090,28 @@ export function Section({ title, header, footer, children, modifiers }: Common &
   );
 }
 
-/** No swipe on the shim: the row renders, its actions are unreachable until the screen is twinned. */
+/** Android exposes the same actions through a visible menu beside the row. */
 export function SwipeActions({ children }: Common) {
-  const kids = React.Children.toArray(children).filter(
-    (c) => !(React.isValidElement(c) && (c.type as any) === SwipeActionsGroup)
+  const s = useSurface();
+  const [open, setOpen] = React.useState(false);
+  const kids = React.Children.toArray(children);
+  const isActions = (child: React.ReactNode) => React.isValidElement(child) && child.type === SwipeActionsGroup;
+  const actions = kids.filter(isActions).flatMap((child) => flattenMenu((child as React.ReactElement<Common>).props.children));
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      <View style={{ flex: 1 }}>{kids.filter((child) => !isActions(child))}</View>
+      {actions.length > 0 ? <>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Row actions"
+          onPress={() => setOpen(true)}
+          style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+          <SymbolIcon name="ellipsis" size={22} color={s.foreground} />
+        </Pressable>
+        <ActionSheet open={open} onClose={() => setOpen(false)} actions={actions} />
+      </> : null}
+    </View>
   );
-  return <>{kids}</>;
 }
 function SwipeActionsGroup(_: Common & { edge?: string; allowsFullSwipe?: boolean }) {
   return null;
@@ -1109,12 +1150,12 @@ export function Menu({ label, systemImage, children, modifiers }: Common & { lab
       <Pressable onPress={() => setOpen(true)} disabled={i.disabled} accessibilityRole="button" style={i.view}>
         {trigger}
       </Pressable>
-      <ActionSheet open={open} onClose={() => setOpen(false)} actions={actions} />
+      <ActionSheet open={open && !i.disabled} onClose={() => setOpen(false)} actions={actions} />
     </>
   );
 }
 
-type MenuAction = { key: string; label: string; systemImage?: string; destructive?: boolean; onPress?: () => void };
+type MenuAction = { key: string; label: string; systemImage?: string; destructive?: boolean; disabled?: boolean; onPress?: () => void };
 
 function flattenMenu(children: React.ReactNode, depth = 0): MenuAction[] {
   const out: MenuAction[] = [];
@@ -1132,6 +1173,7 @@ function flattenMenu(children: React.ReactNode, depth = 0): MenuAction[] {
       label: text,
       systemImage: p.systemImage,
       destructive: p.role === 'destructive',
+      disabled: interpret(p.modifiers).disabled,
       onPress: p.onPress,
     });
   });
@@ -1143,21 +1185,27 @@ function ActionSheet({ open, onClose, actions }: { open: boolean; onClose: () =>
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={{ flex: 1, backgroundColor: '#00000088', justifyContent: 'flex-end' }} onPress={onClose}>
-        <View style={{ backgroundColor: s.cardRaised, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10, paddingBottom: 28 }}>
+        <View style={{ maxHeight: '80%', backgroundColor: s.cardRaised, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10, paddingBottom: 28 }}>
           <View style={{ alignSelf: 'center', width: 32, height: 4, borderRadius: 2, backgroundColor: s.outline, marginBottom: 8 }} />
-          {actions.map((a) => (
-            <Pressable
-              key={a.key}
-              android_ripple={{ color: '#FFFFFF1A' }}
-              onPress={() => {
-                onClose();
-                a.onPress?.();
-              }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 22, paddingVertical: 15 }}>
-              {a.systemImage ? <SymbolIcon name={a.systemImage} size={20} color={a.destructive ? '#FF453A' : s.foreground} /> : null}
-              <RNText style={{ color: a.destructive ? '#FF453A' : s.foreground, fontSize: 16 }}>{a.label}</RNText>
-            </Pressable>
-          ))}
+          <RNScrollView keyboardShouldPersistTaps="handled">
+            {actions.map((a) => (
+              <Pressable
+                key={a.key}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !!a.disabled }}
+                disabled={a.disabled}
+                android_ripple={{ color: '#FFFFFF1A' }}
+                onPress={() => {
+                  if (a.disabled) return;
+                  onClose();
+                  a.onPress?.();
+                }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 22, paddingVertical: 15, opacity: a.disabled ? 0.4 : 1 }}>
+                {a.systemImage ? <SymbolIcon name={a.systemImage} size={20} color={a.destructive ? '#FF453A' : s.foreground} /> : null}
+                <RNText style={{ flex: 1, color: a.destructive ? '#FF453A' : s.foreground, fontSize: 16 }}>{a.label}</RNText>
+              </Pressable>
+            ))}
+          </RNScrollView>
         </View>
       </Pressable>
     </Modal>
