@@ -1,0 +1,57 @@
+import XCTest
+
+@MainActor
+final class OverviewUITests: XCTestCase {
+  func capture(_ app: XCUIApplication, _ name: String) {
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = name; shot.lifetime = .keepAlways; add(shot)
+  }
+
+  func testOverview() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.activate()
+    XCTAssertTrue(app.navigationBars["Overview preview"].waitForExistence(timeout: 60))
+    app.buttons["Overview"].tap()
+    let button = app.buttons["Conversation overview"]
+    XCTAssertTrue(button.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.staticTexts["Replace the plus with a button that opens the worktree overview."].waitForExistence(timeout: 10))
+    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+    capture(app, "overview-button")
+    button.tap()
+    XCTAssertTrue(app.staticTexts["Worktree experience"].waitForExistence(timeout: 10))
+    capture(app, "overview-medium")
+    app.swipeUp()
+    let archive = app.buttons["Archive toast, expand"]
+    for _ in 0..<5 { if archive.isHittable { break }; app.swipeUp() }
+    XCTAssertTrue(archive.waitForExistence(timeout: 10))
+    archive.tap()
+    XCTAssertTrue(app.staticTexts["Keep the current toast height."].waitForExistence(timeout: 5))
+    capture(app, "overview-expanded")
+    app.buttons["Archive toast, collapse"].tap()
+    app.buttons["Close overview"].tap()
+    XCTAssertTrue(button.waitForExistence(timeout: 5))
+    button.tap()
+    XCTAssertTrue(app.staticTexts["Worktree experience"].waitForExistence(timeout: 5))
+    app.buttons["Close overview"].tap()
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    for state in ["Empty", "Updating", "Failed", "Offline"] {
+      app.buttons[state].tap()
+      app.buttons["Conversation overview"].tap()
+      XCTAssertTrue(app.buttons["Close overview"].waitForExistence(timeout: 5))
+      if state == "Failed" {
+        app.buttons["Try again"].tap()
+        XCTAssertFalse(app.staticTexts["Couldn’t update the overview."].exists)
+      }
+      capture(app, "overview-" + state.lowercased())
+      app.buttons["Close overview"].tap()
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+    }
+    app.buttons["Appearance"].tap()
+    app.buttons["Overview"].tap()
+    app.buttons["Conversation overview"].tap()
+    XCTAssertTrue(app.staticTexts["Worktree experience"].waitForExistence(timeout: 5))
+    capture(app, "overview-other-appearance")
+    print("OVERVIEW_TREE\n" + app.debugDescription)
+  }
+}

@@ -65,7 +65,7 @@ export function workspaceMenuGroups(
           .filter((lane) => !lane.archived)
           .map((lane) => ({
             id: lane.workerId,
-            title: lane.title,
+            title: lane.overview ? `${lane.title} · ${lane.overview.title}` : lane.title,
             selected: lane.workerId === props.selectedWorker,
             attention: workerNeedsAttention(lane, props.selectedWorker),
             action: () => props.onWorker(lane.workerId),
