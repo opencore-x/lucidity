@@ -550,7 +550,7 @@ export default function CodeScreen() {
                     onShare={() =>
                       void shareConversation(messages, `${shortRepo(activeRepo)} - ${worker?.title ?? 'Main'}`)
                     }
-                    clearLabel={workerId ? 'Clear context' : 'Clear'}
+                    clearLabel="Clear"
                     clearDisabled={!!workerId && workerClearDisabled}
                     onClear={() => {
                       if (workerId) {
