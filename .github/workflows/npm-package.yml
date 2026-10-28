@@ -15,6 +15,10 @@ on:
         description: Exact stable version in npm/package.json (required for publishing)
         type: string
         default: ''
+      managed:
+        description: Check a managed-update candidate (never publishes)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +33,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Keep managed candidates separate from publication
+        if: inputs.publish && inputs.managed
+        run: exit 1
       - name: Validate publication request
         if: inputs.publish
         env:
@@ -41,12 +48,12 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: node --test scripts/check-npm-release.test.mjs
+      - run: npm run test:npm-release
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/daemon...
       - name: Build Apple Silicon speech helper for publication
         if: inputs.publish
         run: npm run build:speech --prefix apps/daemon
-      - run: npm run pack:npm
+      - run: npm run pack:npm -- ${{ inputs.managed && '--managed' || '' }}
       - name: Check release archive
         if: inputs.publish
         env:
@@ -55,7 +62,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: lucidity-npm
-          path: dist/npm/*
+          path: ${{ inputs.managed && 'dist/npm-managed/*' || 'dist/npm/*' }}
           retention-days: 7
           if-no-files-found: error
   install:
@@ -77,6 +84,26 @@ jobs:
           name: lucidity-npm
           path: dist/npm
       - run: npm run verify:npm -- ${{ matrix.install-mode == 'local' && '--local' || '' }}
+
+  managed-runtime:
+    needs: pack
+    if: inputs.managed
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: lucidity-npm
+          path: dist/npm-managed
+      - run: npm run verify:managed
 
   publish:
     needs: [pack, install]

@@ -136,6 +136,10 @@ After pairing through ordinary setup, finish active computer work and stop the o
 
 The background service pins its updater executable to the initial prepared runtime. Retain that runtime even after newer daemons are installed. Routine daemon updates do not modify the supervisor, Node or npm. An updater-protocol change requires a separately validated bootstrap migration; automatic supervisor replacement is not enabled. `updates status` prints the last diagnostic status and does not prove that the service is currently connected.
 
+Run `npm run verify:managed` after packing a managed candidate. It installs the archive's own updater, prepares three versioned fixtures from that archive and exercises actual daemon startup, replacement and failed-start rollback against a local relay. A child-only JavaScript home override isolates the daemon's files without changing `HOME`; work admission stays paused, so the check makes no provider requests. Synthetic version increments verify the replacement mechanism, not compatibility between historical releases. The earlier active-work tests cover draining separately.
+
+The release workflow's manual `managed=true` input runs this check on Windows, macOS and Linux, alongside the existing global/local install matrix. It rejects `managed=true` with `publish=true`. This is a check-only candidate path until real released-client fixtures, service installation acceptance and production signing/enrollment are ready.
+
 Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.
 
 ```sh
