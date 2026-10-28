@@ -346,9 +346,11 @@ export function createRoomHandler(
         if (role === 'phone' && runtime?.managedUpdates === 1) {
           const state = updateWorkState(userId, runtimeComputers.get(userId), deviceId, releaseId, runtime.protocol);
           if (state !== 'ready') {
-            let request: { id?: string; kind?: string; targetId?: string } = {};
+            let request: { id?: string; kind?: string; targetId?: string; command?: { action?: string } } = {};
             try { request = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)) ?? {}; } catch {}
-            if (!['cancel', 'permission', 'steer', 'queue-control', 'pull'].includes(request.kind ?? '')) {
+            const control = ['cancel', 'permission', 'steer', 'queue-control', 'pull'].includes(request.kind ?? '')
+              || (request.kind === 'automation' && request.command?.action === 'cancel');
+            if (!control) {
               if (typeof request.id === 'string') ws.send(JSON.stringify({ type: 'error', requestId: request.id,
                 code: 'computer_update_required', retryable: false,
                 message: state === 'update_app' ? 'Update Lucidity on this device to use your computer.' :

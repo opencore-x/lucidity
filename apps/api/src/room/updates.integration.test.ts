@@ -157,6 +157,13 @@ test('managed AI work uses exact per-device compatibility while controls and out
   const wrongProtocol = randomUUID(); phone.socket.send(JSON.stringify({ id: wrongProtocol, kind: 'ask' }));
   await until(() => phone.inbox.some((frame) => frame.requestId === wrongProtocol && /Update Lucidity/.test(frame.message)));
   await publish('waiting_for_work', [{ deviceId: 'iphone', releaseId: 'ios-v1', state: 'ready', protocol: 1 }]);
+  const cancelAutomation = randomUUID();
+  phone.socket.send(JSON.stringify({ id: cancelAutomation, kind: 'automation', command: { action: 'cancel', runId: randomUUID() } }));
+  await until(() => daemon.inbox.some((frame) => frame.id === cancelAutomation));
+  const startAutomation = randomUUID();
+  phone.socket.send(JSON.stringify({ id: startAutomation, kind: 'automation', command: { action: 'run', jobId: randomUUID() } }));
+  await until(() => phone.inbox.some((frame) => frame.requestId === startAutomation && frame.code === 'computer_update_required'));
+  assert.equal(daemon.inbox.some((frame) => frame.id === startAutomation), false);
   const waiting = randomUUID(); phone.socket.send(JSON.stringify({ id: waiting, kind: 'ask' }));
   await until(() => phone.inbox.some((frame) => frame.requestId === waiting && frame.code === 'computer_update_required'));
   await publish('current', [{ deviceId: 'iphone', releaseId: 'ios-v1', state: 'ready', protocol: 1 }]);
