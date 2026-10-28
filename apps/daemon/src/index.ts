@@ -242,22 +242,26 @@ async function main(): Promise<void> {
 
   // One-shot mode: run a job once and exit.
   if (args.runNow !== undefined) {
-    const jobName = args.runNow;
-    if (jobName === 'briefing') {
-      await runJob('briefing', queue, () =>
-        runBriefing(config, executor, deliverer, attention),
-      );
-    } else if (jobName === 'weekly-review') {
-      await runJob('weekly-review', queue, () =>
-        runWeeklyReview(config, executor, deliverer),
-      );
-    } else if (jobName === 'extraction') {
-      await runJob('extraction', queue, () => runExtraction(config, executor));
-    } else {
-      console.error(
-        `Unknown job "${jobName}". Known jobs: ${KNOWN_JOBS.join(', ')}.`,
-      );
-      process.exit(1);
+    try {
+      const jobName = args.runNow;
+      if (jobName === 'briefing') {
+        await runJob('briefing', queue, () =>
+          runBriefing(config, executor, deliverer, attention),
+        );
+      } else if (jobName === 'weekly-review') {
+        await runJob('weekly-review', queue, () =>
+          runWeeklyReview(config, executor, deliverer),
+        );
+      } else if (jobName === 'extraction') {
+        await runJob('extraction', queue, () => runExtraction(config, executor));
+      } else {
+        console.error(
+          `Unknown job "${jobName}". Known jobs: ${KNOWN_JOBS.join(', ')}.`,
+        );
+        process.exit(1);
+      }
+    } finally {
+      await Promise.all(Object.values(providers).map((provider) => provider.dispose()));
     }
     return;
   }
