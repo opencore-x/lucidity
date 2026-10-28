@@ -914,7 +914,9 @@ class RetainedCodex extends FakeCodex {
 }
 test('Codex keeps a completed native thread on one initialized connection across turns', async () => {
   const connections: RetainedCodex[] = [];
+  const lifecycle: import('./sessionRetention.js').SessionEvent[] = [];
   const executor = new CodexExecutor({
+    onSessionEvent: (event) => lifecycle.push(event),
     connect: () => {
       const rpc = new RetainedCodex();
       connections.push(rpc);
@@ -947,6 +949,7 @@ test('Codex keeps a completed native thread on one initialized connection across
     );
     assert.equal(methods.filter((method) => method === 'turn/start').length, 2);
     assert.equal(connections[0]!.closed, false);
+    assert.deepEqual(lifecycle.filter((e) => e.durationMs !== undefined).map((e) => e.action), ['started', 'reused']);
   } finally {
     await executor.dispose();
   }
@@ -1097,4 +1100,23 @@ test('isolated shared requests retain the complete explicit MCP catalog without 
   assert.throws(() => codexRunConfig({ ...input, permissionMode: 'auto' }, {}));
   assert.throws(() => codexRunConfig({ ...input, readTools: ['Read'] }, {}));
   assert.throws(() => codexRunConfig({ ...input, allowedTools: ['Bash'] }, {}));
+});
+
+ test('Codex reopens when environment changes and supports disabling retention', async () => {
+  for (const disabled of [false, true]) {
+    const connections: RetainedCodex[] = [];
+    const executor = new CodexExecutor({
+      sessionRetention: { maxIdleSessions: disabled ? 0 : 2 },
+      connect: () => { const rpc = new RetainedCodex(); connections.push(rpc); return rpc; },
+    });
+    try {
+      const first = await executor.run({ userPrompt: 'first', env: { LUCIDITY_PORT: '4100' } });
+      assert.equal(connections[0]!.closed, disabled);
+      await executor.run({ userPrompt: 'next', resume: first.sessionId,
+        env: { LUCIDITY_PORT: disabled ? '4100' : '4110' } });
+      assert.equal(connections.length, 2);
+      assert.equal(connections[0]!.closed, true);
+      assert.ok(connections[1]!.calls.some((c) => c.method === 'thread/resume'));
+    } finally { await executor.dispose(); }
+  }
 });

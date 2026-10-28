@@ -1,3 +1,4 @@
+import { reportSession, type SessionRetention, type SessionObserver } from './sessionRetention.js';
 import { artifactFromToolResult } from '@lucidity/shared';
 import { codexUsage } from './usage.js';
 import {
@@ -183,13 +184,17 @@ export class CodexExecutor implements AgentExecutor {
   readonly strictResume = true;
   readonly recoveryCapability = 'native-turn';
   private readonly turns = new LiveTurns();
-  private readonly sessions = new CodexSessions();
+  private readonly sessions: CodexSessions;
   constructor(
     private readonly options: {
       command?: string;
+      sessionRetention?: SessionRetention;
+      onSessionEvent?: SessionObserver;
       connect?: (cwd?: string, env?: Record<string, string>) => CodexConnection;
     } = {},
-  ) {}
+  ) {
+    this.sessions = new CodexSessions(options.sessionRetention?.maxIdleSessions, options.sessionRetention?.idleTtlMs, options.onSessionEvent);
+  }
   private connect(cwd?: string, env?: Record<string, string>) {
     return (
       this.options.connect?.(cwd, env) ?? new CodexRpc(this.options.command, cwd, env)
@@ -466,6 +471,7 @@ export class CodexExecutor implements AgentExecutor {
     };
     try {
       owner.check();
+      const setupStarted = performance.now();
       const pooled = await this.sessions.take(input.resume);
       rpc = pooled?.rpc ?? this.connect(input.cwd, input.env);
       input.onRecovery?.({ pid: rpc.pid, inspectionDisabled: !!command });
@@ -516,11 +522,12 @@ export class CodexExecutor implements AgentExecutor {
           path: dirname(skill.path), enabled: false,
         })));
       }
-      fingerprint = codexBindingFingerprint(params);
+      fingerprint = codexBindingFingerprint({ params, env: input.env });
       if (pooled && pooled.fingerprint !== fingerprint) {
         // Permissions, MCP tools, model, cwd or instructions changed. A new transport
         // resumes only after the old owner has fully exited.
         await rpc.close();
+        reportSession(this.options.onSessionEvent, { action: 'closed', sessionId: input.resume, reason: 'configuration' });
         owner.check();
         rpc = this.connect(input.cwd, input.env);
         input.onRecovery?.({ pid: rpc.pid });
@@ -537,6 +544,10 @@ export class CodexExecutor implements AgentExecutor {
               } satisfies ThreadResumeParams)
             : await rpc.request<CodexThread>('thread/start', params);
       threadId = thread.thread.id;
+      reportSession(this.options.onSessionEvent, {
+        action: pooled?.fingerprint === fingerprint ? 'reused' : input.resume && !isEmptySession(input.resume) ? 'resumed' : 'started',
+        sessionId: threadId, durationMs: Math.round(performance.now() - setupStarted),
+      });
       input.onRecovery?.({ sessionId: threadId });
       const sessionId =
         isEmptySession(input.resume) &&
