@@ -220,3 +220,12 @@ deletion disclosure, at the bottom of the screen while verification controls wer
 at the top. During verification, render the error immediately after that section;
 keep request failures beside the final confirmation action. Native error-state
 checks must inspect where the explanation appears, not only whether it exists.
+
+
+## Android fallback controls need interaction checks
+
+The 28 October audit found that exporting a SwiftUI fallback was not enough: menu-style
+pickers rendered as cramped segmented rows, and long action sheets did not scroll.
+Check the requested style, disabled behavior and the last option with a realistic
+number of items and larger text. Classify fallback usage separately from missing
+exports; a module without an Android twin is not automatically a broken screen.
