@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { VoiceCaptureService } from './captures.js';
+import { WorkAdmission } from '../updates/admission.js';
 
 const transcript = {
   text: 'Add a task to buy milk',
@@ -296,4 +297,76 @@ test('a receipt write failure stops new acceptance before any action runs', asyn
     service.stop();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('update drain finishes transcription and its nested action, retaining later recordings for restart', async () => {
+  const dir = directory(), credential = randomUUID(), first = recording(), second = recording();
+  const admission = new WorkAdmission();
+  admission.resume();
+  let finishSpeech!: () => void;
+  const speech = new Promise<void>((resolve) => { finishSpeech = resolve; });
+  let startedSpeech!: () => void;
+  const started = new Promise<void>((resolve) => { startedSpeech = resolve; });
+  let actions = 0;
+  const options = {
+    directory: dir, admission,
+    transcribe: async () => { startedSpeech(); await speech; return transcript; },
+    act: async () => admission.run(async () => { actions++; return 'saved'; }),
+  };
+  const service = new VoiceCaptureService(options);
+  let restored: VoiceCaptureService | undefined;
+  try {
+    service.submit(credential, first);
+    service.submit(credential, second);
+    await started;
+    let drained = false;
+    const pause = admission.pause().then(() => { drained = true; });
+    await delay(0);
+    assert.equal(drained, false);
+    finishSpeech();
+    await pause;
+    assert.equal(service.status(credential, first.captureId)?.state, 'done');
+    assert.equal(service.status(credential, second.captureId)?.state, 'queued');
+    assert.equal(actions, 1);
+    assert.equal(readdirSync(dir).filter((name) => name.endsWith('.m4a')).length, 1);
+    assert.throws(() => service.submit(credential, recording()), /update in progress/);
+    assert.equal(service.submit(credential, first).state, 'done');
+    service.stop();
+    restored = new VoiceCaptureService(options);
+    restored.wake();
+    await delay(0);
+    assert.equal(actions, 1);
+    admission.resume();
+    assert.equal((await settled(restored, credential, second.captureId)).state, 'done');
+    assert.equal(actions, 2);
+    assert.equal(readdirSync(dir).filter((name) => name.endsWith('.m4a')).length, 0);
+  } finally {
+    finishSpeech();
+    service.stop();
+    restored?.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pausing between voice acceptance and its deferred wake does not start transcription', async () => {
+  const dir = directory(), credential = randomUUID(), input = recording();
+  const admission = new WorkAdmission();
+  admission.resume();
+  let transcriptions = 0;
+  const service = new VoiceCaptureService({
+    directory: dir, admission,
+    transcribe: async () => { transcriptions++; return transcript; },
+    act: async () => 'done',
+  });
+  try {
+    service.submit(credential, input);
+    await admission.pause();
+    await delay(0);
+    assert.equal(transcriptions, 0);
+    assert.equal(service.status(credential, input.captureId)?.state, 'queued');
+    admission.resume();
+    assert.equal((await settled(service, credential, input.captureId)).state, 'done');
+    assert.equal(transcriptions, 1);
+  } finally { service.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
