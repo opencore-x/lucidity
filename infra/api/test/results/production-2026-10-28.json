@@ -1,0 +1,79 @@
+{
+  "sourceRevision": "ec42e40ba96bfcbacc1df73b05c5b9f2c8408f40",
+  "deployedAt": "2026-10-28",
+  "host": "existing DigitalOcean API host",
+  "archiveSha256": "3fe59e20f43c040239abd95c16a62c8f7df33c218fe1336eff94a9b0e9d02331",
+  "linuxBuilder": {
+    "platform": "linux/amd64",
+    "node": "24.22.1",
+    "pnpm": "10.28.1"
+  },
+  "validation": {
+    "apiTests": 515,
+    "deploymentTests": 17,
+    "failed": 0,
+    "skipped": 0,
+    "packagedRuntimeVerified": true
+  },
+  "databaseBackup": {
+    "path": "/opt/apps/lucidity-api/backups/pre-0.15.0-20261028-pg17.dump",
+    "bytes": 1812735,
+    "mode": "0600",
+    "tocVerified": true
+  },
+  "productionEnvironmentUnchanged": true,
+  "colocatedServicesHealthy": true,
+  "temporarySshRuleRemoved": true,
+  "live": {
+    "checkedAt": "2026-10-28T07:25:38.612Z",
+    "http": [
+      {
+        "endpoint": "/",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/users/me",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/tasks?limit=1",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/conversations",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/lucid/identity",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/lucid/invocations?pending=1",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/lucid/followups",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/sync/keys",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/users/me (unauthenticated)",
+        "status": 401
+      }
+    ],
+    "relay": {
+      "daemonConnected": true,
+      "readOnly": false,
+      "applicationFramesSent": 0
+    }
+  },
+  "updateEndpoint": {
+    "checkedAt": "2026-10-28T07:27:46.343Z",
+    "unauthenticatedCloseCode": 4401,
+    "expected": 4401
+  },
+  "automaticUpdatesEnabled": false
+}
