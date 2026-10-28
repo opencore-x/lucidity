@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import { createPublicKey } from 'node:crypto';
 import { z } from 'zod';
 import { DaemonReleaseSchema, DaemonUpdateChannelSchema, DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
-import { CONFIG_DIR } from '../config.js';
+import { CONFIG_DIR, loadConfig } from '../config.js';
 import { computerId } from '../room/computer.js';
 import { DaemonLease } from '../daemonLease.js';
 import { UpdateJournal } from './journal.js';
@@ -12,6 +12,7 @@ import { prepareDaemonRuntime, preparedDaemonRuntime } from './installer.js';
 import { daemonRolloutBucket } from './releases.js';
 import { fetchReleaseCatalog, releaseFeedUrl } from './feed.js';
 import { UpdateService } from './service.js';
+import { connectUpdateControl } from './connection.js';
 
 const absolutePath = z.string().min(1).refine((value) => isAbsolute(value) && !value.includes('\0'), 'Expected an absolute path');
 export const UpdateBootstrapSchema = z.object({
@@ -48,6 +49,7 @@ export function startUpdateService(configPath: string) {
       return preparedDaemonRuntime(runtimes, release);
     },
   });
+  let connection: ReturnType<typeof connectUpdateControl> | undefined;
   const service = new UpdateService({
     journal, host, keys: config.keys,
     environment: () => ({ managed: true, platform: `${process.platform}-${process.arch}`, nodeVersion: process.versions.node,
@@ -60,8 +62,17 @@ export function startUpdateService(configPath: string) {
     },
     onStatus: (status) => {
       const path = join(config.directory, 'status.json');
-      writeFileSync(`${path}.tmp`, JSON.stringify(status), { mode: 0o600 });
-      renameSync(`${path}.tmp`, path);
+      try {
+        writeFileSync(`${path}.tmp`, JSON.stringify(status), { mode: 0o600 });
+        renameSync(`${path}.tmp`, path);
+      } finally { connection?.publish({ type: 'update_status', protocol: DAEMON_UPDATE_PROTOCOL, status, devices: service.deviceStates() }); }
+    },
+  });
+  connection = connectUpdateControl({
+    computerId: identity,
+    credentials: () => { const { apiUrl, apiKey } = loadConfig(); return { apiUrl, apiKey }; },
+    onClient: (client) => {
+      void service.receiveClient(client).catch(() => { console.error('[updater] Device release check failed'); });
     },
   });
   let timer: NodeJS.Timeout | undefined, stopped = false;
@@ -73,6 +84,7 @@ export function startUpdateService(configPath: string) {
   return {
     async stop() {
       stopped = true; clearTimeout(timer);
+      connection.stop();
       await service.stop();
       journal.close();
     },

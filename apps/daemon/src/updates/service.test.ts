@@ -30,10 +30,10 @@ function deferred() {
   const promise = new Promise<void>((done) => { resolve = done; });
   return { promise, resolve };
 }
-function fixture(t: TestContext) {
+function fixture(t: TestContext, policy = catalog) {
   const directory = mkdtempSync(join(tmpdir(), 'lucidity-update-service-'));
   const journal = new UpdateJournal(directory, { version: '0.9.5', stateEpoch: 1, channel: 'stable' });
-  journal.acceptManifest(signed(catalog), keys, now);
+  journal.acceptManifest(signed(policy), keys, now);
   const gate = new WorkAdmission(); gate.resume();
   const events: string[] = [];
   const host = {
@@ -47,7 +47,7 @@ function fixture(t: TestContext) {
     },
   };
   const options = { journal, host, keys, environment: () => environment, now: () => now,
-    fetchCatalog: async (_signal: AbortSignal) => signed(catalog),
+    fetchCatalog: async (_signal: AbortSignal) => signed(policy),
     prepare: async (release: DaemonRelease, _signal: AbortSignal) => { events.push(`prepare:${release.version}`); },
   };
   const service = new UpdateService(options);
@@ -129,4 +129,47 @@ test('a postponed staged transaction is rechecked and a dead daemon is booted wi
   assert.equal(f.host.hasProcess, true);
   assert.equal(f.gate.accepting, true);
   assert.equal(f.events.filter((event) => event === 'start:0.10.0').length, 2);
+});
+
+test('an authenticated device report enrolls before selection and persists after disconnect', async (t) => {
+  const f = fixture(t);
+  await f.service.receiveClient({ deviceId: 'iphone', releaseId: 'ios-new' });
+  assert.equal(f.journal.read().current.version, '0.10.0');
+  assert.deepEqual(f.journal.read().clients, [{ deviceId: 'iphone', releaseId: 'ios-new' }]);
+  assert.equal(f.service.deviceStates()[0]?.state, 'ready');
+  const events = [...f.events];
+  await f.service.receiveClient({ deviceId: 'iphone', releaseId: 'ios-new' });
+  assert.deepEqual(f.events, events);
+});
+
+test('unknown reports wait for verified metadata and never authorize work or arbitrary installation', async (t) => {
+  const f = fixture(t);
+  await f.service.receiveClient({ deviceId: 'ipad', releaseId: 'ios-next' });
+  assert.equal(f.journal.read().clients.length, 0);
+  assert.equal(f.service.deviceStates()[0]?.state, 'unknown_release');
+  f.options.fetchCatalog = async () => signed({ ...catalog, sequence: 2,
+    clients: [...catalog.clients, { ...catalog.clients[0]!, id: 'ios-next', generation: 2 }] });
+  await f.service.poll();
+  assert.equal(f.journal.read().current.version, '0.10.0');
+  assert.equal(f.journal.read().clients[0]?.releaseId, 'ios-next');
+  assert.equal(f.service.deviceStates()[0]?.state, 'ready');
+});
+
+test('a newly connected device invalidates an incompatible download and receives another selection pass', async (t) => {
+  const preparing = deferred(), downloaded = deferred();
+  const policy: ReleaseCatalog = { ...catalog, sequence: 2,
+    daemons: [{ ...catalog.daemons[0]!, clientProtocols: [1] }, { ...catalog.daemons[1]!, clientProtocols: [2] }],
+    clients: [{ ...catalog.clients[0]!, protocols: [2] }, { ...catalog.clients[0]!, id: 'ios-old', generation: 2,
+      protocols: [1], recommendedDaemon: '0.9.5' }],
+  };
+  const f = fixture(t, policy);
+  f.options.prepare = async () => { preparing.resolve(); await downloaded.promise; };
+  const first = f.service.receiveClient({ deviceId: 'iphone', releaseId: 'ios-new' });
+  const failed = assert.rejects(first, /not eligible|differs/);
+  await preparing.promise;
+  const second = f.service.receiveClient({ deviceId: 'ipad', releaseId: 'ios-old' });
+  downloaded.resolve(); await failed; await second;
+  assert.equal(f.journal.read().current.version, '0.9.5');
+  assert.equal(f.journal.decision(environment, now).reason, 'compatibility_conflict');
+  assert.equal(f.service.deviceStates().find((device) => device.deviceId === 'ipad')?.state, 'ready');
 });
