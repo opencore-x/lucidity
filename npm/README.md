@@ -130,6 +130,12 @@ The private workspace packages do not need separate npm publications. Packing no
 
 For local managed-update acceptance, `npm run pack:npm -- --managed` writes a separate candidate to `dist/npm-managed/` and adds the protocol-1 managed runtime declaration. The ordinary publication workflow does not select that directory or enable managed installation. This candidate still needs bootstrap, packaged update/rollback and platform acceptance before a release can enroll computers.
 
+Managed candidates expose `lucidity updates prepare|install|run|status CONFIG`. Preparation takes an absolute path to a bootstrap seed containing trusted public keys, the signed catalog's HTTPS address, an exact initial artifact, a private installation directory and the absolute `npm-cli.js` path. The schema is in `apps/daemon/src/updates/bootstrapConfig.ts`; no production seed or signing key is bundled yet. Preparation verifies the catalog before and after installing dependencies, saves `bootstrap.json` inside the chosen directory and leaves the current agent running.
+
+After pairing through ordinary setup, finish active computer work and stop the old agent before using `updates install` with the prepared `bootstrap.json`. Installation refuses an active daemon, a loaded legacy macOS agent or a different service definition. It registers a per-user LaunchAgent on macOS or a systemd user service on Linux. Windows can use `updates run` in a foreground terminal; Windows background registration is not implemented. These OS registrations still need acceptance on dedicated test machines before rollout.
+
+The background service pins its updater executable to the initial prepared runtime. Retain that runtime even after newer daemons are installed. Routine daemon updates do not modify the supervisor, Node or npm. An updater-protocol change requires a separately validated bootstrap migration; automatic supervisor replacement is not enabled. `updates status` prints the last diagnostic status and does not prove that the service is currently connected.
+
 Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.
 
 ```sh

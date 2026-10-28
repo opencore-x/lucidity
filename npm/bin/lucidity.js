@@ -18,6 +18,7 @@ Commands:
   install                     Install and start the macOS background agent
   uninstall                   Remove the macOS background agent
   status                      Show the macOS background agent's status
+  updates <action> <config>    Prepare, install, run or inspect managed updates
   chat                        Chat with the running agent
 
 Options:
@@ -32,6 +33,9 @@ MCP configuration: LUCIDITY_API_KEY and optional LUCIDITY_API_URL
 Setup: https://github.com/opencore-x/lucidity/tree/main/npm`);
 } else if (args[0] === 'mcp') {
   await import('./mcp.js');
+} else if (args[0] === 'updates') {
+  try { await (await import('../dist/updateCli.js')).runUpdateCli(args.slice(1)); }
+  catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; }
 } else {
   await import('../dist/index.js');
 }
