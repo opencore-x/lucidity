@@ -121,6 +121,7 @@ export default function CodeScreen() {
       ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages) || !!worker?.sending;
   const archiving = !!workerId && worktrees.archivingWorkers.has(workerId);
+  const preparing = !worker?.archived && (worker?.setupState === 'creating' || worker?.setup === 'running');
   const workerClearDisabled = !worker?.resume || !commandAvailability.canSend || !!worker?.sending ||
     messages.some((message) => ['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? ''));
   React.useEffect(() => {
@@ -423,9 +424,10 @@ export default function CodeScreen() {
           ),
         }}
       />
-      <ChatGlow active={sending && !archiving} scheme={scheme} />
-      <ChatGlow key={workerId ?? 'main'} active={archiving} scheme={scheme} variant="archive" />
-      <ChatBeam thinking={sending && !archiving} scheme={scheme} />
+      <ChatGlow active={sending && !archiving && !preparing} scheme={scheme} />
+      <ChatGlow key={`archive:${workerId ?? 'main'}`} active={archiving} scheme={scheme} variant="archive" />
+      <ChatGlow key={`create:${workerId ?? 'main'}`} active={preparing && !archiving} scheme={scheme} variant="create" />
+      <ChatBeam thinking={sending && !archiving && !preparing} scheme={scheme} />
       {!wheelVisible ? (
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
         // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
