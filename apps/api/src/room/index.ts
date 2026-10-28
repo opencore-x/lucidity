@@ -11,7 +11,7 @@ import {
 import { computerStore, type ComputerStore } from './computers.js';
 import { trackCredential, credentialEpoch } from './credentialSockets.js';
 import { CaptureBridge } from './captureBridge.js';
-import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConnections } from './updates.js';
+import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConnections, updateWorkState } from './updates.js';
 
 /**
  * Resolves a handshake to a userId (or null to reject). The default uses the
@@ -148,6 +148,7 @@ export function createRoomHandler(
 ) {
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
+  const runtimeComputers = new Map<string, string>();
   const pushPresence = async (userId: string) => {
     if (!registry.phones(userId).length) return;
     let computer: Computer | null | undefined;
@@ -188,6 +189,7 @@ export function createRoomHandler(
     // Which device this is, and whether it's claiming the room from another one (#221).
     // The phone sends a stable per-install id; `takeover` is its "Use here" button.
     const deviceId = c.req.query('device');
+    const releaseId = c.req.query('release');
     const takeover = c.req.query('takeover') === '1';
     const observeOnly = c.req.query('observe') === '1';
 
@@ -260,6 +262,7 @@ export function createRoomHandler(
         trackForHeartbeat(ws.raw);
         if (role === 'daemon') {
           runtimes.delete(userId);
+          runtimeComputers.delete(userId);
           observe(true);
         }
         // Buffer replay (#88): a (re)joining phone first receives any frames from
@@ -318,6 +321,7 @@ export function createRoomHandler(
             if (hello.success) {
               identity = { id: hello.data.id, name: hello.data.name };
               runtimes.set(userId, hello.data.runtime);
+              runtimeComputers.set(userId, hello.data.id);
               observe(true);
               void pushPresence(userId);
               return;
@@ -338,6 +342,23 @@ export function createRoomHandler(
         // an idle disconnect; this trades timestamp precision for compute savings.
         // Decision and follow-up history: https://github.com/opencore-x/lucidity/issues/404
         observe();
+        const runtime = runtimes.get(userId);
+        if (role === 'phone' && runtime?.managedUpdates === 1) {
+          const state = updateWorkState(userId, runtimeComputers.get(userId), deviceId, releaseId, runtime.protocol);
+          if (state !== 'ready') {
+            let request: { id?: string; kind?: string; targetId?: string } = {};
+            try { request = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)) ?? {}; } catch {}
+            if (!['cancel', 'permission', 'steer', 'queue-control', 'pull'].includes(request.kind ?? '')) {
+              if (typeof request.id === 'string') ws.send(JSON.stringify({ type: 'error', requestId: request.id,
+                code: 'computer_update_required', retryable: false,
+                message: state === 'update_app' ? 'Update Lucidity on this device to use your computer.' :
+                  state === 'update_computer' ? 'Your computer is updating. Try again when it finishes.' :
+                    'Checking computer compatibility. Try again when connected.',
+              }));
+              return;
+            }
+          }
+        }
         if (registry.isObserver(userId, ws)) {
           // Pull is output recovery, never execution. Settings/catalog reads are safe too.
           let request: { id?: string; kind?: string } = {};
@@ -399,8 +420,10 @@ export function createRoomHandler(
 
       onClose() {
         if (userId && role && joined) {
-          if (role === 'daemon' && registry.peer(userId, role) === joined)
+          if (role === 'daemon' && registry.peer(userId, role) === joined) {
             runtimes.delete(userId);
+            runtimeComputers.delete(userId);
+          }
           registry.leave(userId, role, joined);
           void pushPresence(userId); // daemon dropped → tell the phone it's offline
         }
@@ -408,8 +431,10 @@ export function createRoomHandler(
 
       onError() {
         if (userId && role && joined) {
-          if (role === 'daemon' && registry.peer(userId, role) === joined)
+          if (role === 'daemon' && registry.peer(userId, role) === joined) {
             runtimes.delete(userId);
+            runtimeComputers.delete(userId);
+          }
           registry.leave(userId, role, joined);
           void pushPresence(userId);
         }

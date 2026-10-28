@@ -131,3 +131,17 @@ export function sweepUpdateConnections() {
     try { socket.ping(); } catch { socket.terminate(); live.delete(socket); }
   }
 }
+
+/** Only a live supervisor's verdict for this exact device/build may admit new AI work. */
+export function updateWorkState(userId: string, computerId: string | undefined, deviceId: string | undefined,
+  releaseId: string | undefined, protocol: number): 'ready' | 'update_app' | 'update_computer' | 'checking' {
+  const room = rooms.get(userId);
+  if (!computerId || room?.computerId !== computerId || room.supervisor?.readyState !== 1 || !room.status) return 'checking';
+  if (!releaseId || !deviceId) return 'update_app';
+  const device = room.status.devices.find((entry) => entry.deviceId === deviceId && entry.releaseId === releaseId);
+  if (!device || device.state === 'unknown_release') return 'checking';
+  if (device.state !== 'ready') return device.state;
+  if (device.protocol !== protocol) return 'update_app';
+  if (['waiting_for_work', 'restarting', 'verifying'].includes(room.status.status.phase)) return 'update_computer';
+  return 'ready';
+}
