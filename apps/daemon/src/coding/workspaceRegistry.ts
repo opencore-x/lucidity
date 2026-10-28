@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { RepoSettingsSchema, sessionProvider, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -149,6 +149,33 @@ export class WorkspaceRegistry {
     if (!worker || worker.repoId !== request.repoId) return request.resume;
     const resume = this.store.latestSession(worker.conversationId) ?? worker.resume ?? request.resume;
     return request.provider && sessionProvider(resume) !== request.provider ? undefined : resume;
+  }
+
+  /** The same conversation key is used for execution and the phone's model picker. */
+  private modelKey(context: { repoId: string; workerId?: string; mode?: string }, provider: string): string {
+    return JSON.stringify([conversationKey({ ...context, kind: 'code' }), provider]);
+  }
+
+  modelPreferences(request: CodeTurnRequest, defaultProvider: 'claude' | 'codex'): WorkspaceModelPreferences | undefined {
+    const provider = sessionProvider(request.resume) ?? request.provider ?? defaultProvider;
+    return this.store.get<WorkspaceModelPreferences>('workspace-models', this.modelKey(request, provider));
+  }
+
+  private modelSettings(command: WorkspaceCommand): WorkspaceSnapshot {
+    if (!command.repoId || !command.provider) throw new Error('Select a repository and provider.');
+    this.repo(command.repoId);
+    if (command.workerId) {
+      const worker = this.store.get<SavedWorker>('workers', command.workerId);
+      if (!worker || worker.repoId !== command.repoId) throw new Error('This worker is not registered in this repository.');
+    } else if (!command.checkout) throw new Error('Select a worktree or Main checkout.');
+    const key = this.modelKey({ repoId: command.repoId, workerId: command.workerId,
+      mode: command.checkout ? 'in-place' : 'worktree' }, command.provider);
+    if (command.action === 'save-model-settings') {
+      const preferences = WorkspaceModelPreferencesSchema.parse(command.modelPreferences);
+      if (preferences.provider !== command.provider) throw new Error('Model settings must match the selected provider.');
+      this.store.set('workspace-models', key, preferences);
+    }
+    return { workers: [], modelPreferences: this.store.get<WorkspaceModelPreferences>('workspace-models', key) ?? null };
   }
 
   async create(repoId: string, workerId: string, title?: string, brief = '', options: { deferSetup?: boolean; signal?: AbortSignal } = {}): Promise<WorkerWorkspace> {
@@ -304,6 +331,7 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'model-settings' || command.action === 'save-model-settings') return this.modelSettings(command);
     if (command.action === 'inspect-run' || command.action === 'continue-run') {
       if (!command.repoId) throw new Error('Select a repository.');
       const repo = this.repo(command.repoId);

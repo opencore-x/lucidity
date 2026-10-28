@@ -86,6 +86,7 @@ export interface RunCodeTurnDeps {
   send: (obj: unknown) => void;
   signal?: AbortSignal;
   model?: string;
+  modelPreferences?: import('@lucidity/shared').WorkspaceModelPreferences;
   /** Reasoning-effort (`--effort`) for the coding turn. Falls back to the executor default. */
   effort?: string;
   /** Whether this daemon permits `in-place` turns at all. Default false — the caller
@@ -275,6 +276,7 @@ export async function runCodeTurn(
       ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp }),
       model,
       effort,
+      modelPreferences: deps.modelPreferences,
       resume,
       provider: resume ? undefined : req.provider,
       signal: sig,

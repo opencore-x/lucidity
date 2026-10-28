@@ -519,8 +519,9 @@ async function main(): Promise<void> {
     // cloned into a root is codeable without a restart.
     codeHandler:
       config.repos.length || config.repoRoots.length
-        ? (req, ctx) =>
-            runCodeTurn({ ...req, resume: workspaces.resume(req) }, {
+        ? (req, ctx) => {
+            const request = { ...req, resume: workspaces.resume(req) };
+            return runCodeTurn(request, {
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),
@@ -532,8 +533,10 @@ async function main(): Promise<void> {
               signal: ctx.signal,
               model: config.codeModel,
               effort: config.codeEffort,
+              modelPreferences: workspaces.modelPreferences(request, config.codeProvider ?? 'claude'),
               allowInPlace: config.allowInPlace,
-            })
+            });
+          }
         : undefined,
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
     cloneHandler: config.workspaceRoot

@@ -54,6 +54,7 @@ export type ComputerFeature =
   | 'video-upload'
   | 'checkout-history'
   | 'workspaces'
+  | 'workspace-models'
   | 'repo-settings'
   | 'worktree-delete'
   | 'turn-queue'
