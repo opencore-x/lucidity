@@ -1,3 +1,4 @@
+import type { CodingProgressChecks } from './progress.js';
 import { fileContext } from './fileContext.js';
 import type { AgentExecutor, AgentProvider, ExecutorStreamEvent } from '@lucidity/runtime';
 import type { ProviderHandoff } from '@lucidity/shared';
@@ -58,6 +59,7 @@ export interface CodeTurnRequest {
 }
 
 export interface RunCodeTurnDeps {
+  progress?: CodingProgressChecks;
   fileContext?: (files: HarnessFile[]) => Promise<string>;
   videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string>;
   prepareWorkspace?: (request: CodeTurnRequest) => Promise<Workspace>;
@@ -222,6 +224,7 @@ export async function runCodeTurn(
       : req.handoff && !req.resume ? handoffPrompt(req.prompt, req.handoff, { coding: true }) : req.recoveryOf
         ? `This is a new instruction after reviewing interrupted run ${req.recoveryOf}. Its side effects may have happened. Preserve the current branch and files. Do not replay the old request or reuse its approvals. Check receipts before repeating any uncertain external action. Follow only this new instruction:\n\n${req.prompt}`
         : req.prompt;
+  const observation = deps.progress?.start(req, send);
   const run = () =>
     runStream({
       userPrompt:
@@ -230,7 +233,11 @@ export async function runCodeTurn(
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
-      onApproval: review ? undefined : deps.onApproval,
+      onApproval: review || !deps.onApproval ? undefined : async (approval) => {
+        observation?.approval(true);
+        try { return await deps.onApproval!(approval); }
+        finally { observation?.approval(false); }
+      },
       images: req.images,
       cwd: ws.path,
       env: ws.env,
@@ -249,6 +256,7 @@ export async function runCodeTurn(
   try {
     let completed = false;
     for await (const event of run()) {
+      observation?.event(event);
       await handle(event);
       if (event.type === 'done') {
         completed = true;
@@ -270,6 +278,7 @@ export async function runCodeTurn(
       ? 'The agent was interrupted without a final result. Review its work before continuing.'
       : msg(err) });
   }
+  finally { observation?.close(); }
   // The workspace persists independently of this provider conversation.
   };
   const ownershipInput = { userPrompt: req.prompt, cwd: ws.path, permissionMode: 'auto' as const,

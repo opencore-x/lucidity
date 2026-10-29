@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
 import { createHash as videoAccountHash } from 'node:crypto';
@@ -272,6 +273,7 @@ async function main(): Promise<void> {
   const admission = managed?.admission ?? new WorkAdmission();
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
+  const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
       chatExecutor.run({ ...input, signal: roomController.signal }))));
@@ -520,18 +522,20 @@ async function main(): Promise<void> {
     // Coding (M7/#78) is enabled when the config declares explicit repos OR
     // trusted roots. Each turn resolves against the LIVE allowlist so a repo
     // cloned into a root is codeable without a restart.
+    progressChecks,
     codeHandler:
       config.repos.length || config.repoRoots.length
         ? (req, ctx) => {
             const request = { ...req, resume: workspaces.resume(req) };
             return runCodeTurn(request, {
+              progress: progressChecks,
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),
               executor,
               mcp: codingMcp,
               onApproval: (approval) =>
-                controls.request(req.id, approval, ctx.signal, ctx.send),
+                controls.request(req.id, approval, ctx.signal, ctx.send, null),
               send: ctx.send,
               signal: ctx.signal,
               model: config.codeModel,

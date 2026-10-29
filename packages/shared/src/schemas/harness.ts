@@ -417,6 +417,27 @@ export const PermissionRequestSchema = HarnessRequestBase.extend({
   approvalId: z.uuidv7(),
   decision: z.enum(['allow', 'deny']),
 });
+export const ProgressCheckRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('progress-check'),
+  targetId: z.uuidv7(),
+});
+
+export const CodingProgressSchema = z.object({
+  state: z.enum(['checking', 'working', 'needs_input', 'uncertain']),
+  detail: z.string().min(1).max(600),
+  assessment: z.string().max(600).optional(),
+  checkedAt: z.number().int().nonnegative(),
+  lastActivityAt: z.number().int().nonnegative(),
+});
+export type CodingProgress = z.infer<typeof CodingProgressSchema>;
+export const CodingProgressEventSchema = z.object({
+  type: z.literal('coding_progress'),
+  requestId: z.uuidv7(),
+  repoId: z.string().min(1).max(200),
+  workerId: z.uuidv7().optional(),
+  progress: CodingProgressSchema,
+  notify: z.boolean().optional(),
+});
 export const ModelsRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('models'),
   provider: AgentProviderSchema,
@@ -491,6 +512,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   QueueControlRequestSchema,
   SteerRequestSchema,
   PermissionRequestSchema,
+  ProgressCheckRequestSchema,
   ModelsRequestSchema,
   UsageRequestSchema,
   CommandsRequestSchema,
@@ -800,6 +822,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // kept OUT of this schema (the relay forwards frames verbatim and never validates them
 // through here), so it isn't a member below.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
+  CodingProgressEventSchema,
   z.object({ type: z.literal('artifact'), requestId: z.uuidv7(), artifact: ArtifactSchema }),
   z.object({
     type: z.literal('queue_state'),

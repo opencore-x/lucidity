@@ -70,6 +70,7 @@ export type ComputerFeature =
   | 'commands'
   | 'steer'
   | 'permission'
+  | 'progress-check'
   | 'pull'
   | 'repos'
   | 'prs'
