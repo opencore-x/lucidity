@@ -260,6 +260,7 @@ function TaskDetails({
         loading={list.isPending}
         commentsLoading={comments.isPending}
         commentsError={comments.isError}
+        onRetryComments={() => void comments.refetch()}
         assigneesLoading={assignees.isLoading || assignees.isError}
         milestonesLoading={milestones.isPending || milestones.isError}
         busy={busy}

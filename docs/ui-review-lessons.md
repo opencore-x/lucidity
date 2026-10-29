@@ -298,3 +298,15 @@ an update instead of silently falling back to the global settings write.
 ## Leave room for the empty-state mark on phones
 
 The 29 October Code preview showed the centered head on iPad but hid it on a normal-sized iPhone. The rule for hiding it in short spaces reserved the mark's entire height below its center, although only half extends below it. Account for half the mark and the desired gap when comparing its center to the tip. Check the phone with its stacked floating controls as well as the tablet's side controls; both reduce the available space differently. The [empty-chat fixture](../apps/mobile/scripts/code-empty-preview/README.md) exercises the production surface with both arrangements.
+
+## Inspect the system share panel before diagnosing presentation
+
+The 29 October task-share test reported no Copy button even though the native share panel was visible. iOS 26.5 exposed Copy as a collection cell inside its remote share view. Inspect both the screenshot and accessibility hierarchy, select the actual element, then verify the copied URL as well as dismissal. Native SwiftUI ShareLink now covers the task header and comment menus; the fixture checks both appearances and the exact focused-comment destination.
+
+## Keep provider identity when shortening attribution
+
+The 29 October comment refinement moves model and client strings into the menu while keeping the person and provider mark visible. Apply that pairing to linked-comment views too: their old monogram would hide the provider once the longer attribution text was removed. Keep explicit provider metadata as the source for the mark; an unknown provider keeps the neutral AI symbol even when a model or client is known.
+
+## Separate menu information from menu actions
+
+The 29 October follow-up found that four disabled attribution rows still competed visually with Share and Report. Render that metadata as the SwiftUI menu section title, which uses the system's smaller information style, or a small Compose text block above the actions. Verify the actual popup: native menu labels do not necessarily retain arbitrary view font styling. Keep relative timestamps beside the author so secondary metadata does not consume another comment row.

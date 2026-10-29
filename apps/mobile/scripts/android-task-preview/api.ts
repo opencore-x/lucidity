@@ -164,7 +164,7 @@ function changeOccurrence(task: Task, id: string, patch: Partial<TaskOccurrence>
 }
 export let comments: Comment[] = [
   {
-    id: 'comment-one',
+    id: '01a00000-0000-7000-8000-000000000031',
     taskId: base.id,
     userId: me.id,
     content:
@@ -178,7 +178,7 @@ export let comments: Comment[] = [
     updatedAt: now,
   },
   {
-    id: 'comment-two',
+    id: '01a00000-0000-7000-8000-000000000034',
     agentProvider: 'claude',
     agentModel: 'Claude Opus 5.5',
     agentClient: 'Conductor',
@@ -194,7 +194,7 @@ export let comments: Comment[] = [
     updatedAt: now,
   },
   {
-    id: 'comment-codex',
+    id: '01a00000-0000-7000-8000-000000000032',
     taskId: base.id,
     userId: me.id,
     content: 'Checked the Android controls and larger text layout.',
@@ -210,7 +210,7 @@ export let comments: Comment[] = [
     updatedAt: now,
   },
   {
-    id: 'comment-legacy-agent',
+    id: '01a00000-0000-7000-8000-000000000033',
     taskId: base.id,
     userId: 'collaborator',
     content: 'Earlier AI comment; the provider was not recorded.',
@@ -377,6 +377,9 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
       result = comment;
     } else if (method === 'DELETE') {
       comments = comments.filter((row) => row.id !== commentId);
+    } else if (commentId) {
+      result = comments.find((row) => row.taskId === taskId && row.id === commentId);
+      if (!result) throw new ApiError('Comment not found', 404);
     } else result = comments.filter((row) => row.taskId === taskId);
   } else if (url.pathname.startsWith('/api/tasks/')) {
     const id = url.pathname.split('/')[3];
@@ -415,6 +418,8 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
   } else throw new Error(`Unhandled preview request: ${method} ${path}`);
   return result === undefined ? (undefined as T) : JSON.parse(JSON.stringify(result));
 }
+
+export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 
 export function seedTrashFixture() {
   tasks = [{ ...base, title: 'Trash fixture parent', deletedAt: new Date('2026-10-25T12:00:00Z'), deletionBatchId: '01900000-0000-7000-8000-00000000abcd', taskNumber: 42, parentTaskId: null } as Task];

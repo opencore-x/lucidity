@@ -263,6 +263,7 @@ function Routes() {
             behind the signed-in guard would make the link say "sign in to find out
             what you were invited to". */}
         <Stack.Screen name="invite/[token]" options={{ title: 'Invitation' }} />
+        <Stack.Screen name="task/[id]" options={{ title: 'Shared task', headerBackButtonDisplayMode: 'minimal' }} />
       </Stack>
 
       {/* Single global native sheets (replace per-screen mounts) */}

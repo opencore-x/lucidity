@@ -1,6 +1,6 @@
 const Metro = require(require.resolve('metro', { paths: [require.resolve('expo/metro-config')] }));
 const config = require('./metro.config.cjs');
-config.server.port = 8099;
+config.server.port = process.env.LUCIDITY_PORT ? Number(process.env.LUCIDITY_PORT) + 1 : 8099;
 const enhance = config.server.enhanceMiddleware;
 config.server.enhanceMiddleware = (middleware, server) => {
   const next = enhance(middleware, server);

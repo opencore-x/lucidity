@@ -1,4 +1,5 @@
 import { openContentReport } from '@/lib/reportContent';
+import { canShareTask, taskShareUrl } from '@/lib/shareTask';
 import { FocusedCommentView } from './FocusedCommentView';
 import { MentionCommentBody } from './MentionCommentBody';
 import { LucidCommentStatus } from './LucidCommentStatus';
@@ -23,6 +24,8 @@ import {
   List,
   Section,
   DatePicker,
+  Menu,
+  ShareLink,
 } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -74,6 +77,7 @@ import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks
 import { useTaskActivity } from '@/hooks/useTaskActivity';
 import { useMe, useMyUserId } from '@/hooks/useMe';
 import { taskTimeline } from '@/lib/taskActivity';
+import { commentsWithAnchor } from '@/lib/commentLinks';
 import { TaskActivityRow } from './TaskActivityRow';
 import { useUser } from '@clerk/clerk-expo';
 import { StatusPill } from '@/components/TaskSheet/StatusPill';
@@ -92,7 +96,7 @@ import {
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
 import { formatCapturedDueDate } from '@lucidity/shared';
 import { taskNumberLabel } from '@/lib/taskNumberLabel';
-import { commentAgent, commentAuthorLabel, commentLucidRequester } from '@/lib/commentAttribution';
+import { commentAgent, commentAuthorName, commentAttributionDetails, commentLucidRequester } from '@/lib/commentAttribution';
 import { commentAgentAsset } from './commentAgentAssets';
 
 // Match the tinted, larger SF Symbols that Picker rows render automatically.
@@ -415,125 +419,106 @@ function CommentRow({
         <Text
           modifiers={[
             font({ size: 16, weight: 'medium' }),
-            lineLimit(3),
-            frame({ maxWidth: Infinity, alignment: 'leading' }),
+            lineLimit(1),
             ...(onPressAuthor && !requester
               ? [contentShape(shapes.rectangle()), onTapGesture(onPressAuthor)]
               : []),
           ]}>
           {requester ? 'Lucid' : displayName}
         </Text>
+        <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(1), fixedSize({ horizontal: true, vertical: false })]}>
+          {formatRelativeTime(comment.createdAt)}
+        </Text>
+        <Spacer />
+        <Menu modifiers={[accessibilityLabel('Comment actions')]} label={
+          <Image systemName="ellipsis" size={18} color={MENU_VALUE_GRAY}
+            modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
+        }>
+          <Section title={commentAttributionDetails(comment).join('\n')}>
+            <ShareLink item={taskShareUrl({ taskId: comment.taskId, commentId: comment.id })}
+              modifiers={[disabled(!canShareTask({ taskId: comment.taskId, commentId: comment.id }))]}>
+              <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
+            </ShareLink>
+            <Button label="Report comment" systemImage="flag" onPress={() => openContentReport('comment', comment.id)} />
+          </Section>
+        </Menu>
       </HStack>
-      <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(),
-        fixedSize({ horizontal: false, vertical: true }), padding({ bottom: 8 })]}>
-        {requester ? `${requester} · ` : ''}{formatRelativeTime(comment.createdAt)}
-      </Text>
+      {requester ? <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(),
+        fixedSize({ horizontal: false, vertical: true }), padding({ bottom: 8 })]}>{requester}</Text> : null}
       {comment.replyToId ? <Button label="View replied comment" onPress={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} /> : null}
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}
-      <Button label="Report comment" onPress={() => openContentReport('comment', comment.id)} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} />
       {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
     </VStack>
   );
 }
 
-/**
- * The task's comments and changes in a collapsible inset-grouped section.
- * Comment creation lives in a separate section so collapsing the timeline keeps
- * the shared floating composer accessible.
- */
-function ActivitySection({
-  taskId,
-  readOnly = false,
-}: {
+function CommentsSection({ taskId, readOnly, onAdd }: {
   taskId: string;
-  readOnly?: boolean;
+  readOnly: boolean;
+  onAdd: () => void;
 }) {
   const { user } = useUser();
   const comments = useComments(taskId);
-  const activity = useTaskActivity(taskId);
   const me = useMe();
   const { deleteComment } = useUndoableDeleteComment();
   const router = useRouter();
-
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
-  // Tapping a comment author opens their profile — the entry point #244 was built for.
-  // Only offered when they have a handle, since that's what the route keys on.
-  const openProfile = React.useCallback(
-    (handle: string) => router.push(`/profile/${handle}`),
-    [router],
-  );
-
-  const list = taskTimeline(comments.data ?? [], activity.data?.pages.flatMap((page) => page.events) ?? []);
-  const [expanded, setExpanded] = React.useState(true);
-  const renderEntry = (entry: (typeof list)[number]) => entry.kind === 'event' ? (
-    <TaskActivityRow key={entry.id} event={entry.event} />
-  ) : (
+  const list = commentsWithAnchor(comments.data ?? []);
+  const renderComment = (comment: Comment) => (
     <CommentRow
-      key={entry.id}
-      comment={entry.comment}
-      displayName={commentAuthorLabel(entry.comment, userName)}
-      avatarUrl={entry.comment.authorAvatarUrl ?? null}
-      deletable={!readOnly && entry.comment.userId === me.data?.id}
-      onPressAuthor={entry.comment.authorHandle ? () => openProfile(entry.comment.authorHandle!) : undefined}
+      key={comment.id}
+      comment={comment}
+      displayName={commentAuthorName(comment, userName)}
+      avatarUrl={comment.authorAvatarUrl ?? null}
+      deletable={!readOnly && comment.userId === me.data?.id}
+      onPressAuthor={comment.authorHandle ? () => router.push(`/profile/${comment.authorHandle}`) : undefined}
     />
   );
+  return (
+    <Section title="Comments">
+      {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
+      {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
+      {comments.isSuccess && !list.length ? <Text>No comments yet.</Text> : null}
+      {readOnly ? list.map(renderComment) : (
+        <List.ForEach onDelete={(indices) => {
+          indices.forEach((i) => {
+            const comment = list[i];
+            if (comment?.userId === me.data?.id) deleteComment(taskId, comment.id);
+          });
+        }}>
+          {list.map(renderComment)}
+        </List.ForEach>
+      )}
+      {readOnly ? null : <Button label="Add Comment" systemImage="plus.circle.fill" onPress={onAdd} />}
+    </Section>
+  );
+}
 
+function ActivitySection({ taskId }: { taskId: string }) {
+  const activity = useTaskActivity(taskId);
+  const list = taskTimeline([], activity.data?.pages.flatMap((page) => page.events) ?? []);
+  const [expanded, setExpanded] = React.useState(true);
   return (
     <Section>
-      {/* Header doubles as the collapse toggle (insetGrouped can't use the native
-          collapsible Section, which is sidebar-only). */}
-      <HStack
-        spacing={6}
-        modifiers={[
-          contentShape(shapes.rectangle()),
-          padding({ leading: 4, top: 2, bottom: 2 }),
-          onTapGesture(() => setExpanded((e) => !e)),
-        ]}>
-        <Image systemName="bubble.left" size={ICON_SIZE - 4} color={MENU_VALUE_GRAY} />
-        <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>
-          Activity
-        </Text>
-        <Spacer />
-        <Image
-          systemName={expanded ? 'chevron.down' : 'chevron.right'}
-          size={13}
-          color={MENU_VALUE_GRAY}
-        />
-      </HStack>
-
-      {expanded ? (
-        <>
-          {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
-          {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
-          {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
-          {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
-          {activity.hasNextPage ? (
-            <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
-              onPress={() => void activity.fetchNextPage()}
-              modifiers={[disabled(activity.isFetching)]} />
-          ) : null}
-          {comments.data && activity.data && !list.length ? <Text>No activity yet.</Text> : null}
-          {list.length > 0 ? (
-            readOnly ? (
-              // Plain rows (no ForEach) so swipe-to-delete is gone, not just inert.
-              list.map(renderEntry)
-            ) : (
-              <List.ForEach
-                onDelete={(indices) => {
-                  indices.forEach((i) => {
-                    const entry = list[i];
-                    if (entry?.kind === 'comment' && entry.comment.userId === me.data?.id) {
-                      deleteComment(taskId, entry.comment.id);
-                    }
-                  });
-                }}>
-                {list.map(renderEntry)}
-              </List.ForEach>
-            )
-          ) : null}
-        </>
-      ) : null}
+      <Button onPress={() => setExpanded((value) => !value)} modifiers={[buttonStyle('plain')]}>
+        <HStack spacing={6} modifiers={[frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>
+          <Image systemName="clock.arrow.circlepath" size={ICON_SIZE - 4} color={MENU_VALUE_GRAY} />
+          <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Activity</Text>
+          <Spacer />
+          <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={13} color={MENU_VALUE_GRAY} />
+        </HStack>
+      </Button>
+      {expanded ? <>
+        {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+        {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
+        {activity.hasNextPage ? (
+          <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
+            onPress={() => void activity.fetchNextPage()} modifiers={[disabled(activity.isFetching)]} />
+        ) : null}
+        {activity.isSuccess && !list.length ? <Text>No activity yet.</Text> : null}
+        {list.map((entry) => entry.kind === 'event' ? <TaskActivityRow key={entry.id} event={entry.event} /> : null)}
+      </> : null}
     </Section>
   );
 }
@@ -627,13 +612,6 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   const stackTask = depth < taskStack.length ? taskStack[depth] : null;
   // This level's sheet is presented once the stack has reached (or passed) it.
   const presented = isPresented && taskStack.length > depth;
-  // Closing this level: the root sheet closes the whole stack, while a stacked subtask
-  // sheet just pops itself back to its parent (so it doesn't tear the parent down too).
-  const handleClose = React.useCallback(
-    () => (depth === 0 ? closeSheet() : popToDepth(depth)),
-    [depth, closeSheet, popToDepth]
-  );
-
   const router = useRouter();
 
   // Source data globally (replaces the per-screen props). Auto-close if the open
@@ -688,7 +666,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     }
   }, [taskRemoved, depth, closeSheet, popToDepth]);
 
-  // While a title/description field is focused, the top-bar close button becomes a
+  // While a title/description field is focused, the Lucid button becomes a
   // "Done" button that blurs the field (the explicit save affordance for the
   // multiline notes, which can't submit on Enter). blurFieldRef holds the focused
   // field's blur fn.
@@ -777,10 +755,10 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     } as unknown as Href);
   };
 
-  // A circular Liquid Glass icon button (back / close).
+  // Circular header actions keep a full touch target around the smaller glyphs.
   const circleGlass = [
     buttonStyle('plain'),
-    frame({ width: 40, height: 40 }),
+    frame({ width: 44, height: 44 }),
     glassEffect({
       glass: { variant: 'regular', interactive: true },
       shape: 'circle',
@@ -797,10 +775,10 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   //     a gap between the fill and the frame edge (and a non-circular shape).
   // `glassEffect({ interactive: true, tint }, shape: 'circle')` keeps the native press
   // feel AND fills the circle edge-to-edge — the same recipe as circleGlass, just tinted.
-  // Same 40×40 footprint as the close button so the status pill stays centered.
+  // Same footprint as the other header button so the status pill stays centered.
   const circleBlue = [
     buttonStyle('plain'),
-    frame({ width: 40, height: 40 }),
+    frame({ width: 44, height: 44 }),
     glassEffect({
       glass: { variant: 'regular', interactive: true, tint: ICON_BLUE },
       shape: 'circle',
@@ -819,26 +797,17 @@ function TaskSheetLevel({ depth }: { depth: number }) {
 
   // The full, interactive content for the top-of-stack task. It lives in the root sheet
   // until a subtask is drilled into, then moves onto the stacked child sheet so the
-  // current task always sits on the topmost sheet (its top bar keeps the back/close).
+  // current task always sits on the topmost sheet (its header stays with that task).
   const fullContent = (
     <VStack spacing={12}>
-      {/* Keep Lucid and close equally sized so the status stays centered. */}
+      {/* Equal action footprints keep the status centered. */}
       <HStack spacing={8} modifiers={[padding({ horizontal: 6 })]}>
         {task ? (
-          <Button
-            onPress={handoff}
-            modifiers={[
-              ...circleGlass,
-              accessibilityLabel('Work on task with Lucid'),
-              hidden(isEditingText),
-              disabled(readOnly || isEditingText || updateTask.isPending),
-            ]}>
-            {lucidMarkUri ? (
-              <Image uiImage={lucidMarkUri} modifiers={[resizable(), frame({ width: 24, height: 24 })]} />
-            ) : (
-              <Spacer modifiers={[frame({ width: 24, height: 24 })]} />
-            )}
-          </Button>
+          <ShareLink item={taskShareUrl({ taskId: task.id })} subject={task.title} message={task.title}
+            modifiers={[...circleGlass, accessibilityLabel('Share task'), hidden(isEditingText), disabled(isEditingText || updateTask.isPending || !canShareTask({ taskId: task.id }))]}>
+            <Image systemName="square.and.arrow.up" size={19}
+              modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
+          </ShareLink>
         ) : null}
         <Spacer />
         {task ? (
@@ -850,14 +819,19 @@ function TaskSheetLevel({ depth }: { depth: number }) {
         ) : null}
         <Spacer />
         {isEditingText ? (
-          // Blue interactive-glass tick (springs like the close button) — a clear "save"
+          // Blue interactive glass gives text editing a clear save
           // affordance. See circleBlue above for why it's glass, not a flat fill.
           <Button onPress={() => blurFieldRef.current?.()} modifiers={[...circleBlue, accessibilityLabel('Save task text')]}>
-            <Image systemName="checkmark" size={18} color="#FFFFFF" />
+            <Image systemName="checkmark" size={18} color="#FFFFFF" modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
           </Button>
         ) : (
-          <Button onPress={handleClose} modifiers={[...circleGlass, accessibilityLabel('Close task')]}>
-            <Image systemName="xmark" size={18} />
+          <Button onPress={handoff}
+            modifiers={[...circleGlass, accessibilityLabel('Work on task with Lucid'), disabled(!task || readOnly || updateTask.isPending)]}>
+            <HStack modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]}>
+              {lucidMarkUri ? (
+                <Image uiImage={lucidMarkUri} modifiers={[resizable(), frame({ width: 21, height: 21 })]} />
+              ) : <Spacer modifiers={[frame({ width: 21, height: 21 })]} />}
+            </HStack>
           </Button>
         )}
       </HStack>
@@ -1166,19 +1140,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
 
             {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
 
-            <ActivitySection taskId={task.id} readOnly={readOnly} />
-
-            {readOnly ? null : (
-              <Section>
-                <HStack
-                  spacing={12}
-                  modifiers={[contentShape(shapes.rectangle()), onTapGesture(addComment)]}>
-                  <Image systemName="plus.circle.fill" size={22} color={ICON_BLUE} />
-                  <Text modifiers={[foregroundStyle(ICON_BLUE)]}>Add Comment</Text>
-                  <Spacer />
-                </HStack>
-              </Section>
-            )}
+            <CommentsSection taskId={task.id} readOnly={readOnly} onAdd={addComment} />
+            <ActivitySection taskId={task.id} />
 
             <Section>
               <Button label="Report task" onPress={() => openContentReport('task', task.id)} />

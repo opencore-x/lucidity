@@ -6,10 +6,9 @@ final class TaskSheetUITests: XCTestCase {
 
   func testTrashPermanentDeletion() {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
-    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
     app.launch()
     XCTAssertTrue(app.buttons["Trash deletion fixture"].waitForExistence(timeout: 90), app.debugDescription)
-    if app.buttons["Close task"].exists { app.buttons["Close task"].tap() }
     for theme in ["light", "dark"] {
       let themeButton = app.buttons["Use \(theme) theme"]
       if themeButton.exists { themeButton.tap() }
@@ -31,9 +30,12 @@ final class TaskSheetUITests: XCTestCase {
   }
 
   func testStatusMenu() {
-    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
-    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
     app.launch()
+    let open = app.buttons["Open task"]
+    XCTAssertTrue(open.waitForExistence(timeout: 60))
+    open.tap()
     var selected = "In Progress"
     XCTAssertTrue(app.buttons["Status: \(selected)"].waitForExistence(timeout: 60))
     let repeatMenu = app.buttons["Repeat: Weekly"]
@@ -52,21 +54,24 @@ final class TaskSheetUITests: XCTestCase {
       XCTAssertTrue(app.buttons["Status: \(selected)"].waitForExistence(timeout: 5))
     }
     XCTAssertEqual(app.buttons["Status: \(selected)"].frame.width, initialFrame.width, accuracy: 1)
-    app.buttons["Close task"].tap()
+    dismissTask(app)
     if app.buttons["Use light theme"].exists { app.buttons["Use light theme"].tap() }
     app.buttons["Open task"].tap()
     XCTAssertTrue(app.buttons["Status: In Progress"].waitForExistence(timeout: 10))
     capture(app, "task-status-light")
-    app.buttons["Close task"].tap()
+    dismissTask(app)
     app.buttons["Read-only task"].tap()
     XCTAssertTrue(app.staticTexts["Status: In Progress"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Status: In Progress"].exists)
   }
 
   func testGoalLinks() {
-    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
-    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
     app.launch()
+    let open = app.buttons["Open task"]
+    XCTAssertTrue(open.waitForExistence(timeout: 60))
+    open.tap()
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Polish the task sheet")).firstMatch.waitForExistence(timeout: 60))
     let goal = app.buttons["Goal: None"]
     for _ in 0..<7 { if goal.exists && goal.isHittable { break }; app.swipeUp() }
@@ -90,12 +95,15 @@ final class TaskSheetUITests: XCTestCase {
   }
 
   func testLucidHandoffAndDescription() {
-    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
-    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
     app.launch()
+    let open = app.buttons["Open task"]
+    XCTAssertTrue(open.waitForExistence(timeout: 60))
+    open.tap()
     let lucid = app.buttons["Work on task with Lucid"]
     XCTAssertTrue(lucid.waitForExistence(timeout: 60))
-    XCTAssertLessThan(lucid.frame.midX, app.frame.midX)
+    XCTAssertGreaterThan(lucid.frame.midX, app.frame.midX)
     capture(app, "task-lucid-header")
     let description = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Bring the everyday details")).firstMatch
     XCTAssertTrue(description.waitForExistence(timeout: 10))
@@ -117,9 +125,12 @@ final class TaskSheetUITests: XCTestCase {
   }
 
   func testNewWorkerAndOffline() {
-    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
-    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
     app.launch()
+    let open = app.buttons["Open task"]
+    XCTAssertTrue(open.waitForExistence(timeout: 60))
+    open.tap()
     let lucid = app.buttons["Work on task with Lucid"]
     XCTAssertTrue(lucid.waitForExistence(timeout: 60))
     lucid.tap()
@@ -145,11 +156,14 @@ final class TaskSheetUITests: XCTestCase {
   }
 
   func testLightThemeAndReadOnly() {
-    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
-    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
     app.launch()
-    XCTAssertTrue(app.buttons["Close task"].waitForExistence(timeout: 60))
-    app.buttons["Close task"].tap()
+    let open = app.buttons["Open task"]
+    XCTAssertTrue(open.waitForExistence(timeout: 60))
+    open.tap()
+    XCTAssertTrue(app.buttons["Share task"].waitForExistence(timeout: 60))
+    dismissTask(app)
     if app.buttons["Use light theme"].exists { app.buttons["Use light theme"].tap() }
     app.buttons["Open task"].tap()
     XCTAssertTrue(app.buttons["Work on task with Lucid"].waitForExistence(timeout: 10))
@@ -157,12 +171,157 @@ final class TaskSheetUITests: XCTestCase {
     let goal = app.buttons["Goal: None"]
     for _ in 0..<7 { if goal.exists && goal.isHittable { break }; app.swipeUp() }
     capture(app, "task-light-goals")
-    app.buttons["Close task"].tap()
+    dismissTask(app)
     app.buttons["Read-only task"].tap()
     XCTAssertTrue(app.buttons["Work on task with Lucid"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Work on task with Lucid"].isEnabled)
     for _ in 0..<7 { if goal.exists && goal.isHittable { break }; app.swipeUp() }
     XCTAssertFalse(goal.isEnabled)
+  }
+
+  func testShareControlsAndComments() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    let open = app.buttons["Open task"]
+    XCTAssertTrue(open.waitForExistence(timeout: 60))
+    open.tap()
+    for theme in ["light", "dark"] {
+      XCTAssertTrue(app.buttons["Share task"].waitForExistence(timeout: 60))
+      dismissTask(app)
+      let themeButton = app.buttons["Use \(theme) theme"]
+      if themeButton.exists { themeButton.tap() }
+      app.buttons["Open task"].tap()
+      let share = app.buttons["Share task"]
+      let lucid = app.buttons["Work on task with Lucid"]
+      XCTAssertTrue(share.waitForExistence(timeout: 10))
+      XCTAssertLessThan(share.frame.midX, lucid.frame.midX)
+      // iOS scales the sheet; its 44-point labels measure about 42 points here.
+      XCTAssertGreaterThanOrEqual(share.frame.width, 41)
+      XCTAssertGreaterThanOrEqual(lucid.frame.width, 41)
+      XCTAssertFalse(app.buttons["Close task"].exists)
+      capture(app, "task-header-\(theme)")
+      share.tap()
+      let copy = app.cells["Copy"]
+      XCTAssertTrue(copy.waitForExistence(timeout: 10), app.debugDescription)
+      capture(app, "task-share-\(theme)")
+      copy.tap()
+      XCTAssertTrue(share.waitForExistence(timeout: 10))
+      let actions = app.buttons["Comment actions"].firstMatch
+      for _ in 0..<15 {
+        if actions.exists && actions.isHittable { break }
+        app.swipeUp()
+      }
+      XCTAssertTrue(actions.exists && actions.isHittable, app.debugDescription)
+      capture(app, "task-comments-\(theme)")
+      XCTAssertFalse(app.buttons["Report comment"].exists)
+      actions.tap()
+      XCTAssertTrue(app.buttons["Report comment"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.buttons["Share comment"].exists)
+      capture(app, "comment-menu-\(theme)")
+      app.buttons["Share comment"].tap()
+      XCTAssertTrue(copy.waitForExistence(timeout: 10), app.debugDescription)
+      capture(app, "comment-share-\(theme)")
+      copy.tap()
+      let activity = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Activity")).firstMatch
+      for _ in 0..<12 {
+        if activity.exists && activity.isHittable { break }
+        app.swipeUp()
+      }
+      XCTAssertTrue(activity.exists && activity.isHittable, app.debugDescription)
+      activity.tap()
+      capture(app, "task-activity-collapsed-\(theme)")
+    }
+  }
+
+  func testSharedCommentDestination() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    let link = app.buttons["Shared comment link"]
+    XCTAssertTrue(link.waitForExistence(timeout: 60))
+    link.tap()
+    let reopen = app.buttons["Open comment"]
+    if reopen.waitForExistence(timeout: 5) && reopen.isHittable { reopen.tap() }
+    XCTAssertTrue(app.staticTexts["Linked comment"].waitForExistence(timeout: 20), app.debugDescription)
+    let actions = app.buttons["Comment actions"].firstMatch
+    XCTAssertTrue(actions.exists && actions.isHittable)
+    actions.tap()
+    XCTAssertTrue(app.buttons["Share comment"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Report comment"].exists)
+    capture(app, "focused-comment-menu")
+    app.buttons["Share comment"].tap()
+    XCTAssertTrue(app.cells["Copy"].waitForExistence(timeout: 10))
+    app.cells["Copy"].tap()
+  }
+
+  func testCompactCommentAttribution() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Shared comment link"].waitForExistence(timeout: 60))
+    app.buttons["Shared comment link"].tap()
+    let reopen = app.buttons["Open comment"]
+    if reopen.waitForExistence(timeout: 5) && reopen.isHittable { reopen.tap() }
+    XCTAssertTrue(app.staticTexts["Linked comment"].waitForExistence(timeout: 20))
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Conductor")).firstMatch.exists)
+    XCTAssertTrue(app.images["Codex AI comment"].exists)
+    assertInlineCommentTime(app, beside: app.images["Codex AI comment"])
+    capture(app, "compact-comment-authors-dark")
+    app.buttons.matching(identifier: "Comment actions").element(boundBy: 1).tap()
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Model: GPT-6 Astra")).firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Via Codex")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Client: Conductor")).firstMatch.exists)
+    XCTAssertFalse(app.buttons["Model: GPT-6 Astra"].exists)
+    XCTAssertTrue(app.buttons["Report comment"].exists)
+    capture(app, "comment-attribution-menu-dark")
+  }
+
+  func testCompactTaskCommentRows() { checkCompactTaskCommentRows("dark") }
+  func testCompactTaskCommentRowsLight() { checkCompactTaskCommentRows("light") }
+
+  private func checkCompactTaskCommentRows(_ theme: String) {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 60))
+    let themeButton = app.buttons["Use \(theme) theme"]
+    if themeButton.exists { themeButton.tap() }
+    app.buttons["Open task"].tap()
+    let claude = app.images["Claude AI comment"]
+    for _ in 0..<15 {
+      if claude.exists && claude.isHittable { break }
+      app.swipeUp()
+    }
+    XCTAssertTrue(claude.exists && claude.isHittable, app.debugDescription)
+    assertInlineCommentTime(app, beside: claude)
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Conductor")).firstMatch.exists)
+    capture(app, "compact-task-comments-\(theme)")
+    let actions = app.buttons.matching(identifier: "Comment actions").allElementsBoundByIndex
+    let menu = actions.first { abs($0.frame.midY - claude.frame.midY) < 24 }
+    XCTAssertNotNil(menu)
+    menu?.tap()
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Model: Claude Opus 5.5")).firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Sam Lee (@sam)")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Client: Conductor")).firstMatch.exists)
+    capture(app, "task-comment-attribution-menu-\(theme)")
+  }
+
+  private func assertInlineCommentTime(_ app: XCUIApplication, beside icon: XCUIElement) {
+    let times = app.staticTexts.matching(identifier: "just now").allElementsBoundByIndex
+    XCTAssertTrue(times.contains { abs($0.frame.midY - icon.frame.midY) < 12 }, app.debugDescription)
+  }
+
+  private func dismissTask(_ app: XCUIApplication) {
+    let header = app.buttons["Share task"].frame
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+      .withOffset(CGVector(dx: app.frame.midX, dy: header.minY - 15))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96))
+    start.press(forDuration: 0.1, thenDragTo: end)
+    if !app.buttons["Open task"].waitForExistence(timeout: 3) {
+      start.press(forDuration: 0.1, thenDragTo: end)
+    }
+    XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 5))
   }
 
   private func capture(_ app: XCUIApplication, _ name: String) {

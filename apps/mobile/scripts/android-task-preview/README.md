@@ -5,20 +5,22 @@ This fixture renders the production iOS and Android task sheets and task handoff
 From `apps/mobile`, start the isolated Metro server:
 
 ```sh
-APP_ENV=development EXPO_PUBLIC_API_URL=http://127.0.0.1:55490 EXPO_PUBLIC_TASK_SYNC_ENABLED=0 node scripts/android-task-preview/start.cjs
+APP_ENV=development EXPO_PUBLIC_API_URL=http://127.0.0.1:4390 EXPO_PUBLIC_TASK_SYNC_ENABLED=0 node scripts/android-task-preview/start.cjs
 ```
+
+Metro uses `LUCIDITY_PORT + 1` in a Lucidity worktree and 8099 otherwise. Match that port in the launch command and `TASK_PREVIEW_URL` when generating the test project.
 
 Use a dedicated simulator with a compatible Lucidity debug client already installed. Leave the real phone's Metro and account untouched.
 
 ```sh
 xcrun simctl launch --terminate-running-process SIMULATOR_UUID \
-  com.lucidity.app -RCT_jsLocation localhost:8099
+  com.lucidity.app.dev -RCT_jsLocation localhost:8099
 ```
 
 The standalone iOS UI runner requires Xcode and a Ruby environment with the `xcodeproj` gem:
 
 ```sh
-ruby apps/mobile/scripts/android-task-preview/create-ui-tests.rb .context/task-sheet/ui-tests
+TASK_PREVIEW_URL=localhost:8099 ruby apps/mobile/scripts/android-task-preview/create-ui-tests.rb .context/task-sheet/ui-tests
 xcodebuild test \
   -project .context/task-sheet/ui-tests/TaskSheetUITests.xcodeproj \
   -scheme TaskSheetUITests \
@@ -28,10 +30,20 @@ xcodebuild test \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-The five scenarios cover status changes and repeated menu opening, multiple goal links, unlinking, readable description editing and saving, the head mark's placement, both handoff paths, light/dark themes, read-only tasks and offline start controls. Screenshots are XCTest attachments. Use a new result path for each run.
+The original five scenarios cover status changes and repeated menu opening, multiple goal links, unlinking, readable description editing and saving, the head mark's placement, both handoff paths, light/dark themes, read-only tasks and offline start controls. Screenshots are XCTest attachments. Use a new result path for each run.
 
 For Android, set the disposable emulator's `debug_http_host` to `10.0.2.2:8099` in the app's `shared_prefs/com.lucidity.app_preferences.xml`, then relaunch. This is a plain React Native debug client; an Expo development-client link does not configure its packager. The fixture buttons allow changing theme, opening a read-only task, failing the next save and disconnecting the synthetic computer. Check the Goal row, both Lucid destinations, description editor and offline buttons. Repeat at system font scale 1.4 and restore the setting afterward.
 
 The native checks exercise the real UI and handoff controller with local adapters. The pure handoff tests verify worker creation order, retained drafts, access loss, account/computer changes and bounded task context. A live model turn and store-installed app remain separate integration checks.
+
+The sharing check verifies Share on the left, Lucid on the right, the full touch targets, swipe dismissal, the separate Comments card, the comment menu and native task/comment share sheets in both appearances. Copy uses synthetic links and sends nothing to another person. The fixture now gives the first comment a UUID so it exercises the same share validation as saved comments.
+
+Verified on 29 October 2026 with an iPhone 17 Pro simulator, iOS 26.5, default text size and the installed development client: `testShareControlsAndComments`, `testSharedCommentDestination` and `testLucidHandoffAndDescription` passed. The copied comment URL included the exact task and comment UUIDs. On this iOS version the share panel exposes Copy as a cell, not a button.
+
+The preview serves fonts from Metro and replaces SecureStore with memory, so a fresh disposable simulator needs no Keychain entitlement or live account. It opens from the explicit Open task button after fonts load. Shared comment link renders the production destination with synthetic authentication and API responses. Real sign-in continuation, cross-account permissions, Android native sharing and physical devices remain separate integration checks; Android bundle and type checks passed.
+
+The compact-attribution checks cover the main task sheet in both appearances and the linked-comment view: rows show the handle with the provider mark; full names, provider, model and client appear as noninteractive menu details. All synthetic comments use UUIDs so Share stays enabled like a saved comment.
+
+The inline-time refinement also checks timestamps against the author icon's vertical position. Menu details are now smaller native section text, with Share and Report remaining full-size actions; the same three attribution checks pass in the main sheet's light/dark appearances and the focused view.
 
 The Trash deletion fixture seeds one synthetic task dated 25 October 2026. `testTrashPermanentDeletion` uses the development client (`com.lucidity.app.dev`) and checks the scheduled deletion label, confirmation, cancellation and successful removal in both appearances. Run it with `-only-testing:TaskSheetUITests/TaskSheetUITests/testTrashPermanentDeletion`. The API adapter deletes only in-memory fixture content; the PostgreSQL integration suite separately verifies authorization, subtree cleanup, identity reservations and retention boundaries.
