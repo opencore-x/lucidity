@@ -81,6 +81,22 @@ Lucidity's own roadmap, milestones, and bug list live inside Lucidity. The autho
 - Push notifications and reminders
 - Offline-first sync
 
+## Remembering decisions across conversations
+
+Work is starting on shared recall for Claude and Codex (LUCI-530, first delivery LUCI-531 through LUCI-534). The aim is to ask these questions in a fresh chat using saved conversations, projects, milestones, task descriptions and comments, notes and journal entries:
+
+- “Why did we decide to keep Lucidity’s architecture instead of adopting Pi Durable?”
+- “Did we agree to add semantic search, or were we only exploring it?”
+- “Where did we leave this project, and what should happen next?”
+- “This old conversation says the task is blocked. Is that still true?”
+- “Find the original message where I said project descriptions and comments should be part of memory.”
+- “I mentioned an idea in my journal. Did we later discuss it or create a task?”
+- “I’m switching from Claude to Codex. Which decisions and unfinished work should this chat pick up?”
+
+The existing code-chat timeline will help locate a discussion, with links back to the original messages. Current task and project records determine current status; dated conversations explain the history. Answers should cite their evidence, distinguish explicit reasons from interpretations, and say when a source is unavailable. A recorded choice alone does not establish why it was made. Suggested next steps remain recommendations.
+
+Later, LUCI-535 adds structured memories that can answer “What do you remember about my preferences, and where did that come from?”, accept corrections and forget obsolete preferences. Semantic search is a separate evaluation (LUCI-536) after the initial retrieval is measured. These examples describe the planned capability, not a claim that full cross-conversation recall has shipped.
+
 ## Architecture sketch
 
 Three transports, same prompt builders:
