@@ -298,3 +298,7 @@ an update instead of silently falling back to the global settings write.
 ## Leave room for the empty-state mark on phones
 
 The 29 October Code preview showed the centered head on iPad but hid it on a normal-sized iPhone. The rule for hiding it in short spaces reserved the mark's entire height below its center, although only half extends below it. Account for half the mark and the desired gap when comparing its center to the tip. Check the phone with its stacked floating controls as well as the tablet's side controls; both reduce the available space differently. The [empty-chat fixture](../apps/mobile/scripts/code-empty-preview/README.md) exercises the production surface with both arrangements.
+
+## Keep Live Activity preview evidence separate from delivery evidence
+
+The coding-activity fixture on 29 October created a real local ActivityKit activity and rendered the production card in a SwiftUI host. That established packaging and sample creation, not APNs delivery while locked. Simulator menu automation timed out before Lock Screen inspection. Record the exact surface inspected and retain a physical-device gate for background pushes. The compact card shows two rows, or one at larger text sizes, with an overflow count; three stacked title/subtitle rows would consume the system's limited Lock Screen height. Larger-text visual acceptance remains pending in the [activity checkpoint](coding-live-activities.md).
