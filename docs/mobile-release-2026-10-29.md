@@ -9,16 +9,20 @@ the scoped-memory package smoke test (`9e3cc164`). Nothing was pushed.
 
 Mobile release branch `release/mobile-0.16.0` is at `f66eaa5f`, in
 `/private/tmp/lucidity-mobile-0.16.0`. Its only additional source change is the
-marketing version bump. Local iOS EAS build preparation needs a new signing
-profile for the Live Activity extension; its first attempt allocated build number 1215 but produced no artifact.
-EAS reported Apple error -20209 after its cached session expired and it used
-the Keychain password. The user subsequently reported successful browser login.
-Do not keep retrying that saved password: the next step is a fresh interactive
-CLI login with `EXPO_NO_KEYCHAIN=1`, with the user entering credentials privately.
-Whether the saved password changed remains unconfirmed. The user was asked
-whether Android should proceed while iOS is blocked; keep the requested iOS-first
-order pending that answer. Neither artifact has been built or submitted yet. EAS Free cloud quota is exhausted (30/30, including 15/15 for
-each platform) until 1 November. Local builds avoid that quota.
+marketing version bump. Signing setup now passes for all four iOS targets. The
+new Live Activity extension uses provisioning profile `378JKG57DX` and the
+existing distribution certificate. A local iOS build is running; Android follows
+after iOS completes and its scratch space is released. Neither artifact has been
+built or submitted yet. EAS Free cloud quota is exhausted (30/30, including 15/15
+for each platform) until 1 November. Local builds avoid that quota.
+
+The first iOS attempt allocated build number 1215 but produced no artifact.
+The Apple login and agreement blockers are resolved: the user completed fresh
+password/2FA login and accepted the updated Program License Agreement. Keep
+`EXPO_NO_KEYCHAIN=1` to avoid the earlier saved-password failure. Signing setup
+also requires `EXPO_NO_CAPABILITY_SYNC=1`: EAS otherwise tries to disable the
+existing Sign in with Apple capability and Apple rejects that change. The
+existing capabilities were preserved; no new distribution certificate was made.
 
 ## API: deployed and verified
 
@@ -45,8 +49,7 @@ successful deployment does not establish native or physical-device acceptance.
 All eight shared/API/daemon build targets passed. Mobile unit tests passed 608;
 45 of 46 SQLite tests initially passed and the remaining test passed after the
 lazy-import fix. Mobile types pass; lint has no errors and 109 warnings.
-Expo Doctor passed
-18/21, retaining the local EAS CLI, direct config-plugins and package-version
+Expo Doctor passed 18/21, retaining the local EAS CLI, direct config-plugins and package-version
 findings; dependencies were not upgraded as part of this rebuild.
 The full daemon suite had timing/bootstrap failures; all 60 tests in the affected
 files passed sequentially with the real npm executable. Runtime tests passed 261,
@@ -55,19 +58,20 @@ speech, provider binaries and both MCP entry points (49 tools).
 
 The rebuilt ordinary daemon/MCP package is
 `dist/npm/opencorelabs-lucidity-0.9.6.tgz`. It is installed at
-`~/.lucidity/installations/0.9.6-9e3cc164/`, but the daemon
-is not yet running from it. The CLI/import check passed, and Claude/Codex MCP
+`~/.lucidity/installations/0.9.6-9e3cc164/`, and the daemon has run from it since
+14:07 UTC (verified PID 79709). The CLI/import check passed, and Claude/Codex MCP
 settings now point at the retained package, preserving all other settings. A
 fresh configured MCP process exposed 48 tools and passed an authenticated task
 read (the isolated package verifier exposes 49 with its fixture configuration).
-Existing clients may need to reconnect. The idle-gated daemon/Metro refresh is
-prepared and tested under `~/.lucidity/release-maintenance/refresh-20261029/`.
-Launchd helper `my.lucidity.release-refresh.20261029` is scheduled and waiting
-for active work to finish. Check its `receipt.json` and `mobile-receipt.json` for
-completion before claiming the services have switched. The retained Metro source
+Existing clients may need to reconnect. The idle-gated daemon/Metro refresh
+completed under `~/.lucidity/release-maintenance/refresh-20261029/`:
+`receipt.json` reports `verified` and `mobile-receipt.json` reports
+`metro_verified`. Live health, authenticated API, relay presence and Metro source
+were rechecked at 14:41 UTC. The retained Metro source
 is `~/.lucidity/releases/refresh-20261029/source` at `9e3cc164`; dependencies
 were copied using APFS clones and its hosted API configuration was verified.
-The helper does not launch a physical device. No npm package was published and no managed-update enrollment was performed.
+The helper did not launch a physical device. No npm package was published and no
+managed-update enrollment was performed.
 
 Disk cleanup removed disposable Gradle/npm/CocoaPods caches, recovering about
 7.6 GiB; the later disposable-container cleanup brought free space to about
@@ -77,7 +81,7 @@ Do not prune unrelated containers, volumes, installations or release artifacts.
 
 Private evidence and logs are in `.context/release-2026-10-29/`. The exact API
 archive is under its `api-output/` directory. The planned local EAS iOS scratch
-path is `/private/tmp/lucidity-eas-ios-0.16.0` (not created yet). Build logs may contain signing material and
+path is `/private/tmp/lucidity-eas-ios-0.16.0`. Build logs may contain signing material and
 must not be committed or attached. Retain successful signed artifacts before
 removing temporary native build directories. Do not launch the physical phone
 or submit builds to either store as part of this checkpoint alone.
