@@ -96,7 +96,7 @@ import {
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
 import { formatCapturedDueDate } from '@lucidity/shared';
 import { taskNumberLabel } from '@/lib/taskNumberLabel';
-import { commentAgent, commentAuthorLabel, commentLucidRequester } from '@/lib/commentAttribution';
+import { commentAgent, commentAuthorName, commentAttributionDetails, commentLucidRequester } from '@/lib/commentAttribution';
 import { commentAgentAsset } from './commentAgentAssets';
 
 // Match the tinted, larger SF Symbols that Picker rows render automatically.
@@ -431,6 +431,9 @@ function CommentRow({
           <Image systemName="ellipsis" size={18} color={MENU_VALUE_GRAY}
             modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
         }>
+          <Section>
+            {commentAttributionDetails(comment).map((detail) => <Button key={detail} label={detail} modifiers={[disabled(true)]} />)}
+          </Section>
           <ShareLink item={taskShareUrl({ taskId: comment.taskId, commentId: comment.id })}
             modifiers={[disabled(!canShareTask({ taskId: comment.taskId, commentId: comment.id }))]}>
             <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
@@ -466,7 +469,7 @@ function CommentsSection({ taskId, readOnly, onAdd }: {
     <CommentRow
       key={comment.id}
       comment={comment}
-      displayName={commentAuthorLabel(comment, userName)}
+      displayName={commentAuthorName(comment, userName)}
       avatarUrl={comment.authorAvatarUrl ?? null}
       deletable={!readOnly && comment.userId === me.data?.id}
       onPressAuthor={comment.authorHandle ? () => router.push(`/profile/${comment.authorHandle}`) : undefined}

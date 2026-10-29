@@ -178,7 +178,7 @@ export let comments: Comment[] = [
     updatedAt: now,
   },
   {
-    id: 'comment-two',
+    id: '01a00000-0000-7000-8000-000000000034',
     agentProvider: 'claude',
     agentModel: 'Claude Opus 5.5',
     agentClient: 'Conductor',
@@ -194,7 +194,7 @@ export let comments: Comment[] = [
     updatedAt: now,
   },
   {
-    id: 'comment-codex',
+    id: '01a00000-0000-7000-8000-000000000032',
     taskId: base.id,
     userId: me.id,
     content: 'Checked the Android controls and larger text layout.',
@@ -210,7 +210,7 @@ export let comments: Comment[] = [
     updatedAt: now,
   },
   {
-    id: 'comment-legacy-agent',
+    id: '01a00000-0000-7000-8000-000000000033',
     taskId: base.id,
     userId: 'collaborator',
     content: 'Earlier AI comment; the provider was not recorded.',

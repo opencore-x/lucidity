@@ -230,6 +230,56 @@ final class TaskSheetUITests: XCTestCase {
     app.cells["Copy"].tap()
   }
 
+  func testCompactCommentAttribution() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Shared comment link"].waitForExistence(timeout: 60))
+    app.buttons["Shared comment link"].tap()
+    let reopen = app.buttons["Open comment"]
+    if reopen.waitForExistence(timeout: 5) && reopen.isHittable { reopen.tap() }
+    XCTAssertTrue(app.staticTexts["Linked comment"].waitForExistence(timeout: 20))
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Conductor")).firstMatch.exists)
+    XCTAssertTrue(app.images["Codex AI comment"].exists)
+    capture(app, "compact-comment-authors-dark")
+    app.buttons.matching(identifier: "Comment actions").element(boundBy: 1).tap()
+    XCTAssertTrue(app.buttons["Model: GPT-6 Astra"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Via Codex"].exists)
+    XCTAssertTrue(app.buttons["Client: Conductor"].exists)
+    XCTAssertFalse(app.buttons["Model: GPT-6 Astra"].isEnabled)
+    XCTAssertTrue(app.buttons["Report comment"].exists)
+    capture(app, "comment-attribution-menu-dark")
+  }
+
+  func testCompactTaskCommentRows() { checkCompactTaskCommentRows("dark") }
+  func testCompactTaskCommentRowsLight() { checkCompactTaskCommentRows("light") }
+
+  private func checkCompactTaskCommentRows(_ theme: String) {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 60))
+    let themeButton = app.buttons["Use \(theme) theme"]
+    if themeButton.exists { themeButton.tap() }
+    app.buttons["Open task"].tap()
+    let claude = app.images["Claude AI comment"]
+    for _ in 0..<15 {
+      if claude.exists && claude.isHittable { break }
+      app.swipeUp()
+    }
+    XCTAssertTrue(claude.exists && claude.isHittable, app.debugDescription)
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Conductor")).firstMatch.exists)
+    capture(app, "compact-task-comments-\(theme)")
+    let actions = app.buttons.matching(identifier: "Comment actions").allElementsBoundByIndex
+    let menu = actions.first { abs($0.frame.midY - claude.frame.midY) < 24 }
+    XCTAssertNotNil(menu)
+    menu?.tap()
+    XCTAssertTrue(app.buttons["Model: Claude Opus 5.5"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Sam Lee (@sam)"].exists)
+    XCTAssertTrue(app.buttons["Client: Conductor"].exists)
+    capture(app, "task-comment-attribution-menu-\(theme)")
+  }
+
   private func dismissTask(_ app: XCUIApplication) {
     let header = app.buttons["Share task"].frame
     let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))

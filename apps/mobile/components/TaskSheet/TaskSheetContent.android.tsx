@@ -88,7 +88,7 @@ import { useTaskGoals } from '@/hooks/useTaskGoals';
 import { taskNumberLabel } from '@/lib/taskNumberLabel';
 import { TASK_SHEET_COLORS } from './taskSheetTheme.android';
 import { commentAgentAsset } from './commentAgentAssets';
-import { commentAgent, commentAuthorLabel, commentLucidRequester } from '@/lib/commentAttribution';
+import { commentAgent, commentAuthorName, commentAttributionDetails, commentLucidRequester } from '@/lib/commentAttribution';
 import type { Assignee } from '@/hooks/useAssignees';
 import { MarkdownView } from '@/components/native/MarkdownView.android';
 import { SmartCaptureSection } from './SmartCaptureSection.android';
@@ -506,8 +506,10 @@ function ActionsMenu({
   label,
   actions,
   enabled = true,
+  details = [],
 }: {
   enabled?: boolean;
+  details?: string[];
   label: string;
   actions: { label: string; enabled?: boolean; run: () => void }[];
 }) {
@@ -524,6 +526,11 @@ function ActionsMenu({
         />
       </DropdownMenu.Trigger>
       <DropdownMenu.Items>
+        {details.map((detail) => (
+          <DropdownMenuItem key={detail} enabled={false}>
+            <DropdownMenuItem.Text><Text>{detail}</Text></DropdownMenuItem.Text>
+          </DropdownMenuItem>
+        ))}
         {actions.map((action) => (
           <DropdownMenuItem
             key={action.label}
@@ -799,10 +806,10 @@ function CommentBody({
           onClick={() => comment.authorHandle && onOpenAuthor(comment.authorHandle)}
           modifiers={[weight(1)]}>
           <Text maxLines={2} overflow="ellipsis" modifiers={[fillMaxWidth()]}>
-            {commentAuthorLabel(comment, 'Unknown author')}
+            {commentAuthorName(comment, 'Unknown author')}
           </Text>
         </TextButton>}
-        <ActionsMenu label="Comment actions" actions={[
+        <ActionsMenu label="Comment actions" details={commentAttributionDetails(comment)} actions={[
           { label: 'Share comment', run: () => void shareTask({ taskId: comment.taskId, commentId: comment.id }) },
           { label: 'Report comment', run: () => openContentReport('comment', comment.id) },
           ...(onDelete ? [{ label: 'Delete comment', enabled: !busy, run: onDelete }] : []),

@@ -9,6 +9,8 @@ iPhone 17 Pro simulator, iOS 26.5, existing development client, default text siz
 | Separate comments and collapsed Activity, light | [Native capture](../assets/ui/2026-10-29/task-comments-separate-light.png) |
 | Focused comment menu and updated header, dark | [Native capture](../assets/ui/2026-10-29/task-comment-menu-dark.png) |
 
+The owner's follow-up keeps only the handle and provider icon in comment headers, with full name, provider, model and client in the menu: [compact rows, light](../assets/ui/2026-10-29/task-compact-authors-light.png), [details menu, dark](../assets/ui/2026-10-29/task-attribution-menu-dark.png). Captured 29 October at 12:26 IST, same simulator, client and default text size. Source `c217e37b` plus this compact-attribution patch. Three native checks passed for both main-sheet appearances and the focused-comment view; attribution tests, types and Android bundling passed. This supersedes the longer author labels above; the same integration limits apply.
+
 ## Conversation overview, 28 October 2026
 
 iPhone 17 Pro simulator, iOS 26.5, existing development client; synthetic conversation and summary in the [overview fixture](../../apps/mobile/scripts/worktree-overview-preview/README.md). Source `7c494f25` plus the mobile overview patch in this commit. Native interactions passed in both appearances and at accessibility-large text, including opening, topic expansion, dismissal, reopening, retry and empty/offline states. Default-size captures below are from the final fixture with the production chat host. Android has bundle/static checks only; no physical-device or live-model acceptance is implied.
