@@ -156,3 +156,20 @@ the scrolled large-text capture includes `f537b2c1`, and deletion includes
 | Deletion verification error beside controls | [Native capture](../assets/ui/2026-10-27/deletion-error-fixed.png) |
 | Shared task report, dark | [Native capture](../assets/ui/2026-10-27/safety-task-dark.png) |
 | Shared task report, light/accessibility-large | [Native capture](../assets/ui/2026-10-27/safety-task-large.png) |
+
+## Android recall and memory, 29 October 2026
+
+API 36.1 / Android 16, debug client 1338, dedicated `Recall_Test` AVD. Production
+components in the isolated overview fixture, synthetic sources and memory only.
+The overview lifecycle fix permits reopening after reading an original message.
+Inspected captures below cover normal and 2.0 system font scale. The full checks
+and limits are in [the implementation receipt](../evaluations/recall-implementation-checks.md#android-follow-up).
+
+| Surface | Capture |
+| --- | --- |
+| Created memory, normal text/light | [Native capture](../assets/ui/2026-10-29/android-memory-created-light.png) |
+| Original message, normal text/dark | [Native capture](../assets/ui/2026-10-29/android-original-message-dark.png) |
+| Created memory, 2.0 text/dark | [Native capture](../assets/ui/2026-10-29/android-memory-created-large-dark.png) |
+| Created memory, 2.0 text/light | [Native capture](../assets/ui/2026-10-29/android-memory-created-large-light.png) |
+| Overview and source action, 2.0 text/dark | [Native capture](../assets/ui/2026-10-29/android-overview-large-dark.png) |
+| Overview and source action, 2.0 text/light | [Native capture](../assets/ui/2026-10-29/android-overview-large-light.png) |

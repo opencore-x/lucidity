@@ -16,8 +16,11 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
   const modal = React.useRef<{ present: () => void; dismiss: () => void } | null>(null);
   const [expanded, setExpanded] = React.useState<string[]>([]);
   React.useEffect(() => {
+    // Dismissing an unpresented modal leaves it in the library's closing state.
+    // Pair each presentation with one cleanup, including screen unmounts.
+    if (!visible) return;
     const sheet = modal.current;
-    if (visible) sheet?.present(); else sheet?.dismiss();
+    sheet?.present();
     return () => sheet?.dismiss();
   }, [visible]);
   const topics = overview ? [...overview.topics].reverse() : [];

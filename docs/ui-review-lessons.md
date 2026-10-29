@@ -257,6 +257,13 @@ checks must inspect where the explanation appears, not only whether it exists.
 
 ## Android fallback controls need interaction checks
 
+The 29 October recall check found that the Android overview dismissed its modal
+on the initial hidden render and again when visibility changed. The bottom-sheet
+library could remain in a closing state, preventing the first or next presentation.
+Pair each `present()` with one cleanup; do nothing for an already hidden sheet.
+Verify opening a topic's original, returning, reopening the sheet and opening a
+decision's original. A one-time presentation check misses the return-navigation bug.
+
 The 28 October audit found that exporting a SwiftUI fallback was not enough: menu-style
 pickers rendered as cramped segmented rows, and long action sheets did not scroll.
 Check the requested style, disabled behavior and the last option with a realistic
