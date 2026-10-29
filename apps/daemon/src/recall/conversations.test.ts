@@ -109,3 +109,19 @@ test('another pairing cannot inherit local recall, including after restart', () 
     assert.throws(() => f.recall.search({ query: 'silverfish' }), /another pairing/);
   } finally { f.close(); }
 });
+
+test('source reads include later corrections and never include another conversation', () => {
+  const f = fixture();
+  try {
+    f.add('Choose Postgres for storage.');
+    f.add('Correction: use local SQLite instead.');
+    f.add('Unrelated private project', 'org-b/same-name');
+    const source = f.recall.search({ query: 'Postgres' }).hits[0]!;
+    const result = f.recall.read(source.id, source.revision);
+    assert.equal(result.status, 'available');
+    if (result.status === 'available') {
+      assert.ok(result.related.some(h => h.excerpt.includes('Correction: use local SQLite')));
+      assert.equal(result.related.some(h => h.repoId !== source.repoId), false);
+    }
+  } finally { f.close(); }
+});

@@ -22,6 +22,7 @@ export const RecallDocumentSchema = z.object({
     path: z.string().optional(), entityId: z.string().optional(),
   }),
   sources: z.array(ConversationSourceSchema).optional(),
+  sourceIds: z.array(z.object({ id: z.string(), revision: z.string() })).optional(),
 });
 export type RecallDocument = z.infer<typeof RecallDocumentSchema>;
 export type RecallHit = Omit<RecallDocument, 'text'> & { excerpt: string };

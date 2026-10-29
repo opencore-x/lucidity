@@ -55,6 +55,10 @@ test('overviews use completed history, accepted corrections and the current Main
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'ready');
     const summary = registry.overview({ repoId: 'repo' }).overviewState!.overview!;
     const source = summary.topics[0]!.decisionSources![0]![0]!;
+    const corpus = registry.recallDocuments();
+    const topic = corpus.find(doc => doc.kind === 'topic')!;
+    assert.ok(topic.sourceIds?.length);
+    assert.ok(topic.sourceIds!.every(ref => corpus.some(doc => doc.id === ref.id && doc.revision === ref.revision && doc.kind === 'message')));
     assert.equal(source.messageId, 'correction');
     assert.equal(source.requestId, request.id);
     const opened = await registry.command({ action: 'overview-source', repoId: 'repo', source });
@@ -64,6 +68,7 @@ test('overviews use completed history, accepted corrections and the current Main
       source: { ...source, conversationId: 'other' } });
     assert.equal(wrongConversation.sourceResult?.status, 'unavailable');
     registry.recordOverviewSteering(request.id, 'correction', 'Change the height');
+    assert.equal(registry.recallDocuments().some(doc => doc.kind === 'topic'), false);
     assert.equal((await registry.command({ action: 'overview-source', repoId: 'repo', source })).sourceResult?.status, 'changed');
     await assert.rejects(registry.command({ action: 'overview', repoId: 'repo', workerId: uuidv7() }), /not registered/);
     await registry.command({ action: 'clear-history', checkout: true, repoId: 'repo' }, 'clear');

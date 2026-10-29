@@ -15,6 +15,8 @@ export function overviewEntry(identity: Omit<ConversationSource, 'version' | 're
 export const sourceKey = (source: ConversationSource) => JSON.stringify([
   source.conversationId, source.kind, source.requestId, source.messageId, source.revision,
 ]);
+export const recallMessageId = (source: ConversationSource) => createHash('sha256')
+  .update(JSON.stringify([source.conversationId, source.kind, source.requestId, source.messageId])).digest('hex');
 
 const topic = ConversationOverviewContentSchema.shape.topics.element;
 export const OverviewGenerationSchema = z.object({

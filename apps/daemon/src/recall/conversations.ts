@@ -33,6 +33,7 @@ export class ConversationRecall {
     const document = this.store.recall.read(id);
     if (!document) return { status: 'unavailable' as const, message: 'This source is no longer available in the current scope.' };
     if (document.revision !== revision) return { status: 'changed' as const, message: 'This source changed. Search again for its current revision.' };
-    return { status: 'available' as const, document };
+    return { status: 'available' as const, document, related: this.store.recall.context(document),
+      notice: 'Related excerpts include nearby and latest saved entries in this conversation. They are bounded, not a complete history. Check later corrections before treating an old choice as current.' };
   }
 }

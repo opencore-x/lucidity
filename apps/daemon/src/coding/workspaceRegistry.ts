@@ -12,7 +12,7 @@ import type { CodeTurnRequest } from './runCodeTurn.js';
 import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup.js';
 import { inspectRun, continuationRequest } from './runReview.js';
 import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
-import { overviewEntry, sourceKey } from './overviewSources.js';
+import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
 import type { RecallDocument } from '@lucidity/shared';
 
 /** "Worktree 3": the next number this repository has not used. */
@@ -100,7 +100,7 @@ export class WorkspaceRegistry {
         const sourceKeys = new Set(entries.map(e => sourceKey(e.source)));
         for (const entry of entries) {
           const source = entry.source;
-          const id = createHash('sha256').update(JSON.stringify([key, source.kind, source.requestId, source.messageId])).digest('hex');
+          const id = recallMessageId(source);
           documents.push({ id, revision: source.revision, kind: 'message', authority: 'original',
             title: `${title} / ${entry.role}`, text: entry.text, repoId: repo.id, conversationId: key,
             recordedAt: source.recordedAt, location: { ...location, source } });
@@ -113,7 +113,8 @@ export class WorkspaceRegistry {
           documents.push({ id: `topic:${key}:${topic.id}`, revision: createHash('sha256').update(JSON.stringify(topic)).digest('hex'),
             kind: 'topic', authority: 'derived', title: `${title} / ${topic.title}`, text,
             repoId: repo.id, conversationId: key, recordedAt: topic.lastRecordedAt,
-            location, sources: topic.sources });
+            location, sources: topic.sources,
+            sourceIds: [...new Map([...topic.sources, ...(topic.decisionSources ?? []).flat()].map(s => [recallMessageId(s), { id: recallMessageId(s), revision: s.revision }])).values()] });
         }
       }
     }

@@ -1,4 +1,5 @@
 import { recallTerms, type RecallDocument, type RecallQuery, type RecallResult } from '@lucidity/shared';
+import { hit } from './documents.js';
 
 /** Derived index in the runtime database. Source writes and invalidation share a transaction. */
 export class RecallIndex {
@@ -51,6 +52,15 @@ export class RecallIndex {
   read(id: string): RecallDocument | undefined {
     const row = this.db.prepare('SELECT document FROM recall_documents WHERE id=?').get(id);
     return row ? JSON.parse(row.document) : undefined;
+  }
+  context(doc: RecallDocument) {
+    if (!doc.conversationId) return [];
+    const rows = this.db.prepare("SELECT id,document FROM recall_documents WHERE conversation=? AND json_extract(document,'$.kind')='message' ORDER BY rowid")
+      .all(doc.conversationId) as { id: string; document: string }[];
+    const selected = rows.findIndex(row => row.id === (doc.kind === 'topic' ? doc.sourceIds?.at(-1)?.id : doc.id));
+    const related = [...rows.slice(Math.max(0, selected - 2), selected + 3), ...rows.slice(-4)]
+      .filter((r, i, all) => r.id !== doc.id && all.findIndex(candidate => candidate.id === r.id) === i);
+    return related.map(row => hit(JSON.parse(row.document) as RecallDocument));
   }
   search(query: RecallQuery): Pick<RecallResult, 'hits' | 'nextOffset'> {
     const terms = recallTerms(query.query);
