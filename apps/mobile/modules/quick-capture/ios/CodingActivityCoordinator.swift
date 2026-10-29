@@ -7,6 +7,7 @@ import UIKit
   public static let shared = CodingActivityCoordinator()
   private let store = QuickCaptureStore(service: "com.lucidity.coding-activity", tokenPrefix: "luc_la_")
   private let enabledKey = "lucidity.coding-activity.enabled"
+  private let activityKey = "lucidity.coding-activity.id"
   private var tokens: [String: Task<Void, Never>] = [:]
   private var states: [String: Task<Void, Never>] = [:]
   private var account: (user: String, session: String)?
@@ -57,11 +58,20 @@ import UIKit
     let scheme = (schemes?.first?["CFBundleURLSchemes"] as? [String])?.first ?? "lucidity"
     let attributes = CodingActivityAttributes(credentialId: id, accountId: account.user, computerId: computerId, scheme: scheme)
     let content = ActivityContent(state: state, staleDate: Date(timeIntervalSince1970: Double(state.updatedAt + 180)))
-    _ = try Activity.request(attributes: attributes, content: content, pushType: .token)
+    let activity = try Activity.request(attributes: attributes, content: content, pushType: .token)
+    UserDefaults.standard.set(activity.id, forKey: activityKey)
     resume()
   }
   public func resume() {
     guard let credential = try? store.current(), enabled else { return }
+    if let expected = UserDefaults.standard.string(forKey: activityKey),
+      !Activity<CodingActivityAttributes>.activities.contains(where: { $0.id == expected }) {
+      // A dismissal can happen while our process is dead. Do not silently recreate it.
+      // If we missed a normal end too, asking for opt-in again is the conservative recovery.
+      UserDefaults.standard.set(false, forKey: enabledKey)
+      UserDefaults.standard.removeObject(forKey: activityKey)
+      _ = try? store.clear(); revoke(credential); return
+    }
     for activity in Activity<CodingActivityAttributes>.activities where activity.attributes.credentialId == credential.id {
       if tokens[activity.id] == nil {
         tokens[activity.id] = Task { [weak self] in
@@ -77,7 +87,10 @@ import UIKit
               // Respect a swipe away; only an explicit opt-in starts following again.
               await self.disable(); return
             }
-            if state == .ended { self.revoke(credential); return }
+            if state == .ended {
+              UserDefaults.standard.removeObject(forKey: self.activityKey)
+              _ = try? self.store.clear(); self.revoke(credential); return
+            }
           }
         }
       }
@@ -85,6 +98,7 @@ import UIKit
   }
   public func disable() async {
     UserDefaults.standard.set(false, forKey: enabledKey)
+    UserDefaults.standard.removeObject(forKey: activityKey)
     for task in tokens.values { task.cancel() }; tokens.removeAll()
     for task in states.values { task.cancel() }; states.removeAll()
     if let credential = try? store.clear() { revoke(credential) }
