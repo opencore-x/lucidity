@@ -2,6 +2,7 @@ export * from './files.js';
 export * from './dayPlanning.js';
 export * from './workspaces.js';
 export * from './recall.js';
+export * from './memory.js';
 export * from './githubContributions.js';
 export * from './projectCapture.js';
 export * from './taskActivity.js';

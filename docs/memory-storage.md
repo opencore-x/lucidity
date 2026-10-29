@@ -1,0 +1,13 @@
+# Memory storage and correction
+
+Structured memory uses the paired computer's existing `turns/runtime.sqlite` database. SQLite transactions commit the record, revision, correction history and operation receipt together. This database stays local; it is not placed in iCloud Drive or uploaded to an embedding service. Back up the local Lucidity directory using a consistent SQLite backup. There is no cross-computer memory merge in this version.
+
+Each record has a stable ID, a subject key, personal or explicit project scope, an explicit/inferred/unknown label, source IDs and revisions, and correction history. Two different values for the same subject require an explicit correction against the current version. Mutable task status remains authoritative in the task service.
+
+The first migration imports every existing `MEMORY.md` bullet, including duplicates and entries beyond the former 50-fact limit. Imported records have unknown provenance. The original file is preserved. After migration, editing that file does not change memory: use the memory controls or tools. `MEMORY.export.md` is the readable generated export, not another writable authority. A failed export must not roll back a committed correction; it can be regenerated from SQLite.
+
+Forget removes the record's text and correction history from active memory, retaining only identity and hashed facts/source IDs needed to suppress automatic relearning. Operation receipts never retain a copy of forgotten text. Derived recall entries supported by those source IDs must be excluded, even if the original revision changes. An explicit re-remember operation can lift that suppression. Forgetting does not delete original conversations, original notes, the preserved legacy file, old exports already copied elsewhere, or context a provider already received. Delete originals separately and begin a fresh chat when previously supplied context must be discarded.
+
+Original-source access and revision checks govern whether a sourced memory can be supplied to a model. A summary or generated briefing cannot serve as independent evidence for a learned fact. Unknown imported facts are identified as such. Private memory is not included in shared invocations; a project scope organizes a private owner's memories and does not grant other project members access.
+
+The local recall owner is currently bound to the API endpoint and pairing credential. Re-pairing or rotating that credential conservatively makes the old corpus unavailable; it does not transfer it to another account. A future migration to a verified stable user identity must preserve that boundary.

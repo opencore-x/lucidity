@@ -1,0 +1,26 @@
+import { z } from 'zod';
+
+export const MemorySourceSchema = z.object({ id: z.string().min(1).max(4000), revision: z.string().min(1).max(100) });
+const certainty = z.enum(['explicit', 'inferred', 'unknown']);
+const content = z.object({ text: z.string(), certainty, sources: z.array(MemorySourceSchema) });
+export const MemoryRecordSchema = content.extend({
+  id: z.string(), key: z.string(), projectId: z.string().optional(), version: z.number().int(),
+  state: z.enum(['active', 'forgotten']), provenance: z.enum(['user', 'source', 'legacy']),
+  createdAt: z.string(), updatedAt: z.string(),
+  history: z.array(content.extend({ version: z.number().int(), at: z.string() })),
+});
+export type MemoryRecord = z.infer<typeof MemoryRecordSchema>;
+const scope = { projectId: z.string().min(1).max(300).optional() };
+const mutation = { operationId: z.string().uuid(), ...scope };
+const fact = { text: z.string().trim().min(1).max(4000), certainty: z.enum(['explicit', 'inferred']),
+  sources: z.array(MemorySourceSchema).max(8).default([]) };
+export const MemoryCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('list'), ...scope, includeForgotten: z.boolean().default(false) }),
+  z.object({ action: z.literal('remember'), ...mutation, ...fact, key: z.string().trim().min(1).max(200),
+    reRemember: z.boolean().default(false) }),
+  z.object({ action: z.literal('correct'), ...mutation, ...fact, id: z.string(), expectedVersion: z.number().int().min(1) }),
+  z.object({ action: z.literal('forget'), ...mutation, id: z.string(), expectedVersion: z.number().int().min(1) }),
+]);
+export type MemoryCommand = z.input<typeof MemoryCommandSchema>;
+export const MemoryResultSchema = z.object({ memories: z.array(MemoryRecordSchema), notice: z.string().optional() });
+export type MemoryResult = z.infer<typeof MemoryResultSchema>;
