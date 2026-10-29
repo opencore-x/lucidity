@@ -1,3 +1,4 @@
+import { worktreeActivity } from '@/lib/worktree-sync';
 import { viewCodingConversation } from '@/lib/codingProgressNotification';
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
@@ -122,7 +123,8 @@ export default function CodeScreen() {
     activeRepo != null && (!computerId || !checkoutContexts[activeRepo] || checkoutContexts[activeRepo].computerId === computerId)
       ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages) || !!worker?.sending;
-  const archiving = !!workerId && worktrees.archivingWorkers.has(workerId);
+  const lifecycleActivity = worktreeActivity(worker?.lifecycle);
+  const archiving = (!!workerId && worktrees.archivingWorkers.has(workerId)) || worker?.lifecycle?.state === 'running';
   const preparing = !worker?.archived && (worker?.setupState === 'creating' || worker?.setup === 'running');
   const workerClearDisabled = !worker?.resume || !commandAvailability.canSend || !!worker?.sending ||
     messages.some((message) => ['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? ''));
@@ -581,11 +583,11 @@ export default function CodeScreen() {
       ) : null}
       <StatusBanner
         state={connState}
-        activityLabel={archiving
+        activityLabel={lifecycleActivity ?? (archiving
           ? 'Archiving worktree…'
           : worker?.setupState === 'creating'
           ? 'Preparing worktree…'
-          : worker?.setup === 'running' ? 'Running worktree setup…' : undefined}
+          : worker?.setup === 'running' ? 'Running worktree setup…' : undefined)}
         machine={machine}
         topInset={headerHeight}
         onReconnect={reconnect}

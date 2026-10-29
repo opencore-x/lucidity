@@ -1,3 +1,5 @@
+import { reconcileWorktrees, type WorktreeNotice } from '@/lib/worktree-sync';
+import type { WorkspaceSnapshot, WorktreeOperation } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
 import { router } from 'expo-router';
 import { showWorktreeRestoredToast } from '@/lib/worktreeRestoreToast';
@@ -36,6 +38,7 @@ import type { AskMessage } from '@/hooks/useLucidAsk';
 export type WorktreesPhase = 'idle' | 'running' | 'done' | 'error';
 
 export interface WorkerLane {
+  lifecycle?: WorktreeOperation;
   workerId: string;
   archived?: boolean;
   registered?: boolean;
@@ -73,6 +76,7 @@ export interface WorkerLane {
 }
 
 export interface WorktreesState {
+  workspaceNotices?: { key: string; computerId: string; notice: WorktreeNotice }[];
   phase: WorktreesPhase;
   selectedWorktrees?: Record<string, string | null>;
   repoId?: string;
@@ -715,6 +719,66 @@ export function useWorktrees() {
     ]);
   }, []);
 
+  const workspaceRevisions = React.useRef(new Map<string, number>());
+  const applyWorkspaceSnapshot = React.useCallback((snapshot: WorkspaceSnapshot, sourceComputer: string) => {
+    if (!hydratedRef.current || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
+    const revision = snapshot.scope?.revision;
+    if (revision !== undefined && revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return;
+    if (revision !== undefined) workspaceRevisions.current.set(sourceComputer, revision);
+    // Use the latest React state: a terminal stream frame can be queued in the same batch.
+    setState(current => {
+      const result = reconcileWorktrees(current.workers, snapshot, sourceComputer);
+      const notices = result.notices.map(notice => ({ notice, computerId: sourceComputer,
+        key: JSON.stringify([sourceComputer, revision, notice.workerId, notice.action, notice.state, notice.message]) }));
+      return { ...current, workers: result.workers, error: undefined,
+        workspaceNotices: [...(current.workspaceNotices ?? []), ...notices] };
+    });
+  }, []);
+  const shownWorkspaceNotices = React.useRef(new Set<string>());
+  React.useEffect(() => {
+    const pending = state.workspaceNotices;
+    if (!pending?.length) return;
+    for (const { notice, computerId: sourceComputer, key } of pending) {
+      if (shownWorkspaceNotices.current.has(key)) continue;
+      shownWorkspaceNotices.current.add(key);
+      if (sourceComputer !== useComputerStore.getState().presence?.computer?.id) continue;
+      // The local archive button already owns its toast and Undo action.
+      if (archivingRef.current.has(notice.workerId)) continue;
+      const currentComputer = () => sourceComputer === useComputerStore.getState().presence?.computer?.id;
+      if (notice.action === 'archive' && notice.state === 'done') {
+        useToastStore.getState().showToast('Worktree archived', () => {
+          if (currentComputer()) void restoreWorker(notice.workerId);
+        }, { durationMs: 8_000 });
+      } else if (notice.state === 'failed' || notice.state === 'blocked') {
+        useToastStore.getState().showToast(notice.state === 'blocked' ? 'Deletion needs review' : `Could not ${notice.action} worktree`,
+          () => { if (currentComputer()) Alert.alert(notice.title, notice.message); },
+          { actionLabel: 'Details', durationMs: 10_000 });
+      } else if (notice.state === 'done') {
+        useToastStore.getState().showToast('Worktree deleted', () => {}, { actionLabel: 'Dismiss', durationMs: 6_000 });
+      } else {
+        const label = notice.state === 'waiting'
+          ? (notice.action === 'archive' ? 'Archive requested' : 'Deletion requested')
+          : (notice.action === 'archive' ? 'Archiving worktree…' : 'Deleting worktree…');
+        useToastStore.getState().showToast(label,
+          () => { if (currentComputer()) Alert.alert(notice.title, notice.message); },
+          { actionLabel: 'Details', durationMs: 6_000 });
+      }
+    }
+    const handled = new Set(pending.map(item => item.key));
+    setState(current => ({ ...current, workspaceNotices: current.workspaceNotices?.filter(item => !handled.has(item.key)) }));
+    // Keep only the current batch for Strict Mode effect replay, not a lifetime notification log.
+    shownWorkspaceNotices.current = handled;
+  }, [state.workspaceNotices, restoreWorker]);
+  React.useEffect(() => {
+    for (const id of Object.keys(submittedRef.current)) {
+      if (!state.workers[id]) { delete submittedRef.current[id]; activeFollowups.current.delete(id); }
+    }
+  }, [state.workers]);
+  React.useEffect(() => {
+    if (!hydrated) return;
+    return getSharedRoomClient()?.subscribeWorkspaces(applyWorkspaceSnapshot);
+  }, [hydrated, roomStatus, computerId, applyWorkspaceSnapshot]);
+
   const refreshWorkers = React.useCallback(async () => {
     const client = getSharedRoomClient();
     if (!hydratedRef.current || !client?.availability('workspaces').canSend)
@@ -741,22 +805,20 @@ export function useWorktrees() {
         patchWorker(lane.workerId, { registered: true, computerId });
       }
       const snapshot = await client.workspaces({ action: 'list' });
-      setState((current) => {
-        const workers = { ...current.workers };
-        for (const worker of snapshot.workers)
-          workers[worker.workerId] = {
-            ...workspaceLane(worker, workers[worker.workerId]),
-            computerId,
-          };
-        return { ...current, workers, error: undefined };
-      });
+      if (computerId && client === getSharedRoomClient()) applyWorkspaceSnapshot(snapshot, computerId);
     } catch (error) {
+      if (client !== getSharedRoomClient() || computerId !== useComputerStore.getState().presence?.computer?.id) return;
       setState((s) => ({ ...s, error: (error as Error).message }));
     }
-  }, [patchWorker]);
+  }, [patchWorker, applyWorkspaceSnapshot]);
   React.useEffect(() => {
     void refreshWorkers();
   }, [computerPresence, roomStatus, hydrated, refreshWorkers]);
+
+  React.useEffect(() => {
+    const subscription = AppState.addEventListener('change', next => { if (next === 'active') void refreshWorkers(); });
+    return () => subscription.remove();
+  }, [refreshWorkers]);
 
   const preparing = Object.values(state.workers).some((lane) => (lane.setupState === 'creating' || lane.setup === 'running') && !lane.archived);
   React.useEffect(() => {
