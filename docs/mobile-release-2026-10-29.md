@@ -12,7 +12,9 @@ Mobile release branch `release/mobile-0.16.0` is at `f66eaa5f`, in
 marketing version bump. Signing setup now passes for all four iOS targets. The
 new Live Activity extension uses provisioning profile `378JKG57DX` and the
 existing distribution certificate. iOS 0.16.0 (1217) is built and verified;
-Android is next. Neither platform has been submitted to a store. EAS Free cloud
+the user authorized its TestFlight submission, which completed successfully.
+Apple reports `VALID` and `IN_BETA_TESTING` for build 1217. Android
+0.16.0 (1216) is compiling locally and has not been submitted. EAS Free cloud
 quota is exhausted (30/30, including 15/15
 for each platform) until 1 November. Local builds avoid that quota.
 
@@ -43,9 +45,34 @@ checkout. Certificate trust verification required running outside the sandbox.
 The unchanged IPA and its verification receipt and compressed debug symbols
 are retained under `~/.lucidity/releases/0.16.0-2026-10-29/`. The IPA was also
 attached to this conversation through Lucidity and saved in the Notes vault.
-This is a store-signed artifact, not TestFlight availability or device acceptance.
+Physical-device acceptance has not been performed.
+On the user's explicit request, the unchanged IPA was uploaded to EAS Submit.
+Submission `6a4c226e-a18e-452a-a9f3-7272daa1050a` targets the existing App Store
+Connect app `6809219961`; EAS reports `FINISHED`, completed at
+2026-10-29 17:08:40 UTC. On 30 October, `eas submit:status` verified version
+0.16.0, build 1217, processing state `VALID`, internal state `IN_BETA_TESTING`,
+and external state `READY_FOR_BETA_SUBMISSION`. This establishes internal beta
+availability, not access by a specific tester or a public App Store release.
+The [submission receipt](https://expo.dev/accounts/ankitsejwal/projects/lucidity/submissions/6a4c226e-a18e-452a-a9f3-7272daa1050a)
+and private `testflight-status.log` record the result.
 The completed 9.6 GiB EAS scratch directory and unpacked verification copy were
 removed before Android; free space returned to about 9.6 GiB.
+
+## Android: compiling
+
+The first local EAS process stopped after prebuild dependency installation,
+before signing setup or Gradle compilation. Its generated native project was
+retained at `/private/tmp/lucidity-eas-android-0.16.0/build`. The resumed build
+uses its original allocated version code `1216`, the retained upload key (whose
+certificate matched a previously verified release), EAS's signing/version
+Gradle injection, and the normal shared-package post-install build. Native
+configuration retains the beta channel and `8-android-chat-artifacts` runtime.
+Gradle compiled the JavaScript bundle and reached native C++ compilation, then
+the process stopped without producing an AAB. On 30 October it was resumed
+from the same native outputs in an independent process, with two workers and
+the existing memory limits. Private `android-build-process.json` identifies the
+process, and `android-build-result.json` will record its exit. No Android artifact
+or successful submission has been established yet.
 
 ## API: deployed and verified
 
@@ -107,4 +134,4 @@ archive is under its `api-output/` directory. The completed local EAS iOS scratc
 path was `/private/tmp/lucidity-eas-ios-0.16.0`. Build logs may contain signing material and
 must not be committed or attached. Retain successful signed artifacts before
 removing temporary native build directories. Do not launch the physical phone
-or submit builds to either store as part of this checkpoint alone.
+or submit additional builds to either store as part of this checkpoint alone.
