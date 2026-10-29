@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExecutorRunInput } from '@lucidity/runtime';
 import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
+import { overviewEntry } from './overviewSources.js';
+import { ConversationOverviewSchema } from '@lucidity/shared';
 
 const content = { title: 'Worktree experience', summary: 'Started with Aurora; now improving archive feedback.',
   topics: [{ title: 'Aurora', summary: 'Added a creation variant.', decisions: [] },
@@ -11,11 +13,18 @@ function fixture() {
   const store = { get: <T>(bucket: string, id: string) => rows.get(`${bucket}:${id}`) as T | undefined,
     set: (bucket: string, id: string, value: unknown) => { rows.set(`${bucket}:${id}`, value); } };
   const calls: ExecutorRunInput[] = [];
-  let response = JSON.stringify(content);
-  const service = new WorkspaceOverviews(store, async input => { calls.push(input); return { text: response }; });
+  let response: string | undefined;
+  const service = new WorkspaceOverviews(store, async input => {
+    calls.push(input);
+    const { previous, conversation } = JSON.parse(input.userPrompt);
+    const source = conversation.find((e: { role: string }) => e.role === 'user')?.sourceId ?? previous.topics[0].sources[0];
+    return { text: response ?? JSON.stringify({ ...content, topics: content.topics.map((t, i) => ({ ...t,
+      id: previous?.topics[i]?.id ?? null, mergedFrom: [], sources: [source],
+      decisions: t.decisions.map(text => ({ text, sources: [source] })) })) }) };
+  });
   return { service, calls, store, respond: (text: string) => { response = text; } };
 }
-const entry = (text: string): OverviewEntry => ({ role: 'user', text });
+const entry = (text: string): OverviewEntry => overviewEntry({ conversationId: 'a', messageId: text, kind: 'prompt' }, 'user', text);
 
 test('empty conversations do not infer and repeated reads share one isolated generation', async () => {
   const f = fixture();
@@ -42,12 +51,12 @@ test('long histories are processed chronologically, then only new messages are s
   f.service.read('a', entries);
   await f.service.drain();
   assert.equal(f.calls.length, 3);
-  assert.deepEqual(f.calls.flatMap(c => JSON.parse(c.userPrompt).conversation), entries);
+  assert.deepEqual(f.calls.flatMap(c => JSON.parse(c.userPrompt).conversation).map(e => e.text), entries.map(e => e.text));
   assert.equal(JSON.parse(f.calls[1]!.userPrompt).previous.title, content.title);
   const next = [...entries, entry('Now work on the summary')];
   f.service.read('a', next);
   await f.service.drain();
-  assert.deepEqual(JSON.parse(f.calls[3]!.userPrompt).conversation, [next.at(-1)]);
+  assert.equal(JSON.parse(f.calls[3]!.userPrompt).conversation[0].text, next.at(-1)?.text);
   assert.equal(f.service.read('a', next).status, 'ready');
 });
 
@@ -63,7 +72,7 @@ test('bad output keeps the previous overview and requires retry or new conversat
   await f.service.drain();
   assert.deepEqual(f.service.read('a', next), { status: 'error', overview: saved });
   assert.equal(f.calls.length, 2);
-  f.respond(JSON.stringify(content));
+  f.respond(JSON.stringify({ ...content, topics: [{ ...content.topics[0], id: saved!.topics[0]!.id, mergedFrom: [], sources: ['s1'], decisions: [] }] }));
   assert.equal(f.service.read('a', next, true).status, 'updating');
   await f.service.drain();
   assert.equal(f.service.read('a', next).status, 'ready');
@@ -77,4 +86,83 @@ test('replacement histories and other worktrees never inherit the old conversati
   f.service.read('b', [entry('Other worktree')]);
   await f.service.drain();
   for (const call of f.calls.slice(1)) assert.equal(JSON.parse(call.userPrompt).previous, null);
+});
+
+const generated = (sources: string[], decisions: Array<{ text: string; sources: string[] }> = []) => JSON.stringify({
+  title: 'Architecture', summary: 'Keeping Lucidity and borrowing ideas.',
+  topics: [{ id: null, mergedFrom: [], title: 'Architecture', summary: 'Keep Lucidity.', sources, decisions }],
+});
+
+test('decisions retain original user references, revisions and recorded dates', async () => {
+  const f = fixture();
+  const decision = overviewEntry({ conversationId: 'a', messageId: 'steering-1', requestId: 'run-1',
+    kind: 'steering', recordedAt: '2026-10-29T00:00:00.000Z' }, 'user', 'Keep our codebase.');
+  f.respond(generated(['s0', 's1'], [{ text: 'Keep the codebase.', sources: ['s1'] }]));
+  const entries = [overviewEntry({ conversationId: 'a', messageId: 'run-1', kind: 'reply' }, 'assistant', 'We could migrate.'), decision];
+  f.service.read('a', entries);
+  await f.service.drain();
+  const overview = f.service.peek('a')!;
+  assert.equal(overview.sourceVersion, 1);
+  assert.ok(overview.topics[0]!.id);
+  assert.deepEqual(overview.topics[0]!.decisionSources, [[decision.source]]);
+  assert.equal(overview.topics[0]!.firstRecordedAt, decision.source.recordedAt);
+  assert.equal(ConversationOverviewSchema.safeParse(overview).success, true);
+  assert.match(f.calls[0]!.systemPrompt!, /Decisions may cite only user messages/);
+});
+
+test('unknown references, assistant-only decisions and unsupplied future turns fail closed', async () => {
+  for (const kind of ['invented', 'assistant', 'future']) {
+    const f = fixture();
+    const entries = kind === 'future' ? Array.from({ length: 13 }, (_, i) => entry(String(i))) :
+      [overviewEntry({ conversationId: 'a', messageId: 'proposal', kind: 'reply' }, 'assistant', 'Consider migrating.')];
+    const token = kind === 'invented' ? 's999' : kind === 'future' ? 's12' : 's0';
+    f.respond(generated([token], kind === 'assistant' ? [{ text: 'Migrate.', sources: [token] }] : []));
+    f.service.read('a', entries);
+    await f.service.drain();
+    assert.equal(f.service.read('a', entries).status, 'error');
+    assert.equal(f.service.peek('a'), undefined);
+  }
+});
+
+test('continuations and merges preserve identities and earlier decision evidence', async () => {
+  const f = fixture();
+  const entries = [entry('Original choice')];
+  f.service.read('a', entries);
+  await f.service.drain();
+  const original = f.service.peek('a')!;
+  const [first, second] = original.topics;
+  f.respond(JSON.stringify({ ...content, topics: [{ id: first!.id, mergedFrom: [second!.id],
+    title: 'Combined topic', summary: 'Two related topics.', sources: ['s0', 's1'],
+    decisions: [{ text: 'Keep its height.', sources: ['s0'] }] }] }));
+  f.service.read('a', [...entries, entry('Related refinement')]);
+  await f.service.drain();
+  const merged = f.service.peek('a')!.topics[0]!;
+  assert.equal(merged.id, first!.id);
+  assert.deepEqual(merged.mergedFrom, [second!.id]);
+  assert.deepEqual(merged.decisionSources, [[entries[0]!.source]]);
+});
+
+test('legacy summaries remain readable during a provenance rebuild', async () => {
+  const f = fixture();
+  const old = { ...content, updatedAt: '2026-10-28T00:00:00.000Z' };
+  assert.equal(ConversationOverviewSchema.safeParse(old).success, true);
+  f.store.set('conversation-overviews', 'a', { overview: old, covered: 1, fingerprint: 'legacy' });
+  assert.deepEqual(f.service.read('a', [entry('Recovered original')]).overview, old);
+  await f.service.drain();
+  assert.equal(JSON.parse(f.calls[0]!.userPrompt).previous, null);
+  assert.equal(f.service.peek('a')!.sourceVersion, 1);
+  assert.equal(f.service.peek('a')!.topics[0]!.firstRecordedAt, undefined);
+});
+
+test('a changed decision rebuilds from originals instead of carrying stale sources', async () => {
+  const f = fixture();
+  const old = entry('Keep the old choice');
+  f.service.read('a', [old]);
+  await f.service.drain();
+  const replacement = overviewEntry({ conversationId: 'a', messageId: old.source.messageId, kind: 'prompt' }, 'user', 'Use the new choice');
+  f.service.read('a', [replacement]);
+  await f.service.drain();
+  assert.equal(JSON.parse(f.calls[1]!.userPrompt).previous, null);
+  assert.notEqual(replacement.source.revision, old.source.revision);
+  assert.deepEqual(f.service.peek('a')!.topics[0]!.sources, [replacement.source]);
 });
