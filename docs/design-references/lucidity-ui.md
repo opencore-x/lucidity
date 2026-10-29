@@ -1,5 +1,14 @@
 # Lucidity native UI reference
 
+## Timeline sources, 29 October 2026
+
+iPhone 17 Pro simulator, iOS 26.5, existing development client, accessibility-large text. Source `7a75258d` plus the mobile source-opening change in this commit. The [overview fixture](../../apps/mobile/scripts/worktree-overview-preview/README.md) uses production sheet and source-message components with synthetic references and responses. Topic and decision taps, back navigation, missing/changed sources and legacy summaries passed in both appearances; the original normal-size dark flow also passed. The full authenticated Code route, physical devices and Android native interactions remain unverified. The Android emulator's Pixel Launcher stopped responding before the fixture opened; its Metro bundle compiled.
+
+| Surface | Inspected capture |
+| --- | --- |
+| Topic and decision source actions, dark, larger text | [Native capture](../assets/ui/2026-10-29/overview-sources-large-dark.png) |
+| Original message, light, larger text | [Native capture](../assets/ui/2026-10-29/original-message-large-light.png) |
+
 ## Conversation overview, 28 October 2026
 
 iPhone 17 Pro simulator, iOS 26.5, existing development client; synthetic conversation and summary in the [overview fixture](../../apps/mobile/scripts/worktree-overview-preview/README.md). Source `7c494f25` plus the mobile overview patch in this commit. Native interactions passed in both appearances and at accessibility-large text, including opening, topic expansion, dismissal, reopening, retry and empty/offline states. Default-size captures below are from the final fixture with the production chat host. Android has bundle/static checks only; no physical-device or live-model acceptance is implied.

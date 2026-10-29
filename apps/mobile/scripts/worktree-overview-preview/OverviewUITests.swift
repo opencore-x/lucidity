@@ -2,6 +2,52 @@ import XCTest
 
 @MainActor
 final class OverviewUITests: XCTestCase {
+  func testSourceLinks() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.activate()
+    XCTAssertTrue(app.navigationBars["Overview preview"].waitForExistence(timeout: 60))
+    for appearance in ["dark", "light"] {
+      for state in ["Overview", "Missing source", "Changed source"] {
+        app.buttons[state].tap()
+        app.buttons["Conversation overview"].tap()
+        let read = app.buttons["Read original messages"].firstMatch
+        for _ in 0..<6 { if read.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(read.waitForExistence(timeout: 10))
+        capture(app, "source-link-" + appearance + "-" + state)
+        XCTAssertGreaterThanOrEqual(read.frame.height, 44)
+        read.tap()
+        XCTAssertTrue(app.navigationBars["Original messages"].waitForExistence(timeout: 10))
+        let expected = state == "Overview" ? "Replace the plus with a button that opens the worktree overview. Keep the worktree label in the header and the footer free for the composer."
+          : state == "Missing source" ? "This original message is no longer available in this conversation."
+          : "This message changed after the summary was written. Refresh the overview to read its current source."
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", expected)).firstMatch.waitForExistence(timeout: 10))
+        capture(app, "source-open-" + appearance + "-" + state)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        if state == "Overview" {
+          app.buttons["Conversation overview"].tap()
+          let decision = app.buttons["Read original decision: Keep the worktree label in the header."]
+          for _ in 0..<6 { if decision.isHittable { break }; app.swipeUp() }
+          XCTAssertTrue(decision.waitForExistence(timeout: 10))
+          decision.tap()
+          XCTAssertTrue(app.navigationBars["Original messages"].waitForExistence(timeout: 10))
+          XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", expected)).firstMatch.exists)
+          app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+      }
+      app.buttons["Legacy"].tap()
+      app.buttons["Conversation overview"].tap()
+      let legacy = app.staticTexts["Source links will appear when this overview is updated from saved messages."]
+      XCTAssertTrue(legacy.waitForExistence(timeout: 10))
+      XCTAssertFalse(app.buttons["Read original messages"].exists)
+      capture(app, "legacy-source-state-" + appearance)
+      app.buttons["Close overview"].tap()
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      app.buttons["Appearance"].tap()
+    }
+  }
+
   func capture(_ app: XCUIApplication, _ name: String) {
     let shot = XCTAttachment(screenshot: app.screenshot())
     shot.name = name; shot.lifetime = .keepAlways; add(shot)
@@ -15,7 +61,7 @@ final class OverviewUITests: XCTestCase {
     app.buttons["Overview"].tap()
     let button = app.buttons["Conversation overview"]
     XCTAssertTrue(button.waitForExistence(timeout: 15))
-    XCTAssertTrue(app.staticTexts["Replace the plus with a button that opens the worktree overview."].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Replace the plus with a button")).firstMatch.waitForExistence(timeout: 10))
     XCTAssertGreaterThanOrEqual(button.frame.height, 44)
     capture(app, "overview-button")
     button.tap()
