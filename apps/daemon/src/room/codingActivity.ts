@@ -1,7 +1,7 @@
 import { codingActivityIsRunning, codingActivityOrder, type CodingActivitySession, type CodingActivitySnapshot } from '@lucidity/shared';
 
 type Request = { id: string; repoId: string; workerId?: string };
-const text = (value: string) => value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160) || 'Session';
+const text = (value: string) => value.replace(/[\u0000-\u001f\u007f]/g, '').replace(/[\uD800-\uDFFF]/gu, '�').slice(0, 160).replace(/[\uD800-\uDBFF]$/, '') || 'Session';
 
 /** An explicit, bounded status feed. Prompts, tool inputs and replies never enter it. */
 export class CodingActivityTracker {

@@ -35,3 +35,12 @@ test('resolved approvals, superseded turns, expiry and reconnect snapshots are d
   now += 121; tracker.publish();
   assert.deepEqual(latest.sessions, []);
 });
+
+test('label truncation preserves Unicode that ActivityKit can decode', () => {
+  let latest!: CodingActivitySnapshot;
+  const tracker = new CodingActivityTracker('computer', s => { latest = s; });
+  tracker.begin({ id: id(1), repoId: 'app' }, 'a'.repeat(159) + '🟢');
+  assert.equal(latest.sessions[0]!.title, 'a'.repeat(159));
+  tracker.begin({ id: id(2), repoId: 'app' }, 'Emoji 🟢');
+  assert.equal(latest.sessions[0]!.title, 'Emoji 🟢');
+});
