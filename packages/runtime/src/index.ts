@@ -91,3 +91,4 @@ export * from '@lucidity/decisions';
 
 export { resolveSessionRetention } from './executor/sessionRetention.js';
 export type { SessionRetention, SessionEvent, SessionObserver } from './executor/sessionRetention.js';
+export { RECALL_GUIDANCE, withCurrentContext } from './prompts/recall.js';

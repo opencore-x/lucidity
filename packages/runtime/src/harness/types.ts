@@ -25,6 +25,8 @@ export interface AskInput {
   images?: ExecutorImage[];
   /** Durable facts (MEMORY.md), woven into the system prompt when present. */
   memory?: string;
+  /** Current bounded recall evidence, refreshed per turn without changing the session binding. */
+  recall?: string;
   /** Bounded recent-notes digest from the vault. */
   notes?: string;
   /** Bounded digest of recent journal days — see BuildChatSystemPromptInput.journal. */

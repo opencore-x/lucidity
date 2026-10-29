@@ -4,6 +4,7 @@ import {
   parseBoards,
 } from '../prompts/briefing.js';
 import { buildChatSystemPrompt, buildChatToolsNote } from '../prompts/chat.js';
+import { RECALL_GUIDANCE, withCurrentContext } from '../prompts/recall.js';
 import { buildDayPlanningPrompt, parseDayPlanningResult } from '../prompts/dayPlanning.js';
 import { buildProjectPlanningPrompt, parseProjectPlanningResult } from '../prompts/projectCapture.js';
 import type { AgentExecutor } from '../executor/types.js';
@@ -66,10 +67,6 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
     const systemPrompt = buildChatSystemPrompt({
       persona,
       user: { name: input.user.name },
-      memory: input.memory,
-      notes: input.notes,
-      journal: input.journal,
-      context: input.context,
       tools: buildChatToolsNote(
         input.user.name,
         !!mcp,
@@ -77,7 +74,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         agent ? { cwd: agent.cwd } : undefined,
       ),
     });
-    return { systemPrompt, userPrompt: input.prompt, images: input.images };
+    return { systemPrompt: `${systemPrompt}\n\n${RECALL_GUIDANCE}`, userPrompt: withCurrentContext(input.prompt, input), images: input.images };
   }
 
   function briefingPrompts(input: BriefingInput) {
