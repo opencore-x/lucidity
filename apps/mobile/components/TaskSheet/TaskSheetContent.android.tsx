@@ -514,6 +514,7 @@ function ActionsMenu({
   actions: { label: string; enabled?: boolean; run: () => void }[];
 }) {
   const [expanded, setExpanded] = React.useState(false);
+  const colors = useMaterialColors();
   if (!actions.length) return null;
   return (
     <DropdownMenu expanded={expanded} onDismissRequest={() => setExpanded(false)}>
@@ -526,11 +527,10 @@ function ActionsMenu({
         />
       </DropdownMenu.Trigger>
       <DropdownMenu.Items>
-        {details.map((detail) => (
-          <DropdownMenuItem key={detail} enabled={false}>
-            <DropdownMenuItem.Text><Text>{detail}</Text></DropdownMenuItem.Text>
-          </DropdownMenuItem>
-        ))}
+        {details.length ? <>
+          <Text color={colors.onSurfaceVariant} style={{ typography: 'bodySmall' }} modifiers={[padding(16, 8, 16, 8)]}>{details.join('\n')}</Text>
+          <HorizontalDivider />
+        </> : null}
         {actions.map((action) => (
           <DropdownMenuItem
             key={action.label}
@@ -805,19 +805,20 @@ function CommentBody({
           enabled={!!comment.authorHandle}
           onClick={() => comment.authorHandle && onOpenAuthor(comment.authorHandle)}
           modifiers={[weight(1)]}>
-          <Text maxLines={2} overflow="ellipsis" modifiers={[fillMaxWidth()]}>
+          <Text maxLines={1} overflow="ellipsis" modifiers={[fillMaxWidth()]}>
             {commentAuthorName(comment, 'Unknown author')}
           </Text>
         </TextButton>}
+        <Text color={colors.onSurfaceVariant} style={{ typography: 'labelSmall' }} maxLines={1}>
+          {formatRelativeTime(comment.createdAt)}
+        </Text>
         <ActionsMenu label="Comment actions" details={commentAttributionDetails(comment)} actions={[
           { label: 'Share comment', run: () => void shareTask({ taskId: comment.taskId, commentId: comment.id }) },
           { label: 'Report comment', run: () => openContentReport('comment', comment.id) },
           ...(onDelete ? [{ label: 'Delete comment', enabled: !busy, run: onDelete }] : []),
         ]} />
       </Row>
-      <Text color={colors.onSurfaceVariant} style={{ typography: 'labelSmall' }}>
-        {requester ? `${requester} · ` : ''}{formatRelativeTime(comment.createdAt)}
-      </Text>
+      {requester ? <Text color={colors.onSurfaceVariant} style={{ typography: 'labelSmall' }}>{requester}</Text> : null}
       {comment.replyToId ? <TextButton onClick={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })}><Text>View replied comment</Text></TextButton> : null}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={dark} /> : <MarkdownBlock content={comment.content} dark={dark} />}
       {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}

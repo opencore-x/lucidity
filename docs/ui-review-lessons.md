@@ -306,3 +306,7 @@ The 29 October task-share test reported no Copy button even though the native sh
 ## Keep provider identity when shortening attribution
 
 The 29 October comment refinement moves model and client strings into the menu while keeping the person and provider mark visible. Apply that pairing to linked-comment views too: their old monogram would hide the provider once the longer attribution text was removed. Keep explicit provider metadata as the source for the mark; an unknown provider keeps the neutral AI symbol even when a model or client is known.
+
+## Separate menu information from menu actions
+
+The 29 October follow-up found that four disabled attribution rows still competed visually with Share and Report. Render that metadata as the SwiftUI menu section title, which uses the system's smaller information style, or a small Compose text block above the actions. Verify the actual popup: native menu labels do not necessarily retain arbitrary view font styling. Keep relative timestamps beside the author so secondary metadata does not consume another comment row.

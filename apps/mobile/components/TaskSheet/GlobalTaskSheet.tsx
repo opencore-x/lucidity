@@ -419,32 +419,32 @@ function CommentRow({
         <Text
           modifiers={[
             font({ size: 16, weight: 'medium' }),
-            lineLimit(3),
-            frame({ maxWidth: Infinity, alignment: 'leading' }),
+            lineLimit(1),
             ...(onPressAuthor && !requester
               ? [contentShape(shapes.rectangle()), onTapGesture(onPressAuthor)]
               : []),
           ]}>
           {requester ? 'Lucid' : displayName}
         </Text>
+        <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(1), fixedSize({ horizontal: true, vertical: false })]}>
+          {formatRelativeTime(comment.createdAt)}
+        </Text>
+        <Spacer />
         <Menu modifiers={[accessibilityLabel('Comment actions')]} label={
           <Image systemName="ellipsis" size={18} color={MENU_VALUE_GRAY}
             modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
         }>
-          <Section>
-            {commentAttributionDetails(comment).map((detail) => <Button key={detail} label={detail} modifiers={[disabled(true)]} />)}
+          <Section title={commentAttributionDetails(comment).join('\n')}>
+            <ShareLink item={taskShareUrl({ taskId: comment.taskId, commentId: comment.id })}
+              modifiers={[disabled(!canShareTask({ taskId: comment.taskId, commentId: comment.id }))]}>
+              <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
+            </ShareLink>
+            <Button label="Report comment" systemImage="flag" onPress={() => openContentReport('comment', comment.id)} />
           </Section>
-          <ShareLink item={taskShareUrl({ taskId: comment.taskId, commentId: comment.id })}
-            modifiers={[disabled(!canShareTask({ taskId: comment.taskId, commentId: comment.id }))]}>
-            <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
-          </ShareLink>
-          <Button label="Report comment" systemImage="flag" onPress={() => openContentReport('comment', comment.id)} />
         </Menu>
       </HStack>
-      <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(),
-        fixedSize({ horizontal: false, vertical: true }), padding({ bottom: 8 })]}>
-        {requester ? `${requester} · ` : ''}{formatRelativeTime(comment.createdAt)}
-      </Text>
+      {requester ? <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(),
+        fixedSize({ horizontal: false, vertical: true }), padding({ bottom: 8 })]}>{requester}</Text> : null}
       {comment.replyToId ? <Button label="View replied comment" onPress={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} /> : null}
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}

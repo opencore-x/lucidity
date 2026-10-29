@@ -15,13 +15,12 @@ export function CommentActions({ taskId, commentId, scheme, details }: {
       <Image systemName="ellipsis" size={18} color={COLORS[scheme].mutedForeground}
         modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
     }>
-      <Section>
-        {details.map((detail) => <Button key={detail} label={detail} modifiers={[disabled(true)]} />)}
+      <Section title={details.join('\n')}>
+        <ShareLink item={taskShareUrl({ taskId, commentId })} modifiers={[disabled(!canShareTask({ taskId, commentId }))]}>
+          <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
+        </ShareLink>
+        <Button label="Report comment" systemImage="flag" onPress={() => openContentReport('comment', commentId)} />
       </Section>
-      <ShareLink item={taskShareUrl({ taskId, commentId })} modifiers={[disabled(!canShareTask({ taskId, commentId }))]}>
-        <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
-      </ShareLink>
-      <Button label="Report comment" systemImage="flag" onPress={() => openContentReport('comment', commentId)} />
     </Menu>
   </Host>;
 }

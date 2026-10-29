@@ -241,12 +241,13 @@ final class TaskSheetUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Linked comment"].waitForExistence(timeout: 20))
     XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Conductor")).firstMatch.exists)
     XCTAssertTrue(app.images["Codex AI comment"].exists)
+    assertInlineCommentTime(app, beside: app.images["Codex AI comment"])
     capture(app, "compact-comment-authors-dark")
     app.buttons.matching(identifier: "Comment actions").element(boundBy: 1).tap()
-    XCTAssertTrue(app.buttons["Model: GPT-6 Astra"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Via Codex"].exists)
-    XCTAssertTrue(app.buttons["Client: Conductor"].exists)
-    XCTAssertFalse(app.buttons["Model: GPT-6 Astra"].isEnabled)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Model: GPT-6 Astra")).firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Via Codex")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Client: Conductor")).firstMatch.exists)
+    XCTAssertFalse(app.buttons["Model: GPT-6 Astra"].exists)
     XCTAssertTrue(app.buttons["Report comment"].exists)
     capture(app, "comment-attribution-menu-dark")
   }
@@ -268,16 +269,22 @@ final class TaskSheetUITests: XCTestCase {
       app.swipeUp()
     }
     XCTAssertTrue(claude.exists && claude.isHittable, app.debugDescription)
+    assertInlineCommentTime(app, beside: claude)
     XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Conductor")).firstMatch.exists)
     capture(app, "compact-task-comments-\(theme)")
     let actions = app.buttons.matching(identifier: "Comment actions").allElementsBoundByIndex
     let menu = actions.first { abs($0.frame.midY - claude.frame.midY) < 24 }
     XCTAssertNotNil(menu)
     menu?.tap()
-    XCTAssertTrue(app.buttons["Model: Claude Opus 5.5"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["Sam Lee (@sam)"].exists)
-    XCTAssertTrue(app.buttons["Client: Conductor"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Model: Claude Opus 5.5")).firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Sam Lee (@sam)")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Client: Conductor")).firstMatch.exists)
     capture(app, "task-comment-attribution-menu-\(theme)")
+  }
+
+  private func assertInlineCommentTime(_ app: XCUIApplication, beside icon: XCUIElement) {
+    let times = app.staticTexts.matching(identifier: "just now").allElementsBoundByIndex
+    XCTAssertTrue(times.contains { abs($0.frame.midY - icon.frame.midY) < 12 }, app.debugDescription)
   }
 
   private func dismissTask(_ app: XCUIApplication) {

@@ -252,8 +252,9 @@ export function FocusedCommentThread({
             >
               <CommentAuthorMark comment={comment} scheme={scheme} />
               <Text
+                numberOfLines={1}
                 style={{
-                  flex: 1,
+                  flexShrink: 1,
                   color: colors.foreground,
                   fontFamily: FONTS.semibold,
                   fontSize: 16,
@@ -262,9 +263,13 @@ export function FocusedCommentThread({
               >
                 {commentLucidRequester(comment, myUserId) ? 'Lucid' : commentAuthorName(comment, 'Unknown author')}
               </Text>
+              <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontFamily: FONTS.regular, fontSize: 12 }}>
+                {formatRelativeTime(comment.createdAt)}
+              </Text>
+              <View style={{ flex: 1 }} />
               <CommentActions taskId={taskId} commentId={comment.id} scheme={scheme} details={commentAttributionDetails(comment)} />
             </View>
-            <Text
+            {commentLucidRequester(comment, myUserId) ? <Text
               style={{
                 color: colors.mutedForeground,
                 fontFamily: FONTS.regular,
@@ -272,8 +277,8 @@ export function FocusedCommentThread({
                 marginVertical: 8,
               }}
             >
-              {commentLucidRequester(comment, myUserId) ? `${commentLucidRequester(comment, myUserId)} · ` : ''}{formatRelativeTime(comment.createdAt)}
-            </Text>
+              {commentLucidRequester(comment, myUserId)}
+            </Text> : null}
             <CommentMarkdown comment={comment} scheme={scheme} />
             {comment.lucidInvocation ? <LucidMessageStatus mine={comment.lucidInvocation.invokerId === myUserId} run={comment.lucidInvocation} rowId={comment.id} scheme={scheme}
               author={comment.authorHandle ? `@${comment.authorHandle}` : comment.authorName || 'the author'}
