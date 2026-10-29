@@ -1,3 +1,6 @@
+import { useAuth } from '@clerk/clerk-expo';
+import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
+import { activityLinkMatches } from '@/lib/codingActivity/link';
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { Alert, Keyboard, View } from 'react-native';
@@ -70,6 +73,8 @@ export default function CodeScreen() {
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const computerId = useComputerStore((state) => state.presence?.computer?.id);
   const router = useRouter();
+  const { userId: activityAccount } = useAuth();
+  const activityTarget = usePendingCodingActivityStore(s => s.target);
   const params = useLocalSearchParams<{ worker?: string }>();
 
   const {
@@ -113,6 +118,42 @@ export default function CodeScreen() {
   const worktrees = useWorktreesState();
   const { refreshWorkers } = worktrees;
   useFocusEffect(React.useCallback(() => { void refreshWorkers(); }, [refreshWorkers]));
+  const [activityLookup, setActivityLookup] = React.useState<typeof activityTarget>(null);
+  React.useEffect(() => {
+    if (!activityTarget || !worktrees.hydrated || status !== 'open' || !daemonConnected) return;
+    let cancelled = false;
+    void refreshWorkers().then(() => { if (!cancelled) setActivityLookup(activityTarget); });
+    const timeout = setTimeout(() => {
+      if (usePendingCodingActivityStore.getState().target !== activityTarget) return;
+      usePendingCodingActivityStore.getState().setTarget(null);
+      Alert.alert('Session unavailable', 'This session could not be found on your connected computer.');
+    }, 15_000);
+    return () => { cancelled = true; clearTimeout(timeout); };
+  }, [activityTarget, worktrees.hydrated, status, daemonConnected, refreshWorkers]);
+  React.useEffect(() => {
+    if (!activityTarget || !activityAccount || !worktrees.hydrated || status !== 'open' || !computerId) return;
+    if (!activityLinkMatches(activityTarget, activityAccount, computerId)) {
+      usePendingCodingActivityStore.getState().setTarget(null);
+      Alert.alert('Session unavailable', 'This activity belongs to another account or computer.');
+      return;
+    }
+    const target = activityTarget.worker === 'main' ? null : worktrees.state.workers[activityTarget.worker];
+    if (activityTarget.worker !== 'main' && !target) {
+      if (activityLookup !== activityTarget) return;
+      usePendingCodingActivityStore.getState().setTarget(null);
+      Alert.alert('Session unavailable', 'This worktree could not be found. Refresh your worktrees and try again.');
+      return;
+    }
+    if (activityTarget.worker === 'main' && !repos.some(r => r.id === activityTarget.repo)) return;
+    if (target && (target.archived || target.repoId !== activityTarget.repo || target.computerId !== computerId)) {
+      usePendingCodingActivityStore.getState().setTarget(null);
+      Alert.alert('Session unavailable', 'This worktree is no longer available on your computer.');
+      return;
+    }
+    openRepo(activityTarget.repo);
+    worktrees.selectWorktree(activityTarget.repo, target?.workerId ?? null);
+    usePendingCodingActivityStore.getState().setTarget(null);
+  }, [activityTarget, activityLookup, activityAccount, computerId, status, repos, worktrees.hydrated, worktrees.state.workers, worktrees.selectWorktree, openRepo]);
   const workerId = activeRepo ? worktrees.selectedWorker(activeRepo) : null;
   const worker = workerId ? worktrees.state.workers[workerId] : undefined;
   const commandAvailability = useComputerAvailability('commands', sessionProvider(worker?.resume));

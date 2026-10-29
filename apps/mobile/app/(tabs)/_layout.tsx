@@ -1,3 +1,5 @@
+import { useAuth } from '@clerk/clerk-expo';
+import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
 import { isActiveTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { View } from 'react-native';
@@ -21,7 +23,7 @@ import { useAiConsentPrompt } from '@/hooks/useAiConsent';
 import { useEnvStore } from '@/stores/envStore';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { usePendingInviteStore } from '@/stores/pendingInviteStore';
-import { Redirect, usePathname } from 'expo-router';
+import { Redirect, usePathname, useSegments } from 'expo-router';
 
 /**
  * The tab shell.
@@ -44,6 +46,14 @@ import { Redirect, usePathname } from 'expo-router';
 export const unstable_settings = { initialRouteName: '(dashboard)' };
 
 export default function TabLayout() {
+  const { userId: activityAccount } = useAuth();
+  const codingTarget = usePendingCodingActivityStore(s => s.target);
+  const codingHydrated = usePendingCodingActivityStore(s => s.hydrated);
+  const segments = useSegments();
+  React.useEffect(() => {
+    if (codingTarget && activityAccount && codingTarget.account !== activityAccount)
+      usePendingCodingActivityStore.getState().setTarget(null);
+  }, [codingTarget, activityAccount]);
   const hasOnboarded = useNavPrefsStore((s) => s.hasOnboarded);
   const hasHydrated = useNavPrefsStore((s) => s.hasHydrated);
   const pendingInvite = usePendingInviteStore((s) => s.token);
@@ -66,7 +76,7 @@ export default function TabLayout() {
   //
   // Renders nothing rather than a spinner — this is a couple of frames under the splash screen,
   // and a flash of loading UI would be more noticeable than the wait.
-  if (!hasHydrated || !inviteHydrated) return null;
+  if (!hasHydrated || !inviteHydrated || !codingHydrated) return null;
 
   // Back to the invitation somebody opened while signed out. Signing in doesn't
   // navigate — Clerk flips `isSignedIn` and the root `Stack.Protected` rebuilds the
@@ -87,6 +97,8 @@ export default function TabLayout() {
   // on and this has to be unavoidable: it asks the questions that only make sense
   // once. Code defaults off, so without it a developer never learns the switch exists.
   if (!hasOnboarded) return <Redirect href="/welcome" />;
+
+  if (codingTarget && !segments.includes('(code)')) return <Redirect href="/(tabs)/(code)" />;
 
   return <TabShell />;
 }

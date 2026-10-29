@@ -1,3 +1,4 @@
+import { useNativeCodingActivities } from '@/hooks/useNativeCodingActivities';
 import { LucidProvider } from '@/hooks/useLucidAsk';
 import { NAV_THEME } from '@/lib/theme';
 import { ApiProvider } from '@/providers/ApiProvider';
@@ -116,6 +117,7 @@ function Routes() {
   // Set up quick actions for signed-in users
   useQuickActions();
   useNativeQuickCapture();
+  useNativeCodingActivities();
 
   React.useEffect(() => {
     if (__DEV__) {
@@ -152,6 +154,7 @@ function Routes() {
           {/* The one-time welcome. Registered here and REDIRECTED to below —
               `Stack.Protected` decides whether a route exists, not which one you land
               on, so gating alone left it reachable and never shown. */}
+          <Stack.Screen name="live-activities" options={{ title: 'Live Activities' }} />
           <Stack.Screen name="messaging-safety" options={{ title: 'Messaging safety', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="ai-features" options={{ title: 'AI features', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="account/delete" options={{ title: 'Delete account', headerBackButtonDisplayMode: 'minimal' }} />
@@ -262,6 +265,7 @@ function Routes() {
             that the person opening it may not have an account yet, and putting it
             behind the signed-in guard would make the link say "sign in to find out
             what you were invited to". */}
+        <Stack.Screen name="coding-activity" options={{ title: 'Coding session' }} />
         <Stack.Screen name="invite/[token]" options={{ title: 'Invitation' }} />
       </Stack>
 
