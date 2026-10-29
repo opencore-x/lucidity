@@ -78,6 +78,9 @@ const remoteTasksApi = {
 
   trash: (offset = 0) => apiClient<{ tasks: Task[]; hasMore: boolean }>(`/api/tasks/trash?offset=${offset}`),
 
+  deletePermanently: (confirmation: { id: string; deletionBatchId: string }) => apiClient<{ deletedIds: string[] }>(
+    `/api/tasks/${confirmation.id}/permanent`, { method: 'DELETE', body: JSON.stringify({ deletionBatchId: confirmation.deletionBatchId }) }),
+
   restore: (id: string) => apiClient<{ task: Task; restoredIds: string[]; tasks: Task[] }>(
     `/api/tasks/${id}/restore`, { method: 'POST' }),
 

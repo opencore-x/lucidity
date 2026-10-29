@@ -329,6 +329,19 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     }
   } else if (url.pathname === '/api/tasks/trash') {
     result = { tasks: tasks.filter((task) => task.deletedAt), hasMore: false };
+  } else if (url.pathname.endsWith('/permanent')) {
+    const id = url.pathname.split('/')[3];
+    const current = tasks.find((task) => task.id === id);
+    if (!current?.deletedAt || current.deletionBatchId !== body.deletionBatchId) throw new Error('Refresh Trash before continuing.');
+    const ids = new Set([id]);
+    let previousSize = 0;
+    while (previousSize !== ids.size) {
+      previousSize = ids.size;
+      tasks.forEach((task) => { if (task.parentTaskId && ids.has(task.parentTaskId)) ids.add(task.id); });
+    }
+    tasks = tasks.filter((task) => !ids.has(task.id));
+    comments = comments.filter((comment) => !ids.has(comment.taskId));
+    result = { deletedIds: [...ids] };
   } else if (url.pathname.endsWith('/restore')) {
     const id = url.pathname.split('/')[3];
     const current = tasks.find((task) => task.id === id);
@@ -401,4 +414,8 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     }
   } else throw new Error(`Unhandled preview request: ${method} ${path}`);
   return result === undefined ? (undefined as T) : JSON.parse(JSON.stringify(result));
+}
+
+export function seedTrashFixture() {
+  tasks = [{ ...base, title: 'Trash fixture parent', deletedAt: new Date('2026-10-25T12:00:00Z'), deletionBatchId: '01900000-0000-7000-8000-00000000abcd', taskNumber: 42, parentTaskId: null } as Task];
 }
