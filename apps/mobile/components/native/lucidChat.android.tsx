@@ -1,3 +1,4 @@
+import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
 import { playVideo } from '@/lib/playVideo';
@@ -1511,14 +1512,17 @@ export function ChatSurface({
                   onTap={onTranscriptTap}
                 />
               ) : (
-                <LucidBubble
-                  key={m.id}
-                  msg={m}
-                  scheme={scheme}
-                  dark={dark}
-                  onResend={onResend} onReview={onReview}
-                  onTap={onTranscriptTap}
-                />
+                <View key={m.id} style={{ gap: 12 }}>
+                  <LucidBubble
+                    msg={m}
+                    scheme={scheme}
+                    dark={dark}
+                    onResend={onResend} onReview={onReview}
+                    onTap={onTranscriptTap}
+                  />
+                  {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
+                    active={!['done', 'error', 'cancelled'].includes(m.state ?? '')} readOnly={readOnly} dark={dark} /> : null}
+                </View>
               )
             )
           )}
