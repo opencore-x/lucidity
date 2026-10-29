@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
+import { RuntimeStore, conversationKey } from '../runtimeStore.js';
+import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
+import { ConversationRecall } from './conversations.js';
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'recall-'));
+  mkdirSync(join(root, '.git'));
+  let store = new RuntimeStore(join(root, 'runtime.sqlite'));
+  let repos = [{ id: 'org-a/same-name', path: root }, { id: 'org-b/same-name', path: root }];
+  let account = { apiUrl: 'https://fixture.invalid', apiKey: 'owner' };
+  let registry = new WorkspaceRegistry(store, () => repos);
+  let recall = new ConversationRecall(store, registry, () => account);
+  const add = (prompt: string, repoId = repos[0]!.id, workerId?: string) => {
+    const id = uuidv7();
+    store.accept({ id, kind: 'code', senderKind: 'human', mode: 'in-place', repoId, workerId, prompt, stream: true });
+    store.append(id, { type: 'done', text: 'Acknowledged.' });
+    return id;
+  };
+  return { root, add, get store() { return store; }, get registry() { return registry; }, get recall() { return recall; },
+    setRepos: (value: typeof repos) => { repos = value; }, switchAccount: () => { account = { ...account, apiKey: 'other' }; },
+    restart: () => { store.close(); store = new RuntimeStore(join(root, 'runtime.sqlite')); registry = new WorkspaceRegistry(store, () => repos); recall = new ConversationRecall(store, registry, () => account); },
+    close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
+}
+
+test('searches old originals without a summary, paginates and distinguishes same-name repositories', () => {
+  const f = fixture();
+  try {
+    const oldest = f.add('Keep Lucidity and borrow Pi Durable ideas because our native task integration already works.');
+    for (let n = 0; n < 30; n++) f.add(`Later unrelated discussion ${n}`);
+    f.add('Replace everything with Pi Durable', 'org-b/same-name');
+    const result = f.recall.search({ query: 'Pi Durable', repoId: 'org-a/same-name' });
+    assert.equal(result.hits.length, 1);
+    assert.equal(result.hits[0]!.location.source?.requestId, oldest);
+    assert.match(result.hits[0]!.excerpt, /native task integration/);
+    const first = f.recall.search({ query: 'Pi Durable', limit: 1 });
+    assert.equal(first.nextOffset, 1);
+    const second = f.recall.search({ query: 'Pi Durable', limit: 1, offset: first.nextOffset });
+    assert.notEqual(second.hits[0]!.id, first.hits[0]!.id);
+    assert.equal(second.nextOffset, undefined);
+    assert.equal(f.recall.search({ query: 'totally-absent-keyword' }).hits.length, 0);
+    assert.equal(f.recall.search({ query: '" OR * NEAR(' }).hits.length, 0);
+    assert.throws(() => f.recall.search({ query: 'Pi', limit: 100 }), /20/);
+  } finally { f.close(); }
+});
+
+test('source changes persist before indexing, survive restart and reject old revisions', () => {
+  const f = fixture();
+  try {
+    const id = f.add('Architecture choice');
+    f.registry.recordOverviewSteering(id, 'choice', 'Choose SQLite');
+    const old = f.recall.search({ query: 'SQLite' }).hits[0]!;
+    f.registry.recordOverviewSteering(id, 'choice', 'Choose Postgres');
+    f.restart(); // No intervening search; durable invalidation must survive.
+    assert.equal(f.recall.search({ query: 'SQLite' }).hits.length, 0);
+    assert.equal(f.recall.read(old.id, old.revision).status, 'changed');
+    assert.equal(f.recall.search({ query: 'Postgres' }).hits.length, 1);
+    assert.throws(() => f.store.transaction(() => { f.store.recall.sync('failed', []); throw new Error('simulated crash'); }), /crash/);
+    f.restart();
+    assert.equal(f.recall.search({ query: 'Postgres' }).hits.length, 1);
+  } finally { f.close(); }
+});
+
+test('clearing Main and removing access invalidate search and source opening', async () => {
+  const f = fixture();
+  try {
+    f.add('Retain silverfish detail');
+    const old = f.recall.search({ query: 'silverfish' }).hits[0]!;
+    await f.registry.command({ action: 'clear-history', checkout: true, repoId: 'org-a/same-name' }, 'clear');
+    f.restart();
+    assert.equal(f.recall.search({ query: 'silverfish' }).hits.length, 0);
+    assert.equal(f.recall.read(old.id, old.revision).status, 'unavailable');
+    f.add('New silverfish detail');
+    const next = f.recall.search({ query: 'silverfish' }).hits[0]!;
+    f.setRepos([]);
+    assert.equal(f.recall.read(next.id, next.revision).status, 'unavailable');
+    assert.equal(f.recall.search({ query: 'silverfish' }).hits.length, 0);
+  } finally { f.close(); }
+});
+
+test('archived and imported history stays searchable until its worker is deleted', () => {
+  const f = fixture();
+  try {
+    const workerId = uuidv7(), repoId = 'org-a/same-name';
+    f.store.set('workers', workerId, { workerId, repoId, title: 'Archived', state: 'archived',
+      conversationId: conversationKey({ kind: 'code', repoId, workerId }),
+      legacyMessages: [{ id: 'imported', role: 'user', text: 'Imported silverfish choice' }] });
+    f.add('Archived silverfish detail', repoId, workerId);
+    assert.equal(f.recall.search({ query: 'silverfish' }).hits.length, 2);
+    f.store.delete('workers', workerId);
+    f.restart();
+    assert.equal(f.recall.search({ query: 'silverfish' }).hits.length, 0);
+  } finally { f.close(); }
+});
+
+test('another pairing cannot inherit local recall, including after restart', () => {
+  const f = fixture();
+  try {
+    f.add('Private silverfish decision');
+    f.recall.search({ query: 'silverfish' });
+    f.switchAccount();
+    assert.throws(() => f.recall.search({ query: 'silverfish' }), /another pairing/);
+    f.restart();
+    assert.throws(() => f.recall.search({ query: 'silverfish' }), /another pairing/);
+  } finally { f.close(); }
+});

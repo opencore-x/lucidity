@@ -1,0 +1,65 @@
+import { recallTerms, type RecallDocument, type RecallQuery, type RecallResult } from '@lucidity/shared';
+
+/** Derived index in the runtime database. Source writes and invalidation share a transaction. */
+export class RecallIndex {
+  constructor(private db: any) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS recall_generation (id INTEGER PRIMARY KEY CHECK(id=1), source INTEGER NOT NULL, indexed INTEGER NOT NULL, scope TEXT);
+      INSERT OR IGNORE INTO recall_generation VALUES (1,0,-1,NULL);
+      CREATE TABLE IF NOT EXISTS recall_documents (id TEXT PRIMARY KEY, revision TEXT NOT NULL, repo TEXT, project TEXT, conversation TEXT, document TEXT NOT NULL);
+      CREATE VIRTUAL TABLE IF NOT EXISTS recall_fts USING fts5(id UNINDEXED, text, tokenize='unicode61');
+    `);
+    for (const table of ['runs', 'records']) for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+      const row = op === 'DELETE' ? 'old' : 'new';
+      // No ephemeral stream deltas: terminal completion, history imports, summaries, corrections and deletion matter.
+      const condition = table === 'records' ? `${row}.bucket NOT LIKE 'recall-%'` : `${row}.terminal IS NOT NULL`;
+      db.exec(`CREATE TRIGGER IF NOT EXISTS recall_${table}_${op} AFTER ${op} ON ${table}
+        WHEN ${condition} BEGIN UPDATE recall_generation SET source=source+1 WHERE id=1; END;`);
+    }
+  }
+  current(scope: string): boolean {
+    const row = this.db.prepare('SELECT * FROM recall_generation WHERE id=1').get();
+    return row.source === row.indexed && row.scope === scope;
+  }
+  /** Call inside RuntimeStore.transaction; interrupted rebuilds roll back and remain dirty on restart. */
+  sync(scope: string, documents: RecallDocument[]): void {
+    const keep = new Set(documents.map(d => d.id));
+    for (const { id } of this.db.prepare('SELECT id FROM recall_documents').all()) {
+      if (keep.has(id)) continue;
+      this.db.prepare('DELETE FROM recall_fts WHERE id=?').run(id);
+      this.db.prepare('DELETE FROM recall_documents WHERE id=?').run(id);
+    }
+    for (const doc of documents) {
+      const serialized = JSON.stringify(doc);
+      if (this.db.prepare('SELECT document FROM recall_documents WHERE id=?').get(doc.id)?.document === serialized) continue;
+      this.db.prepare('DELETE FROM recall_fts WHERE id=?').run(doc.id);
+      this.db.prepare('INSERT INTO recall_fts(id,text) VALUES (?,?)').run(doc.id, doc.title + '\n' + doc.text);
+      this.db.prepare(`INSERT INTO recall_documents VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        revision=excluded.revision,repo=excluded.repo,project=excluded.project,conversation=excluded.conversation,document=excluded.document`)
+        .run(doc.id, doc.revision, doc.repoId ?? null, doc.projectId ?? null, doc.conversationId ?? null, serialized);
+    }
+    this.db.prepare('UPDATE recall_generation SET indexed=source, scope=? WHERE id=1').run(scope);
+  }
+  read(id: string): RecallDocument | undefined {
+    const row = this.db.prepare('SELECT document FROM recall_documents WHERE id=?').get(id);
+    return row ? JSON.parse(row.document) : undefined;
+  }
+  search(query: RecallQuery): Pick<RecallResult, 'hits' | 'nextOffset'> {
+    const terms = recallTerms(query.query);
+    if (!terms.length) return { hits: [] };
+    const match = terms.map(t => `"${t.replaceAll('"', '""')}"`).join(' OR ');
+    const rows = this.db.prepare(`SELECT document, snippet(recall_fts,1,'','',' … ',64) AS excerpt
+      FROM recall_fts JOIN recall_documents d ON d.id=recall_fts.id
+      WHERE recall_fts MATCH ? AND (? IS NULL OR repo=?) AND (? IS NULL OR project=?) AND (? IS NULL OR conversation=?)
+      ORDER BY bm25(recall_fts), d.id LIMIT ? OFFSET ?`)
+      .all(match, query.repoId ?? null, query.repoId ?? null, query.projectId ?? null, query.projectId ?? null,
+        query.conversationId ?? null, query.conversationId ?? null, query.limit + 1, query.offset);
+    return {
+      hits: rows.slice(0, query.limit).map((r: { document: string; excerpt: string }) => {
+        const { text: _, ...document } = JSON.parse(r.document) as RecallDocument;
+        return { ...document, excerpt: r.excerpt.slice(0, 1200) };
+      }),
+      ...(rows.length > query.limit ? { nextOffset: query.offset + query.limit } : {}),
+    };
+  }
+}

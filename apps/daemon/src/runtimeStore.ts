@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { HarnessRequest, RunReview } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
+import { RecallIndex } from './recall/index.js';
 
 const terminalTypes = new Set(['done', 'error', 'cancelled']);
 
@@ -22,6 +23,7 @@ export function conversationKey(request: { kind: string; repoId?: string; worker
 
 /** Local execution authority. Transactions commit before their receipts reach the transport. */
 export class RuntimeStore {
+  readonly recall: RecallIndex;
   private db: any;
   private storageError?: Error;
   get writable(): boolean { return !this.storageError; }
@@ -58,6 +60,7 @@ export class RuntimeStore {
         PRIMARY KEY(bucket, id)
       );
     `);
+    this.recall = new RecallIndex(this.db);
   }
 
   transaction<T>(action: () => T): T {

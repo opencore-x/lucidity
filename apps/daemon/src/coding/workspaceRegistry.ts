@@ -13,6 +13,7 @@ import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup
 import { inspectRun, continuationRequest } from './runReview.js';
 import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry, sourceKey } from './overviewSources.js';
+import type { RecallDocument } from '@lucidity/shared';
 
 /** "Worktree 3": the next number this repository has not used. */
 export function nextWorkerTitle(titles: string[]): string {
@@ -84,6 +85,42 @@ export class WorkspaceRegistry {
     }
     return { key, entries };
   }
+
+  /** Current accessible history, including archived workers. Cleared/deleted scopes never enter recall. */
+  recallDocuments(): RecallDocument[] {
+    const documents: RecallDocument[] = [];
+    for (const repo of this.repos()) {
+      if (!resolveRepo(repo.id, this.repos())) continue;
+      const scopes = [{ repoId: repo.id, workerId: undefined as string | undefined, title: 'Main' },
+        ...this.list(repo.id).map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title }))];
+      for (const scope of scopes) {
+        const { key, entries } = this.overviewHistory(scope);
+        const title = `${repo.id} / ${scope.title}`;
+        const location = { repoId: repo.id, workerId: scope.workerId };
+        const sourceKeys = new Set(entries.map(e => sourceKey(e.source)));
+        for (const entry of entries) {
+          const source = entry.source;
+          const id = createHash('sha256').update(JSON.stringify([key, source.kind, source.requestId, source.messageId])).digest('hex');
+          documents.push({ id, revision: source.revision, kind: 'message', authority: 'original',
+            title: `${title} / ${entry.role}`, text: entry.text, repoId: repo.id, conversationId: key,
+            recordedAt: source.recordedAt, location: { ...location, source } });
+        }
+        for (const topic of this.overviews?.peek(key)?.topics ?? []) {
+          // Stale derived summaries are never indexed after their evidence changes or disappears.
+          if (!topic.id || !topic.sources?.length || [...topic.sources, ...(topic.decisionSources ?? []).flat()]
+            .some(s => !sourceKeys.has(sourceKey(s)))) continue;
+          const text = [topic.summary, ...topic.decisions].join('\n');
+          documents.push({ id: `topic:${key}:${topic.id}`, revision: createHash('sha256').update(JSON.stringify(topic)).digest('hex'),
+            kind: 'topic', authority: 'derived', title: `${title} / ${topic.title}`, text,
+            repoId: repo.id, conversationId: key, recordedAt: topic.lastRecordedAt,
+            location, sources: topic.sources });
+        }
+      }
+    }
+    return documents;
+  }
+
+  recallScope(): string { return JSON.stringify(this.repos().map(r => [r.id, r.path, !!resolveRepo(r.id, this.repos())]).sort()); }
 
   overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
     const { key, entries } = this.overviewHistory(command);
