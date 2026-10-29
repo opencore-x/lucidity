@@ -1,4 +1,5 @@
 import { openContentReport } from '@/lib/reportContent';
+import { canShareTask, taskShareUrl } from '@/lib/shareTask';
 import { FocusedCommentView } from './FocusedCommentView';
 import { MentionCommentBody } from './MentionCommentBody';
 import { LucidCommentStatus } from './LucidCommentStatus';
@@ -23,6 +24,8 @@ import {
   List,
   Section,
   DatePicker,
+  Menu,
+  ShareLink,
 } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -424,6 +427,16 @@ function CommentRow({
           ]}>
           {requester ? 'Lucid' : displayName}
         </Text>
+        <Menu modifiers={[accessibilityLabel('Comment actions')]} label={
+          <Image systemName="ellipsis" size={18} color={MENU_VALUE_GRAY}
+            modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
+        }>
+          <ShareLink item={taskShareUrl({ taskId: comment.taskId, commentId: comment.id })}
+            modifiers={[disabled(!canShareTask({ taskId: comment.taskId, commentId: comment.id }))]}>
+            <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
+          </ShareLink>
+          <Button label="Report comment" systemImage="flag" onPress={() => openContentReport('comment', comment.id)} />
+        </Menu>
       </HStack>
       <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(),
         fixedSize({ horizontal: false, vertical: true }), padding({ bottom: 8 })]}>
@@ -432,7 +445,6 @@ function CommentRow({
       {comment.replyToId ? <Button label="View replied comment" onPress={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} /> : null}
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}
-      <Button label="Report comment" onPress={() => openContentReport('comment', comment.id)} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} />
       {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
     </VStack>
   );
@@ -597,13 +609,6 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   const stackTask = depth < taskStack.length ? taskStack[depth] : null;
   // This level's sheet is presented once the stack has reached (or passed) it.
   const presented = isPresented && taskStack.length > depth;
-  // Closing this level: the root sheet closes the whole stack, while a stacked subtask
-  // sheet just pops itself back to its parent (so it doesn't tear the parent down too).
-  const handleClose = React.useCallback(
-    () => (depth === 0 ? closeSheet() : popToDepth(depth)),
-    [depth, closeSheet, popToDepth]
-  );
-
   const router = useRouter();
 
   // Source data globally (replaces the per-screen props). Auto-close if the open
@@ -658,7 +663,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     }
   }, [taskRemoved, depth, closeSheet, popToDepth]);
 
-  // While a title/description field is focused, the top-bar close button becomes a
+  // While a title/description field is focused, the Lucid button becomes a
   // "Done" button that blurs the field (the explicit save affordance for the
   // multiline notes, which can't submit on Enter). blurFieldRef holds the focused
   // field's blur fn.
@@ -747,10 +752,10 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     } as unknown as Href);
   };
 
-  // A circular Liquid Glass icon button (back / close).
+  // Circular header actions keep a full touch target around the smaller glyphs.
   const circleGlass = [
     buttonStyle('plain'),
-    frame({ width: 40, height: 40 }),
+    frame({ width: 44, height: 44 }),
     glassEffect({
       glass: { variant: 'regular', interactive: true },
       shape: 'circle',
@@ -767,10 +772,10 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   //     a gap between the fill and the frame edge (and a non-circular shape).
   // `glassEffect({ interactive: true, tint }, shape: 'circle')` keeps the native press
   // feel AND fills the circle edge-to-edge — the same recipe as circleGlass, just tinted.
-  // Same 40×40 footprint as the close button so the status pill stays centered.
+  // Same footprint as the other header button so the status pill stays centered.
   const circleBlue = [
     buttonStyle('plain'),
-    frame({ width: 40, height: 40 }),
+    frame({ width: 44, height: 44 }),
     glassEffect({
       glass: { variant: 'regular', interactive: true, tint: ICON_BLUE },
       shape: 'circle',
@@ -789,26 +794,17 @@ function TaskSheetLevel({ depth }: { depth: number }) {
 
   // The full, interactive content for the top-of-stack task. It lives in the root sheet
   // until a subtask is drilled into, then moves onto the stacked child sheet so the
-  // current task always sits on the topmost sheet (its top bar keeps the back/close).
+  // current task always sits on the topmost sheet (its header stays with that task).
   const fullContent = (
     <VStack spacing={12}>
-      {/* Keep Lucid and close equally sized so the status stays centered. */}
+      {/* Equal action footprints keep the status centered. */}
       <HStack spacing={8} modifiers={[padding({ horizontal: 6 })]}>
         {task ? (
-          <Button
-            onPress={handoff}
-            modifiers={[
-              ...circleGlass,
-              accessibilityLabel('Work on task with Lucid'),
-              hidden(isEditingText),
-              disabled(readOnly || isEditingText || updateTask.isPending),
-            ]}>
-            {lucidMarkUri ? (
-              <Image uiImage={lucidMarkUri} modifiers={[resizable(), frame({ width: 24, height: 24 })]} />
-            ) : (
-              <Spacer modifiers={[frame({ width: 24, height: 24 })]} />
-            )}
-          </Button>
+          <ShareLink item={taskShareUrl({ taskId: task.id })} subject={task.title} message={task.title}
+            modifiers={[...circleGlass, accessibilityLabel('Share task'), hidden(isEditingText), disabled(isEditingText || updateTask.isPending || !canShareTask({ taskId: task.id }))]}>
+            <Image systemName="square.and.arrow.up" size={19}
+              modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
+          </ShareLink>
         ) : null}
         <Spacer />
         {task ? (
@@ -820,14 +816,19 @@ function TaskSheetLevel({ depth }: { depth: number }) {
         ) : null}
         <Spacer />
         {isEditingText ? (
-          // Blue interactive-glass tick (springs like the close button) — a clear "save"
+          // Blue interactive glass gives text editing a clear save
           // affordance. See circleBlue above for why it's glass, not a flat fill.
           <Button onPress={() => blurFieldRef.current?.()} modifiers={[...circleBlue, accessibilityLabel('Save task text')]}>
-            <Image systemName="checkmark" size={18} color="#FFFFFF" />
+            <Image systemName="checkmark" size={18} color="#FFFFFF" modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
           </Button>
         ) : (
-          <Button onPress={handleClose} modifiers={[...circleGlass, accessibilityLabel('Close task')]}>
-            <Image systemName="xmark" size={18} />
+          <Button onPress={handoff}
+            modifiers={[...circleGlass, accessibilityLabel('Work on task with Lucid'), disabled(!task || readOnly || updateTask.isPending)]}>
+            <HStack modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]}>
+              {lucidMarkUri ? (
+                <Image uiImage={lucidMarkUri} modifiers={[resizable(), frame({ width: 21, height: 21 })]} />
+              ) : <Spacer modifiers={[frame({ width: 21, height: 21 })]} />}
+            </HStack>
           </Button>
         )}
       </HStack>

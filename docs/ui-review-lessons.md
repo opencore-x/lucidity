@@ -298,3 +298,7 @@ an update instead of silently falling back to the global settings write.
 ## Leave room for the empty-state mark on phones
 
 The 29 October Code preview showed the centered head on iPad but hid it on a normal-sized iPhone. The rule for hiding it in short spaces reserved the mark's entire height below its center, although only half extends below it. Account for half the mark and the desired gap when comparing its center to the tip. Check the phone with its stacked floating controls as well as the tablet's side controls; both reduce the available space differently. The [empty-chat fixture](../apps/mobile/scripts/code-empty-preview/README.md) exercises the production surface with both arrangements.
+
+## Inspect the system share panel before diagnosing presentation
+
+The 29 October task-share test reported no Copy button even though the native share panel was visible. iOS 26.5 exposed Copy as a collection cell inside its remote share view. Inspect both the screenshot and accessibility hierarchy, select the actual element, then verify the copied URL as well as dismissal. Native SwiftUI ShareLink now covers the task header and comment menus; the fixture checks both appearances and the exact focused-comment destination.

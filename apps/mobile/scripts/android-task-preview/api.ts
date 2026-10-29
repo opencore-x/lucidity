@@ -164,7 +164,7 @@ function changeOccurrence(task: Task, id: string, patch: Partial<TaskOccurrence>
 }
 export let comments: Comment[] = [
   {
-    id: 'comment-one',
+    id: '01a00000-0000-7000-8000-000000000031',
     taskId: base.id,
     userId: me.id,
     content:
@@ -364,6 +364,9 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
       result = comment;
     } else if (method === 'DELETE') {
       comments = comments.filter((row) => row.id !== commentId);
+    } else if (commentId) {
+      result = comments.find((row) => row.taskId === taskId && row.id === commentId);
+      if (!result) throw new ApiError('Comment not found', 404);
     } else result = comments.filter((row) => row.taskId === taskId);
   } else if (url.pathname.startsWith('/api/tasks/')) {
     const id = url.pathname.split('/')[3];
@@ -402,3 +405,5 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
   } else throw new Error(`Unhandled preview request: ${method} ${path}`);
   return result === undefined ? (undefined as T) : JSON.parse(JSON.stringify(result));
 }
+
+export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }

@@ -1,5 +1,14 @@
 # Lucidity native UI reference
 
+## Task sharing and separate comments, 29 October 2026
+
+iPhone 17 Pro simulator, iOS 26.5, existing development client, default text size, 1206 × 2622. Source `883096e8` plus this sharing UI patch. The [task preview](../../apps/mobile/scripts/android-task-preview/README.md) uses production sheets with synthetic API, authentication, navigation and storage. Native checks passed task/comment sharing in both appearances, Copy and dismissal, the focused comment destination, description saving and the moved Lucid action. The copied comment URL matched both UUIDs. Android has type/bundle checks only; live authentication, permissions and physical devices were not exercised.
+
+| Surface | Inspected capture |
+| --- | --- |
+| Separate comments and collapsed Activity, light | [Native capture](../assets/ui/2026-10-29/task-comments-separate-light.png) |
+| Focused comment menu and updated header, dark | [Native capture](../assets/ui/2026-10-29/task-comment-menu-dark.png) |
+
 ## Conversation overview, 28 October 2026
 
 iPhone 17 Pro simulator, iOS 26.5, existing development client; synthetic conversation and summary in the [overview fixture](../../apps/mobile/scripts/worktree-overview-preview/README.md). Source `7c494f25` plus the mobile overview patch in this commit. Native interactions passed in both appearances and at accessibility-large text, including opening, topic expansion, dismissal, reopening, retry and empty/offline states. Default-size captures below are from the final fixture with the production chat host. Android has bundle/static checks only; no physical-device or live-model acceptance is implied.

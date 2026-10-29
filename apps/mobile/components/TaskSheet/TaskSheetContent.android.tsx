@@ -1,4 +1,5 @@
 import { openContentReport } from '@/lib/reportContent';
+import { shareTask } from '@/lib/shareTask';
 import { useMyUserId } from '@/hooks/useMe';
 import { useSheetStore } from '@/stores/sheetStore';
 import { TaskRecurrenceSection, TaskReminderRows } from './TaskRecurrenceSection.android';
@@ -33,10 +34,10 @@ import {
   MilestoneIcon,
   Plus,
   Repeat2,
+  Share2,
   Sparkles,
   Target,
   UserRound,
-  X,
 } from './taskSheetIcons.android';
 import {
   Button as ComposeButton,
@@ -758,8 +759,12 @@ function CommentBody({
   comment,
   dark,
   onOpenAuthor,
+  onDelete,
+  busy,
 }: {
   comment: Comment;
+  onDelete?: () => void;
+  busy: boolean;
   dark: boolean;
   onOpenAuthor: (handle: string) => void;
 }) {
@@ -797,6 +802,11 @@ function CommentBody({
             {commentAuthorLabel(comment, 'Unknown author')}
           </Text>
         </TextButton>}
+        <ActionsMenu label="Comment actions" actions={[
+          { label: 'Share comment', run: () => void shareTask({ taskId: comment.taskId, commentId: comment.id }) },
+          { label: 'Report comment', run: () => openContentReport('comment', comment.id) },
+          ...(onDelete ? [{ label: 'Delete comment', enabled: !busy, run: onDelete }] : []),
+        ]} />
       </Row>
       <Text color={colors.onSurfaceVariant} style={{ typography: 'labelSmall' }}>
         {requester ? `${requester} · ` : ''}{formatRelativeTime(comment.createdAt)}
@@ -844,13 +854,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
         <Row
           verticalAlignment="center"
           modifiers={[fillMaxWidth(), padding(8, 0, 8, 0)]}>
-          <IconAction
-            icon={require('@/assets/images/lucidity-mark-chalk.png')}
-            iconSize={24}
-            label="Work on task with Lucid"
-            onClick={props.onLucid}
-            enabled={editable}
-          />
+          <IconAction icon={Share2} label="Share task" onClick={() => void shareTask({ taskId: task.id }, task.title)} enabled={!busy} />
           {props.hasParent ? (
             <IconAction
               icon={ChevronLeft}
@@ -886,7 +890,8 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 : []),
             ]}
           />
-          <IconAction icon={X} label="Close task" onClick={props.onClose} enabled={!busy} />
+          <IconAction icon={require('@/assets/images/lucidity-mark-chalk.png')} iconSize={21}
+            label="Work on task with Lucid" onClick={props.onLucid} enabled={editable} />
         </Row>
       )}
       {props.error ? (
@@ -1260,11 +1265,8 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 {!props.commentsLoading && !props.commentsError && !props.comments.length ? <Text>No comments yet.</Text> : null}
                 {commentsWithAnchor(props.comments).map((comment) => (
                   <Column key={comment.id} modifiers={[fillMaxWidth()]}>
-                    <CommentBody comment={comment} dark={props.dark} onOpenAuthor={props.onOpenAuthor} />
-                    <TextButton onClick={() => openContentReport('comment', comment.id)}><Text>Report comment</Text></TextButton>
-                    {canEdit && comment.userId === props.currentUserId ? (
-                      <TextButton enabled={!busy} onClick={() => props.onDeleteComment(comment.id)}><Text>Delete comment</Text></TextButton>
-                    ) : null}
+                    <CommentBody comment={comment} dark={props.dark} onOpenAuthor={props.onOpenAuthor} busy={busy}
+                      onDelete={canEdit && comment.userId === props.currentUserId ? () => props.onDeleteComment(comment.id) : undefined} />
                   </Column>
                 ))}
                 {canEdit ? <TextButton enabled={!busy} onClick={() => setEditor('comment')}><Text>Add comment</Text></TextButton> : null}

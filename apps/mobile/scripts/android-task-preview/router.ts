@@ -8,3 +8,5 @@ const router = { push: navigate, replace: navigate };
 export const useRouter = () => router;
 export const useFocusEffect = useEffect;
 export const Stack = { Screen: () => null };
+
+export const useLocalSearchParams = () => useFixtureNavigation((state) => typeof state.route === "object" ? state.route?.params ?? {} : {});
