@@ -90,9 +90,9 @@ test('private recall is opt-in and searches then reads sources through stdio', {
   const enabled = await connect(t, { recallConfig: config });
   assert.equal((await enabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), true);
   const search = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture' } });
-  assert.equal(search.isError, undefined);
+  assert.equal(search.isError, undefined, JSON.stringify(search));
   const read = await enabled.client.callTool({ name: 'read_recall_source', arguments: { id: 'original', revision: 'one' } });
-  assert.equal(read.isError, undefined);
+  assert.equal(read.isError, undefined, JSON.stringify(read));
   assert.deepEqual(bodies, [{ action: 'search', query: { query: 'architecture' } }, { action: 'read', id: 'original', revision: 'one' }]);
 });
 
