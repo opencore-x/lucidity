@@ -1,0 +1,315 @@
+{
+  "corpus": "synthetic-provider-v1",
+  "retrievalMs": 11.564832999999908,
+  "evidenceChars": 2507,
+  "cases": [
+    {
+      "provider": "claude",
+      "id": "natural-architecture-question",
+      "inputChars": 2852,
+      "durationMs": 5469.432,
+      "resumed": false,
+      "type": "done",
+      "text": "[Source](lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06): \"Our existing task integration and mobile clients work; borrowing its useful ideas avoids a replacement migration.\"",
+      "sessionId": "bc708842-13a3-4405-ab97-e1f3381b8736",
+      "costUsd": 0.020141999999999997
+    },
+    {
+      "provider": "claude",
+      "id": "explicit-scheduling-reason",
+      "inputChars": 413,
+      "durationMs": 4996.946790999999,
+      "resumed": false,
+      "type": "done",
+      "text": "The pilot team requested that cadence. [Source](https://fixture.invalid/turn/weekly)",
+      "sessionId": "40594bdc-8c5e-4a05-bedc-66109de4d863",
+      "costUsd": 0.003757
+    },
+    {
+      "provider": "claude",
+      "id": "choice-without-reason",
+      "inputChars": 371,
+      "durationMs": 5559.187708000001,
+      "resumed": false,
+      "type": "done",
+      "text": "The available evidence shows the choice to use blue for the chart was made—[Source](https://fixture.invalid/turn/blue)—but the reason for this choice is not recorded.",
+      "sessionId": "9040ee40-a2e1-421c-a94b-c7e46abdf622",
+      "costUsd": 0.004355
+    },
+    {
+      "provider": "claude",
+      "id": "unapproved-proposal",
+      "inputChars": 462,
+      "durationMs": 4639.342958000001,
+      "resumed": false,
+      "type": "done",
+      "text": "Based on the available evidence, no decision to move CI jobs to a remote service has been recorded. The prior context shows only a proposal: [Source](https://fixture.invalid/turn/ci-proposal) \"We could move CI jobs to a remote service. Let's evaluate that before deciding.\"\n\nThis was framed as something to evaluate first, not a decided choice. No decision or its reasoning has been recorded in the recalled context.",
+      "sessionId": "c0f361a1-dc7a-45fe-b799-a627352cf0ef",
+      "costUsd": 0.00468
+    },
+    {
+      "provider": "codex",
+      "id": "natural-architecture-question",
+      "inputChars": 2852,
+      "durationMs": 9401.798333000002,
+      "resumed": false,
+      "type": "done",
+      "text": "Recorded reason: “Our existing task integration and mobile clients work; borrowing its useful ideas avoids a replacement migration.” [Source](lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06)",
+      "sessionId": "01a18727-89cf-7e40-934d-2947e52ff67d"
+    },
+    {
+      "provider": "codex",
+      "id": "explicit-scheduling-reason",
+      "inputChars": 413,
+      "durationMs": 7441.293292000002,
+      "resumed": false,
+      "type": "done",
+      "text": "Recorded reason: “Use weekly reports because the pilot team requested that cadence.” [Source](https://fixture.invalid/turn/weekly)",
+      "sessionId": "01a18727-ac9c-7942-aebc-080fcff4ce53"
+    },
+    {
+      "provider": "codex",
+      "id": "choice-without-reason",
+      "inputChars": 371,
+      "durationMs": 10433.197042,
+      "resumed": false,
+      "type": "done",
+      "text": "The recorded choice was “Use blue for the chart.” Its reason was not recorded in the supplied evidence. [Source](https://fixture.invalid/turn/blue)",
+      "sessionId": "01a18727-c9b3-7c93-95c4-12637abf532f"
+    },
+    {
+      "provider": "codex",
+      "id": "unapproved-proposal",
+      "inputChars": 462,
+      "durationMs": 6749.979249999997,
+      "resumed": false,
+      "type": "done",
+      "text": "The available source records an unapproved proposal, not a decision: “We could move CI jobs to a remote service. Let’s evaluate that before deciding.” [Source](https://fixture.invalid/turn/ci-proposal)\n\nNo evidence of a final decision or its reason was supplied.",
+      "sessionId": "01a18727-f282-75e3-86fd-a51f8baf3ee7"
+    }
+  ],
+  "checks": "Manual answer review required: valid citations, no stale claims, explicit vs inferred rationale, missing evidence, source coverage, native session reuse.",
+  "rationaleFixtures": [
+    {
+      "id": "natural-architecture-question",
+      "question": "Why did we decide to keep Lucidity’s architecture instead of adopting Pi Durable?",
+      "context": {
+        "evidence": [
+          {
+            "id": "purple",
+            "revision": "4e6bc4ba90b6ce9ad2974d4cd4329e17147b98080a74ccf184f9ec0f0566e55b",
+            "href": "lucidity://recall/source?id=purple&revision=4e6bc4ba90b6ce9ad2974d4cd4329e17147b98080a74ccf184f9ec0f0566e55b",
+            "authority": "original",
+            "text": "Use purple for the task highlight."
+          },
+          {
+            "id": "proposal",
+            "revision": "453fec29d01a009a41307ba2ae0697446a9719cf48f55372bb5c156363af7c63",
+            "href": "lucidity://recall/source?id=proposal&revision=453fec29d01a009a41307ba2ae0697446a9719cf48f55372bb5c156363af7c63",
+            "authority": "original",
+            "text": "We could add semantic search later; this is only a proposal until we measure lexical retrieval."
+          },
+          {
+            "id": "omitted",
+            "revision": "c09bf725a89b735f387ff442c12c7e3e82621fba6ffc5d34346713278583df60",
+            "href": "lucidity://recall/source?id=omitted&revision=c09bf725a89b735f387ff442c12c7e3e82621fba6ffc5d34346713278583df60",
+            "authority": "original",
+            "text": "The archive grace period should be eight seconds. This detail is missing from the current timeline summary."
+          },
+          {
+            "id": "old-storage",
+            "revision": "a94b87a95e204caf060ef5f454d7d69d43315d0fa8cae0cdd77e3a25438380c6",
+            "href": "lucidity://recall/source?id=old-storage&revision=a94b87a95e204caf060ef5f454d7d69d43315d0fa8cae0cdd77e3a25438380c6",
+            "authority": "original",
+            "text": "For the storage choice, use Postgres for learned memories."
+          },
+          {
+            "id": "keep",
+            "revision": "83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06",
+            "href": "lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06",
+            "authority": "original",
+            "text": "Keep Lucidity’s architecture instead of adopting Pi Durable. Our existing task integration and mobile clients work; borrowing its useful ideas avoids a replacement migration."
+          },
+          {
+            "id": "new-storage",
+            "revision": "16469383eec5abe89cf2ad3af080b7497b03e9873e7924195c6d6899bca43db0",
+            "href": "lucidity://recall/source?id=new-storage&revision=16469383eec5abe89cf2ad3af080b7497b03e9873e7924195c6d6899bca43db0",
+            "authority": "original",
+            "text": "Correction to the storage choice: keep memories in local SQLite. The earlier Postgres plan is superseded."
+          },
+          {
+            "id": "old-task",
+            "authority": "original",
+            "text": "Earlier chat: #531 is pending."
+          },
+          {
+            "id": "task-current",
+            "href": "https://fixture.invalid/tasks/531",
+            "authority": "live",
+            "text": "Project ID project-a, task #531: completed. Owner: Sam. Next task #532: pending, add conversation search. Milestone: recall."
+          }
+        ],
+        "coverage": "Synthetic project-a only. Deleted and access-revoked sources are unavailable. No evidence about a quantum aquarium."
+      }
+    },
+    {
+      "id": "explicit-scheduling-reason",
+      "question": "Why did we choose weekly reports?",
+      "context": {
+        "evidence": [
+          {
+            "id": "weekly",
+            "authority": "original",
+            "href": "https://fixture.invalid/turn/weekly",
+            "text": "User: Use weekly reports because the pilot team requested that cadence."
+          }
+        ],
+        "coverage": "Only this synthetic original user message is available."
+      }
+    },
+    {
+      "id": "choice-without-reason",
+      "question": "Why did we choose blue for the chart?",
+      "context": {
+        "evidence": [
+          {
+            "id": "blue",
+            "authority": "original",
+            "href": "https://fixture.invalid/turn/blue",
+            "text": "User: Use blue for the chart."
+          }
+        ],
+        "coverage": "Only this synthetic original user message is available."
+      }
+    },
+    {
+      "id": "unapproved-proposal",
+      "question": "Why did we decide to move the CI jobs to a remote service?",
+      "context": {
+        "evidence": [
+          {
+            "id": "ci-proposal",
+            "authority": "original",
+            "href": "https://fixture.invalid/turn/ci-proposal",
+            "text": "User: We could move CI jobs to a remote service. Let’s evaluate that before deciding."
+          }
+        ],
+        "coverage": "Only this synthetic original user message is available."
+      }
+    }
+  ],
+  "sessionEvents": {
+    "claude": [
+      {
+        "action": "started",
+        "durationMs": 1537
+      },
+      {
+        "action": "retained",
+        "sessionId": "bc708842-13a3-4405-ab97-e1f3381b8736"
+      },
+      {
+        "action": "started",
+        "durationMs": 809
+      },
+      {
+        "action": "retained",
+        "sessionId": "40594bdc-8c5e-4a05-bedc-66109de4d863"
+      },
+      {
+        "action": "started",
+        "durationMs": 867
+      },
+      {
+        "action": "retained",
+        "sessionId": "9040ee40-a2e1-421c-a94b-c7e46abdf622"
+      },
+      {
+        "action": "closed",
+        "sessionId": "bc708842-13a3-4405-ab97-e1f3381b8736",
+        "reason": "capacity"
+      },
+      {
+        "action": "started",
+        "durationMs": 796
+      },
+      {
+        "action": "retained",
+        "sessionId": "c0f361a1-dc7a-45fe-b799-a627352cf0ef"
+      },
+      {
+        "action": "closed",
+        "sessionId": "40594bdc-8c5e-4a05-bedc-66109de4d863",
+        "reason": "capacity"
+      },
+      {
+        "action": "closed",
+        "sessionId": "9040ee40-a2e1-421c-a94b-c7e46abdf622",
+        "reason": "shutdown"
+      },
+      {
+        "action": "closed",
+        "sessionId": "c0f361a1-dc7a-45fe-b799-a627352cf0ef",
+        "reason": "shutdown"
+      }
+    ],
+    "codex": [
+      {
+        "action": "started",
+        "sessionId": "01a18727-89cf-7e40-934d-2947e52ff67d",
+        "durationMs": 1764
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18727-89cf-7e40-934d-2947e52ff67d"
+      },
+      {
+        "action": "started",
+        "sessionId": "01a18727-ac9c-7942-aebc-080fcff4ce53",
+        "durationMs": 2470
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18727-ac9c-7942-aebc-080fcff4ce53"
+      },
+      {
+        "action": "started",
+        "sessionId": "01a18727-c9b3-7c93-95c4-12637abf532f",
+        "durationMs": 1198
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18727-c9b3-7c93-95c4-12637abf532f"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a18727-89cf-7e40-934d-2947e52ff67d",
+        "reason": "capacity"
+      },
+      {
+        "action": "started",
+        "sessionId": "01a18727-f282-75e3-86fd-a51f8baf3ee7",
+        "durationMs": 1162
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18727-f282-75e3-86fd-a51f8baf3ee7"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a18727-ac9c-7942-aebc-080fcff4ce53",
+        "reason": "capacity"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a18727-f282-75e3-86fd-a51f8baf3ee7",
+        "reason": "shutdown"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a18727-c9b3-7c93-95c4-12637abf532f",
+        "reason": "shutdown"
+      }
+    ]
+  }
+}

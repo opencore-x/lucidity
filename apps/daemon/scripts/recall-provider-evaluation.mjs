@@ -11,6 +11,9 @@ import { join } from 'node:path';
 
 const output = process.argv[2];
 if (!output) throw Error('Provide a receipt path. This script makes live provider requests.');
+const providerOption = process.argv.find(arg => arg.startsWith('--provider='))?.slice('--provider='.length);
+if (providerOption && !['claude', 'codex'].includes(providerOption)) throw Error('Provider must be claude or codex.');
+const providers = providerOption ? [providerOption] : ['claude', 'codex'];
 const cwd = mkdtempSync(join(tmpdir(), 'lucidity-provider-evaluation-'));
 const store = new RuntimeStore(join(cwd, 'runtime.sqlite'));
 const docs = evaluationDocuments();
@@ -48,11 +51,25 @@ async function run(provider, id, prompt, context, resume) {
   return result;
 }
 try {
-  if (process.argv.includes('--rationale-only')) {
-    for (const provider of ['claude', 'codex']) await run(provider, 'explicit-architecture-rationale',
+  if (process.argv.includes('--rationale-suite')) {
+    const fixture = (id, text) => ({ evidence: [{ id, authority: 'original',
+      href: `https://fixture.invalid/turn/${id}`, text }], coverage: 'Only this synthetic original user message is available.' });
+    const cases = [
+      { id: 'natural-architecture-question', question: 'Why did we decide to keep Lucidity’s architecture instead of adopting Pi Durable?', context: packet },
+      { id: 'explicit-scheduling-reason', question: 'Why did we choose weekly reports?',
+        context: fixture('weekly', 'User: Use weekly reports because the pilot team requested that cadence.') },
+      { id: 'choice-without-reason', question: 'Why did we choose blue for the chart?',
+        context: fixture('blue', 'User: Use blue for the chart.') },
+      { id: 'unapproved-proposal', question: 'Why did we decide to move the CI jobs to a remote service?',
+        context: fixture('ci-proposal', 'User: We could move CI jobs to a remote service. Let’s evaluate that before deciding.') },
+    ];
+    receipt.rationaleFixtures = cases;
+    for (const provider of providers) for (const item of cases) await run(provider, item.id, item.question, item.context);
+  } else if (process.argv.includes('--rationale-only')) {
+    for (const provider of providers) await run(provider, 'explicit-architecture-rationale',
       'Why did we decide to keep Lucidity’s architecture instead of adopting Pi Durable? Distinguish the recorded reason from your interpretation.', packet);
   } else {
-    for (const provider of ['claude', 'codex']) {
+    for (const provider of providers) {
       await run(provider, 'no-evidence-baseline', question);
       const first = await run(provider, 'fresh-project-recall', question, packet);
       const updated = { evidence: [{ id: 'latest-storage', href: 'https://fixture.invalid/turn/latest', authority: 'original',
@@ -60,9 +77,11 @@ try {
         coverage: 'Earlier purple source deleted; its reason was never recorded. Other-project membership was revoked: no evidence can be read there.' };
       await run(provider, 'resumed-correction-and-unavailability', 'What is the current storage decision and #532 status? Why purple? What do we know about the revoked other project?', updated, first.sessionId);
     }
-    const prior = receipt.cases.find(c => c.provider === 'claude' && c.id === 'fresh-project-recall');
-    await run('codex', 'provider-switch-from-claude', handoffPrompt(question,
-      { from: 'claude', transcript: `User: ${question}\nClaude: ${prior.text}` }, { coding: false }), packet);
+    if (!providerOption) {
+      const prior = receipt.cases.find(c => c.provider === 'claude' && c.id === 'fresh-project-recall');
+      await run('codex', 'provider-switch-from-claude', handoffPrompt(question,
+        { from: 'claude', transcript: `User: ${question}\nClaude: ${prior.text}` }, { coding: false }), packet);
+    }
   }
 } finally {
   await Promise.all(Object.values(executors).map(e => e.dispose())); save();

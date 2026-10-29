@@ -19,11 +19,19 @@ The suite covers an old storage decision corrected later, a live completed task 
 | Deleted/revoked evidence | Both acknowledged missing source/access; no other-project details were supplied. |
 | Provider switch | Codex cited the same originals and current task record after the Claude handoff. |
 | Citations | Initial Claude Haiku omitted most source links. After policy clarification, both providers' linked claims resolved to the supplied fixture IDs/revisions. |
-| Rationale fidelity | Codex separated recorded reasons from its interpretation. Claude Haiku cited the correct architecture source but still expanded migration avoidance into an unstated financial cost/risk claim, even after a second instruction change. **This remains an answer-quality limitation; do not describe this evaluation as a perfect pass.** |
+| Rationale fidelity | Codex separated recorded reasons from its interpretation. Claude Haiku cited the correct architecture source but still expanded migration avoidance into an unstated financial cost/risk claim, even after a second instruction change. **The initial evaluation was not a perfect pass.** The later rationale follow-up below records the correction and its limits. |
 
 Claude was explicitly tested with `haiku`; Codex used the installed provider default. Results do not establish quality for every model. The initial Codex baseline mentioned a hosting account from its private runtime instructions; the no-tools private session was not hermetic. Shared invocations use the separate `isolateContext` path, with private recall disabled and its own tests. No private conversations were searched or included in this corpus.
 
 The clarified production policy requires nearby Markdown citations, distinguishes a choice from its reason, labels added interpretations, and describes unsuccessful searches as incomplete evidence rather than proof that a decision never existed. Source opening lets the user inspect the actual statement; prompt instructions do not guarantee perfect faithfulness.
+
+## Rationale follow-up
+
+The later four-case suite uses the user's natural architecture question, an unrelated explicit scheduling reason, a choice without a reason and an unapproved CI proposal. The [unchanged-policy baseline](recall-rationale-baseline-expanded-2026-10-29.json) reproduced Haiku adding migration "risk and overhead without corresponding benefit" beyond the recorded reason. It also omitted links in two cases.
+
+The policy now ends factual why answers at the quoted evidence, permits added interpretation only when requested, and reinforces source-link coverage and Markdown syntax. Its teaching examples use batches and fonts rather than the evaluation's reports and chart color. The [first revision](recall-rationale-revised-expanded-2026-10-29.json) removed the architecture embellishment but still omitted two citations. The [link clarification](recall-rationale-links-expanded-2026-10-29.json) supplied all references but Haiku rendered the architecture URL as `[URL]`, not a clickable Markdown link. The final clarification explicitly requires `[Source](URL)`.
+
+In the [final eight-answer run](recall-rationale-markdown-expanded-2026-10-29.json), both providers stayed within the recorded reasons, identified the missing reason, and rejected the premise that the CI proposal had been approved. All eight answers included Markdown citations resolving to the supplied evidence, checked programmatically. Haiku paraphrased the short scheduling reason rather than quoting it literally, but added no rationale. The observed architecture embellishment and missing-link cases are addressed in this run; this is a small repeated synthetic evaluation, not a guarantee against future unsupported claims or a held-out quality score. The older failures above remain evidence of the original behavior. Runtime build and the two retained-context/bounded-evidence regression tests pass.
 
 ## Measurements
 
@@ -44,6 +52,9 @@ Build `packages/shared`, `packages/runtime` and `apps/daemon`, then run:
 ```sh
 node apps/daemon/scripts/recall-provider-evaluation.mjs .context/provider-evaluation.json
 node apps/daemon/scripts/recall-provider-evaluation.mjs .context/provider-rationale.json --rationale-only
+node apps/daemon/scripts/recall-provider-evaluation.mjs .context/provider-rationale-suite.json --rationale-suite
+# Optional: isolate one provider while debugging a failure.
+node apps/daemon/scripts/recall-provider-evaluation.mjs .context/provider-rationale-claude.json --rationale-suite --provider=claude
 ```
 
 This opt-in command requires both local subscriptions and makes live inference requests. It uses temporary SQLite data and a temporary working directory, disposes provider processes, and writes the receipt to the supplied path. Citation IDs resolve against its fixture store; the synthetic links deliberately do not claim a real paired computer or account.
