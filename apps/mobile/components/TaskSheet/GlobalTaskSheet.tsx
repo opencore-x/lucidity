@@ -74,6 +74,7 @@ import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks
 import { useTaskActivity } from '@/hooks/useTaskActivity';
 import { useMe, useMyUserId } from '@/hooks/useMe';
 import { taskTimeline } from '@/lib/taskActivity';
+import { commentsWithAnchor } from '@/lib/commentLinks';
 import { TaskActivityRow } from './TaskActivityRow';
 import { useUser } from '@clerk/clerk-expo';
 import { StatusPill } from '@/components/TaskSheet/StatusPill';
@@ -437,103 +438,72 @@ function CommentRow({
   );
 }
 
-/**
- * The task's comments and changes in a collapsible inset-grouped section.
- * Comment creation lives in a separate section so collapsing the timeline keeps
- * the shared floating composer accessible.
- */
-function ActivitySection({
-  taskId,
-  readOnly = false,
-}: {
+function CommentsSection({ taskId, readOnly, onAdd }: {
   taskId: string;
-  readOnly?: boolean;
+  readOnly: boolean;
+  onAdd: () => void;
 }) {
   const { user } = useUser();
   const comments = useComments(taskId);
-  const activity = useTaskActivity(taskId);
   const me = useMe();
   const { deleteComment } = useUndoableDeleteComment();
   const router = useRouter();
-
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
-  // Tapping a comment author opens their profile — the entry point #244 was built for.
-  // Only offered when they have a handle, since that's what the route keys on.
-  const openProfile = React.useCallback(
-    (handle: string) => router.push(`/profile/${handle}`),
-    [router],
-  );
-
-  const list = taskTimeline(comments.data ?? [], activity.data?.pages.flatMap((page) => page.events) ?? []);
-  const [expanded, setExpanded] = React.useState(true);
-  const renderEntry = (entry: (typeof list)[number]) => entry.kind === 'event' ? (
-    <TaskActivityRow key={entry.id} event={entry.event} />
-  ) : (
+  const list = commentsWithAnchor(comments.data ?? []);
+  const renderComment = (comment: Comment) => (
     <CommentRow
-      key={entry.id}
-      comment={entry.comment}
-      displayName={commentAuthorLabel(entry.comment, userName)}
-      avatarUrl={entry.comment.authorAvatarUrl ?? null}
-      deletable={!readOnly && entry.comment.userId === me.data?.id}
-      onPressAuthor={entry.comment.authorHandle ? () => openProfile(entry.comment.authorHandle!) : undefined}
+      key={comment.id}
+      comment={comment}
+      displayName={commentAuthorLabel(comment, userName)}
+      avatarUrl={comment.authorAvatarUrl ?? null}
+      deletable={!readOnly && comment.userId === me.data?.id}
+      onPressAuthor={comment.authorHandle ? () => router.push(`/profile/${comment.authorHandle}`) : undefined}
     />
   );
+  return (
+    <Section title="Comments">
+      {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
+      {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
+      {comments.isSuccess && !list.length ? <Text>No comments yet.</Text> : null}
+      {readOnly ? list.map(renderComment) : (
+        <List.ForEach onDelete={(indices) => {
+          indices.forEach((i) => {
+            const comment = list[i];
+            if (comment?.userId === me.data?.id) deleteComment(taskId, comment.id);
+          });
+        }}>
+          {list.map(renderComment)}
+        </List.ForEach>
+      )}
+      {readOnly ? null : <Button label="Add Comment" systemImage="plus.circle.fill" onPress={onAdd} />}
+    </Section>
+  );
+}
 
+function ActivitySection({ taskId }: { taskId: string }) {
+  const activity = useTaskActivity(taskId);
+  const list = taskTimeline([], activity.data?.pages.flatMap((page) => page.events) ?? []);
+  const [expanded, setExpanded] = React.useState(true);
   return (
     <Section>
-      {/* Header doubles as the collapse toggle (insetGrouped can't use the native
-          collapsible Section, which is sidebar-only). */}
-      <HStack
-        spacing={6}
-        modifiers={[
-          contentShape(shapes.rectangle()),
-          padding({ leading: 4, top: 2, bottom: 2 }),
-          onTapGesture(() => setExpanded((e) => !e)),
-        ]}>
-        <Image systemName="bubble.left" size={ICON_SIZE - 4} color={MENU_VALUE_GRAY} />
-        <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>
-          Activity
-        </Text>
-        <Spacer />
-        <Image
-          systemName={expanded ? 'chevron.down' : 'chevron.right'}
-          size={13}
-          color={MENU_VALUE_GRAY}
-        />
-      </HStack>
-
-      {expanded ? (
-        <>
-          {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
-          {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
-          {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
-          {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
-          {activity.hasNextPage ? (
-            <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
-              onPress={() => void activity.fetchNextPage()}
-              modifiers={[disabled(activity.isFetching)]} />
-          ) : null}
-          {comments.data && activity.data && !list.length ? <Text>No activity yet.</Text> : null}
-          {list.length > 0 ? (
-            readOnly ? (
-              // Plain rows (no ForEach) so swipe-to-delete is gone, not just inert.
-              list.map(renderEntry)
-            ) : (
-              <List.ForEach
-                onDelete={(indices) => {
-                  indices.forEach((i) => {
-                    const entry = list[i];
-                    if (entry?.kind === 'comment' && entry.comment.userId === me.data?.id) {
-                      deleteComment(taskId, entry.comment.id);
-                    }
-                  });
-                }}>
-                {list.map(renderEntry)}
-              </List.ForEach>
-            )
-          ) : null}
-        </>
-      ) : null}
+      <Button onPress={() => setExpanded((value) => !value)} modifiers={[buttonStyle('plain')]}>
+        <HStack spacing={6} modifiers={[frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>
+          <Image systemName="clock.arrow.circlepath" size={ICON_SIZE - 4} color={MENU_VALUE_GRAY} />
+          <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Activity</Text>
+          <Spacer />
+          <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={13} color={MENU_VALUE_GRAY} />
+        </HStack>
+      </Button>
+      {expanded ? <>
+        {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+        {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
+        {activity.hasNextPage ? (
+          <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
+            onPress={() => void activity.fetchNextPage()} modifiers={[disabled(activity.isFetching)]} />
+        ) : null}
+        {activity.isSuccess && !list.length ? <Text>No activity yet.</Text> : null}
+        {list.map((entry) => entry.kind === 'event' ? <TaskActivityRow key={entry.id} event={entry.event} /> : null)}
+      </> : null}
     </Section>
   );
 }
@@ -1166,19 +1136,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
 
             {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
 
-            <ActivitySection taskId={task.id} readOnly={readOnly} />
-
-            {readOnly ? null : (
-              <Section>
-                <HStack
-                  spacing={12}
-                  modifiers={[contentShape(shapes.rectangle()), onTapGesture(addComment)]}>
-                  <Image systemName="plus.circle.fill" size={22} color={ICON_BLUE} />
-                  <Text modifiers={[foregroundStyle(ICON_BLUE)]}>Add Comment</Text>
-                  <Spacer />
-                </HStack>
-              </Section>
-            )}
+            <CommentsSection taskId={task.id} readOnly={readOnly} onAdd={addComment} />
+            <ActivitySection taskId={task.id} />
 
             <Section>
               <Button label="Report task" onPress={() => openContentReport('task', task.id)} />

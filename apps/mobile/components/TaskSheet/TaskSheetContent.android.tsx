@@ -10,6 +10,7 @@ import { FocusedCommentView } from './FocusedCommentView.android';
 import { MentionCommentBody } from './MentionCommentBody.android';
 import { LucidCommentStatus } from './LucidCommentStatus.android';
 import { taskTimeline } from '@/lib/taskActivity';
+import { commentsWithAnchor } from '@/lib/commentLinks';
 import { TaskActivityRow } from './TaskActivityRow.android';
 import {
   Image as RNImage,
@@ -29,7 +30,6 @@ import {
   Ellipsis,
   Flag,
   Folder,
-  MessageCircle,
   MilestoneIcon,
   Plus,
   Repeat2,
@@ -260,6 +260,7 @@ export type TaskSheetContentProps = {
   loading: boolean;
   commentsLoading: boolean;
   commentsError: boolean;
+  onRetryComments: () => void;
   assigneesLoading: boolean;
   milestonesLoading: boolean;
   busy: boolean;
@@ -812,7 +813,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
   const { task, allTasks, canEdit, busy, onUpdate, onEditingChange } = props;
   const colors = useMaterialColors();
   const [editor, setEditor] = React.useState<EditorMode | null>(null);
-  const [commentsExpanded, setCommentsExpanded] = React.useState(false);
+  const [activityExpanded, setActivityExpanded] = React.useState(false);
   const [detailsExpanded, setDetailsExpanded] = React.useState(false);
   const [picker, setPicker] = React.useState<'due' | null>(
     null
@@ -834,7 +835,6 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
     if (editor === 'title') return onUpdate({ title: text.trim() });
     if (editor === 'description') return onUpdate({ description: text.trim() ? text : null });
     const saved = await props.onCreate(editor === 'comment' ? 'comment' : 'subtask', text.trim(), editor === 'comment' ? props.focusCommentId : undefined);
-    if (saved && editor === 'comment') setCommentsExpanded(true);
     return saved;
   };
 
@@ -1251,69 +1251,44 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
           </Section>
 
           {canEdit && props.onCaptureUpdated ? <SmartCaptureSection task={task} onUpdated={props.onCaptureUpdated} onOpen={props.onOpenSubtask} /> : null}
-          <Column verticalArrangement={{ spacedBy: 12 }} modifiers={[fillMaxWidth()]}>
-            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={!editable} /> : null}
-            <Surface
-              color="transparent"
-              onClick={() => setCommentsExpanded((open) => !open)}
-              enabled={!busy}
-              modifiers={[fillMaxWidth(), testID('task-comments')]}>
-              <Row
-                verticalAlignment="center"
-                horizontalArrangement={{ spacedBy: 10 }}
-                modifiers={[
-                  fillMaxWidth(),
-                  defaultMinSize({ minHeight: 48 }),
-                  padding(0, 8, 0, 8),
-                ]}>
-                <TaskIcon icon={MessageCircle} />
-                <Text style={{ fontWeight: '500' }} modifiers={[weight(1)]}>
-                  Activity
-                </Text>
-                <TaskIcon icon={commentsExpanded ? ChevronUp : ChevronRight} size={16} />
-              </Row>
-            </Surface>
-            {commentsExpanded ? (
-              <Column verticalArrangement={{ spacedBy: 16 }} modifiers={[fillMaxWidth()]}>
+          {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={!editable} /> : null}
+          <Section title="Comments">
+            <PropertyGroup>
+              <Column verticalArrangement={{ spacedBy: 16 }} modifiers={[fillMaxWidth(), padding(16, 16, 16, 16)]}>
                 {props.commentsLoading ? <Text>Loading comments…</Text> : null}
-                {props.activity.loading ? <Text>{props.activity.offline ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
-                {props.activity.error ? (
-                  <TextButton onClick={props.activity.onRetry}><Text>Couldn’t load changes. Retry</Text></TextButton>
-                ) : null}
-                {props.activity.hasMore ? (
-                  <TextButton enabled={!props.activity.loadingMore} onClick={props.activity.onLoadMore}>
-                    <Text>{props.activity.loadingMore ? 'Loading earlier changes…' : 'Load earlier changes'}</Text>
-                  </TextButton>
-                ) : null}
-                {!props.commentsLoading && !props.commentsError && !props.activity.loading && !props.activity.error
-                  && !props.comments.length && !props.activity.events.length ? <Text>No activity yet.</Text> : null}
-                {taskTimeline(props.comments, props.activity.events).map((entry) => entry.kind === 'event' ? (
-                  <TaskActivityRow key={entry.id} event={entry.event} />
-                ) : (
-                  <Column key={entry.id} modifiers={[fillMaxWidth()]}>
-                    <CommentBody
-                      comment={entry.comment}
-                      dark={props.dark}
-                      onOpenAuthor={props.onOpenAuthor}
-                    />
-                    <TextButton onClick={() => openContentReport('comment', entry.comment.id)}>
-                      <Text>Report comment</Text>
-                    </TextButton>
-                    {canEdit && entry.comment.userId === props.currentUserId ? (
-                      <TextButton enabled={!busy} onClick={() => props.onDeleteComment(entry.comment.id)}>
-                        <Text>Delete comment</Text>
-                      </TextButton>
+                {props.commentsError ? <TextButton onClick={props.onRetryComments}><Text>Couldn’t load comments. Retry</Text></TextButton> : null}
+                {!props.commentsLoading && !props.commentsError && !props.comments.length ? <Text>No comments yet.</Text> : null}
+                {commentsWithAnchor(props.comments).map((comment) => (
+                  <Column key={comment.id} modifiers={[fillMaxWidth()]}>
+                    <CommentBody comment={comment} dark={props.dark} onOpenAuthor={props.onOpenAuthor} />
+                    <TextButton onClick={() => openContentReport('comment', comment.id)}><Text>Report comment</Text></TextButton>
+                    {canEdit && comment.userId === props.currentUserId ? (
+                      <TextButton enabled={!busy} onClick={() => props.onDeleteComment(comment.id)}><Text>Delete comment</Text></TextButton>
                     ) : null}
                   </Column>
                 ))}
+                {canEdit ? <TextButton enabled={!busy} onClick={() => setEditor('comment')}><Text>Add comment</Text></TextButton> : null}
+              </Column>
+            </PropertyGroup>
+          </Section>
+          <PropertyGroup>
+            <Surface color="transparent" onClick={() => setActivityExpanded((open) => !open)} modifiers={[fillMaxWidth(), testID('task-activity')]}>
+              <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 10 }} modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 48 }), padding(16, 8, 16, 8)]}>
+                <TaskIcon icon={Repeat2} />
+                <Text style={{ fontWeight: '500' }} modifiers={[weight(1)]}>Activity</Text>
+                <TaskIcon icon={activityExpanded ? ChevronUp : ChevronRight} size={16} />
+              </Row>
+            </Surface>
+            {activityExpanded ? (
+              <Column verticalArrangement={{ spacedBy: 16 }} modifiers={[fillMaxWidth(), padding(16, 16, 16, 16)]}>
+                {props.activity.loading ? <Text>{props.activity.offline ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+                {props.activity.error ? <TextButton onClick={props.activity.onRetry}><Text>Couldn’t load changes. Retry</Text></TextButton> : null}
+                {props.activity.hasMore ? <TextButton enabled={!props.activity.loadingMore} onClick={props.activity.onLoadMore}><Text>{props.activity.loadingMore ? 'Loading earlier changes…' : 'Load earlier changes'}</Text></TextButton> : null}
+                {!props.activity.loading && !props.activity.error && !props.activity.events.length ? <Text>No activity yet.</Text> : null}
+                {taskTimeline([], props.activity.events).map((entry) => entry.kind === 'event' ? <TaskActivityRow key={entry.id} event={entry.event} /> : null)}
               </Column>
             ) : null}
-            {canEdit ? (
-              <TextButton enabled={!busy} onClick={() => setEditor('comment')}>
-                <Text>Add comment</Text>
-              </TextButton>
-            ) : null}
-          </Column>
+          </PropertyGroup>
         </LazyColumn>
       )}
       {props.undoMessage ? (
