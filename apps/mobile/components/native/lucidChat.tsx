@@ -1,4 +1,5 @@
 import { FileAttachment } from './FileAttachment';
+import { CodeEmptyState } from '@/components/code/CodeEmptyState';
 import { useIsLargeScreen } from '@/lib/responsive';
 import { useChatStopStore } from '@/stores/chatStopStore';
 import { playVideo } from '@/lib/playVideo';
@@ -1011,6 +1012,7 @@ export function ChatSurface({
   messages,
   emptyHint,
   emptyNote,
+  emptyTip,
   placeholder,
   onSubmit,
   onSteer,
@@ -1048,6 +1050,8 @@ export function ChatSurface({
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
   emptyNote?: EmptyNote;
+  /** A centered mark and one bottom tip for an idle coding conversation. */
+  emptyTip?: string;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
@@ -1392,7 +1396,7 @@ export function ChatSurface({
             </HStack>
             {transcriptOverride ? (
               transcriptOverride
-            ) : messages.length === 0 ? (
+            ) : messages.length === 0 ? emptyTip ? null : (
               // Wrapper so the mode note can sit above whichever empty body applies. With no note
               // this is a single-child VStack — `spacing` never applies, so the layout is byte-for
               // -byte what it was before.
@@ -1445,7 +1449,7 @@ export function ChatSurface({
                       </HStack>
                     ))}
                   </VStack>
-                ) : (
+                ) : emptyHint ? (
                   <UIText
                     modifiers={[
                       foregroundStyle(MUTED),
@@ -1455,7 +1459,7 @@ export function ChatSurface({
                     ]}>
                     {emptyHint}
                   </UIText>
-                )}
+                ) : null}
               </VStack>
             ) : (
               shown.map((m) =>
@@ -1483,6 +1487,10 @@ export function ChatSurface({
           </VStack>
         </ScrollView>
         </React.Profiler>
+        {messages.length === 0 && !transcriptOverride && emptyTip ? (
+          <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
+            bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + (wide ? 0 : fabStackHeight + BOTTOM_STACK_SPACING)} />
+        ) : null}
         {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
             While scrolling history the full composer slides down + fades; it's never fully gone and
             can't get stuck hidden because tapping anywhere in the transcript brings it straight

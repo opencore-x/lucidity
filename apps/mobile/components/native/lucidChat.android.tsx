@@ -1,4 +1,5 @@
 import { FileAttachment } from './FileAttachment';
+import { CodeEmptyState } from '@/components/code/CodeEmptyState';
 import { playVideo } from '@/lib/playVideo';
 import { ArtifactCards } from '@/components/code/artifact-cards';
 import type { DiffChanges } from '@/lib/diffChanges';
@@ -983,6 +984,7 @@ export function ChatSurface({
   messages,
   emptyHint,
   emptyNote,
+  emptyTip,
   placeholder,
   onSubmit,
   onSteer,
@@ -1019,6 +1021,8 @@ export function ChatSurface({
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
   emptyNote?: EmptyNote;
+  /** A centered mark and one bottom tip for an idle coding conversation. */
+  emptyTip?: string;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
@@ -1465,7 +1469,7 @@ export function ChatSurface({
         <Pressable onPress={onTranscriptTap} style={styles.column}>
           {transcriptOverride ? (
             transcriptOverride
-          ) : messages.length === 0 ? (
+          ) : messages.length === 0 ? emptyTip ? null : (
             <View style={styles.emptyStack}>
               {emptyNote ? <EmptyNoteView note={emptyNote} scheme={scheme} /> : null}
               {suggestions && suggestions.length > 0 ? (
@@ -1490,9 +1494,9 @@ export function ChatSurface({
                     </Pressable>
                   ))}
                 </View>
-              ) : (
+              ) : emptyHint ? (
                 <Text style={styles.emptyCentered}>{emptyHint}</Text>
-              )}
+              ) : null}
             </View>
           ) : (
             shown.map((m) =>
@@ -1524,6 +1528,10 @@ export function ChatSurface({
         </Pressable>
       </ScrollView>
 
+      {messages.length === 0 && !transcriptOverride && emptyTip ? (
+        <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
+          bottomInset={bottomReserve + lift + 12} />
+      ) : null}
       {readOnly ? null : (
         <View style={styles.stackAnchor} pointerEvents="box-none">
           <View
