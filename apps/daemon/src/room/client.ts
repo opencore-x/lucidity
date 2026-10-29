@@ -1,6 +1,7 @@
 import type { HarnessFile } from '@lucidity/shared';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
+import { CodingActivityTracker } from './codingActivity.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue } from './turnQueue.js';
 import { WorkPausedError, type WorkAdmission } from '../updates/admission.js';
@@ -1103,6 +1104,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (socket && socket.readyState === WebSocket.OPEN)
       socket.send(JSON.stringify(obj));
   };
+  const codingActivity = new CodingActivityTracker(identity, sendRaw);
+  const activityTimer = setInterval(() => codingActivity.publish(), 60_000);
+  activityTimer.unref?.();
   const publishComputer = () =>
     sendRaw({
       type: 'computer_hello',
@@ -1122,7 +1126,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         STREAM_EVENT_TYPES.has(rec.type) &&
         typeof rec.requestId === 'string'
       ) {
-        publishDurably(turnLogs, { ...rec, requestId: rec.requestId }, inFlight, sendRaw);
+        publishDurably(turnLogs, { ...rec, requestId: rec.requestId }, inFlight, (frame) => {
+          sendRaw(frame);
+          codingActivity.receive(frame);
+        });
         durableQueue?.wake();
         return;
       }
@@ -1217,7 +1224,11 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       turnLogs,
       workspaces: opts.workspaces,
       signal,
-      codeHandler,
+      codeHandler: codeHandler ? (request, context) => {
+        const worker = opts.workspaces?.list(request.repoId).find(w => w.workerId === request.workerId);
+        codingActivity.begin(request, worker?.title ?? (request.workerId ? `Worktree ${request.workerId.slice(0, 8)}` : 'Main'));
+        return codeHandler(request, context);
+      } : undefined,
         cloneHandler,
       queue: executionLanes,
       inFlight,
@@ -1351,6 +1362,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       telemetry.record('open', url);
       log(`connected to ${url}`);
       publishComputer();
+      codingActivity.publish();
       if (opts.updateReadiness) ws.send(JSON.stringify({
         type: 'daemon_update_probe', protocol: DAEMON_UPDATE_PROTOCOL,
         nonce: readinessNonce, version: opts.updateReadiness.version,
@@ -1433,6 +1445,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     durableQueue?.stop();
     for (const controller of inFlight.values()) controller.abort();
     clearInterval(redialWatchdog);
+    clearInterval(activityTimer);
     unsubscribeHealth?.();
     unsubscribeResume?.();
     if (reconnectTimer) {
