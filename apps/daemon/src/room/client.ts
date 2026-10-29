@@ -902,6 +902,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  memoryContext?: () => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
   updateReadiness?: { version: string; changed: (ready: boolean) => void };
@@ -1084,8 +1085,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const url =
     roomUrl(config.apiUrl, config.machineName) +
     `&device=${encodeURIComponent(identity)}`;
-  const askContext = (query?: string) => loadAskContext(config, vault, query, opts.recall);
-  const briefingContext = () => loadBriefingContext(config, vault);
+  const askContext = (query?: string) => loadAskContext(config, vault, query, opts.recall, opts.memoryContext);
+  const briefingContext = () => loadBriefingContext(config, vault, opts.memoryContext);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
   const executionLanes = queue ?? new LaneQueue();
   // The daemon's side of an incident bundle (#314): a rolling connection timeline the

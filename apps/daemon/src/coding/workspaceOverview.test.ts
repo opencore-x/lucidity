@@ -26,6 +26,17 @@ function fixture() {
 }
 const entry = (text: string): OverviewEntry => overviewEntry({ conversationId: 'a', messageId: text, kind: 'prompt' }, 'user', text);
 
+test('forgetting hides saved timelines and prevents regeneration from retained originals', async () => {
+  const f = fixture(), entries = [entry('Private preference')];
+  f.service.read('a', entries);
+  await f.service.drain();
+  assert.ok(f.service.peek('a'));
+  f.store.set('memory-hidden-conversations', 'a', ['forgotten-memory']);
+  assert.equal(f.service.peek('a'), undefined);
+  assert.deepEqual(f.service.read('a', entries, true), { status: 'empty' });
+  assert.equal(f.calls.length, 1);
+});
+
 test('empty conversations do not infer and repeated reads share one isolated generation', async () => {
   const f = fixture();
   assert.equal(f.service.read('a', []).status, 'empty');

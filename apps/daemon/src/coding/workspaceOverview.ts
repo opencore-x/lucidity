@@ -40,10 +40,12 @@ export class WorkspaceOverviews {
     private generate: (input: ExecutorRunInput) => Promise<ExecutorResult>) {}
 
   peek(key: string): ConversationOverview | undefined {
+    if (this.store.get('memory-hidden-conversations', key)) return undefined;
     return this.store.get<SavedOverview>(bucket, key)?.overview;
   }
 
   read(key: string, entries: OverviewEntry[], retry = false): ConversationOverviewState {
+    if (this.store.get('memory-hidden-conversations', key)) return { status: 'empty' };
     if (!entries.length) return { status: 'empty' };
     const saved = this.store.get<SavedOverview>(bucket, key);
     const hash = fingerprint(entries);
@@ -81,6 +83,7 @@ export class WorkspaceOverviews {
         noTools: true, isolateContext: true, effort: 'low', timeoutMs: 90_000,
         outputSchema: z.toJSONSchema(OverviewGenerationSchema, { target: 'draft-7' }),
       });
+      if (this.store.get('memory-hidden-conversations', key)) return;
       const text = result.text.trim().replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```$/, '');
       const content = OverviewGenerationSchema.parse(JSON.parse(text));
       overview = groundedOverview(content, evidence, overview);

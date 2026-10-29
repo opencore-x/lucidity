@@ -46,8 +46,9 @@ export async function loadAskContext(
   vault: Vault,
   query?: string,
   recall?: (query: string) => Promise<string | undefined>,
+  memoryContext?: () => Promise<string | undefined>,
 ): Promise<AskContext> {
-  const memory = memoryFrom(vault);
+  const memory = config.capabilities?.memory ? (memoryContext ? await memoryContext().catch(() => undefined) : memoryFrom(vault)) : undefined;
   const notes = loadNotesContext(config);
   let name = '';
   let context: string | undefined;
@@ -86,8 +87,9 @@ export async function loadAskContext(
 export async function loadBriefingContext(
   config: DaemonConfig,
   vault: Vault,
+  memoryContext?: () => Promise<string | undefined>,
 ): Promise<BriefingContext> {
-  const memory = memoryFrom(vault);
+  const memory = config.capabilities?.memory ? (memoryContext ? await memoryContext().catch(() => undefined) : memoryFrom(vault)) : undefined;
   const notes = loadNotesContext(config);
   let user: Pick<User, 'name' | 'email'> = { name: '', email: '' };
   let tasks: Task[] = [];

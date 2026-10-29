@@ -71,6 +71,7 @@ export function buildLucidityMcpConfig(
           ? [
               'mcp__lucidity__read_memory',
               'mcp__lucidity__remember',
+              'mcp__lucidity__correct_memory',
               'mcp__lucidity__forget',
               'mcp__lucidity__search_conversations',
               'mcp__lucidity__search_personal_context',
@@ -91,7 +92,7 @@ export function buildLucidityMcpConfig(
 
 /** Interactive coding exposes the Lucidity server's tools independently of the companion task dial. */
 export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DIR, privateRecall = true): McpWiring {
-  const configPath = join(directory, 'coding-mcp.json');
+  const configPath = join(directory, privateRecall ? 'coding-mcp.json' : 'invocation-coding-mcp.json');
   writeFileSync(
     configPath,
     JSON.stringify({
@@ -109,7 +110,7 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
               join(homedir(), '.lucidity', 'worktrees'),
             ]),
             ...(config.notesPath ? { LUCIDITY_NOTES_PATH: config.notesPath } : {}),
-            ...(config.capabilities.memory ? { LUCIDITY_VAULT_PATH: config.vaultPath } : {}),
+            LUCIDITY_VAULT_PATH: privateRecall && config.capabilities.memory ? config.vaultPath : '',
           },
         },
       },

@@ -5,10 +5,8 @@ import { createHash as videoAccountHash } from 'node:crypto';
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
-import { ConversationRecall } from './recall/conversations.js';
-import { RecallService } from './recall/service.js';
-import { ProjectRecall } from './recall/projects.js';
-import { PersonalRecall } from './recall/personal.js';
+import { createPrivateRecall } from './recall/factory.js';
+import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
 import { join } from 'node:path';
@@ -32,6 +30,7 @@ import {
   chatAgentFromConfig,
   CONFIG_PATH,
   CONFIG_DIR,
+  TURNS_DIR,
 } from './config.js';
 import { LaneQueue } from './queue.js';
 import { WorkAdmission } from './updates/admission.js';
@@ -247,15 +246,17 @@ async function main(): Promise<void> {
 
   // One-shot mode: run a job once and exit.
   if (args.runNow !== undefined) {
+    const memoryStore = new RuntimeStore(join(TURNS_DIR, 'runtime.sqlite'));
+    const recall = createPrivateRecall(config, memoryStore);
     try {
       const jobName = args.runNow;
       if (jobName === 'briefing') {
         await runJob('briefing', queue, () =>
-          runBriefing(config, executor, deliverer, attention),
+          runBriefing(config, executor, deliverer, attention, undefined, () => recall.memoryContext(), query => recallContext(recall, query)),
         );
       } else if (jobName === 'weekly-review') {
         await runJob('weekly-review', queue, () =>
-          runWeeklyReview(config, executor, deliverer),
+          runWeeklyReview(config, executor, deliverer, () => recall.memoryContext()),
         );
       } else if (jobName === 'extraction') {
         await runJob('extraction', queue, () => runExtraction(config, executor));
@@ -266,6 +267,7 @@ async function main(): Promise<void> {
         process.exit(1);
       }
     } finally {
+      memoryStore.close();
       await Promise.all(Object.values(providers).map((provider) => provider.dispose()));
     }
     return;
@@ -289,6 +291,7 @@ async function main(): Promise<void> {
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
       chatExecutor.run({ ...input, signal: roomController.signal }))));
+  const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
@@ -334,9 +337,10 @@ async function main(): Promise<void> {
       let result: import('./jobs/runner.js').JobResult | undefined;
       await runJob(job.id.replace('builtin:', ''), queue, async () => {
         if (job.id === 'builtin:briefing')
-          result = await runBriefing(config, bounded, deliverer, attention, new SavedWorkflow(automationStore, run.id, signal));
+          result = await runBriefing(config, bounded, deliverer, attention, new SavedWorkflow(automationStore, run.id, signal),
+            () => recall.memoryContext(), query => recallContext(recall, query));
         else if (job.id === 'builtin:weekly-review')
-          result = await runWeeklyReview(config, bounded, deliverer);
+          result = await runWeeklyReview(config, bounded, deliverer, () => recall.memoryContext());
         else if (job.id === 'builtin:goals')
           // Goals composes this run's signal with each draft's cancellation signal.
           result = await runGoalTracking({
@@ -446,16 +450,13 @@ async function main(): Promise<void> {
     mcp: (account, directory) => buildInvocationMcpConfig({ ...config, ...account }, directory),
     executor: chatExecutor, store: turnLogs.runtime, signal: roomController.signal,
     coding: new LucidRepositoryWorker({ admission, store: turnLogs.runtime, workspaces, repos: () => listAllowlist(config),
-      computerId: computerId(), executor, queue, signal: roomController.signal, mcp: codingMcp,
+      computerId: computerId(), executor, queue, signal: roomController.signal, mcp: buildCodingMcpConfig(config, CONFIG_DIR, false),
       model: config.codeModel, effort: config.codeEffort,
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
   });
-  const recall = new RecallService(
-      new ConversationRecall(turnLogs.runtime, workspaces, () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey })),
-      new ProjectRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request),
-      new PersonalRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request, config.notesPath), computerId());
   const chatServer = createChatServer({
+    memoryContext: () => recall.memoryContext(),
     recall,
     recallContext: query => recallContext(recall, query),
     admission,
@@ -501,6 +502,7 @@ async function main(): Promise<void> {
   });
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
+    memoryContext: () => recall.memoryContext(),
     recallService: recall,
     recall: query => recallContext(recall, query),
     admission,

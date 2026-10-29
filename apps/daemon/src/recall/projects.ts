@@ -11,6 +11,10 @@ const taskFields = ['id', 'projectId', 'milestoneId', 'parentTaskId', 'taskNumbe
 /** No cached task authority. Every returned record is hydrated under current API access. */
 export class ProjectRecall {
   constructor(private request: Request) {}
+  async authorize(projectId: string) {
+    const project = await this.request<Entity>(`/api/projects/${segment(projectId)}`);
+    if (project.id !== projectId) throw new Error('Project access is unavailable.');
+  }
 
   private async load(locator: Locator): Promise<RecallDocument | undefined> {
     const { kind, projectId, entityId, parentId } = locator;

@@ -8,10 +8,15 @@ export interface RecallBackend {
   project?: RecallService['project'];
   personalSearch?: RecallService['personalSearch'];
   binding?: () => string;
+  memory?: RecallService['memory'];
 }
 
 export async function recallCommand(recall: RecallBackend, input: unknown) {
   const request = RecallCommandSchema.parse(input);
+  if (request.action === 'memory') {
+    if (!recall.memory) throw new Error('Structured memory is unavailable on this computer.');
+    return recall.memory(request.command);
+  }
   if (request.action === 'search') return recall.search(request.query);
   if (request.action === 'project') {
     if (!recall.project) throw new Error('Project recall is unavailable on this computer.');

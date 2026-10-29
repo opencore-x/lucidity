@@ -23,6 +23,7 @@ import type { AutomationService } from '../automations/service.js';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 
 export interface ChatServerDeps {
+  memoryContext?: () => Promise<string | undefined>;
   recallContext?: (query: string) => Promise<string | undefined>;
   recall?: RecallBackend;
   admission?: WorkAdmission;
@@ -233,7 +234,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     async function buildChatInput(): Promise<ExecutorRunInput> {
       // Both transports use the same fresh context. It is supplied with the user turn,
       // while the persona/tool policy remains stable for a retained provider session.
-      const context = await loadAskContext(config, vault, message, deps.recallContext);
+      const context = await loadAskContext(config, vault, message, deps.recallContext, deps.memoryContext);
       const name = context.user.name ?? '';
       const tools = buildChatToolsNote(
         name,

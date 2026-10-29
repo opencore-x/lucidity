@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { RecallDocument, RecallReadResult } from '@lucidity/shared';
+import { RuntimeStore } from '../runtimeStore.js';
+import { MemoryStore } from './memories.js';
+import { MemoryService } from './memoryService.js';
+
+function fixture(t: test.TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'memory-service-')), runtime = new RuntimeStore(join(root, 'runtime.sqlite'));
+  t.after(() => { runtime.close(); rmSync(root, { recursive: true, force: true }); });
+  const store = new MemoryStore(runtime, () => {});
+  let source: RecallReadResult = { status: 'available', document: { id: 'original', revision: 'one',
+    kind: 'message', authority: 'original', title: 'Original', text: 'Prefers mornings', location: {}, conversationId: 'chat' } };
+  let access = true;
+  const service = new MemoryService(store, { read: async () => source, authorize() {}, project: async () => { if (!access) throw new Error('Revoked'); } }, root);
+  return { root, store, service, change: (value: RecallReadResult) => { source = value; }, revoke: () => { access = false; } };
+}
+const remember = (extra = {}) => ({ action: 'remember', operationId: randomUUID(), text: 'Prefers mornings', key: 'Work hours',
+  certainty: 'explicit', sources: [{ id: 'original', revision: 'one' }], ...extra });
+
+test('changed/deleted sources disappear from context and exports, and are visibly unavailable in inspection', async t => {
+  const f = fixture(t);
+  await f.service.command(remember());
+  assert.match((await f.service.context())!, /Prefers mornings/);
+  for (const status of ['changed', 'unavailable'] as const) {
+    f.change({ status, message: 'Original unavailable' });
+    assert.equal(await f.service.context(), undefined);
+    const result = await f.service.command({ action: 'list' });
+    assert.equal(result.memories[0]?.text, '');
+    assert.equal(result.memories[0]?.evidenceStatus, status);
+    assert.doesNotMatch(readFileSync(join(f.root, 'MEMORY.export.md'), 'utf8'), /Prefers mornings/);
+  }
+});
+test('forget suppresses the supporting conversation, including assistant paraphrases, without deleting originals', async t => {
+  const f = fixture(t);
+  const first = (await f.service.command(remember())).memories[0]!;
+  await f.service.command({ action: 'forget', operationId: randomUUID(), id: first.id, expectedVersion: first.version });
+  assert.equal(await f.service.context(), undefined);
+  assert.equal(f.store.allows({ id: 'assistant-copy', text: 'Morning hours suit you.', conversationId: 'chat' }), false);
+  assert.equal(f.store.allows({ id: 'other', text: 'Unrelated conversation', conversationId: 'other-chat' }), true);
+  assert.doesNotMatch(readFileSync(join(f.root, 'MEMORY.export.md'), 'utf8'), /Prefers mornings/);
+});
+test('summary evidence is rejected and revoked projects cannot expose scoped records', async t => {
+  const f = fixture(t);
+  const doc: RecallDocument = { id: 'original', revision: 'one', kind: 'topic', authority: 'derived', title: 'Summary', text: 'Claim', location: {} };
+  f.change({ status: 'available', document: doc });
+  await assert.rejects(f.service.command(remember()), /original user/);
+  f.change({ status: 'available', document: { ...doc, kind: 'task', authority: 'live', projectId: 'project-a' } });
+  await assert.rejects(f.service.command(remember()), /project scope/);
+  await f.service.command(remember({ projectId: 'project-a' }));
+  f.revoke();
+  await assert.rejects(f.service.command({ action: 'list', projectId: 'project-a' }), /Revoked/);
+  assert.equal(await f.service.context(), undefined);
+});
+
+test('a forget during evidence retrieval wins over pending context and export snapshots', async t => {
+  const f = fixture(t);
+  const saved = (await f.service.command(remember())).memories[0]!;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const service = new MemoryService(f.store, { authorize() {}, project: async () => {}, read: async () => {
+    await gate;
+    return { status: 'available', document: { id: 'original', revision: 'one', title: 'Original', text: saved.text,
+      kind: 'message', authority: 'original', location: {} } };
+  } }, f.root);
+  const pending = service.context();
+  f.store.mutate({ action: 'forget', operationId: randomUUID(), id: saved.id, expectedVersion: saved.version });
+  release();
+  assert.equal(await pending, undefined);
+});

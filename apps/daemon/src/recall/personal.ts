@@ -18,6 +18,7 @@ export class PersonalRecall {
     if (!this.root) throw new Error('No notes vault connected.');
     // Search ignores symlinks and hidden records. Direct source reads enforce the same boundary.
     if (path.split('/').some(p => p.startsWith('.')) || isJournalRecordPath(path)) throw new Error('Not a readable note.');
+    if (/^MEMORY(?:\.export)?\.md$/i.test(path)) throw new Error('Read structured memory through its dedicated controls.');
     const root = realpathSync(this.root), target = realpathSync(resolveInVault(root, path));
     if (!target.startsWith(root + sep) || !statSync(target).isFile()) throw new Error('Note is outside the vault.');
     const note = readNote(root, path);

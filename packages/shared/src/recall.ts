@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ConversationSourceSchema } from './workspaces.js';
+import { MemoryCommandSchema, MemoryResultSchema } from './memory.js';
 
 export const RecallQuerySchema = z.object({
   query: z.string().trim().min(1).max(500),
@@ -39,6 +40,7 @@ export const RecallReadResultSchema = z.discriminatedUnion('status', [
 ]);
 export type RecallReadResult = z.infer<typeof RecallReadResultSchema>;
 export const RecallCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('memory'), command: MemoryCommandSchema }),
   z.object({ action: z.literal('search'), query: RecallQuerySchema }),
   z.object({ action: z.literal('project'), query: RecallQuerySchema }),
   z.object({ action: z.literal('personal'), source: z.enum(['notes', 'journal']), query: RecallQuerySchema }),
@@ -46,7 +48,7 @@ export const RecallCommandSchema = z.discriminatedUnion('action', [
     owner: z.string().max(100).optional(), offset: z.number().int().min(0).max(10_000_000).default(0) }),
 ]);
 export type RecallCommand = z.input<typeof RecallCommandSchema>;
-export const RecallResponseSchema = z.union([RecallReadResultSchema, RecallResultSchema]);
+export const RecallResponseSchema = z.union([RecallReadResultSchema, RecallResultSchema, MemoryResultSchema]);
 export type RecallResponse = z.infer<typeof RecallResponseSchema>;
 export interface RecallResult {
   hits: RecallHit[];

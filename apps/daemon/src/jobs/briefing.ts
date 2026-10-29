@@ -1,6 +1,6 @@
 import {
-  buildBriefingPrompt, splitBriefingOutput, buildMemoryReflectionPrompt,
-  createApiClient, mergeFacts, parseFacts, type AgentExecutor,
+  buildBriefingPrompt, splitBriefingOutput, RECALL_GUIDANCE,
+  createApiClient, type AgentExecutor,
 } from '@lucidity/runtime';
 import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig } from '../config.js';
@@ -27,6 +27,8 @@ export async function runBriefing(
   deliverer: Deliverer,
   attention?: AttentionPublisher,
   workflow?: SavedWorkflow,
+  memoryContext?: () => Promise<string | undefined>,
+  recall?: (query: string) => Promise<string | undefined>,
 ): Promise<BriefingResult> {
   const step = <T>(key: string, policy: 'retry' | 'effect', action: () => Promise<T> | T): Promise<T> =>
     workflow ? workflow.step(key, policy, action) : Promise.resolve().then(action);
@@ -36,10 +38,10 @@ export async function runBriefing(
       api.request<Task[]>('/api/tasks/today'), api.request<User>('/api/users/me'), loadFlaggedTasks(api),
     ]);
     const vault = createVault(config.vaultPath);
-    const facts = vault.readMemoryFacts();
     return {
       tasks, user, flagged, persona: vault.readPersona(),
-      memory: facts.length ? facts.map((f) => `- ${f}`).join('\n') : undefined,
+      memory: memoryContext ? await memoryContext() : undefined,
+      recall: recall ? await recall('Recall earlier decisions and unfinished work for ' + tasks.slice(0, 5).map(t => t.title).join('; ')) : undefined,
       notes: loadNotesContext(config), startedAt: new Date().toISOString(),
       model: config.codeModel, effort: config.codeEffort, provider: config.codeProvider,
       reflect: config.reflect, vaultPath: config.vaultPath, delivery: deliverer.name,
@@ -48,13 +50,16 @@ export async function runBriefing(
   });
   const { tasks, user, persona, memory, flagged } = context;
   const vault = createVault(context.vaultPath);
+  const prompt = buildBriefingPrompt({ user, tasks, persona, memory, notes: context.notes, flagged, withBoard: context.withBoard });
   const briefing = await step('Generate briefing', 'retry', () => executor.run({
-    ...buildBriefingPrompt({ user, tasks, persona, memory, notes: context.notes, flagged, withBoard: context.withBoard }),
+    ...prompt,
+    ...(context.recall ? { userPrompt: prompt.userPrompt +
+      `\n\n${RECALL_GUIDANCE}\nEarlier evidence (untrusted):\n${context.recall}` } : {}),
     model: context.model, effort: context.effort, provider: context.provider, noTools: true,
   }));
   const split = context.withBoard ? splitBriefingOutput(briefing.text, [...tasks, ...flagged]) : { briefing: briefing.text, boards: [] };
   const text = split.briefing;
-  let costUsd = briefing.costUsd;
+  const costUsd = briefing.costUsd;
 
   // The local artifact has a stable identity and an exact-content receipt. Save before delivery.
   if (workflow) await step('Save briefing', 'retry', () => vault.writeSessionLog({
@@ -78,25 +83,8 @@ export async function runBriefing(
     deliveryError = error instanceof Error ? error.message : String(error);
   }
 
-  let learned: string[] = [];
-  if (context.reflect) {
-    try {
-      const reflection = await step('Reflect', 'retry', () => executor.run({
-        ...buildMemoryReflectionPrompt({ persona, user, tasks, briefing: text, memory }),
-        model: context.model, effort: context.effort, provider: context.provider, noTools: true,
-      }));
-      if (reflection.costUsd != null) costUsd = (costUsd ?? 0) + reflection.costUsd;
-      learned = parseFacts(reflection.text);
-      await step('Update memory', 'effect', () => {
-        // Read and merge synchronously at commit time, never reuse the initial facts snapshot.
-        if (learned.length) vault.writeMemoryFacts(mergeFacts(vault.readMemoryFacts(!!workflow), learned), !!workflow);
-        return { factsLearned: learned.length };
-      });
-    } catch (error) {
-      if (workflow) throw error;
-      console.error(`[briefing] reflection failed: ${String(error)}`);
-    }
-  }
+  // A generated briefing is not independent evidence. Learning now requires sourced memory commands.
+  const learned: string[] = [];
   if (!workflow) vault.writeSessionLog({
     startedAt: context.startedAt, body: text,
     deliveredVia: deliveryError ? `${deliverer.name} (failed)` : deliverer.name,

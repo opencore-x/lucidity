@@ -3,10 +3,25 @@ import type { ConversationRecall } from './conversations.js';
 import { ProjectRecall } from './projects.js';
 import { PersonalRecall } from './personal.js';
 import { sourceLocator, checked } from './documents.js';
+import { MemoryStore } from './memories.js';
+import { MemoryService } from './memoryService.js';
+import type { RuntimeStore } from '../runtimeStore.js';
 
 export class RecallService {
+  private memories?: MemoryService;
   constructor(private conversations: ConversationRecall, private projects: ProjectRecall, private personal?: PersonalRecall, private computerId?: string) {}
   binding() { return this.conversations.binding(); }
+  enableMemory(store: RuntimeStore, root: string) {
+    const memories = new MemoryStore(store, () => this.conversations.assertAccount());
+    this.memories = new MemoryService(memories, { authorize: () => this.conversations.assertAccount(),
+      project: id => this.projects.authorize(id), read: (id, revision) => this.original(id, revision) }, root);
+    this.conversations.setFilter(doc => memories.allows(doc));
+  }
+  async memory(input: unknown) {
+    if (!this.memories) throw new Error('Structured memory is unavailable.');
+    return this.memories.command(input);
+  }
+  memoryContext() { return this.memories?.context() ?? Promise.resolve(undefined); }
   private link<T extends RecallDocument | RecallHit>(doc: T): T {
     if (!this.computerId) return doc;
     const params = new URLSearchParams({ id: doc.id, revision: doc.revision, computer: this.computerId, owner: this.binding() });
@@ -20,12 +35,18 @@ export class RecallService {
     this.conversations.assertAccount();
     return this.linked(result);
   }
-  async read(id: string, revision: string): Promise<RecallReadResult> {
+  private async original(id: string, revision: string): Promise<RecallReadResult> {
     this.conversations.assertAccount();
     const personal = id.startsWith('live:') && ['note', 'journal'].includes(sourceLocator(id).kind);
     const result = personal ? await this.personal?.read(id, revision) ?? checked(undefined, revision)
-      : id.startsWith('live:') ? await this.projects.read(id, revision) : this.conversations.read(id, revision);
+      : id.startsWith('live:') ? await this.projects.read(id, revision) : this.conversations.original(id, revision);
     this.conversations.assertAccount();
+    return result;
+  }
+  async read(id: string, revision: string): Promise<RecallReadResult> {
+    const result = id.startsWith('live:') ? await this.original(id, revision) : this.conversations.read(id, revision);
+    if (result.status === 'available' && this.memories && !this.memories.store.allows(result.document))
+      return { status: 'unavailable', message: 'This source was suppressed by a memory you asked Lucid to forget. The original remains in its conversation or document.' };
     return result.status === 'available' ? { ...result, document: this.link(result.document),
       ...('related' in result && Array.isArray(result.related) ? { related: result.related.map(h => this.link(h)) } : {}) } : result;
   }
@@ -34,6 +55,6 @@ export class RecallService {
     if (!this.personal) throw new Error('Personal recall is unavailable.');
     const result = await this.personal.search(source, RecallQuerySchema.parse(input));
     this.conversations.assertAccount();
-    return this.linked(result);
+    return this.linked({ ...result, hits: result.hits.filter(h => !this.memories || this.memories.store.allows({ ...h, text: h.excerpt })) });
   }
 }

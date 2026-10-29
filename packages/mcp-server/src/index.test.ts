@@ -292,8 +292,8 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 48);
-    for (const name of ['read_memory', 'remember', 'forget']) {
+    assert.equal(tools.length, 49);
+    for (const name of ['read_memory', 'remember', 'correct_memory', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
       assert.equal(
@@ -304,17 +304,10 @@ test(
     }
     const remembered = await client.callTool({
       name: 'remember',
-      arguments: { fact: 'Uses Lucidity' },
+      arguments: { fact: 'Uses Lucidity', key: 'App' },
     });
-    assert.equal(remembered.isError, false);
-    assert.match(
-      readFileSync(join(root, 'MEMORY.md'), 'utf8'),
-      /Uses Lucidity/,
-    );
-
-    // An unreadable memory file must not be reported as empty memory.
-    rmSync(join(root, 'MEMORY.md'));
-    mkdirSync(join(root, 'MEMORY.md'));
+    assert.equal(remembered.isError, true, 'A vault path alone must not create a second memory authority');
+    assert.throws(() => readFileSync(join(root, 'MEMORY.md'), 'utf8'), /ENOENT/);
     const failed = await client.callTool({
       name: 'read_memory',
       arguments: {},

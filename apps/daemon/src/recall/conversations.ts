@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import { RecallQuerySchema, type RecallResult } from '@lucidity/shared';
 import type { RuntimeStore } from '../runtimeStore.js';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
+import { checked } from './documents.js';
 
 /** One computer owner's saved conversations. Neither provider session state nor an external vector service. */
 export class ConversationRecall {
+  private filter?: (doc: import('@lucidity/shared').RecallDocument) => boolean;
+  setFilter(filter: NonNullable<ConversationRecall['filter']>) { this.filter = filter; }
   private owner: string;
   constructor(private store: RuntimeStore, private workspaces: Pick<WorkspaceRegistry, 'recallDocuments' | 'recallScope'>,
     private account: () => { apiUrl: string; apiKey: string }) {
@@ -18,10 +21,16 @@ export class ConversationRecall {
       throw new Error('Saved conversation recall is unavailable for this account. The local history belongs to another pairing.');
   }
   binding() { this.assertAccount(); return this.owner; }
+  /** Memory validation needs retained originals even while a forgetting tombstone suppresses recall. */
+  original(id: string, revision: string) {
+    this.assertAccount();
+    return checked(this.workspaces.recallDocuments().find(doc => doc.id === id), revision);
+  }
   private refresh() {
     this.assertAccount();
-    const scope = this.owner + this.workspaces.recallScope();
-    if (!this.store.recall.current(scope)) this.store.transaction(() => this.store.recall.sync(scope, this.workspaces.recallDocuments()));
+    const scope = this.owner + this.workspaces.recallScope() + (this.filter ? ':memory-filter-v1' : '');
+    if (!this.store.recall.current(scope)) this.store.transaction(() => this.store.recall.sync(scope,
+      this.workspaces.recallDocuments().filter(doc => !this.filter || this.filter(doc))));
   }
   search(input: unknown): RecallResult {
     const query = RecallQuerySchema.parse(input);

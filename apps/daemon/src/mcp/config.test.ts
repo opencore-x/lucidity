@@ -21,7 +21,7 @@ test('coding exposes the Lucidity tool catalog even when companion tasks are off
     const { lucidity } = JSON.parse(readFileSync(wiring.configPath, 'utf8')).mcpServers;
     assert.equal(lucidity.env.LUCIDITY_API_KEY, config.apiKey);
     assert.equal(lucidity.env.LUCIDITY_NOTES_PATH, config.notesPath);
-    assert.equal(lucidity.env.LUCIDITY_VAULT_PATH, memory ? config.vaultPath : undefined);
+    assert.equal(lucidity.env.LUCIDITY_VAULT_PATH, memory ? config.vaultPath : '');
     assert.ok(lucidity.env.LUCIDITY_DAEMON_CONFIG_PATH);
     assert.ok(lucidity.env.LUCIDITY_RECALL_CONFIG_PATH);
     assert.deepEqual(JSON.parse(lucidity.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS).slice(0, 2), [join(dir, 'app'), join(dir, 'repos')]);
@@ -92,7 +92,7 @@ test('shared invocations expose the full configured catalog using only the captu
   assert.equal(servers.lucidity.env.LUCIDITY_API_KEY, config.apiKey);
   assert.equal(servers.lucidity.env.LUCIDITY_API_URL, config.apiUrl);
   assert.equal(servers.lucidity.env.LUCIDITY_NOTES_PATH, config.notesPath);
-  assert.equal(servers.lucidity.env.LUCIDITY_VAULT_PATH, config.vaultPath);
+  assert.equal(servers.lucidity.env.LUCIDITY_VAULT_PATH, '');
   assert.ok(servers.lucidity.env.LUCIDITY_DAEMON_CONFIG_PATH);
   assert.ok(servers.lucidity.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS);
   assert.equal(servers.lucidity.env.LUCIDITY_RECALL_CONFIG_PATH, '');

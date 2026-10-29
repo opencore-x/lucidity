@@ -34,7 +34,7 @@ const server = new McpServer(
       'Use search_journal for past events/visits; read_journal_day for context. ' +
       'Resolve IDs with list/search then get_task; paginate list_tasks. ' +
       'complete_task sets a desired state; repeats require occurrence_id from get_task. ' +
-      'Note paths are vault-relative; memory shares MEMORY.md. ' +
+      'Note paths are vault-relative; private structured memory requires the paired computer. ' +
       'AI comments use source="claude" plus agent_provider; set agent_model and agent_client only when known. Never infer a model from its host.',
   },
 );
@@ -57,7 +57,7 @@ registerCommandEventTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);
 // Lucid's own long-term memory — only when the daemon runs us with a vault
 // (`LUCIDITY_VAULT_PATH`). Standalone clients can opt in with the same variable.
-if (process.env['LUCIDITY_VAULT_PATH']?.trim()) registerMemoryTools(server);
+if (process.env['LUCIDITY_VAULT_PATH']?.trim() || process.env.LUCIDITY_RECALL_CONFIG_PATH?.trim()) registerMemoryTools(server);
 if (process.env.LUCIDITY_RECALL_CONFIG_PATH?.trim()) registerRecallTools(server);
 
 const transport = new StdioServerTransport();

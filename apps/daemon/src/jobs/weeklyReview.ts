@@ -21,6 +21,7 @@ export async function runWeeklyReview(
   config: DaemonConfig,
   executor: AgentExecutor,
   deliverer: Deliverer,
+  memoryContext?: () => Promise<string | undefined>,
 ): Promise<JobResult> {
   const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
   const [tasks, stats, user, goals] = await Promise.all([
@@ -32,10 +33,7 @@ export async function runWeeklyReview(
 
   const vault = createVault(config.vaultPath);
   const persona = vault.readPersona();
-  const facts = vault.readMemoryFacts();
-  const memory = facts.length
-    ? facts.map((f) => `- ${f}`).join('\n')
-    : undefined;
+  const memory = memoryContext ? await memoryContext() : undefined;
   const notes = loadNotesContext(config);
 
   const { systemPrompt, userPrompt } = buildWeeklyReviewPrompt({

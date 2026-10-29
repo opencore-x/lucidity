@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AutomationRun } from '@lucidity/shared';
@@ -79,18 +79,16 @@ test('cancellation, storage failure and incompatible checkpoints prevent effects
   await assert.rejects(new SavedWorkflow(f.store, 'run').step('Deliver notification', 'effect', () => assert.fail('disk failure must prevent effect')), /disk full/);
 });
 
-test('reflection merges facts written after collection instead of replacing them', async (t) => {
+test('resumed legacy reflection checkpoints cannot promote a generated briefing into memory', async (t) => {
   const f = fixture(t);
   const vaultPath = join(f.dir, 'vault');
   await new SavedWorkflow(f.store, 'run').step('Collect context', 'retry', () => ({ tasks: [], flagged: [], user: { name: 'Test' }, persona: 'Be concise', memory: '- Original fact', startedAt: '2026-10-06T10:00:00.000Z', reflect: true, vaultPath, delivery: 'test', withBoard: false }));
   let calls = 0;
   const executor = { name: 'test', run: async () => {
     calls++;
-    if (calls === 2) writeFileSync(join(vaultPath, 'MEMORY.md'), '- Newer fact from another run\n');
     return { text: calls === 1 ? 'Briefing' : '- Learned fact' };
   } };
   await runBriefing({} as DaemonConfig, executor, { name: 'test', deliver: async () => {} }, undefined, new SavedWorkflow(f.store, 'run'));
-  const memory = readFileSync(join(vaultPath, 'MEMORY.md'), 'utf8');
-  assert.match(memory, /Newer fact from another run/);
-  assert.match(memory, /Learned fact/);
+  assert.equal(calls, 1);
+  assert.equal(existsSync(join(vaultPath, 'MEMORY.md')), false);
 });
