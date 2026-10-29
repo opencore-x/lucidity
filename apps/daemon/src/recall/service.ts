@@ -33,12 +33,15 @@ export class RecallService {
     return `lucidity://recall/source?${new URLSearchParams({ id, revision, computer: this.computerId, owner: this.binding() })}`;
   }
   private linked(result: RecallResult): RecallResult { return { ...result, hits: result.hits.map(h => this.link(h)) }; }
+  private visible(result: RecallResult): RecallResult {
+    return { ...result, hits: result.hits.filter(h => !this.memories || this.memories.store.allows({ ...h, text: h.excerpt })) };
+  }
   search(input: unknown) { return this.linked(this.conversations.search(input)); }
   async project(input: unknown) {
     this.conversations.assertAccount();
     const result = await this.projects.search(RecallQuerySchema.parse(input));
     this.conversations.assertAccount();
-    return this.linked(result);
+    return this.linked(this.visible(result));
   }
   private async original(id: string, revision: string): Promise<RecallReadResult> {
     this.conversations.assertAccount();
@@ -60,6 +63,6 @@ export class RecallService {
     if (!this.personal) throw new Error('Personal recall is unavailable.');
     const result = await this.personal.search(source, RecallQuerySchema.parse(input));
     this.conversations.assertAccount();
-    return this.linked({ ...result, hits: result.hits.filter(h => !this.memories || this.memories.store.allows({ ...h, text: h.excerpt })) });
+    return this.linked(this.visible(result));
   }
 }
