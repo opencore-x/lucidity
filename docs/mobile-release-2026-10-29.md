@@ -14,7 +14,8 @@ new Live Activity extension uses provisioning profile `378JKG57DX` and the
 existing distribution certificate. iOS 0.16.0 (1217) is built and verified;
 the user authorized its TestFlight submission, which completed successfully.
 Apple reports `VALID` and `IN_BETA_TESTING` for build 1217. Android
-0.16.0 (1216) is compiling locally and has not been submitted. EAS Free cloud
+0.16.0 (1216) is built, verified, and attached; it has not been submitted to
+Google Play. EAS Free cloud
 quota is exhausted (30/30, including 15/15
 for each platform) until 1 November. Local builds avoid that quota.
 
@@ -58,7 +59,7 @@ and private `testflight-status.log` record the result.
 The completed 9.6 GiB EAS scratch directory and unpacked verification copy were
 removed before Android; free space returned to about 9.6 GiB.
 
-## Android: compiling
+## Android: built and verified
 
 The first local EAS process stopped after prebuild dependency installation,
 before signing setup or Gradle compilation. Its generated native project was
@@ -70,9 +71,23 @@ configuration retains the beta channel and `8-android-chat-artifacts` runtime.
 Gradle compiled the JavaScript bundle and reached native C++ compilation, then
 the process stopped without producing an AAB. On 30 October it was resumed
 from the same native outputs in an independent process, with two workers and
-the existing memory limits. Private `android-build-process.json` identifies the
-process, and `android-build-result.json` will record its exit. No Android artifact
-or successful submission has been established yet.
+the existing memory limits. The resumed build completed successfully in 16m 26s;
+`android-build-result.json` records exit code 0 at 2026-10-29 22:54:01 UTC
+(30 October locally).
+
+The signed AAB is 97,064,279 bytes, SHA256
+`f5d892478c10e0c2cfb7ff593db78d0e982d2d63028e7e781625fc7e8142b3b9`.
+Bundletool validation, signature/certificate matching, version 0.16.0/code 1216,
+production API/live Clerk, enabled task sync, beta channel, local Notes, Firebase
+resources, target SDK 36, and 16 KiB alignment of all 42 ARM64 libraries passed.
+The runtime is `8-android-chat-artifacts`; embedded source is `f66eaa5` on
+`release/mobile-0.16.0` with generated config reporting `edited: true`.
+
+The unchanged AAB and verification receipt are retained beside the iOS release
+under `~/.lucidity/releases/0.16.0-2026-10-29/`; retained hashes matched. The AAB
+contains native debug metadata and was attached through Lucidity into the Notes
+vault. The completed Android build scratch was removed after retention and
+verification. No Google Play submission or physical-device acceptance occurred.
 
 ## API: deployed and verified
 
