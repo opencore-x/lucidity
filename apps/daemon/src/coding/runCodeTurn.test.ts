@@ -44,11 +44,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const UUID = '00000000-0000-7000-8000-000000000000';
 
-test('self-heal: a resumed turn that yields nothing retries fresh (no resume) in the same worktree', async () => {
+test('an empty resumed stream reports uncertainty without replaying work or resetting memory', async () => {
   const repo = initRepo();
   const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
   try {
-    // Call 1 (resume set): nothing — the dead-session signal. Call 2 (fresh): a done.
     const executor = fakeExecutor([[], [{ type: 'done', text: 'healed', sessionId: 'new-sid' }]]);
     const sent: any[] = [];
     await runCodeTurn(
@@ -56,13 +55,10 @@ test('self-heal: a resumed turn that yields nothing retries fresh (no resume) in
       { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), baseDir },
     );
 
-    assert.equal(executor.calls.length, 2, 'retried once');
-    assert.equal(executor.calls[0]?.resume, 'dead-session-id', 'first attempt used the resume id');
-    assert.equal(executor.calls[1]?.resume, undefined, 'retry dropped the dead resume id');
-    const done = sent.find((m) => m.type === 'done');
-    assert.equal(done?.text, 'healed', 'the fresh retry reached the phone');
-    assert.equal(done?.sessionId, 'new-sid', 'a fresh session id is surfaced to resume from next time');
-    assert.equal(done?.freshStart, true, 'the memoryless fallback is flagged so the phone can surface it');
+    assert.equal(executor.calls.length, 1);
+    assert.equal(executor.calls[0]?.resume, 'dead-session-id');
+    assert.match(sent.find((m) => m.type === 'error')?.message, /without a final result/);
+    assert.equal(sent.some((m) => m.type === 'done' || m.freshStart), false);
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
@@ -108,59 +104,60 @@ test('a fresh-from-start turn (no resume) is not flagged as a session reset', as
   }
 });
 
-/** An executor whose runStream trickles events with a delay between each, modelling a
- *  long coding turn that keeps producing output. */
-function tricklingExecutor(events: ExecutorStreamEvent[], gapMs: number): AgentExecutor {
-  return {
-    name: 'trickle',
-    async run() {
-      throw new Error('not used');
-    },
-    async *runStream(input) {
-      for (const ev of events) {
-        if (input.signal?.aborted) return;
-        await sleep(gapMs);
-        yield ev;
-      }
-    },
-  };
-}
-
-test('a long turn that keeps streaming past the old 120s bound is NOT aborted', async () => {
+test('fresh and resumed coding turns survive days before and between provider events', async (t) => {
   const repo = initRepo();
   const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   try {
-    // Six events at 30ms gaps = ~180ms total, well past the 40ms idle window. Because
-    // each event resets the idle deadline, none of them is capped — the whole-turn
-    // wall-clock cap that caused the bug would instead have killed it. (No `resume`, so
-    // this exercises the fresh path.)
-    const events: ExecutorStreamEvent[] = [
-      { type: 'delta', text: 'plan ' },
-      { type: 'tool_call', name: 'Read', phase: 'start' },
-      { type: 'delta', text: 'edit ' },
-      { type: 'tool_call', name: 'Edit', phase: 'start' },
-      { type: 'delta', text: 'done ' },
-      { type: 'done', text: 'finished', sessionId: 'sid' },
-    ];
-    const sent: any[] = [];
-    await runCodeTurn(
-      { id: UUID, repoId: 'osm', prompt: 'big refactor' },
-      {
-        repos: [{ id: 'osm', path: repo } as any],
-        executor: tricklingExecutor(events, 30),
-        send: (o) => sent.push(o),
-        baseDir,
-        idleMs: 40,
-        firstOutputDeadlineMs: 40,
-      },
-    );
-    assert.equal(sent.find((m) => m.type === 'done')?.text, 'finished', 'the turn completed');
-    assert.equal(sent.filter((m) => m.type === 'delta').length, 3, 'all deltas streamed');
-    assert.equal(sent.find((m) => m.type === 'error'), undefined, 'no error frame — never aborted mid-stream');
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
+    for (const resume of [undefined, 'same-session']) {
+      const sent: any[] = [];
+      let calls = 0;
+      const executor: AgentExecutor = {
+        name: 'slow',
+        async run() { throw new Error('not used'); },
+        async *runStream(input) {
+          calls++;
+          assert.equal(input.timeoutMs, null);
+          assert.equal(input.resume, resume);
+          t.mock.timers.tick(3 * 24 * 60 * 60_000);
+          assert.ok(!input.signal?.aborted);
+          yield { type: 'tool_call', name: 'Build', phase: 'start' };
+          t.mock.timers.tick(3 * 24 * 60 * 60_000);
+          assert.ok(!input.signal?.aborted);
+          yield { type: 'done', text: 'finished', sessionId: resume ?? 'new-session' };
+        },
+      };
+      await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'long task', resume }, {
+        repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), baseDir,
+      });
+      assert.equal(calls, 1);
+      assert.equal(sent.find((m) => m.type === 'done')?.text, 'finished');
+      assert.equal(sent.some((m) => m.type === 'error' || m.freshStart), false);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('explicit Stop still cancels a quiet coding turn', async () => {
+  const repo = initRepo();
+  const controller = new AbortController();
+  const sent: any[] = [];
+  const executor: AgentExecutor = {
+    name: 'waiting',
+    async run() { throw new Error('not used'); },
+    async *runStream(input) {
+      assert.equal(input.signal, controller.signal);
+      controller.abort();
+      throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+    },
+  };
+  try {
+    await runCodeTurn({ id: UUID, workerId: UUID, repoId: 'osm', prompt: 'wait' }, {
+      repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), signal: controller.signal,
+      prepareWorkspace: async () => ({ path: repo, branch: 'test', mode: 'worktree' }),
+    });
+    assert.equal(sent.at(-1)?.type, 'cancelled');
+    assert.equal(sent.some((m) => m.type === 'error'), false);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 
 /** A resume-aware executor that records each call's `resume` id and waits `delayMs`
@@ -243,8 +240,6 @@ test('a resumed turn slow to its first token (within budget) keeps its memory �
         executor,
         send: (o) => sent.push(o),
         baseDir,
-        firstOutputDeadlineMs: 500,
-        idleMs: 500,
       },
     );
     assert.equal(executor.calls.length, 1, 'ran once — the slow-but-alive resume was not abandoned');
@@ -256,13 +251,10 @@ test('a resumed turn slow to its first token (within budget) keeps its memory �
   }
 });
 
-test('an AbortError from the executor never reaches the phone as an error frame', async () => {
+test('an unexpected provider abort reports uncertainty without exposing raw abort text', async () => {
   const repo = initRepo();
   const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
   try {
-    // Models the executor's own wall-clock timer firing: it streams a bit, then the
-    // killed `claude -p` throws the literal "The operation was aborted" — an abort our
-    // idle deadline did NOT initiate. It must still never surface to the phone.
     const executor: AgentExecutor = {
       name: 'aborts',
       async run() {
@@ -279,7 +271,7 @@ test('an AbortError from the executor never reaches the phone as an error frame'
       { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), baseDir },
     );
     const errorFrame = sent.find((m) => m.type === 'error');
-    assert.equal(errorFrame, undefined, 'the AbortError was swallowed, not sent as an error frame');
+    assert.match(errorFrame?.message, /interrupted without a final result/);
     assert.equal(
       sent.some((m) => JSON.stringify(m).includes('The operation was aborted')),
       false,
@@ -305,14 +297,14 @@ test('documents reach the executor as file context while photos remain vision in
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
 
-test('in-place commit workflow reaches fresh chats, existing chats, and fresh retries', async () => {
+test('in-place commit workflow reaches fresh and existing chats', async () => {
   const repo = initRepo();
   const prompt = 'Rename the project.\nLeave this change uncommitted for review.';
   const images = [{ mediaType: 'image/png' as const, dataBase64: 'aW1hZ2U=' }];
   try {
-    for (const kind of ['fresh', 'resumed', 'retry'] as const) {
+    for (const kind of ['fresh', 'resumed'] as const) {
       const done: ExecutorStreamEvent = { type: 'done', text: 'Reviewed', sessionId: 'sid' };
-      const executor = fakeExecutor(kind === 'retry' ? [[], [done]] : [[done]]);
+      const executor = fakeExecutor([[done]]);
       const req = {
         id: UUID, repoId: 'osm', prompt, images, mode: 'in-place' as const,
         resume: kind === 'fresh' ? undefined : 'existing-session',
@@ -320,7 +312,7 @@ test('in-place commit workflow reaches fresh chats, existing chats, and fresh re
       await runCodeTurn(req, {
         repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, allowInPlace: true,
       });
-      assert.equal(executor.calls.length, kind === 'retry' ? 2 : 1);
+      assert.equal(executor.calls.length, 1);
       for (const input of executor.calls) {
         assert.match(input.userPrompt, /Local git commits are authorized by default/);
         assert.match(input.userPrompt, /As each coherent change is completed and relevant checks pass/);

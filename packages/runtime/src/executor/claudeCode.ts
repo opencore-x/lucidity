@@ -246,7 +246,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
         fn();
       };
 
-      const timer = setTimeout(() => {
+      const timer = input.timeoutMs === null ? undefined : setTimeout(() => {
         timedOut = true;
         controller.abort();
       }, timeoutMs);
@@ -329,7 +329,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
     const controller = new AbortController();
     let timedOut = false;
-    const timer = setTimeout(() => {
+    const timer = input.timeoutMs === null ? undefined : setTimeout(() => {
       timedOut = true;
       controller.abort();
     }, timeoutMs);

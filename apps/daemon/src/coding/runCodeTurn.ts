@@ -17,23 +17,8 @@ import {
   numstatSince,
   turnChangeCounts,
 } from './worktree.js';
-import {
-  consumeResumed,
-  isAbortError,
-  RESUME_CODE_FIRST_OUTPUT_MS,
-  RESUME_CODE_LIVE_FIRST_OUTPUT_MS,
-  STREAM_IDLE_MS,
-} from '../streamDeadline.js';
-import { claudeSessionExists } from './claudeSession.js';
+import { isAbortError } from '../streamDeadline.js';
 import { handoffPrompt } from '../handoff.js';
-
-/** Absolute backstop for one coding turn, handed to the executor as its hard cap so
- *  its DEFAULT 120s wall-clock timeout can't fire mid-stream and kill an actively
- *  coding turn (planning + many tool calls easily runs past 2 minutes). The real
- *  hung-turn protection is the idle deadline below, which resets on every streamed
- *  event; this only bounds a truly runaway process. Kept under Node's setTimeout
- *  ceiling (~24.8 days) so it stays a real timer. */
-const CODE_TURN_MAX_MS = 60 * 60_000;
 
 /** Sent with EVERY in-place turn, including resumes and fresh retries. Some executors
  * bind their system prompt when a session starts, so a system-only instruction would
@@ -94,12 +79,7 @@ export interface RunCodeTurnDeps {
   allowInPlace?: boolean;
   /** Override the worktree base dir (tests point it at a temp dir). */
   baseDir?: string;
-  /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
-  firstOutputDeadlineMs?: number;
-  /** Idle deadline (ms): reset on every streamed event; a silent gap this long aborts the turn. Test seam. */
-  idleMs?: number;
-  /** Home dir Claude Code's session store lives under (`<home>/.claude/projects/...`). Test seam. */
-  claudeHome?: string;
+
 }
 
 function msg(e: unknown): string {
@@ -112,7 +92,6 @@ export async function runCodeTurn(
   deps: RunCodeTurnDeps,
 ): Promise<void> {
   const { repos, executor, send, signal, model, effort, baseDir } = deps;
-  const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
   const mode: WorkspaceMode = req.workerId ? 'worktree' : req.mode ?? 'worktree';
   const command = parseAgentCommand(req.prompt);
   const review = command?.name === 'review';
@@ -193,21 +172,7 @@ export async function runCodeTurn(
   };
 
   const execute = async () => {
-  // A resumed handle whose Claude Code session is present on disk is LIVE — a slow first
-  // token is it planning, not a dead handle hanging — so give it a generous budget before
-  // conceding a memoryless fresh restart (#107, monitored in #139); the phone keeps it recoverable for
-  // 30 min meanwhile. An unbacked (pruned / cwd-migrated) handle keeps the tight 90s bound,
-  // which is really a dead-hang escape. A `deps` override wins outright (tests).
-  const firstOutputMs =
-    deps.firstOutputDeadlineMs ??
-    (executor.strictResume || (req.resume && claudeSessionExists(ws.path, req.resume, deps.claudeHome))
-      ? RESUME_CODE_LIVE_FIRST_OUTPUT_MS
-      : RESUME_CODE_FIRST_OUTPUT_MS);
-
   const runStream = executor.runStream!.bind(executor);
-  // Set once we abandon the resume and restart fresh: the `done` we emit then came from a
-  // memoryless session, so we flag it for the phone (see the fallback branch below).
-  let fellBackToFresh = false;
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
     if (ev.type === 'session') {
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
@@ -241,7 +206,6 @@ export async function runCodeTurn(
         text: ev.text,
         sessionId: ev.sessionId,
         costUsd: ev.costUsd,
-        ...(fellBackToFresh ? { freshStart: true } : {}),
       });
     }
   };
@@ -258,9 +222,7 @@ export async function runCodeTurn(
       : req.handoff && !req.resume ? handoffPrompt(req.prompt, req.handoff, { coding: true }) : req.recoveryOf
         ? `This is a new instruction after reviewing interrupted run ${req.recoveryOf}. Its side effects may have happened. Preserve the current branch and files. Do not replay the old request or reuse its approvals. Check receipts before repeating any uncertain external action. Follow only this new instruction:\n\n${req.prompt}`
         : req.prompt;
-  const run = (resume: string | undefined, sig: AbortSignal | undefined) =>
-    // `timeoutMs` overrides the executor's default 120s wall-clock cap with a wide
-    // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
+  const run = () =>
     runStream({
       userPrompt:
         !command
@@ -277,49 +239,26 @@ export async function runCodeTurn(
       model,
       effort,
       modelPreferences: deps.modelPreferences,
-      resume,
-      provider: resume ? undefined : req.provider,
-      signal: sig,
-      timeoutMs: CODE_TURN_MAX_MS,
+      resume: req.resume,
+      provider: req.resume ? undefined : req.provider,
+      signal,
+      // Coding can run for days. Silence is not evidence that the provider failed.
+      timeoutMs: null,
     });
 
   try {
-    // Self-heal a dead resume handle (session pruned, or predating the stable-path
-    // migration — its history lived under a now-gone cwd). Such a handle *hangs*
-    // silently, so bound the resumed attempt with a first-output deadline; if it
-    // yields nothing in time, retry as a fresh conversation in the SAME worktree so
-    // files are preserved and a resumable session id is captured. A user cancel
-    // (`signal.aborted`) must not retry. Both paths carry an idle deadline (resets on
-    // every streamed event) so a long-but-active turn runs freely while a genuinely
-    // silent hang is still bounded.
-    const resumed = req.resume
-      ? await consumeResumed((sig) => run(req.resume, sig), handle, {
-          signal,
-          deadlineMs: firstOutputMs,
-          idleMs,
-          // A resume that errors before output (session pruned, or created under a now-gone
-          // cwd) is a dead handle — fall through to a fresh turn in the same worktree.
-          recoverErrors: !executor.strictResume,
-          strict: executor.strictResume,
-        })
-      : false;
-    if (!resumed && !signal?.aborted) {
-      // The resume yielded nothing → we're about to answer from a fresh, memoryless session.
-      // Flag it only when the user actually expected continuity (had a resume handle), so the
-      // phone can surface "started a new thread" rather than silently losing the conversation.
-      fellBackToFresh = Boolean(req.resume);
-      await consumeResumed((sig) => run(undefined, sig), handle, {
-        signal,
-        deadlineMs: idleMs,
-        idleMs,
-        strict: executor.strictResume,
-      });
+    let completed = false;
+    for await (const event of run()) {
+      await handle(event);
+      if (event.type === 'done') {
+        completed = true;
+        break;
+      }
     }
+    if (!completed && !signal?.aborted)
+      throw new Error('The agent connection ended without a final result. Review its work before continuing; the conversation and workspace were preserved.');
   } catch (err) {
-    // A deadline/cancel abort surfaces as an AbortError whose message is the literal
-    // "The operation was aborted". Never forward that to the phone — the turn already
-    // streamed what it produced; end it quietly rather than as a scary error.
-    if (isAbortError(err)) {
+    if (signal?.aborted) {
       // A worktree turn can stream under `requestId === workerId`, and the phone registers that
       // lane with NO first-token timeout — it relies on a terminal frame to settle. A silent
       // return would leave the lane spinning forever, so emit a `cancelled` for a worker turn.
@@ -327,7 +266,9 @@ export async function runCodeTurn(
       if (req.workerId) send({ type: 'cancelled', requestId: req.id });
       return;
     }
-    send({ type: 'error', requestId: req.id, message: msg(err) });
+    send({ type: 'error', requestId: req.id, message: isAbortError(err)
+      ? 'The agent was interrupted without a final result. Review its work before continuing.'
+      : msg(err) });
   }
   // The workspace persists independently of this provider conversation.
   };
