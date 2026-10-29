@@ -2,7 +2,7 @@
 
 29 October 2026. The iPad screenshot showed one oversized card with empty space on both sides. I explored two horizontal rows of smaller 3:4 cards, keeping actions inside each card and the compact bottom navigation.
 
-Open `index.html` directly in a browser. It works offline, including its bundled DM Sans fonts. The controls compare Shelves (separate cards with a glimpse of the next column) and Stacked (slightly overlapping, tilted edges). Both have light/dark appearances and landscape, portrait and phone previews. Shelves is my preferred starting point because its boundaries and controls are clearer. Neither direction has owner approval yet.
+Open `index.html` directly in a browser. It works offline, including its bundled DM Sans fonts. The controls compare Shelves (separate cards with a glimpse of the next column) and Stacked (slightly overlapping, tilted edges). Both have light/dark appearances and landscape, portrait and phone previews. Shelves is my preferred starting point because its boundaries and controls are clearer. The studies were reviewed and approved for merging on 29 October; a choice between the two layouts remains open.
 
 The large landscape study shows eight complete cards and part of the next column. The smaller landscape study fits ten smaller cards; portrait shows four plus the next column. The phone study retains one horizontal row. The two rows scroll together, in column order. Their size follows the available height, with smaller internal spacing on short iPad windows. A native implementation would still need to establish minimum readable card sizes and accessibility behavior; it should use compact card layouts, not scale the existing rendered phone view.
 
