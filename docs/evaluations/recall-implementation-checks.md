@@ -25,6 +25,8 @@ Saved evidence includes [dark memory controls](../assets/ui/2026-10-29/memory-co
 
 Android native verification remains open. The existing AVD repeatedly hung/produced system ANRs. A separate clean AVD could not allocate its minimum data partition with the current free disk space. Automatic approval review rejected both copying old emulator images/keys (possible private session data) and deleting generated test artifacts (possible review evidence). No existing AVD data was copied or wiped. Approval was requested only for specific generated-file cleanup so a clean SDK-based emulator can be used; successful captures and results are retained.
 
+Continuation check: a full cold boot eventually reached `sys.boot_completed=1` with four cores/4 GB RAM, but Pixel Launcher and System UI both reported ANRs before the fixture could open. The saved boot state was also unusable. Disabling the Play Store feature did not lower this installed image's requested 7,372.8 MB allocation. Host free space fell to about 3.3 GB, so the previously proposed ~450 MB scratch cleanup would no longer suffice. No preference change succeeded and no private preference contents were printed. The failed emulator was stopped. Resume native acceptance with a healthy Android device or enough disk space for a clean AVD; do not count a compiled Android bundle as an interaction test.
+
 ## Coverage and operating limits
 
 - Code originals and source-linked timelines are indexed locally, including archived worktrees still accessible to the configured repository allowlist. Cleared history is removed from recall; older imports lacking original text cannot acquire invented provenance.
