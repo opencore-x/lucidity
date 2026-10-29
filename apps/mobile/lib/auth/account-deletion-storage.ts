@@ -1,3 +1,5 @@
+import { disableCodingActivity } from '../codingActivity';
+import { usePendingCodingActivityStore } from '../../stores/pendingCodingActivityStore';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
@@ -54,6 +56,8 @@ export async function clearDeletedAccountData(account: DeletedAccount) {
   blockDeletedAccountWrites(account);
   quickCaptureRegistration?.disable();
   watchCaptureRegistration?.disable();
+  await disableCodingActivity();
+  usePendingCodingActivityStore.getState().setTarget(null);
   await disableReminderDelivery();
   await Notifications.dismissAllNotificationsAsync();
   const removed = await removeApiKeyFromKeychain();
@@ -109,6 +113,7 @@ export async function clearDeletedAccountData(account: DeletedAccount) {
     'lucidity-attention-v2',
     'lucidity-org-discovery',
     'lucidity-pending-invite',
+    'lucidity-pending-coding-activity',
   ])
     await SecureStore.deleteItemAsync(key);
 }

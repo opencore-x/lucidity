@@ -1,3 +1,5 @@
+import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
+import { disableCodingActivity } from '@/lib/codingActivity';
 import * as React from 'react';
 import { useAuth } from '@clerk/clerk-expo';
 import { disableQuickCapture } from '@/lib/quickCapture';
@@ -8,6 +10,7 @@ export function useSignOut() {
   const { signOut } = useAuth();
   return React.useCallback(() => {
     disableQuickCapture();
-    void disableReminderDelivery().finally(() => signOut());
+    usePendingCodingActivityStore.getState().setTarget(null);
+    void Promise.allSettled([disableCodingActivity(), disableReminderDelivery()]).finally(() => signOut());
   }, [signOut]);
 }

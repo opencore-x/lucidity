@@ -466,4 +466,5 @@ export * from './lucidFollowups.js';
 
 export * from './videos.js';
 export * from './updateControl.js';
+export * from './codingActivity.js';
 export * from './taskSharing.js';

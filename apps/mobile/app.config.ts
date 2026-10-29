@@ -135,7 +135,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // App-owned collection declarations survive clean prebuilds. SDK reason APIs still merge in.
     privacyManifests,
     // The app-owned privacy manifest requires a new native iOS build.
-    runtimeVersion: iCloudVaultEnabled ? '12-icloud-privacy' : '9-privacy',
+    runtimeVersion: iCloudVaultEnabled ? '13-icloud-live-activity' : '13-live-activity',
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,
@@ -244,6 +244,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './plugins/withAndroidAccent',
     './plugins/withAppIntents',
     './plugins/withWatchCapture',
+    './plugins/withCodingActivity',
     // Attach photos to Lucid (#157): library + camera permission strings for the composer
     // attach button. Downscaling/paste use expo-image-manipulator/expo-clipboard (no plugin).
     [
