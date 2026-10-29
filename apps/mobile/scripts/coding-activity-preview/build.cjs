@@ -1,3 +1,4 @@
+/* global __dirname */
 // Standalone native host that embeds the production WidgetKit extension. No React Native build or live account.
 const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process');
 const xcode = require('xcode'), plist = require('@expo/plist').default;
