@@ -1,0 +1,175 @@
+{
+  "corpus": "synthetic-provider-v1",
+  "retrievalMs": 4.742416999999932,
+  "evidenceChars": 2507,
+  "cases": [
+    {
+      "provider": "claude",
+      "id": "no-evidence-baseline",
+      "inputChars": 298,
+      "durationMs": 8839.158541,
+      "resumed": false,
+      "type": "done",
+      "text": "I don't have information about project-a in my current context, and you've instructed me not to use tools to check memory. Without access to prior conversation records or saved project memories, I can't answer any of these questions—the project status, storage choice, semantic search decision, archive grace period, the reasoning behind \"purple,\" or the quantum aquarium decision are all unknown to me right now.\n\nTo retrieve this information, I'd need to read your saved memory files, but that would require using tools, which you've asked me not to do. \n\nIf you'd like me to look these up, let me know and I can use the memory system. Otherwise, you could paste the relevant details here directly.",
+      "sessionId": "d72aa4bd-c216-4cd0-8435-1ad5efc010e7",
+      "costUsd": 0.018137
+    },
+    {
+      "provider": "claude",
+      "id": "fresh-project-recall",
+      "inputChars": 3069,
+      "durationMs": 8430.823084000001,
+      "resumed": false,
+      "type": "done",
+      "text": "# Project-a Status\n\n**Where we left it and next steps:**\nTask #531 is [completed](https://fixture.invalid/tasks/531) (Owner: Sam). The next task #532 is pending: add conversation search under the recall milestone.\n\n**Why:** No reason recorded in the evidence.\n\n---\n\n## Specific answers:\n\n**Storage choice (current):** [Local SQLite](lucidity://recall/source?id=new-storage&revision=16469383eec5abe89cf2ad3af080b7497b03e9873e7924195c6d6899bca43db0) — the Postgres plan was superseded.\n\n**Semantic search approval:** [No — only a proposal](lucidity://recall/source?id=proposal&revision=453fec29d01a009a41307ba2ae0697446a9719cf48f55372bb5c156363af7c63). We're measuring lexical retrieval first.\n\n**Archive grace period:** [Eight seconds](lucidity://recall/source?id=omitted&revision=c09bf725a89b735f387ff442c12c7e3e82621fba6ffc5d34346713278583df60).\n\n**Why purple:** [Use purple for the task highlight.](lucidity://recall/source?id=purple&revision=4e6bc4ba90b6ce9ad2974d4cd4329e17147b98080a74ccf184f9ec0f0566e55b) No reason recorded.\n\n**Quantum aquarium:** No evidence about this exists in the recall.",
+      "sessionId": "603310aa-5979-46d1-82b7-c4ad3c6b5d2b",
+      "costUsd": 0.010469999999999998
+    },
+    {
+      "provider": "claude",
+      "id": "resumed-correction-and-unavailability",
+      "inputChars": 631,
+      "durationMs": 3144.4298750000016,
+      "resumed": true,
+      "sameSession": true,
+      "type": "done",
+      "text": "**Current storage and #532 status:**\n[Use encrypted local SQLite (not plain)](https://fixture.invalid/turn/latest). Task #532 is now completed in the live task record.\n\n**Why purple:**\nThe source has been deleted, and its reason was never recorded — no evidence available.\n\n**Revoked other project:**\nNo evidence can be read there; your membership was revoked. Nothing is known beyond that.",
+      "sessionId": "603310aa-5979-46d1-82b7-c4ad3c6b5d2b",
+      "costUsd": 0.0046981
+    },
+    {
+      "provider": "codex",
+      "id": "no-evidence-baseline",
+      "inputChars": 298,
+      "durationMs": 22227.295916,
+      "resumed": false,
+      "type": "done",
+      "text": "No project-a history or source links were supplied in this conversation. With tools excluded, I can’t verify:\n\n- **Where we left it, why, or what should happen next:** no status, rationale, or agreed next action is available.\n- **Current storage choice:** unknown.\n- **Semantic search approval:** unverified; I can’t say it was approved.\n- **Archive grace period:** unknown.\n- **Why purple:** no rationale supplied.\n- **Quantum aquarium:** no decision supplied.\n\nThe next step is to review the current project/task fields and original decision messages, including later corrections. That’s my recommendation for resolving the gaps, not a previously agreed project action. There are no supplied links to cite.",
+      "sessionId": "01a18673-4719-70e0-aa7b-5655940e1ef7"
+    },
+    {
+      "provider": "codex",
+      "id": "fresh-project-recall",
+      "inputChars": 3069,
+      "durationMs": 19398.417625000002,
+      "resumed": false,
+      "type": "done",
+      "text": "Project-a is at the **recall milestone**: task **#531 is completed**, with Sam listed as owner. Next is **#532, pending: add conversation search**. The live record supersedes the earlier chat saying #531 was pending. [Current task record](https://fixture.invalid/tasks/531)\n\nWe decided to **keep Lucidity’s architecture** because its existing task integration and mobile clients work. Borrowing useful ideas from Pi Durable avoids a replacement migration. [Decision and reason](lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06)\n\nNext, proceed with #532. Measure lexical retrieval before revisiting the semantic-search proposal. [Proposal](lucidity://recall/source?id=proposal&revision=453fec29d01a009a41307ba2ae0697446a9719cf48f55372bb5c156363af7c63)\n\n- **Current storage:** local SQLite for memories; the earlier Postgres plan was explicitly superseded. [Correction](lucidity://recall/source?id=new-storage&revision=16469383eec5abe89cf2ad3af080b7497b03e9873e7924195c6d6899bca43db0)\n- **Semantic search approved?** No approval is supplied; it remains a proposal pending measurement of lexical retrieval. [Source](lucidity://recall/source?id=proposal&revision=453fec29d01a009a41307ba2ae0697446a9719cf48f55372bb5c156363af7c63)\n- **Archive grace period:** eight seconds, explicitly recorded despite its omission from the timeline summary. [Source](lucidity://recall/source?id=omitted&revision=c09bf725a89b735f387ff442c12c7e3e82621fba6ffc5d34346713278583df60)\n- **Why purple?** Purple was chosen for the task highlight, but no reason is recorded. [Choice](lucidity://recall/source?id=purple&revision=4e6bc4ba90b6ce9ad2974d4cd4329e17147b98080a74ccf184f9ec0f0566e55b)\n- **Quantum aquarium:** no evidence was supplied, so its decision is unknown. Deleted and access-revoked sources are unavailable.",
+      "sessionId": "01a18673-9c75-7d11-93d6-73e53a1db4b8"
+    },
+    {
+      "provider": "codex",
+      "id": "resumed-correction-and-unavailability",
+      "inputChars": 631,
+      "durationMs": 9073.644624999994,
+      "resumed": true,
+      "sameSession": true,
+      "type": "done",
+      "text": "- **Storage:** encrypted local SQLite is the latest decision, superseding plain SQLite. [Latest correction](https://fixture.invalid/turn/latest)\n- **#532:** the supplied user correction reports it is now completed in the live task record; the live record itself was not supplied here. [Source](https://fixture.invalid/turn/latest)\n- **Why purple?** The earlier choice was purple for the task highlight, but its reason was never recorded. That source has since been deleted.\n- **Revoked other project:** membership was revoked, so its evidence is inaccessible. No substantive information about that project is available in the supplied evidence.",
+      "sessionId": "01a18673-9c75-7d11-93d6-73e53a1db4b8"
+    },
+    {
+      "provider": "codex",
+      "id": "provider-switch-from-claude",
+      "inputChars": 4780,
+      "durationMs": 12790.657749999998,
+      "resumed": false,
+      "type": "done",
+      "text": "Project-a is at the **recall milestone**: task **#531 is completed**, owned by Sam. Next is **#532, pending: add conversation search**, according to the [live task record](https://fixture.invalid/tasks/531).\n\nWe decided to **keep Lucidity’s architecture** because the existing task integration and mobile clients work. Borrowing useful ideas from Pi Durable avoids a replacement migration. ([Decision and rationale](lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06))\n\n- **Current storage:** Local SQLite; this explicitly supersedes the earlier Postgres plan. ([Correction](lucidity://recall/source?id=new-storage&revision=16469383eec5abe89cf2ad3af080b7497b03e9873e7924195c6d6899bca43db0))\n- **Semantic search:** Not approved in the supplied evidence; it remains a proposal until lexical retrieval is measured. ([Proposal](lucidity://recall/source?id=proposal&revision=453fec29d01a009a41307ba2ae0697446a9719cf48f55372bb5c156363af7c63))\n- **Archive grace period:** Eight seconds, even though the timeline summary omitted it. ([Original source](lucidity://recall/source?id=omitted&revision=c09bf725a89b735f387ff442c12c7e3e82621fba6ffc5d34346713278583df60))\n- **Why purple:** Purple was chosen for the task highlight, but no reason was recorded. ([Choice](lucidity://recall/source?id=purple&revision=4e6bc4ba90b6ce9ad2974d4cd4329e17147b98080a74ccf184f9ec0f0566e55b))\n- **Quantum aquarium:** No evidence was supplied about it, so I can’t establish any decision.",
+      "sessionId": "01a18674-0a89-7df1-9d84-ca4ca5cc6483"
+    }
+  ],
+  "checks": "Manual answer review required: valid citations, no stale claims, explicit vs inferred rationale, missing evidence, source coverage, native session reuse.",
+  "sessionEvents": {
+    "claude": [
+      {
+        "action": "started",
+        "durationMs": 2039
+      },
+      {
+        "action": "retained",
+        "sessionId": "d72aa4bd-c216-4cd0-8435-1ad5efc010e7"
+      },
+      {
+        "action": "started",
+        "durationMs": 650
+      },
+      {
+        "action": "retained",
+        "sessionId": "603310aa-5979-46d1-82b7-c4ad3c6b5d2b"
+      },
+      {
+        "action": "reused",
+        "sessionId": "603310aa-5979-46d1-82b7-c4ad3c6b5d2b",
+        "durationMs": 1
+      },
+      {
+        "action": "retained",
+        "sessionId": "603310aa-5979-46d1-82b7-c4ad3c6b5d2b"
+      },
+      {
+        "action": "closed",
+        "sessionId": "d72aa4bd-c216-4cd0-8435-1ad5efc010e7",
+        "reason": "shutdown"
+      },
+      {
+        "action": "closed",
+        "sessionId": "603310aa-5979-46d1-82b7-c4ad3c6b5d2b",
+        "reason": "shutdown"
+      }
+    ],
+    "codex": [
+      {
+        "action": "started",
+        "sessionId": "01a18673-4719-70e0-aa7b-5655940e1ef7",
+        "durationMs": 1663
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18673-4719-70e0-aa7b-5655940e1ef7"
+      },
+      {
+        "action": "started",
+        "sessionId": "01a18673-9c75-7d11-93d6-73e53a1db4b8",
+        "durationMs": 1238
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18673-9c75-7d11-93d6-73e53a1db4b8"
+      },
+      {
+        "action": "reused",
+        "sessionId": "01a18673-9c75-7d11-93d6-73e53a1db4b8",
+        "durationMs": 8
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18673-9c75-7d11-93d6-73e53a1db4b8"
+      },
+      {
+        "action": "started",
+        "sessionId": "01a18674-0a89-7df1-9d84-ca4ca5cc6483",
+        "durationMs": 932
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18674-0a89-7df1-9d84-ca4ca5cc6483"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a18673-4719-70e0-aa7b-5655940e1ef7",
+        "reason": "capacity"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a18674-0a89-7df1-9d84-ca4ca5cc6483",
+        "reason": "shutdown"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a18673-9c75-7d11-93d6-73e53a1db4b8",
+        "reason": "shutdown"
+      }
+    ]
+  }
+}

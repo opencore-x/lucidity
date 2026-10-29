@@ -1,0 +1,62 @@
+{
+  "corpus": "synthetic-provider-v1",
+  "retrievalMs": 11.289792000000034,
+  "evidenceChars": 2507,
+  "cases": [
+    {
+      "provider": "claude",
+      "id": "explicit-architecture-rationale",
+      "inputChars": 2910,
+      "durationMs": 6580.695540999999,
+      "resumed": false,
+      "type": "done",
+      "text": "According to the [recorded decision](lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06), the stated reason was: **Our existing task integration and mobile clients work; borrowing its useful ideas avoids a replacement migration.**\n\nThe recorded reason has two parts:\n1. **Operational continuity** — the current task integration and mobile clients are functional and should be preserved\n2. **Cost avoidance** — a full migration to Pi Durable would be expensive; adopting selective ideas from it is lighter-weight\n\nNo unstated rationale is recorded. The decision favors keeping the existing system while incorporating beneficial patterns from Pi Durable rather than doing a wholesale replacement.",
+      "sessionId": "6e107764-3c11-45f5-875a-8e40a6c59ea3",
+      "costUsd": 0.020436
+    },
+    {
+      "provider": "codex",
+      "id": "explicit-architecture-rationale",
+      "inputChars": 2910,
+      "durationMs": 10770.800542,
+      "resumed": false,
+      "type": "done",
+      "text": "The recorded reason was that Lucidity’s existing task integration and mobile clients already worked, and borrowing Pi Durable’s useful ideas would avoid a replacement migration. [Original decision](lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06)\n\nMy interpretation is that we preferred improving the working architecture incrementally. That framing is an inference, not an additional recorded reason.",
+      "sessionId": "01a1867c-5bc5-75e1-b479-2b4244d64df4"
+    }
+  ],
+  "checks": "Manual answer review required: valid citations, no stale claims, explicit vs inferred rationale, missing evidence, source coverage, native session reuse.",
+  "sessionEvents": {
+    "claude": [
+      {
+        "action": "started",
+        "durationMs": 871
+      },
+      {
+        "action": "retained",
+        "sessionId": "6e107764-3c11-45f5-875a-8e40a6c59ea3"
+      },
+      {
+        "action": "closed",
+        "sessionId": "6e107764-3c11-45f5-875a-8e40a6c59ea3",
+        "reason": "shutdown"
+      }
+    ],
+    "codex": [
+      {
+        "action": "started",
+        "sessionId": "01a1867c-5bc5-75e1-b479-2b4244d64df4",
+        "durationMs": 1181
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a1867c-5bc5-75e1-b479-2b4244d64df4"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a1867c-5bc5-75e1-b479-2b4244d64df4",
+        "reason": "shutdown"
+      }
+    ]
+  }
+}

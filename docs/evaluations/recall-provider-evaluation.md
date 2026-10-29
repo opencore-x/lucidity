@@ -1,0 +1,49 @@
+# Provider recall acceptance evaluation
+
+29 October 2026. Synthetic data only; these are **not** assertions about the owner's real reasons or task state.
+
+`apps/daemon/scripts/recall-provider-evaluation.mjs` builds the production conversation index from the frozen lexical fixtures, reads each selected original and supplies the bounded evidence through `withCurrentContext`. It runs the real Claude Agent SDK and Codex app-server adapters with tools disabled, including native resume and the production provider-handoff prompt. Live task fields and unavailable-source notices are synthetic inputs; API access, deletion and project authorization have separate adapter/transport regression tests. This is an answer evaluation, not an authenticated phone-to-provider end-to-end test.
+
+The suite covers an old storage decision corrected later, a live completed task conflicting with an old pending chat, a detail absent from a timeline, a proposal, a choice without a reason, absent evidence, deleted sources, revoked access, fresh conversations, resumed conversations and a Claude-to-Codex switch. The broad project question and fixture corpus were fixed before prompt tuning. A separate explicit architecture question was added because the broad “why” question does not specify which decision it concerns.
+
+## Results and limits
+
+| Check | Observed result |
+| --- | --- |
+| No evidence baseline | Both providers admitted missing project context instead of inventing task state. |
+| Current task fields | Both used completed #531 rather than the old pending chat. |
+| Correction on resume | Both used encrypted SQLite and retained their native session IDs. Codex also distinguished a user report about #532 from a supplied live record. |
+| Proposal versus approval | Both described semantic search as a proposal awaiting measurement. |
+| Detail missing from summary | Both recovered the eight-second archive period from the original. |
+| Missing rationale | Revised answers said the purple choice had no recorded reason. |
+| Deleted/revoked evidence | Both acknowledged missing source/access; no other-project details were supplied. |
+| Provider switch | Codex cited the same originals and current task record after the Claude handoff. |
+| Citations | Initial Claude Haiku omitted most source links. After policy clarification, both providers' linked claims resolved to the supplied fixture IDs/revisions. |
+| Rationale fidelity | Codex separated recorded reasons from its interpretation. Claude Haiku cited the correct architecture source but still expanded migration avoidance into an unstated financial cost/risk claim, even after a second instruction change. **This remains an answer-quality limitation; do not describe this evaluation as a perfect pass.** |
+
+Claude was explicitly tested with `haiku`; Codex used the installed provider default. Results do not establish quality for every model. The initial Codex baseline mentioned a hosting account from its private runtime instructions; the no-tools private session was not hermetic. Shared invocations use the separate `isolateContext` path, with private recall disabled and its own tests. No private conversations were searched or included in this corpus.
+
+The clarified production policy requires nearby Markdown citations, distinguishes a choice from its reason, labels added interpretations, and describes unsuccessful searches as incomplete evidence rather than proof that a decision never existed. Source opening lets the user inspect the actual statement; prompt instructions do not guarantee perfect faithfulness.
+
+## Measurements
+
+In the revised full run, building/searching the 12-document local fixture took 4.74 ms. Selected evidence was 2,507 characters. The bounded fresh prompt was 3,069 characters, the update 631, and the provider-switch prompt 4,780 including handoff. These are character counts, not billed tokens or a production-corpus latency estimate.
+
+| Turn | Claude Haiku | Codex default |
+| --- | --- | --- |
+| Fresh with evidence | 8.43 s | 19.40 s |
+| Native resume with correction | 3.14 s | 9.07 s |
+| Provider switch | — | 12.79 s |
+
+Claude reported $0.01047 for the fresh evidence turn and $0.0046981 for its resumed turn. Codex did not report cost; unknown is not zero. Session events and raw answers are retained in [initial results](recall-provider-initial-2026-10-29.json), [revised results](recall-provider-revised-2026-10-29.json), [explicit rationale](recall-provider-rationale-2026-10-29.json), [stronger inference-policy check](recall-provider-rationale-final-2026-10-29.json) and [quoted-reason format](recall-provider-quoted-rationale-2026-10-29.json). The last format made both providers quote the correct original, but Haiku still appended a cost interpretation under its recorded-reason explanation. Keep this limitation visible. These repeated synthetic cases support debugging, not held-out statistical claims.
+
+## Reproduce
+
+Build `packages/shared`, `packages/runtime` and `apps/daemon`, then run:
+
+```sh
+node apps/daemon/scripts/recall-provider-evaluation.mjs .context/provider-evaluation.json
+node apps/daemon/scripts/recall-provider-evaluation.mjs .context/provider-rationale.json --rationale-only
+```
+
+This opt-in command requires both local subscriptions and makes live inference requests. It uses temporary SQLite data and a temporary working directory, disposes provider processes, and writes the receipt to the supplied path. Citation IDs resolve against its fixture store; the synthetic links deliberately do not claim a real paired computer or account.
