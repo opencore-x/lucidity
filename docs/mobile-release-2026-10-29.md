@@ -11,9 +11,9 @@ Mobile release branch `release/mobile-0.16.0` is at `f66eaa5f`, in
 `/private/tmp/lucidity-mobile-0.16.0`. Its only additional source change is the
 marketing version bump. Signing setup now passes for all four iOS targets. The
 new Live Activity extension uses provisioning profile `378JKG57DX` and the
-existing distribution certificate. A local iOS build is running; Android follows
-after iOS completes and its scratch space is released. Neither artifact has been
-built or submitted yet. EAS Free cloud quota is exhausted (30/30, including 15/15
+existing distribution certificate. iOS 0.16.0 (1217) is built and verified;
+Android is next. Neither platform has been submitted to a store. EAS Free cloud
+quota is exhausted (30/30, including 15/15
 for each platform) until 1 November. Local builds avoid that quota.
 
 The first iOS attempt allocated build number 1215 but produced no artifact.
@@ -23,6 +23,29 @@ password/2FA login and accepted the updated Program License Agreement. Keep
 also requires `EXPO_NO_CAPABILITY_SYNC=1`: EAS otherwise tries to disable the
 existing Sign in with Apple capability and Apple rejects that change. The
 existing capabilities were preserved; no new distribution certificate was made.
+
+## iOS: built and verified
+
+Local EAS completed the `testflight` profile using Xcode 26.6, Node 22.17.0,
+pnpm 10.28.1 and Fastlane 2.241.1. Fastlane was installed after the first local
+attempt failed its prerequisite check; that attempt consumed build number 1216.
+Build 1217 archived and exported successfully. Cloud quota was not used.
+
+The signed IPA is 63,683,967 bytes, SHA256
+`245a1e36517d70c728692cf7a33796deba8f74db3ae3fbe43407653aaa79cda5`.
+Deep strict signature verification, all four target versions, production
+push/iCloud/app-group entitlements, production API/live Clerk, beta channel,
+enabled task sync, iCloud Notes, privacy declarations and native keyboard module
+presence passed. The runtime is `13-icloud-live-activity`. Embedded source is
+`f66eaa5`; generated EAS config reports `edited: true` despite the clean input
+checkout. Certificate trust verification required running outside the sandbox.
+
+The unchanged IPA and its verification receipt and compressed debug symbols
+are retained under `~/.lucidity/releases/0.16.0-2026-10-29/`. The IPA was also
+attached to this conversation through Lucidity and saved in the Notes vault.
+This is a store-signed artifact, not TestFlight availability or device acceptance.
+The completed 9.6 GiB EAS scratch directory and unpacked verification copy were
+removed before Android; free space returned to about 9.6 GiB.
 
 ## API: deployed and verified
 
@@ -80,8 +103,8 @@ build and test database containers created for this release have been removed.
 Do not prune unrelated containers, volumes, installations or release artifacts.
 
 Private evidence and logs are in `.context/release-2026-10-29/`. The exact API
-archive is under its `api-output/` directory. The planned local EAS iOS scratch
-path is `/private/tmp/lucidity-eas-ios-0.16.0`. Build logs may contain signing material and
+archive is under its `api-output/` directory. The completed local EAS iOS scratch
+path was `/private/tmp/lucidity-eas-ios-0.16.0`. Build logs may contain signing material and
 must not be committed or attached. Retain successful signed artifacts before
 removing temporary native build directories. Do not launch the physical phone
 or submit builds to either store as part of this checkpoint alone.
