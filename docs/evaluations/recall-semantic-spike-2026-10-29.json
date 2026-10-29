@@ -1,0 +1,752 @@
+{
+  "corpus": "synthetic-v1",
+  "candidate": "Apple NaturalLanguage English sentence embedding",
+  "modelRevision": 1,
+  "dimensions": 512,
+  "os": "Version 26.5.2 (Build 25F84)",
+  "decision": "Evaluate the reported quality before enabling; this script does not change production retrieval.",
+  "threshold": 0.5,
+  "fusion": "Reciprocal rank fusion k=60; top 5 lexical and semantic; top 5 output",
+  "sources": 12,
+  "processWallMs": 562.8226249999999,
+  "modelLoadMs": 136.18099689483643,
+  "documentEmbeddingMs": [
+    35.59696674346924,
+    26.283979415893555,
+    18.599987030029297,
+    27.43399143218994,
+    23.830056190490723,
+    24.786949157714844,
+    27.44901180267334,
+    18.555045127868652,
+    13.604044914245605,
+    22.090911865234375,
+    22.221922874450684,
+    16.61503314971924
+  ],
+  "vectorsDatabaseBytes": 61440,
+  "inferenceCostUsd": 0,
+  "externalProcessing": false,
+  "guards": {
+    "semanticCandidateExists": true,
+    "scope": true,
+    "deleted": true,
+    "forgotten": true,
+    "access-revoked": true,
+    "edited": true,
+    "modelVersion": true,
+    "account": true
+  },
+  "thresholdSweep": {
+    "note": "Diagnostic sweep added after the fixed .5 candidate failed both paraphrases. These are tuning observations on the same 12 cases, not held-out validation.",
+    "results": [
+      {
+        "threshold": 0.1,
+        "recallAt5": 0.8333333333333334,
+        "precisionAt5": 0.25,
+        "cases": [
+          {
+            "id": "explicit-rationale",
+            "returned": [
+              "keep",
+              "new-storage",
+              "old-storage",
+              "purple",
+              "lease"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "paraphrased-rationale",
+            "returned": [
+              "keep",
+              "new-storage",
+              "proposal",
+              "purple",
+              "old-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "proposal-versus-decision",
+            "returned": [
+              "proposal",
+              "old-storage",
+              "purple",
+              "new-storage",
+              "sources"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "corrected-choice",
+            "returned": [
+              "old-storage",
+              "new-storage",
+              "purple",
+              "task",
+              "lease"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.4
+          },
+          {
+            "id": "exact-task-id",
+            "returned": [
+              "task",
+              "purple",
+              "old-storage",
+              "toast",
+              "new-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "explicit-sources",
+            "returned": [
+              "sources",
+              "task",
+              "old-storage",
+              "purple",
+              "new-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "summary-omission",
+            "returned": [
+              "omitted",
+              "new-storage",
+              "old-storage",
+              "sources",
+              "purple"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "paraphrased-delay",
+            "returned": [
+              "purple",
+              "old-storage",
+              "visit",
+              "new-storage",
+              "toast"
+            ],
+            "recallAt5": 0,
+            "precisionAt5": 0
+          },
+          {
+            "id": "proper-name",
+            "returned": [
+              "visit",
+              "toast",
+              "purple",
+              "task",
+              "new-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "missing-reason",
+            "returned": [
+              "purple",
+              "old-storage",
+              "toast",
+              "omitted",
+              "keep"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "negative",
+            "returned": [
+              "purple",
+              "visit",
+              "old-storage",
+              "task",
+              "new-storage"
+            ],
+            "recallAt5": 0,
+            "precisionAt5": 0
+          },
+          {
+            "id": "same-name-isolation",
+            "returned": [
+              "other-project"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          }
+        ]
+      },
+      {
+        "threshold": 0.2,
+        "recallAt5": 0.8333333333333334,
+        "precisionAt5": 0.2833333333333333,
+        "cases": [
+          {
+            "id": "explicit-rationale",
+            "returned": [
+              "keep",
+              "new-storage",
+              "old-storage",
+              "purple",
+              "lease"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "paraphrased-rationale",
+            "returned": [
+              "keep",
+              "new-storage",
+              "proposal",
+              "purple",
+              "old-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "proposal-versus-decision",
+            "returned": [
+              "proposal",
+              "old-storage",
+              "purple",
+              "new-storage",
+              "sources"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "corrected-choice",
+            "returned": [
+              "old-storage",
+              "new-storage",
+              "purple",
+              "task",
+              "lease"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.4
+          },
+          {
+            "id": "exact-task-id",
+            "returned": [
+              "task",
+              "purple",
+              "old-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.3333333333333333
+          },
+          {
+            "id": "explicit-sources",
+            "returned": [
+              "sources",
+              "task",
+              "old-storage",
+              "purple",
+              "new-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "summary-omission",
+            "returned": [
+              "omitted",
+              "new-storage",
+              "old-storage",
+              "sources",
+              "purple"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "paraphrased-delay",
+            "returned": [
+              "purple",
+              "old-storage",
+              "visit",
+              "new-storage",
+              "toast"
+            ],
+            "recallAt5": 0,
+            "precisionAt5": 0
+          },
+          {
+            "id": "proper-name",
+            "returned": [
+              "toast",
+              "visit",
+              "purple"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.3333333333333333
+          },
+          {
+            "id": "missing-reason",
+            "returned": [
+              "purple",
+              "old-storage",
+              "toast"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.3333333333333333
+          },
+          {
+            "id": "negative",
+            "returned": [
+              "purple"
+            ],
+            "recallAt5": 0,
+            "precisionAt5": 0
+          },
+          {
+            "id": "same-name-isolation",
+            "returned": [
+              "other-project"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          }
+        ]
+      },
+      {
+        "threshold": 0.3,
+        "recallAt5": 0.9166666666666666,
+        "precisionAt5": 0.5569444444444445,
+        "cases": [
+          {
+            "id": "explicit-rationale",
+            "returned": [
+              "keep",
+              "new-storage",
+              "old-storage",
+              "purple",
+              "lease"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "paraphrased-rationale",
+            "returned": [
+              "keep",
+              "new-storage",
+              "proposal"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.3333333333333333
+          },
+          {
+            "id": "proposal-versus-decision",
+            "returned": [
+              "proposal",
+              "old-storage",
+              "purple",
+              "new-storage",
+              "sources"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "corrected-choice",
+            "returned": [
+              "old-storage",
+              "new-storage",
+              "purple",
+              "task"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.5
+          },
+          {
+            "id": "exact-task-id",
+            "returned": [
+              "task"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          },
+          {
+            "id": "explicit-sources",
+            "returned": [
+              "sources",
+              "task",
+              "old-storage",
+              "purple"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.25
+          },
+          {
+            "id": "summary-omission",
+            "returned": [
+              "omitted",
+              "new-storage",
+              "old-storage",
+              "sources",
+              "purple"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.2
+          },
+          {
+            "id": "paraphrased-delay",
+            "returned": [
+              "purple",
+              "old-storage"
+            ],
+            "recallAt5": 0,
+            "precisionAt5": 0
+          },
+          {
+            "id": "proper-name",
+            "returned": [
+              "visit"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          },
+          {
+            "id": "missing-reason",
+            "returned": [
+              "purple"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          },
+          {
+            "id": "negative",
+            "returned": [],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          },
+          {
+            "id": "same-name-isolation",
+            "returned": [
+              "other-project"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          }
+        ]
+      },
+      {
+        "threshold": 0.4,
+        "recallAt5": 0.8333333333333334,
+        "precisionAt5": 0.625,
+        "cases": [
+          {
+            "id": "explicit-rationale",
+            "returned": [
+              "keep",
+              "new-storage",
+              "lease"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.3333333333333333
+          },
+          {
+            "id": "paraphrased-rationale",
+            "returned": [],
+            "recallAt5": 0,
+            "precisionAt5": 0
+          },
+          {
+            "id": "proposal-versus-decision",
+            "returned": [
+              "proposal",
+              "old-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.5
+          },
+          {
+            "id": "corrected-choice",
+            "returned": [
+              "old-storage",
+              "new-storage",
+              "purple"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.6666666666666666
+          },
+          {
+            "id": "exact-task-id",
+            "returned": [
+              "task"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          },
+          {
+            "id": "explicit-sources",
+            "returned": [
+              "sources",
+              "task"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.5
+          },
+          {
+            "id": "summary-omission",
+            "returned": [
+              "omitted",
+              "new-storage"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 0.5
+          },
+          {
+            "id": "paraphrased-delay",
+            "returned": [],
+            "recallAt5": 0,
+            "precisionAt5": 0
+          },
+          {
+            "id": "proper-name",
+            "returned": [
+              "visit"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          },
+          {
+            "id": "missing-reason",
+            "returned": [
+              "purple"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          },
+          {
+            "id": "negative",
+            "returned": [],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          },
+          {
+            "id": "same-name-isolation",
+            "returned": [
+              "other-project"
+            ],
+            "recallAt5": 1,
+            "precisionAt5": 1
+          }
+        ]
+      }
+    ]
+  },
+  "recallAt5": 0.8333333333333334,
+  "precisionAt5": 0.736111111111111,
+  "limitations": "12 synthetic sources/questions; no answer-quality measurement; no production-scale or multilingual claim. macOS model availability is required. Cached vectors are accepted only against current canonical source revisions and scope.",
+  "cases": [
+    {
+      "id": "explicit-rationale",
+      "returned": [
+        "keep",
+        "new-storage",
+        "lease"
+      ],
+      "semantic": [],
+      "relevant": [
+        "keep"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 0.3333333333333333,
+      "queryEmbeddingMs": 15.09106159210205,
+      "warmRetrievalP50Ms": 3.293374999999969,
+      "contextChars": 2077
+    },
+    {
+      "id": "paraphrased-rationale",
+      "returned": [],
+      "semantic": [],
+      "relevant": [
+        "keep"
+      ],
+      "recallAt5": 0,
+      "precisionAt5": 0,
+      "queryEmbeddingMs": 12.044906616210938,
+      "warmRetrievalP50Ms": 1.4025839999999334,
+      "contextChars": 2
+    },
+    {
+      "id": "proposal-versus-decision",
+      "returned": [
+        "proposal"
+      ],
+      "semantic": [
+        {
+          "id": "proposal",
+          "similarity": 0.5061264426771942
+        }
+      ],
+      "relevant": [
+        "proposal"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "queryEmbeddingMs": 7.937073707580566,
+      "warmRetrievalP50Ms": 2.7687919999998485,
+      "contextChars": 683
+    },
+    {
+      "id": "corrected-choice",
+      "returned": [
+        "old-storage",
+        "new-storage"
+      ],
+      "semantic": [
+        {
+          "id": "old-storage",
+          "similarity": 0.5042674398594882
+        }
+      ],
+      "relevant": [
+        "new-storage",
+        "old-storage"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "queryEmbeddingMs": 9.25302505493164,
+      "warmRetrievalP50Ms": 2.6085829999999532,
+      "contextChars": 1320
+    },
+    {
+      "id": "exact-task-id",
+      "returned": [
+        "task"
+      ],
+      "semantic": [],
+      "relevant": [
+        "task"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "queryEmbeddingMs": 9.124994277954102,
+      "warmRetrievalP50Ms": 2.615792000000056,
+      "contextChars": 652
+    },
+    {
+      "id": "explicit-sources",
+      "returned": [
+        "sources",
+        "task"
+      ],
+      "semantic": [
+        {
+          "id": "sources",
+          "similarity": 0.5563119976879807
+        }
+      ],
+      "relevant": [
+        "sources"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 0.5,
+      "queryEmbeddingMs": 8.64100456237793,
+      "warmRetrievalP50Ms": 1.8424999999999727,
+      "contextChars": 1340
+    },
+    {
+      "id": "summary-omission",
+      "returned": [
+        "omitted"
+      ],
+      "semantic": [],
+      "relevant": [
+        "omitted"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "queryEmbeddingMs": 8.360028266906738,
+      "warmRetrievalP50Ms": 2.4712500000000546,
+      "contextChars": 687
+    },
+    {
+      "id": "paraphrased-delay",
+      "returned": [],
+      "semantic": [],
+      "relevant": [
+        "omitted"
+      ],
+      "recallAt5": 0,
+      "precisionAt5": 0,
+      "queryEmbeddingMs": 13.08596134185791,
+      "warmRetrievalP50Ms": 2.5007080000000315,
+      "contextChars": 2
+    },
+    {
+      "id": "proper-name",
+      "returned": [
+        "visit"
+      ],
+      "semantic": [],
+      "relevant": [
+        "visit"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "queryEmbeddingMs": 5.589962005615234,
+      "warmRetrievalP50Ms": 2.454833000000008,
+      "contextChars": 639
+    },
+    {
+      "id": "missing-reason",
+      "returned": [
+        "purple"
+      ],
+      "semantic": [],
+      "relevant": [
+        "purple"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "queryEmbeddingMs": 8.261919021606445,
+      "warmRetrievalP50Ms": 2.48762499999998,
+      "contextChars": 597
+    },
+    {
+      "id": "negative",
+      "returned": [],
+      "semantic": [],
+      "relevant": [],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "queryEmbeddingMs": 6.353020668029785,
+      "warmRetrievalP50Ms": 2.4532500000000255,
+      "contextChars": 2
+    },
+    {
+      "id": "same-name-isolation",
+      "returned": [
+        "other-project"
+      ],
+      "semantic": [],
+      "relevant": [
+        "other-project"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "queryEmbeddingMs": 6.239891052246094,
+      "warmRetrievalP50Ms": 2.5181250000000546,
+      "contextChars": 660
+    }
+  ]
+}
