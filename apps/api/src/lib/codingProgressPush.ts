@@ -1,0 +1,24 @@
+import { reminderDevices, eq, and } from '@lucidity/db';
+import { db } from './db.js';
+import type { CodingAlert } from '../room/codingProgressAlerts.js';
+
+/** Reuses notification permission and token registration. No source text goes to the lock screen. */
+export async function sendCodingProgressPush(alert: CodingAlert): Promise<void> {
+  const devices = await db.select().from(reminderDevices)
+    .where(and(eq(reminderDevices.userId, alert.accountId), eq(reminderDevices.disabled, false)));
+  await Promise.allSettled(devices.map(async device => {
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json',
+        ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}) },
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({ to: device.pushToken, title: 'Coding session needs attention',
+        body: 'Open Lucidity to review its progress. The session has not been stopped.',
+        sound: 'default', channelId: 'coding-progress', ttl: 300,
+        data: { kind: 'coding-progress', ...alert } }),
+    });
+    if (!response.ok) throw new Error('Coding notification was not accepted.');
+    const result = await response.json() as { data?: { status?: string; details?: { error?: string } } };
+    if (result.data?.details?.error === 'DeviceNotRegistered')
+      await db.update(reminderDevices).set({ disabled: true }).where(and(eq(reminderDevices.id, device.id), eq(reminderDevices.pushToken, device.pushToken)));
+  }));
+}

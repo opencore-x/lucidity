@@ -1,3 +1,5 @@
+import { meApi } from '@/api/social';
+import { codingNotificationTarget } from '@/lib/codingProgressNotification';
 import { useRouter, type Href } from 'expo-router';
 import { followupsApi } from '@/api/followups';
 import * as React from 'react';
@@ -25,6 +27,21 @@ export function useReminderLifecycle() {
       const key = response.notification.request.identifier;
       const data = response.notification.request.content.data ?? {};
       if (handled.has(key)) return;
+      if (data.kind === 'coding-progress') {
+        try {
+          const account = await meApi.get();
+          const target = codingNotificationTarget(data, account.id);
+          if (!target) throw new Error('Wrong account or invalid conversation');
+          if (!alive || !reminderAccountIs(userId) || handled.has(key)) return;
+          handled.add(key);
+          router.push({ pathname: '/(tabs)/(code)', params: { repo: target.repoId,
+            worker: target.workerId, computer: target.computerId } } as Href);
+          await Notifications.clearLastNotificationResponseAsync();
+        } catch {
+          if (alive && reminderAccountIs(userId)) Alert.alert('Conversation unavailable', 'Connect to the account that owns this coding session and try again.');
+        }
+        return;
+      }
       if (typeof data.followupId === 'string') {
         try {
           const { followup } = await followupsApi.get(data.followupId);
