@@ -47,6 +47,20 @@ Claude reported $0.01047 for the fresh evidence turn and $0.0046981 for its resu
 
 ## Reproduce
 
+### Integrated mobile-client smoke
+
+The [local transport receipt](recall-client-smoke-2026-10-29.json) connects the production `LucidRoomClient`, daemon room handler, SQLite recall/memory service, runtime harness and live Claude/Codex adapters over WebSockets. Eight checks passed: fixture authentication rejection, capability negotiation, source opening and account-binding rejection, fresh Claude, resumed Claude with corrected evidence, handoff to Codex, resumed Codex, and memory correction/history/forgetting through the same transport. Every answer's Markdown citation was opened through the production mobile source reader and resolved to the current source revision. Both providers retained their native sessions. Manual review confirmed all four answers used the recorded cadence and reason; the resumed and switched answers used monthly delivery after the weekly choice was corrected.
+
+This closes the gap between the previously separate client, daemon and provider checks. The relay, account authentication, readiness metadata and corpus are fixtures. It does **not** test Clerk, the hosted room, native route wiring or deployed app/computer compatibility. A signed-in release smoke remains necessary. Tools are disabled and all evidence/memory mutations are synthetic; the user's saved corpus is untouched.
+
+After the builds below, run from the checkout root:
+
+```sh
+node --import ./apps/daemon/node_modules/tsx/dist/loader.mjs apps/daemon/scripts/recall-client-smoke.mjs .context/recall-client-smoke.json --live
+```
+
+### Provider answer suite
+
 Build `packages/shared`, `packages/runtime` and `apps/daemon`, then run:
 
 ```sh
