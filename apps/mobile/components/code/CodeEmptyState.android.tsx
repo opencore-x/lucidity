@@ -2,6 +2,8 @@ import * as React from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '@/lib/theme';
 import { FONTS } from '@/lib/fonts';
+import { ANDROID_ACCENT } from '@/lib/androidTheme';
+import { SfIcon } from '@/lib/icons/sfToLucide';
 
 export function CodeEmptyState({
   tip,
@@ -50,19 +52,26 @@ export function CodeEmptyState({
         />
       </View>
       <View style={styles.tipRow}>
-        <Text
+        <View
           onLayout={(event) => setTipHeight(event.nativeEvent.layout.height)}
           style={[
-            styles.tip,
+            styles.pill,
             {
-              color: COLORS[scheme].mutedForeground,
               backgroundColor: dark ? '#FFFFFF0D' : '#00000006',
               borderColor: dark ? '#FFFFFF14' : '#0000000A',
             },
           ]}
         >
-          {tip}
-        </Text>
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            <SfIcon name="sparkles" size={14} color={ANDROID_ACCENT[scheme]} />
+          </View>
+          <Text style={[styles.tip, { color: COLORS[scheme].mutedForeground }]}>
+            {tip}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -75,8 +84,14 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.regular,
     fontSize: 14,
     textAlign: 'center',
+    flexShrink: 1,
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     maxWidth: 520,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     borderRadius: 40,
     borderWidth: 1,

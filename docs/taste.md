@@ -149,3 +149,5 @@ Show visible feedback while AI refreshes the summary. The owner saw the previous
 ## Empty coding conversations, 29 October 2026
 
 Replace the empty chat's workspace explanation and prompt buttons with one subtle, translucent Lucid head centered in the chat area. Keep a single glass tip pill centered horizontally near the bottom, with generous space below the head. Main introduces worktrees; a worktree shows a different useful tip. Setup failures and other actionable errors still need their explanation and recovery control.
+
+Keep tip copy to one line where space allows, with a small leading icon like the previous suggestions. Let larger accessibility text wrap when needed.

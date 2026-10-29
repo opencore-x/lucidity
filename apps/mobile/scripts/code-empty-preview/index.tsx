@@ -79,8 +79,8 @@ function Chat({ navigation, route }: any) {
               state === 'Setup failed'
                 ? undefined
                 : state === 'Main'
-                  ? 'Try a worktree for independent work. Open the workspace menu to create one.'
-                  : 'Ask Lucid to review your changes before opening a PR.'
+                  ? 'Try a worktree for independent work'
+                  : 'Ask Lucid to review your changes'
             }
             emptyNote={
               state === 'Setup failed'

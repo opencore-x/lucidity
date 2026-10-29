@@ -428,8 +428,8 @@ export default function CodeScreen() {
             messages={messages}
             emptyHint=""
             emptyTip={emptyNote ? undefined : workerId
-              ? 'Ask Lucid to review your changes before opening a PR.'
-              : 'Try a worktree for independent work. Open the workspace menu to create one.'}
+              ? 'Ask Lucid to review your changes'
+              : 'Try a worktree for independent work'}
             emptyNote={emptyNote}
             placeholder={
               !activeRepo

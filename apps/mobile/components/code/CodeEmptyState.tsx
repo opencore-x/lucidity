@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useAssets } from 'expo-asset';
-import { Image, Spacer, Text, VStack, ZStack } from '@expo/ui/swift-ui';
+import { HStack, Image, Spacer, Text, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
   accessibilityHidden,
   aspectRatio,
@@ -65,19 +65,31 @@ export function CodeEmptyState({
         modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}
       >
         <Spacer />
-        <Text
+        <HStack
+          spacing={8}
           modifiers={[
-            font({ size: 14 }),
-            foregroundStyle('secondary'),
-            multilineTextAlignment('center'),
-            padding({ horizontal: 20, vertical: 12 }),
+            padding({ horizontal: 16, vertical: 12 }),
             glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
             frame({ maxWidth: 520 }),
             onGeometryChange(({ height: next }) => setTipHeight(next)),
           ]}
         >
-          {tip}
-        </Text>
+          <Image
+            systemName="sparkles"
+            size={14}
+            color="#0A84FF"
+            modifiers={[accessibilityHidden(true)]}
+          />
+          <Text
+            modifiers={[
+              font({ size: 14 }),
+              foregroundStyle('secondary'),
+              multilineTextAlignment('center'),
+            ]}
+          >
+            {tip}
+          </Text>
+        </HStack>
       </VStack>
     </ZStack>
   );
