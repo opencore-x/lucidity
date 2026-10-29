@@ -8,7 +8,14 @@ export class RecallIndex {
       INSERT OR IGNORE INTO recall_generation VALUES (1,0,-1,NULL);
       CREATE TABLE IF NOT EXISTS recall_documents (id TEXT PRIMARY KEY, revision TEXT NOT NULL, repo TEXT, project TEXT, conversation TEXT, document TEXT NOT NULL);
       CREATE VIRTUAL TABLE IF NOT EXISTS recall_fts USING fts5(id UNINDEXED, text, tokenize='unicode61');
+      CREATE TABLE IF NOT EXISTS recall_index_version (version INTEGER NOT NULL);
     `);
+    if (db.prepare('SELECT version FROM recall_index_version').get()?.version !== 2) {
+      db.exec(`BEGIN IMMEDIATE;
+        DELETE FROM recall_documents; DELETE FROM recall_fts;
+        DELETE FROM recall_index_version; INSERT INTO recall_index_version VALUES (2);
+        UPDATE recall_generation SET indexed=-1; COMMIT;`);
+    }
     for (const table of ['runs', 'records']) for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
       const row = op === 'DELETE' ? 'old' : 'new';
       // No ephemeral stream deltas: terminal completion, history imports, summaries, corrections and deletion matter.
@@ -33,7 +40,8 @@ export class RecallIndex {
       const serialized = JSON.stringify(doc);
       if (this.db.prepare('SELECT document FROM recall_documents WHERE id=?').get(doc.id)?.document === serialized) continue;
       this.db.prepare('DELETE FROM recall_fts WHERE id=?').run(doc.id);
-      this.db.prepare('INSERT INTO recall_fts(id,text) VALUES (?,?)').run(doc.id, doc.title + '\n' + doc.text);
+      // Repository names are scope labels, not evidence that every message answers a question about that project.
+      this.db.prepare('INSERT INTO recall_fts(id,text) VALUES (?,?)').run(doc.id, doc.text);
       this.db.prepare(`INSERT INTO recall_documents VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
         revision=excluded.revision,repo=excluded.repo,project=excluded.project,conversation=excluded.conversation,document=excluded.document`)
         .run(doc.id, doc.revision, doc.repoId ?? null, doc.projectId ?? null, doc.conversationId ?? null, serialized);
