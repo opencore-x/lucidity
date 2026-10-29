@@ -2,6 +2,36 @@ import XCTest
 
 @MainActor
 final class OverviewUITests: XCTestCase {
+  func testMemoryControls() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.activate()
+    XCTAssertTrue(app.navigationBars["Overview preview"].waitForExistence(timeout: 60))
+    for appearance in ["dark", "light"] {
+      app.buttons["Memory controls"].tap()
+      XCTAssertTrue(app.staticTexts["Prefers mornings."].waitForExistence(timeout: 10))
+      app.buttons["Correct memory"].tap()
+      let field = app.textViews["Memory text"]
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      field.tap(); field.typeText(" Updated preference.")
+      let save = app.buttons["Save memory"]
+      for _ in 0..<4 { if save.isHittable { break }; app.swipeUp() }
+      save.tap()
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Updated preference.")).firstMatch.waitForExistence(timeout: 10))
+      app.buttons["Earlier versions"].tap()
+      capture(app, "memory-correction-" + appearance)
+      let forget = app.buttons["Forget memory"]
+      for _ in 0..<5 { if forget.isHittable { break }; app.swipeUp() }
+      forget.tap()
+      app.alerts.buttons["Cancel"].tap()
+      XCTAssertTrue(forget.exists)
+      forget.tap(); app.alerts.buttons["Forget"].tap()
+      XCTAssertTrue(app.staticTexts["No saved memories in this scope."].waitForExistence(timeout: 10))
+      capture(app, "memory-forgotten-" + appearance)
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      app.buttons["Appearance"].tap()
+    }
+  }
   func testRecallSource() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")

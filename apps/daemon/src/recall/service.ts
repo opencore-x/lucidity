@@ -19,13 +19,18 @@ export class RecallService {
   }
   async memory(input: unknown) {
     if (!this.memories) throw new Error('Structured memory is unavailable.');
-    return this.memories.command(input);
+    const result = await this.memories.command(input);
+    return { ...result, memories: result.memories.map(memory => ({ ...memory,
+      sources: memory.sources.map(source => ({ ...source, href: this.sourceHref(source.id, source.revision) })) })) };
   }
   memoryContext() { return this.memories?.context() ?? Promise.resolve(undefined); }
   private link<T extends RecallDocument | RecallHit>(doc: T): T {
     if (!this.computerId) return doc;
-    const params = new URLSearchParams({ id: doc.id, revision: doc.revision, computer: this.computerId, owner: this.binding() });
-    return { ...doc, href: `lucidity://recall/source?${params}` };
+    return { ...doc, href: this.sourceHref(doc.id, doc.revision) };
+  }
+  private sourceHref(id: string, revision: string) {
+    if (!this.computerId) return undefined;
+    return `lucidity://recall/source?${new URLSearchParams({ id, revision, computer: this.computerId, owner: this.binding() })}`;
   }
   private linked(result: RecallResult): RecallResult { return { ...result, hits: result.hits.map(h => this.link(h)) }; }
   search(input: unknown) { return this.linked(this.conversations.search(input)); }

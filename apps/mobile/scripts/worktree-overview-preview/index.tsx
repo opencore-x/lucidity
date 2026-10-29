@@ -11,13 +11,14 @@ import { createNativeStackNavigator } from 'expo-router/build/react-navigation/n
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConversationSources } from '../../components/code/ConversationSources';
 import { RecallSource } from '../../components/code/RecallSource';
+import { MemoryPanel } from '../../components/code/MemoryPanel';
 import { ConversationOverviewSheet } from '../../components/code/ConversationOverviewSheet';
 import { OverviewButton } from '../../components/code/OverviewButton';
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
 import { ChatSurface, HeaderTitle } from '../../components/native/lucidChat';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
-import type { ConversationOverview, ConversationSource } from '@lucidity/shared';
+import type { ConversationOverview, ConversationSource, MemoryRecord } from '@lucidity/shared';
 import type { AskMessage } from '../../hooks/useLucidAsk';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
@@ -46,6 +47,7 @@ function Menu({ navigation }: any) {
   return <View style={{ flex: 1, justifyContent: 'center' }}>
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
     <Button title="Recall source" onPress={() => navigation.navigate('recall')} />
+    <Button title="Memory controls" onPress={() => navigation.navigate('memory')} />
     {['Overview', 'Empty', 'Updating', 'Failed', 'Offline', 'Missing source', 'Changed source', 'Legacy'].map(state =>
       <Button key={state} title={state} onPress={() => navigation.navigate('chat', { state })} />)}
   </View>;
@@ -57,6 +59,19 @@ function RecallPreview() {
     document: { id: 'fixture', revision: 'one', kind: 'message', authority: 'original', title: 'Architecture discussion', location: {}, recordedAt: '2026-10-28T12:00:00Z',
       text: 'Keep Lucidity’s architecture and borrow useful ideas from Pi Durable.' + (more ? '\n\nThis synthetic source demonstrates reading the remaining original message.' : '') } }]}
     onMore={!more && !changed ? () => setMore(true) : undefined} onRetry={() => setChanged(true)} />;
+}
+function MemoryPreview() {
+  const [records, setRecords] = React.useState<MemoryRecord[]>([{ id: 'fixture', key: 'Working hours', text: 'Prefers mornings.',
+    version: 1, state: 'active', certainty: 'explicit', provenance: 'user', sources: [], history: [],
+    createdAt: '2026-10-28T12:00:00Z', updatedAt: '2026-10-28T12:00:00Z', evidenceStatus: 'unknown' }]);
+  return <MemoryPanel memories={records} onCommand={async command => {
+    if (command.action === 'forget') setRecords(rows => rows.filter(r => r.id !== command.id));
+    if (command.action === 'correct') setRecords(rows => rows.map(r => r.id !== command.id ? r : { ...r, text: command.text, version: r.version + 1,
+      history: [...r.history, { version: r.version, text: r.text, certainty: r.certainty, sources: r.sources, at: r.updatedAt }] }));
+    if (command.action === 'remember') setRecords(rows => [...rows, { id: command.operationId, key: command.key, text: command.text,
+      certainty: 'explicit', provenance: 'user', state: 'active', sources: [], history: [], version: 1,
+      createdAt: '2026-10-28T12:00:00Z', updatedAt: '2026-10-28T12:00:00Z' }]);
+  }} />;
 }
 function Chat({ navigation, route }: any) {
   const { colorScheme } = useColorScheme();
@@ -101,6 +116,7 @@ function Preview() {
         <Stack.Screen name="menu" component={Menu} options={{ title: 'Overview preview' }} />
         <Stack.Screen name="sources" component={Sources} options={{ title: 'Original messages' }} />
         <Stack.Screen name="recall" component={RecallPreview} options={{ title: 'Source' }} />
+        <Stack.Screen name="memory" component={MemoryPreview} options={{ title: 'Memory' }} />
         <Stack.Screen name="chat" component={Chat} options={{ headerTransparent: true, headerShadowVisible: false }} />
       </Stack.Navigator>
     </NavigationContainer></BottomSheetModalProvider>

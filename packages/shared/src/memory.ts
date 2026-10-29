@@ -4,6 +4,7 @@ export const MemorySourceSchema = z.object({ id: z.string().min(1).max(4000), re
 const certainty = z.enum(['explicit', 'inferred', 'unknown']);
 const content = z.object({ text: z.string(), certainty, sources: z.array(MemorySourceSchema) });
 export const MemoryRecordSchema = content.extend({
+  sources: z.array(MemorySourceSchema.extend({ href: z.string().optional() })),
   id: z.string(), key: z.string(), projectId: z.string().optional(), version: z.number().int(),
   state: z.enum(['active', 'forgotten']), provenance: z.enum(['user', 'source', 'legacy']),
   createdAt: z.string(), updatedAt: z.string(),
