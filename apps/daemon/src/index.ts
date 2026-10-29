@@ -9,6 +9,7 @@ import { ConversationRecall } from './recall/conversations.js';
 import { RecallService } from './recall/service.js';
 import { ProjectRecall } from './recall/projects.js';
 import { PersonalRecall } from './recall/personal.js';
+import { recallContext } from './recall/context.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
 import { join } from 'node:path';
 import {
@@ -450,11 +451,13 @@ async function main(): Promise<void> {
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
   });
-  const chatServer = createChatServer({
-    recall: new RecallService(
+  const recall = new RecallService(
       new ConversationRecall(turnLogs.runtime, workspaces, () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey })),
       new ProjectRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request),
-      new PersonalRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request, config.notesPath)),
+      new PersonalRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request, config.notesPath));
+  const chatServer = createChatServer({
+    recall,
+    recallContext: query => recallContext(recall, query),
     admission,
     signal: roomController.signal,
     config,
@@ -498,6 +501,7 @@ async function main(): Promise<void> {
   });
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
+    recall: query => recallContext(recall, query),
     admission,
     updateReadiness: managed ? { version: managedVersion!, changed: (ready) => managed.relayChanged(ready) } : undefined,
     videos,
@@ -542,6 +546,7 @@ async function main(): Promise<void> {
         ? (req, ctx) => {
             const request = { ...req, resume: workspaces.resume(req) };
             return runCodeTurn(request, {
+              recall: (query, repoId) => recallContext(recall, query, repoId),
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),

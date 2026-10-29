@@ -897,6 +897,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  recall?: (query: string) => Promise<string | undefined>;
   updateReadiness?: { version: string; changed: (ready: boolean) => void };
   admission?: WorkAdmission;
   videos?: VideoStore;
@@ -1077,7 +1078,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const url =
     roomUrl(config.apiUrl, config.machineName) +
     `&device=${encodeURIComponent(identity)}`;
-  const askContext = (query?: string) => loadAskContext(config, vault, query);
+  const askContext = (query?: string) => loadAskContext(config, vault, query, opts.recall);
   const briefingContext = () => loadBriefingContext(config, vault);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
   const executionLanes = queue ?? new LaneQueue();

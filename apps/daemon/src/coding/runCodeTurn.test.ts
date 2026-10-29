@@ -44,6 +44,24 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const UUID = '00000000-0000-7000-8000-000000000000';
 
+test('fresh and resumed Code turns refresh recall without replacing the provider session', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-recall-code-'));
+  try {
+    const executor = fakeExecutor([[{ type: 'done', text: 'one', sessionId: 'sid' }], [{ type: 'done', text: 'two', sessionId: 'sid' }]]);
+    let reads = 0;
+    const deps = { repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
+      recall: async (query: string, repoId: string) => {
+        assert.equal(repoId, 'repo'); assert.match(query, /decide/); return ++reads === 1 ? 'Old choice' : 'Corrected choice';
+      } };
+    await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'What did we decide?' }, deps);
+    await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'What did we decide now?', resume: 'sid' }, deps);
+    assert.equal(executor.calls.length, 2); assert.equal(executor.calls[1]!.resume, 'sid');
+    assert.match(executor.calls[0]!.userPrompt, /Old choice/);
+    assert.match(executor.calls[1]!.userPrompt, /Corrected choice/);
+    assert.equal(executor.calls[0]!.systemPrompt, executor.calls[1]!.systemPrompt);
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
 test('self-heal: a resumed turn that yields nothing retries fresh (no resume) in the same worktree', async () => {
   const repo = initRepo();
   const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));

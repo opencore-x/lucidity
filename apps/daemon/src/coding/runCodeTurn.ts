@@ -26,6 +26,7 @@ import {
 } from '../streamDeadline.js';
 import { claudeSessionExists } from './claudeSession.js';
 import { handoffPrompt } from '../handoff.js';
+import { RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
 
 /** Absolute backstop for one coding turn, handed to the executor as its hard cap so
  *  its DEFAULT 120s wall-clock timeout can't fire mid-stream and kill an actively
@@ -73,6 +74,7 @@ export interface CodeTurnRequest {
 }
 
 export interface RunCodeTurnDeps {
+  recall?: (query: string, repoId: string) => Promise<string | undefined>;
   fileContext?: (files: HarnessFile[]) => Promise<string>;
   videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string>;
   prepareWorkspace?: (request: CodeTurnRequest) => Promise<Workspace>;
@@ -246,6 +248,7 @@ export async function runCodeTurn(
     }
   };
   const reviewContext = review ? await reviewDiff(ws).catch((error) => `Git diff is unavailable: ${msg(error)}`) : '';
+  const recalled = !command ? await deps.recall?.(req.prompt, req.repoId) : undefined;
   const attachmentContext = [
     req.videos?.length
       ? await (deps.videoContext ? deps.videoContext(req.videos, signal) : Promise.reject(new Error('Video attachments are unavailable.')))
@@ -264,7 +267,7 @@ export async function runCodeTurn(
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}\n\nUser request:\n${prompt}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}\n\nUser request:\n${withCurrentContext(prompt, { recall: recalled })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,

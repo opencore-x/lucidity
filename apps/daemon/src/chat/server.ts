@@ -1,4 +1,3 @@
-import { privateJournalBackend } from '@lucidity/notes';
 import {
   createServer,
   type IncomingMessage,
@@ -9,22 +8,22 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   buildChatSystemPrompt,
   buildChatToolsNote,
-  createApiClient,
-  loadJournalContext,
   type AgentExecutor,
   type ExecutorRunInput,
+  RECALL_GUIDANCE,
+  withCurrentContext,
 } from '@lucidity/runtime';
-import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig, ChatAgentWiring } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
 import { createVault } from '../vault.js';
-import { loadNotesContext } from '../notesContext.js';
+import { loadAskContext } from '../room/context.js';
 import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 
 export interface ChatServerDeps {
+  recallContext?: (query: string) => Promise<string | undefined>;
   recall?: RecallBackend;
   admission?: WorkAdmission;
   signal?: AbortSignal;
@@ -232,83 +231,29 @@ export function createChatServer(deps: ChatServerDeps): Server {
     });
 
     async function buildChatInput(): Promise<ExecutorRunInput> {
-      // MCP tools + the shell permission/cwd are re-supplied on every turn (each `claude -p`
-      // is a fresh process), so resumed turns carry them too — only the system prompt is
-      // turn-1 only. The cwd must match turn 1's or `--resume` silently fails (it's
-      // cwd-scoped); flipping Puny God restarts the daemon, which resets sessions.
-      if (resume)
-        return {
-          userPrompt: message,
-          resume,
-          model: config.chatModel,
-          effort: config.chatEffort,
-          mcp,
-          permissionMode: chatAgent?.permissionMode,
-          cwd: chatAgent?.cwd,
-        };
-      const persona = vault.readPersona();
-      const facts = vault.readMemoryFacts();
-      const memory = facts.length
-        ? facts.map((f) => `- ${f}`).join('\n')
-        : undefined;
-      const notes = loadNotesContext(config);
-      let name = '';
-      let context: string | undefined;
-      let journal: string | undefined;
-      try {
-        const api = createApiClient({
-          apiUrl: config.apiUrl,
-          apiKey: config.apiKey,
-        });
-        const [tasks, user] = await Promise.all([
-          api.request<Task[]>('/api/tasks/today').catch(() => [] as Task[]),
-          api.request<User>('/api/users/me'),
-        ]);
-        name = user.name ?? '';
-        // The journal read is keyed on the message, so a question about the sauna project
-        // pulls the days that mention it rather than only the last three. Failure here is
-        // deliberately non-fatal — a chat turn without journal memory is worse, not broken.
-        const journalBackend = await privateJournalBackend(
-          (path) => api.request(path),
-          config.notesPath,
-        );
-        journal = (
-          await loadJournalContext(api, {
-            query: message,
-            backend: journalBackend,
-          })
-        )?.text;
-        if (tasks.length)
-          context = `Today/overdue tasks: ${tasks
-            .map((t) => t.title)
-            .filter(Boolean)
-            .join('; ')}`;
-      } catch {
-        // Offline / API down → chat still works, just without live task context.
-      }
+      // Both transports use the same fresh context. It is supplied with the user turn,
+      // while the persona/tool policy remains stable for a retained provider session.
+      const context = await loadAskContext(config, vault, message, deps.recallContext);
+      const name = context.user.name ?? '';
       const tools = buildChatToolsNote(
         name,
         !!mcp,
         {
-          tasks: config.capabilities.tasks,
-          memory: config.capabilities.memory,
-          automations: config.capabilities.automations,
+          tasks: config.capabilities?.tasks ?? false,
+          memory: config.capabilities?.memory ?? false,
+          automations: config.capabilities?.automations,
         },
         chatAgent ? { cwd: chatAgent.cwd } : undefined,
       );
       const systemPrompt = buildChatSystemPrompt({
         user: { name },
-        memory,
-        notes,
-        journal,
-        persona,
-        context,
+        persona: vault.readPersona(),
         tools,
       });
       return {
-        userPrompt: message,
-        systemPrompt,
-        sessionId,
+        userPrompt: withCurrentContext(message, context),
+        systemPrompt: `${systemPrompt}\n\n${RECALL_GUIDANCE}`,
+        ...(resume ? { resume } : { sessionId }),
         model: config.chatModel,
         effort: config.chatEffort,
         mcp,

@@ -23,7 +23,7 @@ export interface AskInput {
   prompt: string;
   /** Optional photos attached to the question — sent to the model as vision inputs. */
   images?: ExecutorImage[];
-  /** Durable facts (MEMORY.md), woven into the system prompt when present. */
+  /** Durable facts, supplied in the bounded current-turn context when present. */
   memory?: string;
   /** Current bounded recall evidence, refreshed per turn without changing the session binding. */
   recall?: string;
