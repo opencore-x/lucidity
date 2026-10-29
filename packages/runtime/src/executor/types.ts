@@ -53,8 +53,9 @@ export interface ExecutorRunInput {
   effort?: string;
   /** Choices explicitly scoped to a conversation and its provider. */
   modelPreferences?: import('@lucidity/shared').WorkspaceModelPreferences;
-  /** Hard timeout in ms; the run is aborted/killed if exceeded. */
-  timeoutMs?: number;
+  /** Hard timeout in ms. Omit for the adapter default; null disables the timer.
+   * Cancellation and provider failures still apply to runs without a deadline. */
+  timeoutMs?: number | null;
   /**
    * Optional MCP tool wiring for *agentic* runs (later chunks). When set, the
    * executor passes `--mcp-config` + `--strict-mcp-config` and auto-approves the

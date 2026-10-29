@@ -1,3 +1,4 @@
+import { viewCodingConversation } from '@/lib/codingProgressNotification';
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { Alert, Keyboard, View } from 'react-native';
@@ -70,7 +71,7 @@ export default function CodeScreen() {
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const computerId = useComputerStore((state) => state.presence?.computer?.id);
   const router = useRouter();
-  const params = useLocalSearchParams<{ worker?: string }>();
+  const params = useLocalSearchParams<{ worker?: string; repo?: string; computer?: string }>();
 
   const {
     sessions,
@@ -125,15 +126,42 @@ export default function CodeScreen() {
   const preparing = !worker?.archived && (worker?.setupState === 'creating' || worker?.setup === 'running');
   const workerClearDisabled = !worker?.resume || !commandAvailability.canSend || !!worker?.sending ||
     messages.some((message) => ['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? ''));
+  const [refreshedLink, setRefreshedLink] = React.useState<string>();
   React.useEffect(() => {
-    if (!params.worker || !worktrees.hydrated) return;
+    if (!params.worker || !worktrees.hydrated || !computerId) return;
+    let alive = true;
+    void refreshWorkers().finally(() => { if (alive) setRefreshedLink(params.worker); });
+    return () => { alive = false; };
+  }, [params.worker, worktrees.hydrated, computerId, refreshWorkers]);
+  React.useEffect(() => {
+    if (!worktrees.hydrated) return;
+    if (params.computer && !computerId) return;
+    if (params.computer && params.computer !== computerId) {
+      Alert.alert('Different computer', 'This notice belongs to another connected computer. Its conversation has not been opened.');
+      router.setParams({ worker: undefined, repo: undefined, computer: undefined });
+      return;
+    }
+    if (params.repo && !params.worker) {
+      openRepo(params.repo);
+      worktrees.selectWorktree(params.repo, null);
+      router.setParams({ repo: undefined, computer: undefined });
+      return;
+    }
+    if (!params.worker) return;
     const target = worktrees.state.workers[params.worker];
     // A restored worktree may arrive in the focus refresh after this link is opened.
-    if (!target || target.archived) return;
+    if (!target && refreshedLink !== params.worker) return;
+    if (!target || target.archived || (params.repo && target.repoId !== params.repo)) {
+      Alert.alert('Conversation unavailable', 'This worktree could not be opened. Reconnect to its computer or find it in your archived worktrees.');
+      router.setParams({ worker: undefined, repo: undefined, computer: undefined });
+      return;
+    }
     openRepo(target.repoId);
     worktrees.selectWorktree(target.repoId, target.workerId);
-    router.setParams({ worker: undefined });
-  }, [params.worker, worktrees.hydrated, worktrees.state.workers, worktrees.selectWorktree, openRepo, router]);
+    router.setParams({ worker: undefined, repo: undefined, computer: undefined });
+  }, [params.worker, params.repo, params.computer, computerId, refreshedLink, worktrees.hydrated, worktrees.state.workers, worktrees.selectWorktree, openRepo, router]);
+  useFocusEffect(React.useCallback(() => viewCodingConversation(computerId && activeRepo
+    ? { computerId, repoId: activeRepo, workerId: workerId ?? undefined } : undefined), [computerId, activeRepo, workerId]));
   const connState = useStableConnState(
     connStateOf(status, daemonConnected, closeCode, yielded),
   );

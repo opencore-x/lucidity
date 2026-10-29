@@ -1,3 +1,4 @@
+import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
 import { useIsLargeScreen } from '@/lib/responsive';
@@ -1468,7 +1469,11 @@ export function ChatSurface({
                 ) : m.role === 'user' ? (
                   <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} />
                 ) : (
-                  <LucidBubble key={m.id} msg={m} dark={dark} onResend={onResend} onReview={onReview} />
+                  <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
+                    <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} />
+                    {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
+                      active={!['done', 'error', 'cancelled'].includes(m.state ?? '')} readOnly={readOnly} dark={dark} /> : null}
+                  </VStack>
                 )
               )
             )}

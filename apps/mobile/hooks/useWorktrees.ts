@@ -268,6 +268,8 @@ export function useWorktrees() {
             lastSeq: seq ?? m.lastSeq,
           }));
         },
+        onCodingProgress: (progress, seq) =>
+          patch((m) => ({ ...m, progress, state: 'streaming', note: undefined, lastSeq: seq ?? m.lastSeq })),
         onApproval: (approval, seq) =>
           patch((m) => ({
             ...m,

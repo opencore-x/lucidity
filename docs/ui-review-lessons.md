@@ -299,6 +299,10 @@ an update instead of silently falling back to the global settings write.
 
 The 29 October Code preview showed the centered head on iPad but hid it on a normal-sized iPhone. The rule for hiding it in short spaces reserved the mark's entire height below its center, although only half extends below it. Account for half the mark and the desired gap when comparing its center to the tip. Check the phone with its stacked floating controls as well as the tablet's side controls; both reduce the available space differently. The [empty-chat fixture](../apps/mobile/scripts/code-empty-preview/README.md) exercises the production surface with both arrangements.
 
+## Size progress controls through their labels
+
+The 29 October coding-progress preview found the same small-target issue on text buttons: a 44-point frame on the SwiftUI Button still exposed a 20-point label. Apply the minimum height to the custom Text label. The corrected Check again and Stop controls measured 44 points at accessibility-large; both actions and the Keep running confirmation path were exercised. Use semantic text styles for the notice so its explanation scales with Dynamic Type. Inspect the scrolled end as well as the accessibility labels.
+
 ## Inspect the system share panel before diagnosing presentation
 
 The 29 October task-share test reported no Copy button even though the native share panel was visible. iOS 26.5 exposed Copy as a collection cell inside its remote share view. Inspect both the screenshot and accessibility hierarchy, select the actual element, then verify the copied URL as well as dismissal. Native SwiftUI ShareLink now covers the task header and comment menus; the fixture checks both appearances and the exact focused-comment destination.

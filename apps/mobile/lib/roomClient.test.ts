@@ -1353,3 +1353,20 @@ test('interrupted video chunks reject promptly and are not replayed as coding tu
   await tick();
   assert.equal(client.snapshot().pending, 0);
 });
+
+test('progress notices are validated and deduplicated without entering the answer', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const notices: unknown[] = [], answers: string[] = [];
+  const id = client.code('repo', 'work', { ...NOOP,
+    onCodingProgress: progress => notices.push(progress), onDone: text => answers.push(text) });
+  const progress = { state: 'uncertain', detail: 'Still running', checkedAt: 2000, lastActivityAt: 1000 };
+  socket().message({ type: 'coding_progress', requestId: id, seq: 1, progress: { ...progress, state: 'kill' } });
+  socket().message({ type: 'coding_progress', requestId: id, seq: 2, progress });
+  socket().message({ type: 'coding_progress', requestId: id, seq: 2, progress });
+  socket().message({ type: 'done', requestId: id, seq: 3, text: 'Finished' });
+  assert.deepEqual(notices, [progress]);
+  assert.deepEqual(answers, ['Finished']);
+  assert.equal(socket().sent.some(frame => JSON.parse(frame).kind === 'cancel'), false);
+});

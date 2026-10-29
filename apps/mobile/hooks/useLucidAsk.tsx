@@ -46,6 +46,7 @@ import {
 } from '@/lib/providerHandoff';
 
 export interface AskMessage {
+  progress?: import('@lucidity/shared').CodingProgress;
   artifacts?: Artifact[];
   observed?: boolean;
   approvals?: {
@@ -728,6 +729,10 @@ function useLucidAskState() {
             });
           }
           settleTurnRef.current(session, lucidId);
+        },
+        onCodingProgress: (progress, seq) => {
+          flush();
+          patch((m) => ({ ...prep(m), progress, state: 'streaming', note: undefined, lastSeq: seq ?? m.lastSeq }));
         },
         onApproval: (approval, seq) => {
           flush();

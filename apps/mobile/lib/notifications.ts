@@ -1,7 +1,8 @@
+import { viewingCodingNotification } from './codingProgressNotification';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
-import { Alert, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import { uuidv7 } from 'uuidv7';
 import type { Task } from '@lucidity/shared';
 import { apiClient, apiFetch, getApiUrl } from '@/api/client';
@@ -57,8 +58,10 @@ export function setReminderAccount(next: string | null): void {
 export const reminderAccountIs = (expected: string) => account === expected;
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowAlert: !!account, shouldPlaySound: !!account,
-    shouldSetBadge: false, shouldShowBanner: !!account, shouldShowList: !!account }),
+  handleNotification: async (notification) => {
+    const show = !!account && !(AppState.currentState === 'active' && viewingCodingNotification(notification.request.content.data));
+    return { shouldShowAlert: show, shouldPlaySound: show, shouldSetBadge: false, shouldShowBanner: show, shouldShowList: show };
+  },
 });
 
 export async function requestNotificationPermissions(): Promise<boolean> {
@@ -82,6 +85,9 @@ export async function ensureReminderDelivery(prompt: boolean, force = false): Pr
     const permitted = prompt ? await requestNotificationPermissions() : (await Notifications.getPermissionsAsync()).granted;
     if (scope !== generation) return 'denied';
     if (!permitted) { serverReady = false; return 'denied'; }
+    if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('coding-progress', {
+      name: 'Coding progress', importance: Notifications.AndroidImportance.DEFAULT,
+    });
     if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('task-mentions', {
       name: 'Comment mentions', importance: Notifications.AndroidImportance.HIGH,
     });
