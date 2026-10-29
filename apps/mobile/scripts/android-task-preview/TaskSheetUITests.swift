@@ -4,6 +4,31 @@ import XCTest
 final class TaskSheetUITests: XCTestCase {
   override func setUpWithError() throws { continueAfterFailure = false }
 
+  func testTrashPermanentDeletion() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Trash deletion fixture"].waitForExistence(timeout: 90), app.debugDescription)
+    for theme in ["light", "dark"] {
+      let themeButton = app.buttons["Use \(theme) theme"]
+      if themeButton.exists { themeButton.tap() }
+      app.buttons["Trash deletion fixture"].tap()
+      XCTAssertTrue(app.staticTexts["Trash fixture parent"].waitForExistence(timeout: 10))
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Scheduled deletion:")).firstMatch.exists)
+      capture(app, "trash-\(theme)")
+      app.buttons["Delete permanently"].tap()
+      XCTAssertTrue(app.alerts["Delete permanently?"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "including separately trashed subtasks")).firstMatch.exists)
+      capture(app, "trash-confirm-\(theme)")
+      app.alerts.buttons["Cancel"].tap()
+      XCTAssertTrue(app.staticTexts["Trash fixture parent"].exists)
+      app.buttons["Delete permanently"].tap()
+      app.alerts.buttons["Delete permanently"].tap()
+      XCTAssertTrue(app.staticTexts["Trash is empty."].waitForExistence(timeout: 10))
+      app.buttons["Back to preview"].tap()
+    }
+  }
+
   func testStatusMenu() {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
     app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]

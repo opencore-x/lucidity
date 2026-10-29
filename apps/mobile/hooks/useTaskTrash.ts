@@ -4,6 +4,7 @@ import { tasksApi } from '@/api/tasks';
 import { invalidateTasks } from './taskCache';
 import { cancelTaskReminder, scheduleTaskReminder } from '@/lib/notifications';
 import { Alert } from 'react-native';
+import type { Task } from '@lucidity/shared';
 
 export function useTaskTrash() {
   const cache = useQueryClient();
@@ -27,5 +28,24 @@ export function useTaskTrash() {
       await Promise.all([invalidateTasks(cache), cache.invalidateQueries({ queryKey: ['task-trash'] })]);
     },
   });
-  return { query, restore };
+  const permanent = useMutation({
+    networkMode: 'always',
+    mutationFn: tasksApi.deletePermanently,
+    onSuccess: async ({ deletedIds }) => {
+      await Promise.all(deletedIds.map(cancelTaskReminder)).catch(() =>
+        Alert.alert('Task deleted', 'A reminder couldn’t be removed on this device.'));
+    },
+    onSettled: async () => {
+      await Promise.all([invalidateTasks(cache), cache.invalidateQueries({ queryKey: ['task-trash'] })]);
+    },
+  });
+  const confirmPermanentDelete = (task: Task) => {
+    if (!task.deletionBatchId || restore.isPending || permanent.isPending) return;
+    const confirmation = { id: task.id, deletionBatchId: task.deletionBatchId };
+    Alert.alert('Delete permanently?', `“${task.title}” and all its subtasks, including separately trashed subtasks, will be permanently deleted with their comments and history. This cannot be undone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete permanently', style: 'destructive', onPress: () => permanent.mutate(confirmation) },
+    ]);
+  };
+  return { query, restore, permanent, confirmPermanentDelete };
 }

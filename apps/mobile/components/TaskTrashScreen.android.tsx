@@ -5,7 +5,7 @@ import { useTaskTrash } from '@/hooks/useTaskTrash';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 export default function TaskTrashScreen() {
-  const { query, restore } = useTaskTrash();
+  const { query, restore, permanent, confirmPermanentDelete } = useTaskTrash();
   const { colorScheme } = useColorScheme();
   const rows = query.data?.pages.flatMap((page) => page.tasks) ?? [];
   return (
@@ -16,13 +16,18 @@ export default function TaskTrashScreen() {
         {query.isPending ? <Text>{query.fetchStatus === 'paused' ? 'Connect to load Trash.' : 'Loading…'}</Text> : null}
         {query.isError ? <Text>Couldn’t load Trash. Tap Refresh to try again.</Text> : null}
         {restore.isError ? <Text>{restore.error.message}</Text> : null}
+        {permanent.isError ? <Text>{permanent.error.message}</Text> : null}
         {query.isSuccess && !rows.length ? <Text>Trash is empty.</Text> : null}
         {rows.map((task) => (
           <Column key={task.id} verticalArrangement={{ spacedBy: 6 }} modifiers={[fillMaxWidth()]}>
             <Text>{task.title}</Text>
             <Text style={{ fontSize: 13 }}>Deleted {new Date(task.deletedAt!).toLocaleDateString()}{task.taskNumber ? ` · #${task.taskNumber}` : ''}</Text>
-            <TextButton enabled={!restore.isPending} onClick={() => restore.mutate(task.id)}>
+            <Text style={{ fontSize: 13 }}>Scheduled deletion: {new Date(new Date(task.deletedAt!).getTime() + 30 * 86400000).toLocaleString()}</Text>
+            <TextButton enabled={!restore.isPending && !permanent.isPending} onClick={() => restore.mutate(task.id)}>
               <Text>{restore.isPending && restore.variables === task.id ? 'Restoring…' : 'Restore'}</Text>
+            </TextButton>
+            <TextButton enabled={!restore.isPending && !permanent.isPending} onClick={() => confirmPermanentDelete(task)}>
+              <Text>{permanent.isPending && permanent.variables?.id === task.id ? 'Deleting…' : 'Delete permanently'}</Text>
             </TextButton>
           </Column>
         ))}

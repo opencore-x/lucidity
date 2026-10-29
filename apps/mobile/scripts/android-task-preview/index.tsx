@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { registerRootComponent } from 'expo';
-import { Button, NativeModules, Text, View } from 'react-native';
+import { Button, NativeModules, ScrollView, Text, View } from 'react-native';
 import { useFonts } from 'expo-font';
 import { FONT_ASSETS } from '../../lib/fonts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -10,7 +10,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useToastStore } from '../../stores/toastStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
-import { projects, tasks, birthday, rejectNextSave } from './api';
+import { projects, tasks, birthday, rejectNextSave, seedTrashFixture } from './api';
 import TaskTrashScreen from '../../components/TaskTrashScreen';
 import { TaskHandoffScreen } from '../../components/TaskSheet/TaskHandoffScreen';
 import { useFixtureNavigation } from './router';
@@ -59,9 +59,9 @@ function Fixture() {
     </View>
   );
   return (
-    <View
-      style={{
-        flex: 1,
+    <ScrollView
+      contentContainerStyle={{
+        flexGrow: 1,
         paddingTop: 70,
         paddingHorizontal: 24,
         gap: 20,
@@ -81,6 +81,7 @@ function Fixture() {
       } })} />
       <Button title={computer.offline ? 'Reconnect computer' : 'Disconnect computer'} onPress={() => useFixtureComputer.setState({ offline: !computer.offline })} />
       <Button title="Annual birthday" onPress={() => useSheetStore.getState().openSheet(birthday)} />
+      <Button title="Trash deletion fixture" onPress={() => { seedTrashFixture(); client.clear(); setShowTrash(true); }} />
       <Button title="Open Trash" onPress={() => setShowTrash(true)} />
       <Button
         title="Empty task"
@@ -119,7 +120,7 @@ function Fixture() {
         <Button title={`${toast.message} · Undo`} onPress={toast.handleUndo} />
       ) : null}
       <GlobalTaskSheet />
-    </View>
+    </ScrollView>
   );
 }
 registerRootComponent(() => (

@@ -1,3 +1,4 @@
+import { apiClient } from '../../api/client';
 import {
   CreateTaskSchema,
   createCaptureContext,
@@ -167,6 +168,11 @@ export const localTasksApi: TasksApi = {
   delete: (id: string) =>
     withTaskRuntime(async (runtime) => {
       await save(runtime, { kind: 'trash', taskId: id });
+    }),
+  // Permanent deletion always requires a live server confirmation, never an offline replay.
+  deletePermanently: (confirmation: { id: string; deletionBatchId: string }) =>
+    apiClient<{ deletedIds: string[] }>(`/api/tasks/${confirmation.id}/permanent`, {
+      method: 'DELETE', body: JSON.stringify({ deletionBatchId: confirmation.deletionBatchId }),
     }),
   restore: (id: string) =>
     withTaskRuntime(async (runtime) => {
