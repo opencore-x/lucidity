@@ -1,6 +1,6 @@
 # Recall implementation checks — 29 October 2026
 
-Implementation receipts for LUCI-530 through LUCI-536. Local changes only: no daemon deployment, phone release, branch push or history rewrite.
+Implementation receipts for LUCI-530 through LUCI-536. The original checks below preceded PR preparation. No daemon deployment or phone release was performed.
 
 ## Automated checks
 
@@ -53,3 +53,16 @@ The [integrated smoke](recall-provider-evaluation.md#integrated-mobile-client-sm
 - Forgotten sourced facts suppress their original conversation in recall and timelines conservatively, including paraphrases. Original data and previously supplied provider context remain; start a fresh chat after forgetting. Unknown-provenance imports support exact-fact suppression only.
 
 These limitations are also described in the README and returned source coverage. Shared-message analysis, proactive monitoring and implicit personal-to-project sharing were not enabled.
+
+
+## PR integration checks
+
+Integrated main `66a7a678` in merge commit `27098415`, preserving the newer worktree lifecycle, coding progress, Live Activities and overview header/status behavior. The source-navigation test now recognizes decisions as buttons and restores the menu after the overview test. Full mobile checks caught the missing Android Memory icon and navigation-catalog entries for recall and Live Activity screens; both were corrected.
+
+Shared, runtime, notes, MCP and daemon builds passed. Mobile types, full mobile lint (zero errors, 109 warnings) and Android static coverage passed. The runtime suite passed 261 tests after the Claude completion-receipt correction in `2d2af415`, MCP passed 31, shared contracts passed 168, and notes passed 12. Provider runtime pin checks passed. The full daemon run passed 567 of 570; its three bootstrap fixture failures were caused by omitting `TEST_NPM_CLI` when invoking the runner directly. All three passed with the installed npm CLI configured. The mobile run passed 607 of 608; after updating the navigation catalog, both route-catalog checks passed. Original failing logs and focused passing retries are retained under `.context/recall-merge-*`; neither initial full run is claimed as an uninterrupted pass.
+
+The existing iPad Pro 13-inch (M5), iOS 26.5, passed `testOverview` and `testSourceLinks` together: two tests, zero failures, 160.345 seconds. This exercises the 44-point header target, summary progress, topic/decision navigation and missing/changed/legacy sources after integration. The app data-container identity and `large` text size were unchanged. No iPhone was created and the installed iPad app was retained. Result: `.context/ipad-recall-merge.xcresult`.
+
+The dedicated synthetic Android device passed all six dark-appearance groups at its observed font scale 2.0 after dismissing a System UI ANR from boot. The first attempt blocked on that system dialog and is not a passing run. Receipt and inspected captures are in `.context/android-recall-merge-retry`; the earlier light-appearance results remain above. Both fixture apps, the dedicated Android emulator and the preview server were stopped.
+
+The strengthened live smoke passed nine checks, including actual process reuse for both providers, current-revision sources, provider switching and memory correction/forgetting. See the [completion-receipt follow-up](recall-provider-evaluation.md#claude-completion-receipts-and-process-reuse). Signed-in hosted routing and physical release acceptance remain LUCI-527; production semantic search remains deferred.

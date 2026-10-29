@@ -341,3 +341,6 @@ Keep the full reason in the chat notice as well. Verify both the transition and
 its action: archive Undo must restore the same worker, while deletion must not
 inherit an Undo action from an earlier archive receipt. The isolated
 `scripts/worktree-lifecycle-preview` drives the production hook, toast and FAB.
+
+
+The 29 October recall integration review found that component fixtures missed the Android icon on the Settings entry and the new routes in Fast AI's navigation catalog. Run `check-android` and the route-catalog tests when adding screens or entry points, alongside native component checks. A source viewer requiring account, computer and revision parameters belongs in `NOT_PLACES` with that reason; it cannot be opened as a generic destination.
