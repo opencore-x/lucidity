@@ -1188,6 +1188,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     else await refresh();
   };
 
+  const unsubscribeWorkspaces = opts.workspaces?.subscribe(() => {
+    sendRaw({ kind: 'workspace-update', computerId: identity, snapshot: opts.workspaces!.snapshot() });
+  });
+
   function scheduleReconnect(): void {
     if (stopped || reconnectTimer) return;
     const delay =
@@ -1449,6 +1453,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     for (const controller of inFlight.values()) controller.abort();
     clearInterval(redialWatchdog);
     unsubscribeHealth?.();
+    unsubscribeWorkspaces?.();
     unsubscribeResume?.();
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);

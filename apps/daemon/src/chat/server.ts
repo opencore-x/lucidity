@@ -14,6 +14,8 @@ import {
   type AgentExecutor,
   type ExecutorRunInput,
 } from '@lucidity/runtime';
+import { WorktreeLifecycleRequestSchema } from '@lucidity/shared';
+import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig, ChatAgentWiring } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -27,6 +29,7 @@ export interface ChatServerDeps {
   admission?: WorkAdmission;
   signal?: AbortSignal;
   automations?: AutomationService;
+  workspaces?: WorkspaceRegistry;
   config: DaemonConfig;
   executor: AgentExecutor;
   token: string;
@@ -88,7 +91,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations'].includes(req.url ?? '')
+      !['/chat', '/automations', '/worktrees'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -97,6 +100,25 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (req.headers['authorization'] !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.url === '/worktrees') {
+      res.setHeader('Content-Type', 'application/json');
+      try {
+        if (!deps.workspaces) throw new Error('Worktree management is unavailable on this daemon.');
+        const request = WorktreeLifecycleRequestSchema.parse(JSON.parse(await readBody(req)));
+        const workspaces = deps.workspaces;
+        const execute = async () => {
+          const operation = request.action === 'list' ? undefined : workspaces.requestLifecycle(request);
+          return { ...workspaces.snapshot(), locations: workspaces.locations(), operation };
+        };
+        const snapshot = deps.admission ? await deps.admission.run(execute) : await execute();
+        res.writeHead(200);
+        res.end(JSON.stringify(snapshot));
+      } catch (error) {
+        res.writeHead(400);
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid worktree request' }));
+      }
       return;
     }
     if (req.url === '/automations') {

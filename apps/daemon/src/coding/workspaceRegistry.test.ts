@@ -383,3 +383,81 @@ test('repository verification defers copying and setup across restarts until exe
     assert.equal(readFileSync(join(ws.path, 'setup-result'), 'utf8'), 'keep');
   } finally { f.close(); }
 });
+
+test('agent archive waits for active and queued turns, survives restart, and publishes durable completion', async () => {
+  const f = fixture();
+  try {
+    const workerId = uuidv7();
+    await f.registry.command({ action: 'create', repoId: 'repo', workerId });
+    const active = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: 'repo', workerId, prompt: 'Archive when done' };
+    const queued = { ...active, id: uuidv7(), prompt: 'Also preserve my changes' };
+    f.store.accept(active); f.store.accept(queued);
+    const request = { action: 'archive' as const, id: uuidv7(), repoId: 'repo', workerId };
+    assert.equal(f.registry.requestLifecycle(request).state, 'waiting');
+    assert.equal(f.registry.requestLifecycle({ ...request, id: uuidv7() }).id, request.id);
+    assert.throws(() => f.registry.requestLifecycle({ ...request, action: 'delete' }), /different request/);
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.list()[0]?.state, 'ready');
+    f.store.append(active.id, { type: 'done', text: 'Archive requested' });
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    await restarted.processLifecycle();
+    assert.equal(restarted.snapshot().operations?.[0]?.state, 'waiting');
+    f.store.append(queued.id, { type: 'done', text: 'Finished' });
+    const changes: string[] = [];
+    const unsubscribe = restarted.subscribe(() => changes.push(restarted.snapshot().operations?.[0]?.state ?? ''));
+    await restarted.processLifecycle();
+    unsubscribe();
+    assert.equal(existsSync(sessionWorktreePath('repo', f.base, workerId)), false);
+    assert.equal(restarted.list()[0]?.state, 'archived');
+    assert.equal(restarted.requestLifecycle(request).state, 'done');
+    assert.ok(changes.includes('running')); assert.equal(changes.at(-1), 'done');
+    assert.ok(restarted.snapshot().scope!.revision > 0);
+    await restarted.command({ action: 'restore', repoId: 'repo', workerId });
+    assert.equal(existsSync(sessionWorktreePath('repo', f.base, workerId)), true);
+  } finally { f.close(); }
+});
+
+test('agent deletion preserves uncommitted work until a separate explicit force request', async () => {
+  const f = fixture();
+  try {
+    const workerId = uuidv7();
+    await f.registry.command({ action: 'create', repoId: 'repo', workerId });
+    writeFileSync(join(sessionWorktreePath('repo', f.base, workerId), 'unsaved'), 'keep me');
+    const request = { action: 'delete' as const, id: uuidv7(), repoId: 'repo', workerId };
+    f.registry.requestLifecycle(request);
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.list()[0]?.state, 'archived');
+    assert.equal(f.registry.requestLifecycle(request).state, 'blocked');
+    assert.match(f.registry.requestLifecycle(request).message, /uncommitted/);
+    const confirmed = { ...request, id: uuidv7(), force: true };
+    f.registry.requestLifecycle(confirmed);
+    await f.registry.processLifecycle();
+    assert.deepEqual(f.registry.list(), []);
+    assert.equal(f.registry.requestLifecycle(confirmed).state, 'done');
+    await assert.rejects(f.registry.prepare({ id: uuidv7(), repoId: 'repo', workerId, prompt: 'stale phone' }), /deleted/);
+    await assert.rejects(f.registry.command({ action: 'import', repoId: 'repo', workerId, legacy: { messages: [] } }), /deleted/);
+    assert.deepEqual(f.registry.list(), []);
+  } finally { f.close(); }
+});
+
+test('failed archive keeps the worktree and a restart never replays a running archive hook', async () => {
+  const f = fixture();
+  try {
+    const workerId = uuidv7();
+    await f.registry.command({ action: 'create', repoId: 'repo', workerId });
+    await f.registry.command({ action: 'save-settings', repoId: 'repo', settings: { copy: [], archiveScript: 'exit 7' } });
+    const request = { action: 'archive' as const, id: uuidv7(), repoId: 'repo', workerId };
+    f.registry.requestLifecycle(request);
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.requestLifecycle(request).state, 'failed');
+    assert.equal(existsSync(sessionWorktreePath('repo', f.base, workerId)), true);
+    const interrupted = { ...request, id: uuidv7() };
+    const operation = f.registry.requestLifecycle(interrupted);
+    f.store.set('worktree-operations', operation.id, { ...operation, state: 'running' });
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restarted.requestLifecycle(interrupted).state, 'failed');
+    assert.match(restarted.requestLifecycle(interrupted).message, /restarted/);
+    await restarted.processLifecycle();
+    assert.equal(restarted.list()[0]?.state, 'ready');
+  } finally { f.close(); }
+});

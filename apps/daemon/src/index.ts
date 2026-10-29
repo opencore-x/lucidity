@@ -449,6 +449,7 @@ async function main(): Promise<void> {
     mcp,
     chatAgent,
     automations,
+    workspaces,
   });
   const chatListening = once(chatServer, 'listening');
   chatServer.listen(config.chatPort, '127.0.0.1');
@@ -608,6 +609,13 @@ async function main(): Promise<void> {
     void admission.run(() => workspaces.archiveMerged(mergedPrHead)).catch(() => {});
   }, 5 * 60_000);
   mergedSweep.unref();
+  const lifecycleSweep = setInterval(() => {
+    if (!admission.accepting) return;
+    void admission.run(() => workspaces.processLifecycle()).catch(error => {
+      console.error(`[worktrees] ${String(error)}`);
+    });
+  }, 1_000);
+  lifecycleSweep.unref();
 
   const tz = config.timezone ? ` ${config.timezone}` : '';
   const next = automationStore
@@ -644,6 +652,7 @@ async function main(): Promise<void> {
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);
+    clearInterval(lifecycleSweep);
     roomClient.stop();
     roomController.abort();
     cleaningUp = (async () => {
