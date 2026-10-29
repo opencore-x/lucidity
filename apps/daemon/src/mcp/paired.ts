@@ -12,6 +12,7 @@ try {
   // Connecting task tools does not also grant access to local notes or memory.
   delete process.env.LUCIDITY_NOTES_PATH;
   delete process.env.LUCIDITY_VAULT_PATH;
+  delete process.env.LUCIDITY_RECALL_CONFIG_PATH;
 } catch (error) {
   console.error(
     error instanceof Error

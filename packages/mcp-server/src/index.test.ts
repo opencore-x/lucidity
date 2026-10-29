@@ -23,6 +23,7 @@ async function connect(
     memory?: boolean;
     apiUrl?: string;
     daemonConfig?: string;
+    recallConfig?: string;
     clientName?: string;
   } = {},
 ) {
@@ -52,6 +53,7 @@ async function connect(
       LUCIDITY_NOTES_PATH: options.notes ? root : '',
       LUCIDITY_VAULT_PATH: options.memory ? root : '',
       LUCIDITY_DAEMON_CONFIG_PATH: options.daemonConfig ?? '',
+      LUCIDITY_RECALL_CONFIG_PATH: options.recallConfig ?? '',
     },
     stderr: 'pipe',
   });
@@ -66,6 +68,33 @@ async function connect(
   }
   return { client, root };
 }
+
+test('private recall is opt-in and searches then reads sources through stdio', { timeout: 15000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'recall-stdio-'));
+  const bodies: any[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString()); bodies.push(body);
+    assert.equal(req.url, '/recall'); assert.equal(req.headers.authorization, 'Bearer local-token');
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(body.action === 'search' ? { hits: [{ id: 'original', revision: 'one', excerpt: 'Keep our architecture.' }], coverage: [] }
+      : { status: 'available', document: { id: 'original', text: 'Keep our architecture.' } }));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
+  const config = join(root, 'config.json');
+  writeFileSync(config, JSON.stringify({ apiKey: 'luc_test_key_not_a_real_credential', apiUrl: 'http://127.0.0.1:1', chatPort: (server.address() as any).port }));
+  writeFileSync(join(root, 'chat-token'), 'local-token');
+  const disabled = await connect(t);
+  assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), false);
+  const enabled = await connect(t, { recallConfig: config });
+  assert.equal((await enabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), true);
+  const search = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture' } });
+  assert.equal(search.isError, undefined);
+  const read = await enabled.client.callTool({ name: 'read_recall_source', arguments: { id: 'original', revision: 'one' } });
+  assert.equal(read.isError, undefined);
+  assert.deepEqual(bodies, [{ action: 'search', query: { query: 'architecture' } }, { action: 'read', id: 'original', revision: 'one' }]);
+});
 
 test(
   'paired stdio clients discover automation tools and authenticate to their local daemon',

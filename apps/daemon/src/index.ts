@@ -5,6 +5,7 @@ import { createHash as videoAccountHash } from 'node:crypto';
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
+import { ConversationRecall } from './recall/conversations.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
 import { join } from 'node:path';
 import {
@@ -447,6 +448,7 @@ async function main(): Promise<void> {
     }),
   });
   const chatServer = createChatServer({
+    recall: new ConversationRecall(turnLogs.runtime, workspaces, () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey })),
     admission,
     signal: roomController.signal,
     config,

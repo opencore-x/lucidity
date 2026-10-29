@@ -17,6 +17,7 @@ import { registerMilestoneTools } from './tools/milestones.js';
 import { registerCommentTools } from './tools/comments.js';
 import { registerNoteTools } from './tools/notes.js';
 import { registerMemoryTools } from './tools/memory.js';
+import { registerRecallTools } from './tools/recall.js';
 import { registerJournalTools } from './tools/journal.js';
 import { registerAutomationTools } from './tools/automations.js';
 import { registerCommandEventTools } from './tools/commandEvents.js';
@@ -57,6 +58,7 @@ if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);
 // Lucid's own long-term memory — only when the daemon runs us with a vault
 // (`LUCIDITY_VAULT_PATH`). Standalone clients can opt in with the same variable.
 if (process.env['LUCIDITY_VAULT_PATH']?.trim()) registerMemoryTools(server);
+if (process.env.LUCIDITY_RECALL_CONFIG_PATH?.trim()) registerRecallTools(server);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

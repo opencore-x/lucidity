@@ -5,7 +5,7 @@ import {
   type Server,
   type ServerResponse,
 } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   buildChatSystemPrompt,
   buildChatToolsNote,
@@ -22,8 +22,11 @@ import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
 import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
+import type { ConversationRecall } from '../recall/conversations.js';
+import { recallCommand } from '../recall/command.js';
 
 export interface ChatServerDeps {
+  recall?: ConversationRecall;
   admission?: WorkAdmission;
   signal?: AbortSignal;
   automations?: AutomationService;
@@ -88,7 +91,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations'].includes(req.url ?? '')
+      !['/chat', '/automations', '/recall'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -97,6 +100,21 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (req.headers['authorization'] !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.url === '/recall') {
+      res.setHeader('Content-Type', 'application/json');
+      const account = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+      if (req.headers['x-lucidity-account'] !== account) {
+        res.writeHead(403); res.end(JSON.stringify({ error: 'The recall connection belongs to another account.' })); return;
+      }
+      if (!deps.recall) { res.writeHead(503); res.end(JSON.stringify({ error: 'Recall is unavailable on this computer.' })); return; }
+      try {
+        const result = recallCommand(deps.recall, JSON.parse(await readBody(req)));
+        res.writeHead(200); res.end(JSON.stringify(result));
+      } catch (error) {
+        res.writeHead(400); res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid recall request.' }));
+      }
       return;
     }
     if (req.url === '/automations') {
