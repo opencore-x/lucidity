@@ -560,6 +560,26 @@ test('only an authenticated joined daemon receives update readiness, and phones 
   assert.equal(rejected.inbox.some((frame) => frame.includes(probe.nonce)), false);
 });
 
+test('coding activity accepts only the current daemon identity and marks disconnects', async t => {
+  const { codingActivityRelay } = await import('../liveActivities/service.js');
+  const uid = 'activity-owner';
+  const daemon = connect('daemon', uid, { id: 'mac' });
+  const phone = connect('phone', uid);
+  t.after(() => { daemon.ws.close(); phone.ws.close(); codingActivityRelay.forget(uid); });
+  await Promise.all([daemon.open, phone.open]);
+  const snapshot = { type: 'coding_activity', protocol: 1, computerId: 'mac', revision: 1, sessions: [] };
+  phone.ws.send(JSON.stringify(snapshot)); phone.ws.send('barrier');
+  await waitFor(() => daemon.inbox.includes('barrier'));
+  assert.equal(codingActivityRelay.current(uid), null);
+  daemon.ws.send(JSON.stringify({ ...snapshot, computerId: 'another-mac' }));
+  daemon.ws.send('barrier'); await waitFor(() => phone.inbox.includes('barrier'));
+  assert.equal(codingActivityRelay.current(uid), null);
+  daemon.ws.send(JSON.stringify(snapshot));
+  await waitFor(() => codingActivityRelay.current(uid)?.state.connected === true);
+  assert.equal(phone.inbox.some(s => s.includes('coding_activity')), false);
+  daemon.ws.close(); await daemon.closed;
+  await waitFor(() => codingActivityRelay.current(uid)?.state.connected === false);
+});
 
 test('progress alerts use only the active authenticated daemon and its account identity', async (t) => {
   const user = randomUUID();

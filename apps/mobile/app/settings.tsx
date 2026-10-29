@@ -250,6 +250,10 @@ export default function SettingsScreen() {
           />
         </Section>
 
+        {Platform.OS === 'ios' && <Section title="Coding sessions">
+          <NavRow systemImage="terminal" label="Live Activities" accent={accent} chevron={chevron} onPress={() => router.push('/live-activities' as Href)} />
+        </Section>}
+
         <Section title="Tasks">
           {taskSync ? <NavRow systemImage="arrow.triangle.2.circlepath" label="Saved tasks" detail={taskSyncLabel(taskSync)} accent={accent} chevron={chevron} onPress={() => router.push('/task-sync' as Href)} /> : null}
           <NavRow systemImage="trash" label="Trash" accent={accent} chevron={chevron}
