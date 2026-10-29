@@ -75,6 +75,7 @@ export interface CodeTurnRequest {
 
 export interface RunCodeTurnDeps {
   recall?: (query: string, repoId: string) => Promise<string | undefined>;
+  memoryContext?: () => Promise<string | undefined>;
   fileContext?: (files: HarnessFile[]) => Promise<string>;
   videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string>;
   prepareWorkspace?: (request: CodeTurnRequest) => Promise<Workspace>;
@@ -248,7 +249,9 @@ export async function runCodeTurn(
     }
   };
   const reviewContext = review ? await reviewDiff(ws).catch((error) => `Git diff is unavailable: ${msg(error)}`) : '';
-  const recalled = !command ? await deps.recall?.(req.prompt, req.repoId) : undefined;
+  const [recalled, memory] = !command ? await Promise.all([
+    deps.recall?.(req.prompt, req.repoId), deps.memoryContext?.(),
+  ]) : [];
   const attachmentContext = [
     req.videos?.length
       ? await (deps.videoContext ? deps.videoContext(req.videos, signal) : Promise.reject(new Error('Video attachments are unavailable.')))
@@ -267,7 +270,7 @@ export async function runCodeTurn(
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}\n\nUser request:\n${withCurrentContext(prompt, { recall: recalled })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}\n\nUser request:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,

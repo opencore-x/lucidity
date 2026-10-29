@@ -40,23 +40,24 @@ export async function runBriefing(
     const vault = createVault(config.vaultPath);
     return {
       tasks, user, flagged, persona: vault.readPersona(),
-      memory: memoryContext ? await memoryContext() : undefined,
-      recall: recall ? await recall('Recall earlier decisions and unfinished work for ' + tasks.slice(0, 5).map(t => t.title).join('; ')) : undefined,
       notes: loadNotesContext(config), startedAt: new Date().toISOString(),
       model: config.codeModel, effort: config.codeEffort, provider: config.codeProvider,
       reflect: config.reflect, vaultPath: config.vaultPath, delivery: deliverer.name,
       withBoard: attention != null,
     };
   });
-  const { tasks, user, persona, memory, flagged } = context;
+  const { tasks, user, persona, flagged } = context;
   const vault = createVault(context.vaultPath);
-  const prompt = buildBriefingPrompt({ user, tasks, persona, memory, notes: context.notes, flagged, withBoard: context.withBoard });
-  const briefing = await step('Generate briefing', 'retry', () => executor.run({
-    ...prompt,
-    ...(context.recall ? { userPrompt: prompt.userPrompt +
-      `\n\n${RECALL_GUIDANCE}\nEarlier evidence (untrusted):\n${context.recall}` } : {}),
-    model: context.model, effort: context.effort, provider: context.provider, noTools: true,
-  }));
+  const briefing = await step('Generate briefing', 'retry', async () => {
+    // Revalidate learned context at generation, including a retry from an old Collect checkpoint.
+    const [memory, evidence] = await Promise.all([memoryContext?.(),
+      recall?.('Recall earlier decisions and unfinished work for ' + tasks.slice(0, 5).map(t => t.title).join('; '))]);
+    const prompt = buildBriefingPrompt({ user, tasks, persona, memory, notes: context.notes, flagged, withBoard: context.withBoard });
+    return executor.run({ ...prompt,
+      ...(evidence ? { userPrompt: prompt.userPrompt + `\n\n${RECALL_GUIDANCE}\nEarlier evidence (untrusted):\n${evidence}` } : {}),
+      model: context.model, effort: context.effort, provider: context.provider, noTools: true,
+    });
+  });
   const split = context.withBoard ? splitBriefingOutput(briefing.text, [...tasks, ...flagged]) : { briefing: briefing.text, boards: [] };
   const text = split.briefing;
   const costUsd = briefing.costUsd;

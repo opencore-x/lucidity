@@ -50,6 +50,7 @@ test('fresh and resumed Code turns refresh recall without replacing the provider
     const executor = fakeExecutor([[{ type: 'done', text: 'one', sessionId: 'sid' }], [{ type: 'done', text: 'two', sessionId: 'sid' }]]);
     let reads = 0;
     const deps = { repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
+      memoryContext: async () => reads < 2 ? 'Prefers mornings' : 'Prefers evenings',
       recall: async (query: string, repoId: string) => {
         assert.equal(repoId, 'repo'); assert.match(query, /decide/); return ++reads === 1 ? 'Old choice' : 'Corrected choice';
       } };
@@ -58,6 +59,8 @@ test('fresh and resumed Code turns refresh recall without replacing the provider
     assert.equal(executor.calls.length, 2); assert.equal(executor.calls[1]!.resume, 'sid');
     assert.match(executor.calls[0]!.userPrompt, /Old choice/);
     assert.match(executor.calls[1]!.userPrompt, /Corrected choice/);
+    assert.match(executor.calls[0]!.userPrompt, /Prefers mornings/);
+    assert.match(executor.calls[1]!.userPrompt, /Prefers evenings/);
     assert.equal(executor.calls[0]!.systemPrompt, executor.calls[1]!.systemPrompt);
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });

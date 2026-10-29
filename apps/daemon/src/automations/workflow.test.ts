@@ -79,6 +79,21 @@ test('cancellation, storage failure and incompatible checkpoints prevent effects
   await assert.rejects(new SavedWorkflow(f.store, 'run').step('Deliver notification', 'effect', () => assert.fail('disk failure must prevent effect')), /disk full/);
 });
 
+test('generation after a saved collection rechecks corrected and forgotten memory', async t => {
+  const f = fixture(t);
+  await new SavedWorkflow(f.store, 'run').step('Collect context', 'retry', () => ({
+    tasks: [], flagged: [], user: { name: 'Test' }, persona: 'Be concise',
+    memory: 'Forgotten preference', recall: 'Deleted evidence', notes: '',
+    startedAt: '2026-10-06T10:00:00Z', vaultPath: join(f.dir, 'vault'), delivery: 'test', withBoard: false,
+  }));
+  await runBriefing({} as DaemonConfig, { name: 'fixture', run: async input => {
+    assert.doesNotMatch(JSON.stringify(input), /Forgotten preference|Deleted evidence/);
+    assert.match(JSON.stringify(input), /Corrected preference/);
+    return { text: 'Current briefing' };
+  } }, { name: 'test', deliver: async () => {} }, undefined, new SavedWorkflow(f.store, 'run'),
+  async () => 'Corrected preference', async () => undefined);
+});
+
 test('resumed legacy reflection checkpoints cannot promote a generated briefing into memory', async (t) => {
   const f = fixture(t);
   const vaultPath = join(f.dir, 'vault');

@@ -550,6 +550,7 @@ async function main(): Promise<void> {
             const request = { ...req, resume: workspaces.resume(req) };
             return runCodeTurn(request, {
               recall: (query, repoId) => recallContext(recall, query, repoId),
+              memoryContext: () => recall.memoryContext(),
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),
