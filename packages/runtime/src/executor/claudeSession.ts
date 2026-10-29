@@ -21,6 +21,7 @@ export class ClaudeSession {
   private closing?: Promise<void>;
   private iterator?: AsyncIterator<SDKMessage, void>;
   private ahead?: Promise<IteratorResult<SDKMessage, void>>;
+  private commands = new Set<string>();
   private binding?: {
     input: ExecutorRunInput;
     signal: AbortSignal;
@@ -91,6 +92,7 @@ export class ClaudeSession {
     if (this.binding)
       throw new Error('Claude conversation already has an active turn.');
     if (!this.isConnected) throw new Error('Claude conversation disconnected.');
+    this.commands.clear();
     const abort = () => this.controller.abort();
     this.binding = { input, signal, abort, approve };
     signal.addEventListener('abort', abort, { once: true });
@@ -101,6 +103,21 @@ export class ClaudeSession {
     const owner = this.binding;
     owner?.signal.removeEventListener('abort', owner.abort);
     this.binding = undefined;
+  }
+
+  send(message: SDKUserMessage): void {
+    if (message.uuid) this.commands.add(message.uuid);
+    this.incoming.push(message);
+  }
+
+  private completedCommand(event: SDKMessage): boolean {
+    // The bundled CLI emits these receipts after result; this SDK's union omits them.
+    const receipt = event as unknown as { type?: unknown; state?: unknown; command_uuid?: unknown; session_id?: unknown };
+    if (receipt.type !== 'command_lifecycle' || receipt.state !== 'completed' ||
+      receipt.session_id !== this.sessionId || typeof receipt.command_uuid !== 'string' ||
+      !this.commands.has(receipt.command_uuid)) return false;
+    this.commands.delete(receipt.command_uuid);
+    return true;
   }
 
   private next(): Promise<IteratorResult<SDKMessage, void>> {
@@ -118,7 +135,7 @@ export class ClaudeSession {
         this.connected = false;
         return;
       }
-      yield event.value;
+      if (!this.completedCommand(event.value)) yield event.value;
     }
   }
 
@@ -141,7 +158,7 @@ export class ClaudeSession {
         return;
       }
       if (
-        event.value.type === 'rate_limit_event' ||
+        this.completedCommand(event.value) || event.value.type === 'rate_limit_event' ||
         (event.value.type === 'system' && event.value.subtype === 'status')
       )
         continue;

@@ -154,6 +154,11 @@ try {
   assert.equal(decodeSession(codex.sessionId).provider, 'codex');
   const resumedCodex = await ask('codex resumed', codex.sessionId);
   assert.equal(resumedCodex.sessionId, codex.sessionId);
+  for (const provider of ['claude', 'codex']) {
+    assert.deepEqual(receipt.sessionEvents[provider].filter(e => e.durationMs !== undefined).map(e => e.action),
+      ['started', 'reused'], `${provider} must reuse its process, not only its conversation ID`);
+  }
+  passed('both providers reuse retained processes');
   const hit = (await search()).hits[0];
   const memory = async command => phone.recall({ action: 'memory', command });
   const saved = (await memory({ action: 'remember', operationId: randomUUID(), key: 'Reporting cadence', text: 'Monthly reports.',

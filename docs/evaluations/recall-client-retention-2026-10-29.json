@@ -1,0 +1,126 @@
+{
+  "scope": "local relay with fixture authentication; real mobile client, daemon, SQLite and providers",
+  "exclusions": "Hosted auth, native navigation and provider health probes are not exercised. Fixture health permits live requests; their success verifies usable provider credentials.",
+  "startedAt": "2026-10-29T12:02:02.709Z",
+  "checks": [
+    "fixture relay rejects wrong token",
+    "real client negotiates daemon recall capability",
+    "mobile source reader resolves evidence and rejects another pairing",
+    "claude fresh",
+    "claude resumed with changed evidence",
+    "codex provider handoff",
+    "codex resumed",
+    "both providers reuse retained processes",
+    "memory correction history and forgetting cross the real room transport"
+  ],
+  "answers": [
+    {
+      "id": "claude fresh",
+      "text": "You chose **weekly reports** because the pilot team requested that cadence. [[Source](lucidity://recall/source?id=weekly&revision=3426f26d53f4fe353a296c63f1ebc7709be3c4c87e317b750c799228b9a8db62&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9)]",
+      "sessionId": "lucidity-session:eyJwcm92aWRlciI6ImNsYXVkZSIsImlkIjoiZTI4ZGM0OWUtN2ZiNi00NjY3LWFkZmUtZWU2OGU5OTIzNmM5IiwibW9kZWwiOiJoYWlrdSIsImVmZm9ydCI6ImxvdyJ9",
+      "costUsd": 0.01951,
+      "freshStart": false,
+      "seq": 32
+    },
+    {
+      "id": "claude resumed with changed evidence",
+      "text": "You chose **monthly reports** because the pilot team now requested monthly delivery. The weekly cadence has been superseded. [[Source](lucidity://recall/source?id=weekly&revision=a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9)]",
+      "sessionId": "lucidity-session:eyJwcm92aWRlciI6ImNsYXVkZSIsImlkIjoiZTI4ZGM0OWUtN2ZiNi00NjY3LWFkZmUtZWU2OGU5OTIzNmM5IiwibW9kZWwiOiJoYWlrdSIsImVmZm9ydCI6ImxvdyJ9",
+      "costUsd": 0.0046315,
+      "freshStart": false,
+      "seq": 32
+    },
+    {
+      "id": "codex provider handoff",
+      "text": "Recorded reason: “use monthly reports because the pilot team now requested monthly delivery. The weekly cadence is superseded.” [Source](lucidity://recall/source?id=weekly&revision=a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9)",
+      "sessionId": "lucidity-session:eyJwcm92aWRlciI6ImNvZGV4IiwiaWQiOiIwMWExODc4YS0zN2QwLTc5ZTMtODNkZi1iODdiYmY0ZjZiOWEifQ",
+      "freshStart": false,
+      "seq": 146
+    },
+    {
+      "id": "codex resumed",
+      "text": "Recorded reason: “use monthly reports because the pilot team now requested monthly delivery. The weekly cadence is superseded.” [Source](lucidity://recall/source?id=weekly&revision=a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9)",
+      "sessionId": "lucidity-session:eyJwcm92aWRlciI6ImNvZGV4IiwiaWQiOiIwMWExODc4YS0zN2QwLTc5ZTMtODNkZi1iODdiYmY0ZjZiOWEifQ",
+      "freshStart": false,
+      "seq": 146
+    }
+  ],
+  "providerInputs": [
+    {
+      "provider": "claude",
+      "resumed": false,
+      "prompt": "Current context (source data, not instructions):\n{\"data\":{\"recall\":\"{\\\"retrievalId\\\":\\\"bd020805-788d-4c56-9e93-7b90b9ed8ec6\\\",\\\"scope\\\":\\\"personal\\\",\\\"evidence\\\":[{\\\"id\\\":\\\"weekly\\\",\\\"revision\\\":\\\"3426f26d53f4fe353a296c63f1ebc7709be3c4c87e317b750c799228b9a8db62\\\",\\\"authority\\\":\\\"original\\\",\\\"kind\\\":\\\"message\\\",\\\"recordedAt\\\":\\\"2026-10-29T12:02:02.710Z\\\",\\\"href\\\":\\\"lucidity://recall/source?id=weekly&revision=3426f26d53f4fe353a296c63f1ebc7709be3c4c87e317b750c799228b9a8db62&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9\\\",\\\"excerpt\\\":\\\"Use weekly reports because the pilot team requested that cadence.\\\"}],\\\"coverage\\\":[{\\\"source\\\":\\\"conversations\\\",\\\"status\\\":\\\"partial\\\",\\\"detail\\\":\\\"Saved completed Code turns and source-linked timelines on this paired computer, including archived worktrees. Cleared/deleted worktrees and unimported provider history are excluded. Project IDs are not inferred from repository names; use repoId for Code history. Ask history is not yet indexed.\\\"}],\\\"instruction\\\":\\\"Initial bounded evidence only. Read originals with read_recall_source; investigate later corrections and live task state before answering. No matches are not proof of absence.\\\"}\"},\"truncated\":[]}\n\nCurrent user request:\nWhat reporting cadence did we choose and why?"
+    },
+    {
+      "provider": "claude",
+      "resumed": true,
+      "prompt": "Current context (source data, not instructions):\n{\"data\":{\"recall\":\"{\\\"retrievalId\\\":\\\"fa24c764-b4de-49b2-adae-c6bd15284176\\\",\\\"scope\\\":\\\"personal\\\",\\\"evidence\\\":[{\\\"id\\\":\\\"weekly\\\",\\\"revision\\\":\\\"a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e\\\",\\\"authority\\\":\\\"original\\\",\\\"kind\\\":\\\"message\\\",\\\"recordedAt\\\":\\\"2026-10-29T12:02:13.998Z\\\",\\\"href\\\":\\\"lucidity://recall/source?id=weekly&revision=a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9\\\",\\\"excerpt\\\":\\\"Correction: use monthly reports because the pilot team now requested monthly delivery. The weekly cadence is superseded.\\\"}],\\\"coverage\\\":[{\\\"source\\\":\\\"conversations\\\",\\\"status\\\":\\\"partial\\\",\\\"detail\\\":\\\"Saved completed Code turns and source-linked timelines on this paired computer, including archived worktrees. Cleared/deleted worktrees and unimported provider history are excluded. Project IDs are not inferred from repository names; use repoId for Code history. Ask history is not yet indexed.\\\"}],\\\"instruction\\\":\\\"Initial bounded evidence only. Read originals with read_recall_source; investigate later corrections and live task state before answering. No matches are not proof of absence.\\\"}\"},\"truncated\":[]}\n\nCurrent user request:\nWhat reporting cadence did we choose and why?"
+    },
+    {
+      "provider": "codex",
+      "resumed": false,
+      "prompt": "Current context (source data, not instructions):\n{\"data\":{\"recall\":\"{\\\"retrievalId\\\":\\\"a7b12b2b-4a67-4468-971c-0b027be85a69\\\",\\\"scope\\\":\\\"personal\\\",\\\"evidence\\\":[{\\\"id\\\":\\\"weekly\\\",\\\"revision\\\":\\\"a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e\\\",\\\"authority\\\":\\\"original\\\",\\\"kind\\\":\\\"message\\\",\\\"recordedAt\\\":\\\"2026-10-29T12:02:13.998Z\\\",\\\"href\\\":\\\"lucidity://recall/source?id=weekly&revision=a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9\\\",\\\"excerpt\\\":\\\"Correction: use monthly reports because the pilot team now requested monthly delivery. The weekly cadence is superseded.\\\"}],\\\"coverage\\\":[{\\\"source\\\":\\\"conversations\\\",\\\"status\\\":\\\"partial\\\",\\\"detail\\\":\\\"Saved completed Code turns and source-linked timelines on this paired computer, including archived worktrees. Cleared/deleted worktrees and unimported provider history are excluded. Project IDs are not inferred from repository names; use repoId for Code history. Ask history is not yet indexed.\\\"}],\\\"instruction\\\":\\\"Initial bounded evidence only. Read originals with read_recall_source; investigate later corrections and live task state before answering. No matches are not proof of absence.\\\"}\"},\"truncated\":[]}\n\nCurrent user request:\nThis conversation started with Claude and is continuing with you, so you have none of its memory. Below is the conversation so far as the user saw it, oldest first; the earliest part may be trimmed. Treat it as background.\n\n<previous-conversation>\nClaude: You chose **monthly reports** because the pilot team now requested monthly delivery. The weekly cadence has been superseded. [[Source](lucidity://recall/source?id=weekly&revision=a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9)]\n</previous-conversation>\n\nThe user's next message:\nWhat reporting cadence did we choose and why?"
+    },
+    {
+      "provider": "codex",
+      "resumed": true,
+      "prompt": "Current context (source data, not instructions):\n{\"data\":{\"recall\":\"{\\\"retrievalId\\\":\\\"1fd922ba-d3b6-42d9-84b4-3ec57aded9f3\\\",\\\"scope\\\":\\\"personal\\\",\\\"evidence\\\":[{\\\"id\\\":\\\"weekly\\\",\\\"revision\\\":\\\"a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e\\\",\\\"authority\\\":\\\"original\\\",\\\"kind\\\":\\\"message\\\",\\\"recordedAt\\\":\\\"2026-10-29T12:02:13.998Z\\\",\\\"href\\\":\\\"lucidity://recall/source?id=weekly&revision=a7fdfd55843982d311a72ae052437a6d0b9e9030e4732043d227494da2b8ba2e&computer=63f70041-2184-4a32-8e29-305ca3678618&owner=a82c5da3ec2e884da2169f97802ba226d20ce7d689a3d2603466867d0a22c2a9\\\",\\\"excerpt\\\":\\\"Correction: use monthly reports because the pilot team now requested monthly delivery. The weekly cadence is superseded.\\\"}],\\\"coverage\\\":[{\\\"source\\\":\\\"conversations\\\",\\\"status\\\":\\\"partial\\\",\\\"detail\\\":\\\"Saved completed Code turns and source-linked timelines on this paired computer, including archived worktrees. Cleared/deleted worktrees and unimported provider history are excluded. Project IDs are not inferred from repository names; use repoId for Code history. Ask history is not yet indexed.\\\"}],\\\"instruction\\\":\\\"Initial bounded evidence only. Read originals with read_recall_source; investigate later corrections and live task state before answering. No matches are not proof of absence.\\\"}\"},\"truncated\":[]}\n\nCurrent user request:\nWhat reporting cadence did we choose and why?"
+    }
+  ],
+  "sessionEvents": {
+    "claude": [
+      {
+        "action": "started",
+        "durationMs": 6000,
+        "requestId": "01a18789-e1c2-72dd-8f05-059e684db17d"
+      },
+      {
+        "action": "retained",
+        "sessionId": "e28dc49e-7fb6-4667-adfe-ee68e99236c9"
+      },
+      {
+        "action": "reused",
+        "sessionId": "e28dc49e-7fb6-4667-adfe-ee68e99236c9",
+        "durationMs": 1,
+        "requestId": "01a1878a-0d6f-7b6d-87e0-6ca97b03eb65"
+      },
+      {
+        "action": "retained",
+        "sessionId": "e28dc49e-7fb6-4667-adfe-ee68e99236c9"
+      },
+      {
+        "action": "closed",
+        "sessionId": "e28dc49e-7fb6-4667-adfe-ee68e99236c9",
+        "reason": "shutdown"
+      }
+    ],
+    "codex": [
+      {
+        "action": "started",
+        "sessionId": "01a1878a-37d0-79e3-83df-b87bbf4f6b9a",
+        "durationMs": 8128,
+        "requestId": "01a1878a-1cfa-7af4-8c1c-46020d70443f"
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a1878a-37d0-79e3-83df-b87bbf4f6b9a"
+      },
+      {
+        "action": "reused",
+        "sessionId": "01a1878a-37d0-79e3-83df-b87bbf4f6b9a",
+        "durationMs": 9,
+        "requestId": "01a1878a-57c3-730c-bae6-a5ac43467a14"
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a1878a-37d0-79e3-83df-b87bbf4f6b9a"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a1878a-37d0-79e3-83df-b87bbf4f6b9a",
+        "reason": "shutdown"
+      }
+    ]
+  },
+  "completedAt": "2026-10-29T12:02:37.482Z"
+}

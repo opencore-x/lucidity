@@ -9,7 +9,7 @@ import { AsyncQueue } from './asyncQueue.js';
 import type { SessionEvent } from './sessionRetention.js';
 import type { ProviderRunRef } from './types.js';
 
-function fixture(afterResult?: SDKMessage) {
+function fixture(afterResult?: SDKMessage | ((prompt: SDKUserMessage, sessionId: string) => SDKMessage)) {
   const queries: { options: Options; closed: boolean; prompts: SDKUserMessage[]; input: AsyncQueue<SDKUserMessage> }[] = [];
   const factory = ((args: Parameters<typeof query>[0]) => {
     const input = args.prompt as AsyncQueue<SDKUserMessage>;
@@ -26,7 +26,7 @@ function fixture(afterResult?: SDKMessage) {
         if (args.options?.abortController?.signal.aborted) throw Error('native aborted');
         yield { type: 'result', subtype: 'success', is_error: false, result: `reply-${state.prompts.length}`,
           session_id: sessionId, total_cost_usd: state.prompts.length } as SDKMessage;
-        if (afterResult) yield afterResult;
+        if (afterResult) yield typeof afterResult === 'function' ? afterResult(prompt, sessionId) : afterResult;
       }
     })(), {
       accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai' }),
@@ -56,6 +56,36 @@ test('Claude reuses the live query across messages with independent costs, signa
     assert.deepEqual(events.filter((e) => e.durationMs !== undefined).map((e) => e.action), ['started', 'reused']);
   } finally { await executor.dispose(); }
   assert.equal(queries[0]!.closed, true);
+});
+
+test('Claude drains the completed command receipt after a result and reuses the process', async () => {
+  const { queries, factory } = fixture((prompt, sessionId) => ({ type: 'command_lifecycle', state: 'completed',
+    command_uuid: prompt.uuid, session_id: sessionId } as unknown as SDKMessage));
+  const executor = new ClaudeAgentExecutor({ query: factory });
+  try {
+    const first = await executor.run({ userPrompt: 'first' });
+    await new Promise(resolve => setImmediate(resolve));
+    const second = await executor.run({ userPrompt: 'second', resume: first.sessionId });
+    assert.equal(queries.length, 1);
+    assert.equal(second.text, 'reply-2');
+  } finally { await executor.dispose(); }
+});
+
+test('idle lifecycle events for unknown commands or new work still close the process', async () => {
+  for (const mode of ['unknown-command', 'wrong-session', 'queued', 'started']) {
+    const { queries, factory } = fixture((prompt, sessionId) => ({ type: 'command_lifecycle',
+      state: mode === 'queued' || mode === 'started' ? mode : 'completed',
+      command_uuid: mode === 'unknown-command' ? 'another-command' : prompt.uuid,
+      session_id: mode === 'wrong-session' ? 'another-session' : sessionId } as unknown as SDKMessage));
+    const executor = new ClaudeAgentExecutor({ query: factory });
+    try {
+      const first = await executor.run({ userPrompt: 'first' });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(queries[0]!.closed, true, mode);
+      await executor.run({ userPrompt: 'second', resume: first.sessionId });
+      assert.equal(queries.length, 2, mode);
+    } finally { await executor.dispose(); }
+  }
 });
 
 test('retained approvals use only the current owner and deny after the turn settles', async () => {

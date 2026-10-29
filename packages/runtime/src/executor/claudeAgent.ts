@@ -380,7 +380,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         throw new Error('Claude has no active turn to steer.');
       const update = message({ userPrompt: text }, 'now');
       pending.add(update.uuid!);
-      session!.incoming.push(update);
+      session!.send(update);
     });
     const toolNames = new Map<string, string>();
     let initial = message(input);
@@ -427,7 +427,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         yield { type: 'tool_call', name: `/${commandName}`, phase: 'start' };
       }
       input.onRecovery?.({ turnId: initial.uuid, inspectionDisabled: !!command });
-      session.incoming.push(initial);
+      session.send(initial);
       ready = true;
       for await (const event of session.events()) {
         owner.check();
