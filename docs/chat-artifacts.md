@@ -2,7 +2,7 @@
 
 Coding replies can attach screenshots, PDFs and other outputs to the existing user-owned Notes vault. Apple handles file sync. Files live under `Artifacts/<project>/` in their original formats, separately from the coding checkout. The future Vault screen can browse the same files without a storage migration.
 
-The coding MCP server exposes `attach_file(path, project?, caption?)`. It copies a selected regular file from a configured coding folder, refuses files over 100 MB, and returns a receipt only after the copy is complete. Temporary simulator outputs must first be copied into the checkout. Each save creates its own directory, preserving existing files and user edits. The companion chat's restricted tool set does not gain filesystem access.
+The coding MCP server exposes `attach_file(path, project?, caption?)`. It copies a selected regular file from a configured coding folder, refuses files over 100 MB, and returns a receipt only after the copy is complete. Temporary simulator outputs must first be copied into the checkout. Saves share an `Artifacts/<project>/<YYYY-MM-DD>/` folder by UTC date. Duplicate filenames receive a unique suffix; exclusive copies preserve existing files and user edits even when saves run concurrently. Existing attachment paths stay valid. The companion chat's restricted tool set does not gain filesystem access.
 
 An attachment carries a content fingerprint, vault-relative path, name, size, media type and optional caption. The file bytes stay in the vault; this metadata travels through the existing chat relay and durable conversation history. Both coding providers recognize successful Lucidity tool receipts. Replayed events are deduplicated, and transcript exports retain the file reference.
 
