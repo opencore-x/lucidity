@@ -2,6 +2,34 @@ import XCTest
 
 @MainActor
 final class OverviewUITests: XCTestCase {
+  func testRememberMemory() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.activate()
+    XCTAssertTrue(app.navigationBars["Overview preview"].waitForExistence(timeout: 60))
+    for appearance in ["dark", "light"] {
+      app.buttons["Memory controls"].tap()
+      app.buttons["Remember something"].tap()
+      let save = app.buttons["Save memory"]
+      XCTAssertFalse(save.isEnabled)
+      let subject = app.textFields["Memory subject"]
+      XCTAssertTrue(subject.waitForExistence(timeout: 5))
+      subject.tap(); subject.typeText("Decision evidence")
+      let field = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Memory text")).firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 5))
+      field.tap(); field.typeText("Link decisions to their original messages.")
+      for _ in 0..<4 { if save.isHittable { break }; app.swipeUp() }
+      XCTAssertTrue(save.isEnabled)
+      save.tap()
+      let saved = app.staticTexts["Link decisions to their original messages."]
+      for _ in 0..<4 { if saved.isHittable { break }; app.swipeUp() }
+      XCTAssertTrue(saved.waitForExistence(timeout: 10))
+      capture(app, "memory-created-" + appearance)
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      app.buttons["Appearance"].tap()
+    }
+  }
+
   func testMemoryControls() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
@@ -19,6 +47,7 @@ final class OverviewUITests: XCTestCase {
       save.tap()
       XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Updated preference.")).firstMatch.waitForExistence(timeout: 10))
       app.buttons["Earlier versions"].tap()
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Prefers mornings.")).count >= 2)
       capture(app, "memory-correction-" + appearance)
       let forget = app.buttons["Forget memory"]
       for _ in 0..<5 { if forget.isHittable { break }; app.swipeUp() }
