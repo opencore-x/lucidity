@@ -81,6 +81,26 @@ Lucidity's own roadmap, milestones, and bug list live inside Lucidity. The autho
 - Push notifications and reminders
 - Offline-first sync
 
+## Remembering decisions across conversations
+
+Claude and Codex share source-linked recall in private Code and Ask Lucid chats, including voice entry, fresh chats and provider switches (LUCI-530). The paired computer searches saved Code conversations and timeline topics, reads live projects, milestones, tasks and comments, and retrieves downloaded notes and corrected journal entries. Example questions:
+
+- “Why did we decide to keep Lucidity’s architecture instead of adopting Pi Durable?”
+- “Did we agree to add semantic search, or were we only exploring it?”
+- “Where did we leave this project, and what should happen next?”
+- “This old conversation says the task is blocked. Is that still true?”
+- “Find the original message where I said project descriptions and comments should be part of memory.”
+- “I mentioned an idea in my journal. Did we later discuss it or create a task?”
+- “I’m switching from Claude to Codex. Which decisions and unfinished work should this chat pick up?”
+
+The code-chat timeline links topics and decisions to original messages. Current task and project records determine current status; dated conversations explain the history. Answers should cite their evidence, distinguish explicit reasons from interpretations, and say when a source is unavailable. A recorded choice alone does not establish why it was made. Suggested next steps remain recommendations. For example, “keep our architecture and borrow useful ideas” establishes the choice; it does not establish a reason such as cost unless a source actually says so.
+
+Use **Settings → Memory**, or ask “What do you remember about my preferences, and where did that come from?”, “Correct my working-hours preference to afternoons”, or “Forget that preference.” Memories have explicit/inferred/unknown provenance, source revisions, personal or project scope, and correction history. Project-scoped memories remain private to their owner. Forgetting suppresses learned facts and their supporting conversations in recall and timelines; it preserves original chats and cannot remove context already sent to a provider. Start a fresh chat after forgetting previously supplied context. See [storage, import, export and forgetting rules](docs/memory-storage.md).
+
+Coverage is explicit: conversation search currently indexes completed **Code** turns on the paired computer, including archived worktrees; Ask chat history and external provider history are not imported. Use repository IDs for Code history and project IDs for live task context—matching names do not create an association. Notes must be downloaded, and the original computer must be connected to open local sources or manage memory. Shared invocations receive no private recall. Automatic context is bounded; tools can retrieve more, and live project search paginates candidate tasks. This checkout contains the implementation; installing a compatible daemon and mobile build is required to use it on a phone.
+
+Production retrieval uses SQLite full-text search. The [local semantic-search evaluation](docs/evaluations/recall-semantic-decision.md) is complete, with adoption deferred: the tested candidate improved one paraphrase at the cost of more irrelevant evidence. [Provider evaluation results](docs/evaluations/recall-provider-evaluation.md) include actual answers, latency, context size and limitations; source citations improve inspectability but do not guarantee perfect model interpretation.
+
 ## Architecture sketch
 
 Three transports, same prompt builders:

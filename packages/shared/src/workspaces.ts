@@ -27,6 +27,23 @@ export const RepoPlacesSchema = z.object({
 export type RepoPlaces = z.infer<typeof RepoPlacesSchema>;
 export type RepoSettings = z.infer<typeof RepoSettingsSchema>;
 
+export const ConversationSourceSchema = z.object({
+  version: z.literal(1),
+  conversationId: z.string().min(1).max(1000),
+  messageId: z.string().min(1).max(300),
+  requestId: z.string().min(1).max(300).optional(),
+  kind: z.enum(['prompt', 'reply', 'steering', 'legacy']),
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+  recordedAt: z.iso.datetime().optional(),
+});
+export type ConversationSource = z.infer<typeof ConversationSourceSchema>;
+export const ConversationSourceResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('available'), source: ConversationSourceSchema,
+    role: z.enum(['user', 'assistant']), text: z.string(), outcome: z.string().optional() }),
+  z.object({ status: z.enum(['unavailable', 'changed']), message: z.string() }),
+]);
+export type ConversationSourceResult = z.infer<typeof ConversationSourceResultSchema>;
+
 export const ConversationOverviewContentSchema = z.object({
   title: z.string().trim().min(1).max(100),
   summary: z.string().trim().min(1).max(700),
@@ -35,9 +52,16 @@ export const ConversationOverviewContentSchema = z.object({
     title: z.string().trim().min(1).max(100),
     summary: z.string().trim().min(1).max(500),
     decisions: z.array(z.string().trim().min(1).max(300)).max(5),
+    /** Absent on older summaries until rebuilt from the saved conversation. */
+    id: z.string().optional(),
+    mergedFrom: z.array(z.string()).optional(),
+    sources: z.array(ConversationSourceSchema).max(8).optional(),
+    decisionSources: z.array(z.array(ConversationSourceSchema).max(4)).max(5).optional(),
+    firstRecordedAt: z.iso.datetime().optional(),
+    lastRecordedAt: z.iso.datetime().optional(),
   })).min(1).max(12),
 });
-export const ConversationOverviewSchema = ConversationOverviewContentSchema.extend({ updatedAt: z.string() });
+export const ConversationOverviewSchema = ConversationOverviewContentSchema.extend({ updatedAt: z.string(), sourceVersion: z.literal(1).optional() });
 export type ConversationOverview = z.infer<typeof ConversationOverviewSchema>;
 export const ConversationOverviewStateSchema = z.object({
   status: z.enum(['empty', 'updating', 'ready', 'error']),
@@ -71,7 +95,8 @@ export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'model-settings', 'save-model-settings']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings']),
+  source: ConversationSourceSchema.optional(),
   /** Retry a failed overview without discarding the last saved one. */
   retry: z.boolean().optional(),
   requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
@@ -142,6 +167,7 @@ export const WorkspaceSnapshotSchema = z.object({
   modelPreferences: WorkspaceModelPreferencesSchema.nullable().optional(),
   workers: z.array(WorkerWorkspaceSchema),
   overviewState: ConversationOverviewStateSchema.optional(),
+  sourceResult: ConversationSourceResultSchema.optional(),
   review: RunReviewSchema.optional(),
   checkout: z.object({
     repoId: z.string(), conversationId: z.string(), revision: z.string(),

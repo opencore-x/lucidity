@@ -1,4 +1,4 @@
-import type { ConversationOverview, ConversationOverviewState } from '@lucidity/shared';
+import type { ConversationOverview, ConversationOverviewState, ConversationSource } from '@lucidity/shared';
 
 export interface ConversationOverviewSheetProps {
   visible: boolean;
@@ -9,6 +9,7 @@ export interface ConversationOverviewSheetProps {
   loading?: boolean;
   notice?: string;
   onRetry?: () => void;
+  onOpenSources?: (sources: ConversationSource[]) => void;
   onClose: () => void;
 }
 

@@ -1,5 +1,6 @@
 import type { CodingProgressChecks } from '../coding/progress.js';
 import type { HarnessFile } from '@lucidity/shared';
+import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
 import { CodingActivityTracker } from './codingActivity.js';
@@ -135,6 +136,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  recallService?: RecallBackend;
   admission?: WorkAdmission;
   videos?: VideoStore;
   workspaces?: WorkspaceRegistry;
@@ -776,6 +778,9 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         entries: result.entries,
         nextBefore: result.nextBefore,
       });
+    } else if (req.kind === 'recall') {
+      if (!deps.recallService) throw new Error('Update Lucidity on your computer to read recalled sources.');
+      send({ requestId: req.id, kind: 'recall', result: await recallCommand(deps.recallService, req.command) });
     } else if (req.kind === 'workspaces') {
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'continue-run') {
@@ -911,6 +916,9 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  memoryContext?: () => Promise<string | undefined>;
+  recallService?: RecallBackend;
+  recall?: (query: string) => Promise<string | undefined>;
   updateReadiness?: { version: string; changed: (ready: boolean) => void };
   admission?: WorkAdmission;
   videos?: VideoStore;
@@ -1092,8 +1100,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const url =
     roomUrl(config.apiUrl, config.machineName) +
     `&device=${encodeURIComponent(identity)}`;
-  const askContext = (query?: string) => loadAskContext(config, vault, query);
-  const briefingContext = () => loadBriefingContext(config, vault);
+  const askContext = (query?: string) => loadAskContext(config, vault, query, opts.recall, opts.memoryContext);
+  const briefingContext = () => loadBriefingContext(config, vault, opts.memoryContext);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
   const executionLanes = queue ?? new LaneQueue();
   // The daemon's side of an incident bundle (#314): a rolling connection timeline the
@@ -1242,6 +1250,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       sendRaw,
       turnLogs,
       workspaces: opts.workspaces,
+      recallService: opts.recallService,
       signal,
       codeHandler: codeHandler ? (request, context) => {
         const worker = opts.workspaces?.list(request.repoId).find(w => w.workerId === request.workerId);

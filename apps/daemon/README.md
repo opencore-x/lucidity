@@ -48,6 +48,21 @@ are `default`/`auto` (provider-managed); saved explicit IDs and efforts remain u
 recommended model, effort, and upgrade metadata are shown without automatically replacing a saved
 choice. Claude's native default entry supplies its current model description and effort capabilities.
 
+Both adapters retain completed conversations for follow-up messages. Claude keeps its streaming SDK query open; Codex keeps its initialized App Server connection. Permissions, model, tools, instructions and process environment must still match. Otherwise the old process closes before the saved conversation resumes. Cancellation and failures close the process; a later explicit message can resume its saved history. No failed prompt is automatically replayed by retention. Claude commands, structured output, isolated requests and turns with ambient tasks close after use.
+
+The default budget remains two idle processes per provider, expiring after three minutes. Active turns are outside that budget. To retain more worktrees, add an optional `sessionRetention` object to `~/.lucidity/config.json` and restart the daemon:
+
+```json
+"sessionRetention": {
+  "codex": { "maxIdleSessions": 4, "idleTtlMs": 600000 },
+  "claude": { "maxIdleSessions": 2, "idleTtlMs": 300000 }
+}
+```
+
+These are process-count limits, not byte limits; larger conversations and MCP servers use more memory. `maxIdleSessions` accepts 0–32 and `idleTtlMs` accepts 0–3600000. Either value set to zero disables retention for that provider. Omitted values keep their defaults. The daemon emits `[provider-session]` records for starts, resumes, reuse, retention and eviction reasons. Setup `durationMs` ends when the session is ready, before inference; it does not measure answer latency. Records contain IDs and lifecycle metadata, with no prompts, credentials or configuration contents.
+
+Live checks on 29 October 2026 sent two tool-free messages through one PID for each provider and verified that the second remembered the first. Claude SDK 0.3.287 (Haiku) setup measured 3825ms initially and 1ms on reuse; Codex 0.160.0 measured 6838ms and 24ms. These are single smoke checks, not throughput or memory benchmarks.
+
 API-key credentials are removed from child environments. Codex requires a ChatGPT login, and Claude
 uses its subscription login or the configured OAuth token. Authentication/quota failures are surfaced;
 there is no automatic switch to API billing or another provider.

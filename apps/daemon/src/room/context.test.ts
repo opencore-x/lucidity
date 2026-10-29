@@ -53,9 +53,10 @@ for (const available of [true, false]) {
         executor: {
           name: 'test',
           run: async (input) => {
-            assert.match(input.systemPrompt!, /2026-07-31/);
-            assert.match(input.systemPrompt!, /Today I went to Jaquar/);
-            assert.doesNotMatch(input.systemPrompt!, /JackWare/);
+            assert.match(input.userPrompt, /2026-07-31/);
+            assert.match(input.userPrompt, /Today I went to Jaquar/);
+            assert.doesNotMatch(input.userPrompt, /JackWare/);
+            assert.doesNotMatch(input.systemPrompt!, /2026-07-31/);
             return { text: '31 July', costUsd: 0 };
           },
         },

@@ -40,6 +40,7 @@ export function buildLucidityMcpConfig(
     LUCIDITY_API_KEY: config.apiKey,
     LUCIDITY_API_URL: config.apiUrl,
     ...(automations ? { LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH } : {}),
+    LUCIDITY_RECALL_CONFIG_PATH: memory ? CONFIG_PATH : '',
   };
   // Only expose memory tools (and the vault dir) when the memory capability is on.
   if (memory) env['LUCIDITY_VAULT_PATH'] = config.vaultPath;
@@ -70,7 +71,11 @@ export function buildLucidityMcpConfig(
           ? [
               'mcp__lucidity__read_memory',
               'mcp__lucidity__remember',
+              'mcp__lucidity__correct_memory',
               'mcp__lucidity__forget',
+              'mcp__lucidity__search_conversations',
+              'mcp__lucidity__search_personal_context',
+              'mcp__lucidity__read_recall_source',
             ]
           : []),
         ...(automations
@@ -86,8 +91,8 @@ export function buildLucidityMcpConfig(
 }
 
 /** Interactive coding exposes the Lucidity server's tools independently of the companion task dial. */
-export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DIR): McpWiring {
-  const configPath = join(directory, 'coding-mcp.json');
+export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DIR, privateRecall = true): McpWiring {
+  const configPath = join(directory, privateRecall ? 'coding-mcp.json' : 'invocation-coding-mcp.json');
   writeFileSync(
     configPath,
     JSON.stringify({
@@ -99,13 +104,14 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
             LUCIDITY_API_KEY: config.apiKey,
             LUCIDITY_API_URL: config.apiUrl,
             LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
+            LUCIDITY_RECALL_CONFIG_PATH: privateRecall ? CONFIG_PATH : '',
             LUCIDITY_WORKTREE_TOOLS: '1',
             LUCIDITY_ARTIFACT_SOURCE_ROOTS: JSON.stringify([
               ...config.repos.map((repo) => repo.path), ...config.repoRoots,
               join(homedir(), '.lucidity', 'worktrees'),
             ]),
             ...(config.notesPath ? { LUCIDITY_NOTES_PATH: config.notesPath } : {}),
-            ...(config.capabilities.memory ? { LUCIDITY_VAULT_PATH: config.vaultPath } : {}),
+            LUCIDITY_VAULT_PATH: privateRecall && config.capabilities.memory ? config.vaultPath : '',
           },
         },
       },
@@ -121,5 +127,5 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
 
 /** Explicit shared requests have the complete configured Lucidity catalog, independent of the companion dial. */
 export function buildInvocationMcpConfig(config: DaemonConfig, directory: string): McpWiring {
-  return buildCodingMcpConfig({ ...config, capabilities: { ...config.capabilities, memory: true } }, directory);
+  return buildCodingMcpConfig({ ...config, capabilities: { ...config.capabilities, memory: true } }, directory, false);
 }

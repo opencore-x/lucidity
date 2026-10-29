@@ -1,0 +1,179 @@
+{
+  "corpus": "synthetic-v1",
+  "engine": "SQLite FTS5 lexical; no embeddings",
+  "sources": 12,
+  "buildMs": 3.8326660000000174,
+  "databaseAndWalBytes": 230536,
+  "inferenceCostUsd": 0,
+  "externalProcessing": false,
+  "recallAt5": 0.8333333333333334,
+  "precisionAt5": 0.736111111111111,
+  "note": "Retrieval metrics only. Citation existence is not answer faithfulness. Live state, deletion, access and provider-session checks have separate tests.",
+  "cases": [
+    {
+      "id": "explicit-rationale",
+      "returned": [
+        "keep",
+        "new-storage",
+        "lease"
+      ],
+      "relevant": [
+        "keep"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 0.3333333333333333,
+      "sourceResolution": true,
+      "p50Ms": 0.22904200000004948,
+      "chars": 2460
+    },
+    {
+      "id": "paraphrased-rationale",
+      "returned": [],
+      "relevant": [
+        "keep"
+      ],
+      "recallAt5": 0,
+      "precisionAt5": 0,
+      "sourceResolution": true,
+      "p50Ms": 0.12537500000001955,
+      "chars": 376
+    },
+    {
+      "id": "proposal-versus-decision",
+      "returned": [
+        "proposal"
+      ],
+      "relevant": [
+        "proposal"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "sourceResolution": true,
+      "p50Ms": 0.15329200000002174,
+      "chars": 1060
+    },
+    {
+      "id": "corrected-choice",
+      "returned": [
+        "old-storage",
+        "new-storage"
+      ],
+      "relevant": [
+        "new-storage",
+        "old-storage"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "sourceResolution": true,
+      "p50Ms": 0.14245799999997644,
+      "chars": 1700
+    },
+    {
+      "id": "exact-task-id",
+      "returned": [
+        "task"
+      ],
+      "relevant": [
+        "task"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "sourceResolution": true,
+      "p50Ms": 0.128832999999986,
+      "chars": 1029
+    },
+    {
+      "id": "explicit-sources",
+      "returned": [
+        "sources",
+        "task"
+      ],
+      "relevant": [
+        "sources"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 0.5,
+      "sourceResolution": true,
+      "p50Ms": 0.1588750000000232,
+      "chars": 1720
+    },
+    {
+      "id": "summary-omission",
+      "returned": [
+        "omitted"
+      ],
+      "relevant": [
+        "omitted"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "sourceResolution": true,
+      "p50Ms": 0.16499999999996362,
+      "chars": 1064
+    },
+    {
+      "id": "paraphrased-delay",
+      "returned": [],
+      "relevant": [
+        "omitted"
+      ],
+      "recallAt5": 0,
+      "precisionAt5": 0,
+      "sourceResolution": true,
+      "p50Ms": 0.12591599999996106,
+      "chars": 376
+    },
+    {
+      "id": "proper-name",
+      "returned": [
+        "visit"
+      ],
+      "relevant": [
+        "visit"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "sourceResolution": true,
+      "p50Ms": 0.11208399999998164,
+      "chars": 1016
+    },
+    {
+      "id": "missing-reason",
+      "returned": [
+        "purple"
+      ],
+      "relevant": [
+        "purple"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "sourceResolution": true,
+      "p50Ms": 0.12870799999996052,
+      "chars": 974
+    },
+    {
+      "id": "negative",
+      "returned": [],
+      "relevant": [],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "sourceResolution": true,
+      "p50Ms": 0.1004169999999931,
+      "chars": 376
+    },
+    {
+      "id": "same-name-isolation",
+      "returned": [
+        "other-project"
+      ],
+      "relevant": [
+        "other-project"
+      ],
+      "recallAt5": 1,
+      "precisionAt5": 1,
+      "sourceResolution": true,
+      "p50Ms": 0.13120900000001257,
+      "chars": 1037
+    }
+  ]
+}

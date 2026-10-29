@@ -2,32 +2,39 @@ import * as React from 'react';
 import { registerRootComponent } from 'expo';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
-import { Button, Text, View, Keyboard } from 'react-native';
+import { Button, Text, View, Keyboard, NativeModules } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ConversationSources } from '../../components/code/ConversationSources';
+import { RecallSource } from '../../components/code/RecallSource';
+import { MemoryPanel } from '../../components/code/MemoryPanel';
 import { ConversationOverviewSheet } from '../../components/code/ConversationOverviewSheet';
 import { getOverviewHeaderOptions } from '../../components/code/overviewHeader';
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
 import { ChatSurface, HeaderTitle } from '../../components/native/lucidChat';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
-import type { ConversationOverview } from '@lucidity/shared';
+import type { ConversationOverview, ConversationSource, MemoryRecord } from '@lucidity/shared';
 import type { AskMessage } from '../../hooks/useLucidAsk';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
+const origin = new URL(NativeModules.SourceCode.getConstants().scriptURL).origin;
 const fonts = Object.fromEntries(['400Regular', '500Medium', '600SemiBold', '700Bold', '800ExtraBold'].map(weight =>
-  [`DMSans_${weight}`, `http://127.0.0.1:4101/__preview/font/${weight}`]));
+  [`DMSans_${weight}`, `${origin}/__preview/font/${weight}`]));
+const source = (messageId: string): ConversationSource => ({ version: 1, conversationId: 'preview',
+  kind: messageId === '2' ? 'reply' : 'prompt', messageId, revision: 'a'.repeat(64) });
 const overview: ConversationOverview = {
+  sourceVersion: 1,
   title: 'Worktree experience', updatedAt: '2026-10-28T12:00:00Z',
   summary: 'Started with Aurora feedback, then improved the archive toast. Now shaping an overview that helps identify each worktree and follow changes in direction.',
   topics: [
     { title: 'Creation Aurora', summary: 'Added a distinct effect while a worktree is being created.', decisions: ['Keep the archive Aurora.'] },
-    { title: 'Archive toast', summary: 'Give the toast more time and space above navigation.', decisions: ['Keep the current toast height.', 'Show it for eight seconds.'] },
-    { title: 'Conversation summaries', summary: 'Use the top-right button to open a summary with a connected topic history.', decisions: ['Keep the worktree label in the header.', 'Keep the footer free for the composer.'] },
+    { id: 'archive', sources: [source('1'), source('2')], decisionSources: [[source('1')], [source('1')]], title: 'Archive toast', summary: 'Give the toast more time and space above navigation.', decisions: ['Keep the current toast height.', 'Show it for eight seconds.'] },
+    { id: 'summaries', sources: [source('3')], decisionSources: [[source('3')], [source('3')]], title: 'Conversation summaries', summary: 'Use the top-right button to open a summary with a connected topic history.', decisions: ['Keep the worktree label in the header.', 'Keep the footer free for the composer.'] },
   ],
 };
 const longOverview: ConversationOverview = {
@@ -35,17 +42,40 @@ const longOverview: ConversationOverview = {
   summary: 'Started with Aurora feedback and a distinct effect for worktree creation. The discussion then moved to the archive toast: preserve its height, leave more space above navigation, and keep the action available for longer. Next came an evolving overview to help identify worktrees and follow changes in direction. The worktree label stays in the header, and the top-right button opens a sheet with connected topics and expandable decisions. The latest refinement makes progress visible while AI updates the summary, keeping the previous version readable until the refreshed version is ready.',
 };
 const messages: AskMessage[] = [
-  { id: '1', role: 'user', text: 'Keep the toast height, but give it more space above navigation.', state: 'done' },
+  { id: '1', role: 'user', text: 'Keep the toast height, give it more space above navigation, and show it for eight seconds.', state: 'done' },
   { id: '2', role: 'lucid', text: 'The toast keeps its height, stays for eight seconds, and has more clearance above navigation.', state: 'done' },
-  { id: '3', role: 'user', text: 'Replace the plus with a button that opens the worktree overview.', state: 'done' },
+  { id: '3', role: 'user', text: 'Replace the plus with a button that opens the worktree overview. Keep the worktree label in the header and the footer free for the composer.', state: 'done' },
 ];
 function Menu({ navigation }: any) {
   const { colorScheme, setColorScheme } = useColorScheme();
   return <View style={{ flex: 1, justifyContent: 'center' }}>
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
-    {['Overview', 'Empty', 'Loading', 'Creating', 'Updating', 'Refresh completes', 'Failed', 'Offline'].map(state =>
+    <Button title="Recall source" onPress={() => navigation.navigate('recall')} />
+    <Button title="Memory controls" onPress={() => navigation.navigate('memory')} />
+    {['Overview', 'Empty', 'Loading', 'Creating', 'Updating', 'Refresh completes', 'Failed', 'Offline', 'Missing source', 'Changed source', 'Legacy'].map(state =>
       <Button key={state} title={state} onPress={() => navigation.navigate('chat', { state })} />)}
   </View>;
+}
+function RecallPreview() {
+  const [more, setMore] = React.useState(false);
+  const [changed, setChanged] = React.useState(false);
+  return <RecallSource pages={changed ? [{ status: 'changed', message: 'This source changed. Search again for its current revision.' }] : [{ status: 'available',
+    document: { id: 'fixture', revision: 'one', kind: 'message', authority: 'original', title: 'Architecture discussion', location: {}, recordedAt: '2026-10-28T12:00:00Z',
+      text: 'Keep Lucidity’s architecture and borrow useful ideas from Pi Durable.' + (more ? '\n\nThis synthetic source demonstrates reading the remaining original message.' : '') } }]}
+    onMore={!more && !changed ? () => setMore(true) : undefined} onRetry={() => setChanged(true)} />;
+}
+function MemoryPreview() {
+  const [records, setRecords] = React.useState<MemoryRecord[]>([{ id: 'fixture', key: 'Working hours', text: 'Prefers mornings.',
+    version: 1, state: 'active', certainty: 'explicit', provenance: 'user', sources: [], history: [],
+    createdAt: '2026-10-28T12:00:00Z', updatedAt: '2026-10-28T12:00:00Z', evidenceStatus: 'unknown' }]);
+  return <MemoryPanel memories={records} onCommand={async command => {
+    if (command.action === 'forget') setRecords(rows => rows.filter(r => r.id !== command.id));
+    if (command.action === 'correct') setRecords(rows => rows.map(r => r.id !== command.id ? r : { ...r, text: command.text, version: r.version + 1,
+      history: [...r.history, { version: r.version, text: r.text, certainty: r.certainty, sources: r.sources, at: r.updatedAt }] }));
+    if (command.action === 'remember') setRecords(rows => [...rows, { id: command.operationId, key: command.key, text: command.text,
+      certainty: 'explicit', provenance: 'user', state: 'active', sources: [], history: [], version: 1,
+      createdAt: '2026-10-28T12:00:00Z', updatedAt: '2026-10-28T12:00:00Z' }]);
+  }} />;
 }
 function Chat({ navigation, route }: any) {
   const { colorScheme } = useColorScheme();
@@ -71,12 +101,23 @@ function Chat({ navigation, route }: any) {
       dark={colorScheme === 'dark'} scheme={colorScheme} composerRole="code" onSubmit={() => {}}
       topInset={insets.top + 44} placeholder="Ask Lucid" />}</ChatSwitchTransition>
     <ConversationOverviewSheet visible={open} onClose={() => setOpen(false)} label="Worktree 12" repoLabel="opencore/lucidity"
-      overview={currentOverview}
+      overview={state === 'Legacy' ? { ...overview, sourceVersion: undefined,
+        topics: overview.topics.map(({ id: _id, sources: _sources, decisionSources: _decisions, ...topic }) => topic) } : currentOverview}
+      onOpenSources={sources => { setOpen(false); navigation.navigate('sources', { sources, state }); }}
       status={state === 'Empty' ? 'empty' : updating || state === 'Creating' ? 'updating' : 'ready'}
       loading={state === 'Loading'}
       notice={state === 'Offline' ? 'Connect your computer to update the overview.' : state === 'Failed' && !retried ? 'Couldn’t update the overview.' : undefined}
       onRetry={state === 'Failed' ? () => setRetried(true) : undefined} />
   </View>;
+}
+function Sources({ route }: any) {
+  const state = route.params.state;
+  return <ConversationSources messages={route.params.sources.map((ref: ConversationSource) => {
+    if (state === 'Missing source') return { data: { status: 'unavailable', message: 'This original message is no longer available in this conversation.' } };
+    if (state === 'Changed source') return { data: { status: 'changed', message: 'This message changed after the summary was written. Refresh the overview to read its current source.' } };
+    const message = messages.find(m => m.id === ref.messageId)!;
+    return { data: { status: 'available', source: ref, role: message.role === 'user' ? 'user' : 'assistant', text: message.text } };
+  })} />;
 }
 function Preview() {
   const { colorScheme } = useColorScheme();
@@ -87,6 +128,9 @@ function Preview() {
     <BottomSheetModalProvider><NavigationContainer theme={NAV_THEME[colorScheme]}>
       <Stack.Navigator screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Screen name="menu" component={Menu} options={{ title: 'Overview preview' }} />
+        <Stack.Screen name="sources" component={Sources} options={{ title: 'Original messages' }} />
+        <Stack.Screen name="recall" component={RecallPreview} options={{ title: 'Source' }} />
+        <Stack.Screen name="memory" component={MemoryPreview} options={{ title: 'Memory' }} />
         <Stack.Screen name="chat" component={Chat} options={{ headerTransparent: true, headerShadowVisible: false }} />
       </Stack.Navigator>
     </NavigationContainer></BottomSheetModalProvider>

@@ -1,0 +1,62 @@
+{
+  "corpus": "synthetic-provider-v1",
+  "retrievalMs": 4.461915999999974,
+  "evidenceChars": 2507,
+  "cases": [
+    {
+      "provider": "claude",
+      "id": "explicit-architecture-rationale",
+      "inputChars": 2910,
+      "durationMs": 5222.832292,
+      "resumed": false,
+      "type": "done",
+      "text": "The recorded reason is in your [earlier decision](lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06):\n\n> Our existing task integration and mobile clients work; borrowing its useful ideas avoids a replacement migration.\n\nThat's the explicit justification: keeping Lucidity preserves working integrations (task system and mobile clients) and avoids the cost and risk of migrating to Pi Durable wholesale.\n\n**I have no interpretation to add.** The decision trades off the potential benefits of Pi Durable's design against the operational burden of migration and the risk to systems already in production. The reasoning is straightforward—preserve what works, adopt useful ideas selectively.",
+      "sessionId": "f1f2ff07-64d8-4d43-b8f4-305d8e04968c",
+      "costUsd": 0.020100999999999997
+    },
+    {
+      "provider": "codex",
+      "id": "explicit-architecture-rationale",
+      "inputChars": 2910,
+      "durationMs": 11559.90025,
+      "resumed": false,
+      "type": "done",
+      "text": "The recorded reason was that Lucidity’s existing task integration and mobile clients already worked. Keeping its architecture while borrowing useful ideas from Pi Durable would avoid a replacement migration. [Source](lucidity://recall/source?id=keep&revision=83e10fbaa5b174e5f80b79b8f3cc75250d74d71cdf22ab9456afe091bee1fa06)\n\nMy interpretation is that this favored continuity and incremental improvement over rebuilding. The source does **not** establish that Pi Durable was technically inferior.",
+      "sessionId": "01a18675-3332-7a81-a48d-c6c1e1238bae"
+    }
+  ],
+  "checks": "Manual answer review required: valid citations, no stale claims, explicit vs inferred rationale, missing evidence, source coverage, native session reuse.",
+  "sessionEvents": {
+    "claude": [
+      {
+        "action": "started",
+        "durationMs": 342
+      },
+      {
+        "action": "retained",
+        "sessionId": "f1f2ff07-64d8-4d43-b8f4-305d8e04968c"
+      },
+      {
+        "action": "closed",
+        "sessionId": "f1f2ff07-64d8-4d43-b8f4-305d8e04968c",
+        "reason": "shutdown"
+      }
+    ],
+    "codex": [
+      {
+        "action": "started",
+        "sessionId": "01a18675-3332-7a81-a48d-c6c1e1238bae",
+        "durationMs": 1019
+      },
+      {
+        "action": "retained",
+        "sessionId": "01a18675-3332-7a81-a48d-c6c1e1238bae"
+      },
+      {
+        "action": "closed",
+        "sessionId": "01a18675-3332-7a81-a48d-c6c1e1238bae",
+        "reason": "shutdown"
+      }
+    ]
+  }
+}

@@ -2,6 +2,10 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Stop isolated previews after native checks
+
+An idle iOS recall preview accumulated enough Metro connections to exhaust the host's ephemeral TCP ports. Unrelated MCP stdio tests then failed with `EADDRNOTAVAIL` even though their authentication and routing were correct. Terminating the test app let the transport suite pass. Check the failing socket's cause and local `TIME_WAIT` destinations before changing production networking, and stop isolated preview apps after collecting evidence.
+
 ## Let Liquid Glass provide the composer surface
 
 The iPad composer had native interactive glass over an opaque dark background. That fill hid
@@ -261,6 +265,13 @@ checks must inspect where the explanation appears, not only whether it exists.
 
 ## Android fallback controls need interaction checks
 
+The 29 October recall check found that the Android overview dismissed its modal
+on the initial hidden render and again when visibility changed. The bottom-sheet
+library could remain in a closing state, preventing the first or next presentation.
+Pair each `present()` with one cleanup; do nothing for an already hidden sheet.
+Verify opening a topic's original, returning, reopening the sheet and opening a
+decision's original. A one-time presentation check misses the return-navigation bug.
+
 The 28 October audit found that exporting a SwiftUI fallback was not enough: menu-style
 pickers rendered as cramped segmented rows, and long action sheets did not scroll.
 Check the requested style, disabled behavior and the last option with a realistic
@@ -330,3 +341,6 @@ Keep the full reason in the chat notice as well. Verify both the transition and
 its action: archive Undo must restore the same worker, while deletion must not
 inherit an Undo action from an earlier archive receipt. The isolated
 `scripts/worktree-lifecycle-preview` drives the production hook, toast and FAB.
+
+
+The 29 October recall integration review found that component fixtures missed the Android icon on the Settings entry and the new routes in Fast AI's navigation catalog. Run `check-android` and the route-catalog tests when adding screens or entry points, alongside native component checks. A source viewer requiring account, computer and revision parameters belongs in `NOT_PLACES` with that reason; it cannot be opened as a generic destination.

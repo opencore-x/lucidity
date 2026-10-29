@@ -278,6 +278,7 @@ export function readNotesContext(
   const lines: string[] = [];
   let bytes = 0;
   for (const n of listNotes(root, { limit })) {
+    if (/^MEMORY(?:\.export)?\.md$/i.test(n.path)) continue;
     const line = `- ${n.title} (${n.path})`;
     bytes += Buffer.byteLength(line, 'utf8') + 1;
     if (bytes > maxBytes) break;

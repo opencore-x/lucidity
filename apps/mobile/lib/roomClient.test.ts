@@ -20,6 +20,24 @@ import type { FlightRecorderStore } from './flightRecorder';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('recall transports source availability and rejects malformed results', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, runtime: { ...current.runtime, features: [...current.runtime!.features, 'recall'] } });
+  const pending = client.recall({ action: 'read', id: 'original', revision: 'old' });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'recall');
+  const result = { status: 'changed', message: 'Search again.' };
+  socket().message({ requestId: sent.id, kind: 'recall', result });
+  assert.deepEqual(await pending, result);
+  const invalid = client.recall({ action: 'read', id: 'original', revision: 'old' });
+  const next = JSON.parse(socket().sent.at(-1)!);
+  socket().message({ requestId: next.id, kind: 'recall', result: { status: 'available' } });
+  await assert.rejects(invalid, /invalid recall/i);
+});
+
 test('the AI handshake carries the same immutable release identity used by update enrollment', () => {
   const url = new URL(roomWsUrl('https://example.com/', 'iphone', 'ios-build-42'));
   assert.equal(url.protocol, 'wss:');

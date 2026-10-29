@@ -12,6 +12,8 @@ import type { CodeTurnRequest } from './runCodeTurn.js';
 import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup.js';
 import { inspectRun, continuationRequest } from './runReview.js';
 import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
+import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
+import type { RecallDocument } from '@lucidity/shared';
 
 /** "Worktree 3": the next number this repository has not used. */
 export function nextWorkerTitle(titles: string[]): string {
@@ -151,7 +153,7 @@ export class WorkspaceRegistry {
       .map((w) => this.public(w));
   }
 
-  overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
+  private overviewHistory(command: Pick<WorkspaceCommand, 'repoId' | 'workerId'>) {
     if (!command.repoId) throw new Error('Select a repository.');
     this.repo(command.repoId);
     const worker = command.workerId ? this.store.get<SavedWorker>('workers', command.workerId) : undefined;
@@ -161,15 +163,77 @@ export class WorkspaceRegistry {
     const checkout = worker ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
     const key = worker ? conversationId : `${conversationId}:${checkout?.revision ?? '0'}`;
     const legacy = worker?.legacyMessages ?? checkout?.legacyMessages ?? [];
-    const entries: OverviewEntry[] = legacy.filter(m => m.role !== 'notice' && m.text.trim()).map(m => ({ role: m.role, text: m.text }));
+    const entries: OverviewEntry[] = legacy.filter(m => m.role !== 'notice' && m.text.trim()).map(m =>
+      overviewEntry({ conversationId: key, kind: 'legacy', messageId: m.id }, m.role === 'user' ? 'user' : 'assistant', m.text));
     for (const run of this.store.completedText(conversationId, checkout?.clearedThrough)) {
       if (run.queueAction === 'cancel') continue;
-      entries.push({ role: 'user', text: run.prompt });
+      const identity = { conversationId: key, requestId: run.id };
+      entries.push(overviewEntry({ ...identity, kind: 'prompt', messageId: run.id }, 'user', run.prompt));
       const corrections = this.store.get<Record<string, string>>('overview-steering', run.id) ?? {};
-      for (const text of Object.values(corrections)) entries.push({ role: 'user', text });
-      entries.push({ role: 'assistant', outcome: run.outcome, text: run.text });
+      const times = this.store.get<Record<string, string>>('overview-steering-times', run.id) ?? {};
+      for (const [id, text] of Object.entries(corrections)) entries.push(overviewEntry({ ...identity,
+        kind: 'steering', messageId: id, ...(times[id] ? { recordedAt: times[id] } : {}) }, 'user', text));
+      if (run.text.trim()) entries.push(overviewEntry({ ...identity, kind: 'reply', messageId: run.id,
+        recordedAt: new Date(run.completedAt).toISOString() }, 'assistant', run.text, run.outcome));
     }
+    return { key, entries };
+  }
+
+  /** Current accessible history, including archived workers. Cleared/deleted scopes never enter recall. */
+  recallDocuments(): RecallDocument[] {
+    const documents: RecallDocument[] = [];
+    for (const repo of this.repos()) {
+      if (!resolveRepo(repo.id, this.repos())) continue;
+      const scopes = [{ repoId: repo.id, workerId: undefined as string | undefined, title: 'Main' },
+        ...this.list(repo.id).map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title }))];
+      for (const scope of scopes) {
+        const { key, entries } = this.overviewHistory(scope);
+        const title = `${repo.id} / ${scope.title}`;
+        const location = { repoId: repo.id, workerId: scope.workerId };
+        const sourceKeys = new Set(entries.map(e => sourceKey(e.source)));
+        for (const entry of entries) {
+          const source = entry.source;
+          const id = recallMessageId(source);
+          documents.push({ id, revision: source.revision, kind: 'message', authority: 'original',
+            title: `${title} / ${entry.role}`, text: entry.text, repoId: repo.id, conversationId: key,
+            recordedAt: source.recordedAt, location: { ...location, source } });
+        }
+        for (const topic of this.overviews?.peek(key)?.topics ?? []) {
+          // Stale derived summaries are never indexed after their evidence changes or disappears.
+          if (!topic.id || !topic.sources?.length || [...topic.sources, ...(topic.decisionSources ?? []).flat()]
+            .some(s => !sourceKeys.has(sourceKey(s)))) continue;
+          const text = [topic.summary, ...topic.decisions].join('\n');
+          documents.push({ id: `topic:${key}:${topic.id}`, revision: createHash('sha256').update(JSON.stringify(topic)).digest('hex'),
+            kind: 'topic', authority: 'derived', title: `${title} / ${topic.title}`, text,
+            repoId: repo.id, conversationId: key, recordedAt: topic.lastRecordedAt,
+            location, sources: topic.sources,
+            sourceIds: [...new Map([...topic.sources, ...(topic.decisionSources ?? []).flat()].map(s => [recallMessageId(s), { id: recallMessageId(s), revision: s.revision }])).values()] });
+        }
+      }
+    }
+    return documents;
+  }
+
+  recallScope(): string { return JSON.stringify(this.repos().map(r => [r.id, r.path, !!resolveRepo(r.id, this.repos())]).sort()); }
+
+  overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
+    const { key, entries } = this.overviewHistory(command);
     return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry) ?? { status: 'error' } };
+  }
+
+  private overviewSource(command: WorkspaceCommand): WorkspaceSnapshot {
+    const missing = { workers: [], sourceResult: { status: 'unavailable' as const,
+      message: 'This original message is no longer available in this conversation.' } };
+    if (!command.source) return missing;
+    // Resolve through the current repository/worktree and Main clear boundary, never by a global run ID.
+    const { key, entries } = this.overviewHistory(command);
+    if (command.source.conversationId !== key) return missing;
+    const found = entries.find(e => e.source.kind === command.source!.kind &&
+      e.source.messageId === command.source!.messageId && e.source.requestId === command.source!.requestId);
+    if (!found) return missing;
+    if (sourceKey(found.source) !== sourceKey(command.source)) return { workers: [], sourceResult: {
+      status: 'changed', message: 'This message changed after the summary was written. Refresh the overview to read its current source.' } };
+    return { workers: [], sourceResult: { status: 'available', ...found } };
   }
 
   refreshOverview(request: CodeTurnRequest): void {
@@ -181,7 +245,12 @@ export class WorkspaceRegistry {
   recordOverviewSteering(targetId: string, id: string, prompt: string): void {
     if (this.store.command(targetId)?.kind !== 'code') return;
     const previous = this.store.get<Record<string, string>>('overview-steering', targetId) ?? {};
-    this.store.set('overview-steering', targetId, { ...previous, [id]: prompt });
+    if (previous[id] === prompt) return;
+    this.store.transaction(() => {
+      this.store.set('overview-steering', targetId, { ...previous, [id]: prompt });
+      const times = this.store.get<Record<string, string>>('overview-steering-times', targetId) ?? {};
+      this.store.set('overview-steering-times', targetId, { ...times, [id]: new Date().toISOString() });
+    });
   }
   /** How this repository's worktrees are prepared. Nothing is copied or run until the owner sets it. */
   settings(repoId: string): RepoSettings {
@@ -470,6 +539,7 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);
     if (command.action === 'model-settings' || command.action === 'save-model-settings') return this.modelSettings(command);
     if (command.action === 'inspect-run' || command.action === 'continue-run') {

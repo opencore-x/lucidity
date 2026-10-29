@@ -32,6 +32,25 @@ function withConfig(json: unknown, fn: (path: string) => void): void {
   }
 }
 
+test('provider session budgets are optional, independent, and support disabling retention', () => {
+  withConfig({ apiKey: 'luc_test' }, (path) => assert.equal(loadConfig(path).sessionRetention, undefined));
+  withConfig({ apiKey: 'luc_test', sessionRetention: {
+    codex: { maxIdleSessions: 6, idleTtlMs: 600000 }, claude: { maxIdleSessions: 0 },
+  } }, (path) => assert.deepEqual(loadConfig(path).sessionRetention, {
+    codex: { maxIdleSessions: 6, idleTtlMs: 600000 }, claude: { maxIdleSessions: 0, idleTtlMs: 180000 },
+  }));
+});
+
+test('provider session budgets reject invalid shapes, typos and unbounded values', () => {
+  for (const sessionRetention of [null, [], 1, { other: {} }, { codex: null }, { claude: [] },
+    { codex: { typo: 3 } }, { codex: { maxIdleSessions: '4' } }, { codex: { idleTtlMs: null } },
+    { claude: { maxIdleSessions: -1 } }, { claude: { maxIdleSessions: 33 } },
+    { codex: { idleTtlMs: 3600001 } }, { codex: { idleTtlMs: 0.5 } }]) {
+    withConfig({ apiKey: 'luc_test', sessionRetention }, (path) =>
+      assert.throws(() => loadConfig(path), /sessionRetention/));
+  }
+});
+
 test('speech selection persists and applies live without changing chat or requiring restart', () => {
   withConfig({ apiKey: 'luc_test', chatModel: 'chat-model' }, (path) => {
     const config = loadConfig(path);

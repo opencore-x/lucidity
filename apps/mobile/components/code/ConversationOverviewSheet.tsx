@@ -6,7 +6,7 @@ import { accessibilityLabel, buttonStyle, contentShape, controlSize, fixedSize, 
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { overviewTimestamp, type ConversationOverviewSheetProps } from './overviewTypes';
 
-export function ConversationOverviewSheet({ visible, label, repoLabel, overview, status, loading, notice, onRetry, onClose }: ConversationOverviewSheetProps) {
+export function ConversationOverviewSheet({ visible, label, repoLabel, overview, status, loading, notice, onRetry, onOpenSources, onClose }: ConversationOverviewSheetProps) {
   const { colorScheme } = useColorScheme();
   const { fontScale } = useWindowDimensions();
   const [expanded, setExpanded] = React.useState<string[]>([]);
@@ -41,6 +41,7 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
               {overview ? <VStack alignment="leading" spacing={12}>
                 <Text modifiers={[font({ size: 26, weight: 'bold' }), wrap]}>{overview.title}</Text>
                 <Text modifiers={[font({ size: 17 }), wrap]}>{overview.summary}</Text>
+                {!overview.sourceVersion ? <Text modifiers={[font({ size: 12 }), foregroundStyle(muted), wrap]}>Source links will appear when this overview is updated from saved messages.</Text> : null}
               </VStack> : null}
               {notice ? <VStack alignment="leading" spacing={8}>
                 <Text modifiers={[font({ size: 15 }), foregroundStyle(muted), wrap]}>{notice}</Text>
@@ -50,15 +51,16 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
               </Text> : null}
               {topics.length ? <VStack alignment="leading" spacing={0}>
                 {topics.map((topic, index) => {
-                  const open = index === 0 || expanded.includes(topic.title);
-                  const toggle = () => setExpanded(current => current.includes(topic.title) ? current.filter(title => title !== topic.title) : [...current, topic.title]);
+                  const topicKey = topic.id ?? `${index}:${topic.title}`;
+                  const open = index === 0 || expanded.includes(topicKey);
+                  const toggle = () => setExpanded(current => current.includes(topicKey) ? current.filter(id => id !== topicKey) : [...current, topicKey]);
                   const heading = <HStack spacing={8} modifiers={[frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>
                     <Text modifiers={[font({ size: 17, weight: 'semibold' }), wrap]}>{topic.title}</Text>
                     <Spacer />
                     {index === 0 ? <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Now</Text>
                       : <Image systemName={open ? 'chevron.down' : 'chevron.right'} size={11} color={muted} />}
                   </HStack>;
-                  return <HStack key={`${index}:${topic.title}`} alignment="top" spacing={14} modifiers={[wrap]}>
+                  return <HStack key={topicKey} alignment="top" spacing={14} modifiers={[wrap]}>
                     {topics.length > 1 ? <VStack spacing={8} modifiers={[frame({ width: 12 }), padding({ top: 15 })]}>
                       <Image systemName={index === 0 ? 'circle.fill' : 'circle'} size={8} color={index === 0 ? undefined : muted} />
                       {index < topics.length - 1 ? <Rectangle modifiers={[foregroundStyle(line), frame({ width: 0.5, maxHeight: Infinity })]} /> : null}
@@ -69,10 +71,20 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
                       </Button>}
                       {open ? <VStack alignment="leading" spacing={10}>
                         <Text modifiers={[font({ size: 15 }), foregroundStyle(muted), wrap]}>{topic.summary}</Text>
-                        {topic.decisions.map((decision, i) => <HStack key={i} alignment="top" spacing={8}>
-                          <Text modifiers={[font({ size: 15 }), foregroundStyle(muted)]}>·</Text>
-                          <Text modifiers={[font({ size: 15 }), wrap]}>{decision}</Text>
-                        </HStack>)}
+                        {topic.sources?.length && onOpenSources ? <Button onPress={() => onOpenSources(topic.sources!)} modifiers={[buttonStyle('plain')]}>
+                          <Text modifiers={[font({ size: 15 }), foregroundStyle('tint'), frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>Read original messages</Text>
+                        </Button> : null}
+                        {topic.decisions.map((decision, i) => {
+                          const sources = topic.decisionSources?.[i];
+                          const body = <HStack alignment="top" spacing={8} modifiers={[frame({ minHeight: sources?.length ? 44 : 0, maxWidth: Infinity, alignment: 'leading' }), contentShape(shapes.rectangle())]}>
+                            <Text modifiers={[font({ size: 15 }), foregroundStyle(muted)]}>·</Text>
+                            <Text modifiers={[font({ size: 15 }), wrap]}>{decision}</Text>
+                            {sources?.length && onOpenSources ? <Image systemName="arrow.up.right" size={12} color={muted} /> : null}
+                          </HStack>;
+                          return sources?.length && onOpenSources ? <Button key={i} onPress={() => onOpenSources(sources)}
+                            modifiers={[buttonStyle('plain'), accessibilityLabel(`Read original decision: ${decision}`)]}>{body}</Button>
+                            : <Group key={i}>{body}</Group>;
+                        })}
                       </VStack> : null}
                     </VStack>
                   </HStack>;

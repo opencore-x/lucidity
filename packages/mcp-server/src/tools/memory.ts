@@ -1,140 +1,45 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { parseFacts, mergeFacts, renderMemoryFile } from '@lucidity/runtime';
+import { randomUUID } from 'node:crypto';
+import { mergeFacts } from '@lucidity/runtime';
+import { recallRequest } from './recall.js';
 
-function expandHome(p: string): string {
-  return p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p;
-}
-
-/** Resolved vault dir from env, or null when memory isn't wired for this session. */
-function getVaultPath(): string | null {
-  const p = process.env['LUCIDITY_VAULT_PATH'];
-  return p && p.trim() ? expandHome(p.trim()) : null;
-}
-
-/** All memory access is jailed to this one file inside the vault — no user paths. */
-function memoryFile(root: string): string {
-  return join(root, 'MEMORY.md');
-}
-
-function readFacts(root: string): string[] {
-  const file = memoryFile(root);
-  if (!existsSync(file)) return [];
-  return parseFacts(readFileSync(file, 'utf8'));
-}
-
-/** Full-file rewrite, matching the daemon's vault.writeMemoryFacts + post-briefing
- *  reflection so both writers produce an identical MEMORY.md. */
-function writeFacts(root: string, facts: string[]): void {
-  mkdirSync(root, { recursive: true });
-  writeFileSync(memoryFile(root), renderMemoryFile(facts), 'utf8');
-}
-
-/** Add a durable fact (dedup + cap via mergeFacts). `changed` is false when the
- *  fact was already present (case-insensitive). Pure — exported for testing. */
-export function rememberFact(existing: string[], fact: string): { facts: string[]; changed: boolean } {
+// Compatibility helpers; tools never write a flat file.
+export function rememberFact(existing: string[], fact: string) {
   const clean = fact.trim();
-  if (!clean) return { facts: existing, changed: false };
-  const already = existing.some((f) => f.toLowerCase() === clean.toLowerCase());
-  return { facts: mergeFacts(existing, [clean]), changed: !already };
+  return { facts: clean ? mergeFacts(existing, [clean]) : existing,
+    changed: !!clean && !existing.some(f => f.toLowerCase() === clean.toLowerCase()) };
 }
-
-/** Drop every fact containing `match` (case-insensitive substring). Pure. */
-export function forgetFacts(existing: string[], match: string): { facts: string[]; removed: number } {
+export function forgetFacts(existing: string[], match: string) {
   const needle = match.trim().toLowerCase();
-  if (!needle) return { facts: existing, removed: 0 };
-  const kept = existing.filter((f) => !f.toLowerCase().includes(needle));
-  return { facts: kept, removed: existing.length - kept.length };
+  const facts = needle ? existing.filter(f => !f.toLowerCase().includes(needle)) : existing;
+  return { facts, removed: existing.length - facts.length };
 }
-
-function text(body: string, isError = false) {
-  return { content: [{ type: 'text' as const, text: body }], isError };
-}
-
-/** Runs `fn` with the resolved vault root, turning a missing config or filesystem
- *  error into an MCP tool error rather than crashing the server. */
-function withMemory(fn: (root: string) => string) {
-  const root = getVaultPath();
-  if (!root) {
-    return text('Memory is not available in this session (no vault is configured).', true);
-  }
+const scope = { projectId: z.string().optional() };
+const MemorySourceSchema = z.object({ id: z.string().min(1).max(4000), revision: z.string().min(1).max(100) });
+const operation = { operationId: z.string().uuid().optional(), ...scope };
+const value = { fact: z.string().trim().min(1).max(4000), certainty: z.enum(['explicit', 'inferred']).default('explicit'),
+  sources: z.array(MemorySourceSchema).max(8).default([]) };
+const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const write = { ...readOnly, readOnlyHint: false, destructiveHint: true };
+async function memory(command: unknown) {
   try {
-    return text(fn(root));
-  } catch (err) {
-    return text(`Error: ${err instanceof Error ? err.message : String(err)}`, true);
-  }
+    const result = await recallRequest({ action: 'memory', command });
+    return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
+  } catch (error) { return { isError: true, content: [{ type: 'text' as const,
+    text: error instanceof Error ? error.message : 'Memory unavailable.' }] }; }
 }
-
-/**
- * Lucid's durable long-term memory (the vault `MEMORY.md`). Registered only when
- * `LUCIDITY_VAULT_PATH` is set (i.e. the daemon runs this server with the `memory`
- * capability on). Standalone clients can opt in with the same variable.
- * Facts are the same bullet-list the daily reflection maintains, so what
- * chat remembers and forgets flows straight into future briefings.
- */
 export function registerMemoryTools(server: McpServer) {
-  server.tool(
-    'read_memory',
-    "Read Lucid's durable long-term memory — the facts it remembers about the user across sessions. Returns the current bullet list.",
-    {},
-    {
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
-    async () =>
-      withMemory((root) => {
-        const facts = readFacts(root);
-        if (!facts.length) return 'Memory is empty.';
-        return facts.map((f) => `- ${f}`).join('\n');
-      }),
-  );
-
-  server.tool(
-    'remember',
-    'Save a durable fact to long-term memory so it persists across future sessions and briefings. Use for stable facts about the user or their work, not transient chatter. Deduplicated automatically.',
-    {
-      fact: z.string().describe('A single durable fact to remember (one sentence).'),
-    },
-    {
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
-    async ({ fact }) =>
-      withMemory((root) => {
-        const clean = fact.trim();
-        if (!clean) return 'Nothing to remember (empty fact).';
-        const { facts, changed } = rememberFact(readFacts(root), clean);
-        writeFacts(root, facts);
-        return changed ? `Remembered: "${clean}"` : `Already remembered (no change): "${clean}"`;
-      }),
-  );
-
-  server.tool(
-    'forget',
-    'Remove durable facts from long-term memory. Every remembered fact containing the match text (case-insensitive) is dropped. Use to correct or clear stale/wrong facts so they stop resurfacing in briefings.',
-    {
-      match: z.string().describe('Text to match; each remembered fact containing it (case-insensitive) is removed.'),
-    },
-    {
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
-    async ({ match }) =>
-      withMemory((root) => {
-        if (!match.trim()) return 'Nothing to forget (empty match).';
-        const { facts, removed } = forgetFacts(readFacts(root), match);
-        if (!removed) return `No remembered facts matched "${match}".`;
-        writeFacts(root, facts);
-        return `Forgot ${removed} fact${removed === 1 ? '' : 's'} matching "${match}".`;
-      }),
-  );
+  server.tool('read_memory', 'Inspect private structured memories, source revisions, uncertainty and correction history. Select a stable projectId for project-scoped memories. Follow nextOffset. Unavailable sources are redacted.',
+    { ...scope, includeForgotten: z.boolean().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() }, readOnly,
+    async input => memory({ action: 'list', ...input }));
+  server.tool('remember', 'Save a stable preference or decision only when asked to remember it. Use an existing subject key to detect conflicts. Supply original source IDs/revisions when available; inferred facts require sources. Never learn from generated summaries or briefings. Re-remember only after explicit user instruction to restore forgotten memory.',
+    { ...operation, ...value, key: z.string().trim().min(1).max(200), reRemember: z.boolean().optional() }, write,
+    async ({ fact, operationId, ...input }) => memory({ action: 'remember', ...input, text: fact, operationId: operationId ?? randomUUID() }));
+  server.tool('correct_memory', 'Correct a private memory after inspecting its current version. Retains prior wording as superseded history. Mutable task status belongs in the task service.',
+    { ...operation, ...value, id: z.string(), expectedVersion: z.number().int().min(1) }, write,
+    async ({ fact, operationId, ...input }) => memory({ action: 'correct', ...input, text: fact, operationId: operationId ?? randomUUID() }));
+  server.tool('forget', 'Forget an inspected memory by ID and current version. Removes learned wording/history and suppresses automatic relearning from its sources. Original chats/notes and provider context are retained; explain this distinction and recommend a fresh chat when needed.',
+    { ...operation, id: z.string(), expectedVersion: z.number().int().min(1) }, write,
+    async ({ operationId, ...input }) => memory({ action: 'forget', ...input, operationId: operationId ?? randomUUID() }));
 }

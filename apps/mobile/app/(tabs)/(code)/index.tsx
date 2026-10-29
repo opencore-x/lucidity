@@ -74,6 +74,7 @@ export default function CodeScreen() {
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const computerId = useComputerStore((state) => state.presence?.computer?.id);
+  const computerAccount = useComputerStore((state) => state.account);
   const router = useRouter();
   const { userId: activityAccount } = useAuth();
   const activityTarget = usePendingCodingActivityStore(s => s.target);
@@ -649,6 +650,14 @@ export default function CodeScreen() {
         visible={overviewOpen} label={worker?.title ?? 'Main'} repoLabel={activeRepo ?? ''}
         overview={savedOverview ?? worker?.overview} status={overview.data?.status}
         loading={overview.loading} notice={overview.notice}
+        onOpenSources={sources => {
+          if (!activeRepo || !computerId || !computerAccount) return;
+          setOverviewTarget(null);
+          router.push({ pathname: '/(tabs)/(code)/sources', params: {
+            repoId: activeRepo, ...(workerId ? { workerId } : {}), sources: JSON.stringify(sources),
+            computer: computerId, account: computerAccount,
+          } });
+        }}
         onRetry={overview.retry} onClose={() => setOverviewTarget(null)} />
       {wheelVisible ? (
         <RepoWheel

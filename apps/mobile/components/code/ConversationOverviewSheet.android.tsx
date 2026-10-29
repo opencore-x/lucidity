@@ -8,7 +8,7 @@ import { FONTS } from '@/lib/fonts';
 import { SURFACES } from '@/lib/androidTheme';
 import { overviewTimestamp, type ConversationOverviewSheetProps } from './overviewTypes';
 
-export function ConversationOverviewSheet({ visible, label, repoLabel, overview, status, loading, notice, onRetry, onClose }: ConversationOverviewSheetProps) {
+export function ConversationOverviewSheet({ visible, label, repoLabel, overview, status, loading, notice, onRetry, onOpenSources, onClose }: ConversationOverviewSheetProps) {
   const { colorScheme } = useColorScheme();
   const colors = SURFACES[colorScheme];
   const { fontScale } = useWindowDimensions();
@@ -16,8 +16,11 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
   const modal = React.useRef<{ present: () => void; dismiss: () => void } | null>(null);
   const [expanded, setExpanded] = React.useState<string[]>([]);
   React.useEffect(() => {
+    // Dismissing an unpresented modal leaves it in the library's closing state.
+    // Pair each presentation with one cleanup, including screen unmounts.
+    if (!visible) return;
     const sheet = modal.current;
-    if (visible) sheet?.present(); else sheet?.dismiss();
+    sheet?.present();
     return () => sheet?.dismiss();
   }, [visible]);
   const topics = overview ? [...overview.topics].reverse() : [];
@@ -46,6 +49,7 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
       {overview ? <View style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.foreground }]}>{overview.title}</Text>
         <Text style={[styles.body, { color: colors.foreground }]}>{overview.summary}</Text>
+        {!overview.sourceVersion ? <Text style={[styles.meta, { color: colors.muted }]}>Source links will appear when this overview is updated from saved messages.</Text> : null}
       </View> : null}
       {notice ? <View style={{ gap: 8 }}>
         <Text style={[styles.detail, { color: colors.muted }]}>{notice}</Text>
@@ -57,13 +61,14 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
       </Text> : null}
       <View>
         {topics.map((topic, index) => {
-          const open = index === 0 || expanded.includes(topic.title);
+          const topicKey = topic.id ?? `${index}:${topic.title}`;
+          const open = index === 0 || expanded.includes(topicKey);
           const heading = <>
             <Text style={[styles.topic, { color: colors.foreground, flex: 1 }]}>{topic.title}</Text>
             {index === 0 ? <Text style={[styles.meta, { color: colors.muted }]}>Now</Text>
               : <SfIcon name={open ? 'chevron.down' : 'chevron.right'} size={14} color={colors.muted} />}
           </>;
-          return <View key={`${index}:${topic.title}`} style={{ flexDirection: 'row', gap: 14 }}>
+          return <View key={topicKey} style={{ flexDirection: 'row', gap: 14 }}>
             {topics.length > 1 ? <View accessible={false} style={styles.marker}>
               <View style={[styles.dot, { borderColor: index === 0 ? colors.foreground : colors.muted,
                 backgroundColor: index === 0 ? colors.foreground : 'transparent' }]} />
@@ -72,15 +77,27 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
             <View style={{ flex: 1, paddingBottom: 24, gap: 8 }}>
               {index === 0 ? <View style={styles.topicHeader}>{heading}</View> : <Pressable accessibilityRole="button"
                 accessibilityState={{ expanded: open }} accessibilityLabel={topic.title} style={styles.topicHeader}
-                onPress={() => setExpanded(current => current.includes(topic.title) ? current.filter(title => title !== topic.title) : [...current, topic.title])}>
+                onPress={() => setExpanded(current => current.includes(topicKey) ? current.filter(id => id !== topicKey) : [...current, topicKey])}>
                 {heading}
               </Pressable>}
               {open ? <View style={{ gap: 10 }}>
                 <Text style={[styles.detail, { color: colors.muted }]}>{topic.summary}</Text>
-                {topic.decisions.map((decision, i) => <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
-                  <Text style={[styles.detail, { color: colors.muted }]}>·</Text>
-                  <Text style={[styles.detail, { color: colors.foreground, flex: 1 }]}>{decision}</Text>
-                </View>)}
+                {topic.sources?.length && onOpenSources ? <Pressable accessibilityRole="button" style={styles.retry}
+                  onPress={() => onOpenSources(topic.sources!)}>
+                  <Text style={[styles.detail, { color: colors.accent }]}>Read original messages</Text>
+                </Pressable> : null}
+                {topic.decisions.map((decision, i) => {
+                  const sources = topic.decisionSources?.[i];
+                  const body = <>
+                    <Text style={[styles.detail, { color: colors.muted }]}>·</Text>
+                    <Text style={[styles.detail, { color: colors.foreground, flex: 1 }]}>{decision}</Text>
+                    {sources?.length && onOpenSources ? <SfIcon name="arrow.up.right" size={14} color={colors.muted} /> : null}
+                  </>;
+                  return sources?.length && onOpenSources ? <Pressable key={i} accessibilityRole="button"
+                    accessibilityLabel={`Read original decision: ${decision}`} onPress={() => onOpenSources(sources)}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48 }}>{body}</Pressable>
+                    : <View key={i} style={{ flexDirection: 'row', gap: 8 }}>{body}</View>;
+                })}
               </View> : null}
             </View>
           </View>;

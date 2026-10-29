@@ -1,0 +1,19 @@
+{
+  "serial": "emulator-5554",
+  "fixture": "worktree-overview-preview",
+  "passed": [
+    "memory-dark",
+    "recall-source-dark",
+    "timeline-Overview-dark",
+    "timeline-Missing source-dark",
+    "timeline-Changed source-dark",
+    "legacy-dark",
+    "memory-light",
+    "recall-source-light",
+    "timeline-Overview-light",
+    "timeline-Missing source-light",
+    "timeline-Changed source-light",
+    "legacy-light"
+  ],
+  "fontScale": "1.0"
+}

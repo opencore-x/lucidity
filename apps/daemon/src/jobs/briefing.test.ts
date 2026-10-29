@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import type { DaemonConfig } from '../config.js';
 import { runBriefing } from './briefing.js';
 
-test('a one-shot briefing still logs its final delivery outcome and learned facts', async () => {
+test('a one-shot briefing logs delivery but never learns facts from its generated text', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-briefing-once-'));
   const api = createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
@@ -26,7 +26,9 @@ test('a one-shot briefing still logs its final delivery outcome and learned fact
     assert.equal(files.length, 1);
     const log = readFileSync(join(dir, 'sessions', files[0]!), 'utf8');
     assert.match(log, /fixture \(failed\)/);
-    assert.match(log, /Learned preference/);
+    assert.doesNotMatch(log, /Learned preference/);
+    assert.equal(calls, 1);
+    assert.equal(result.factsLearned, 0);
     assert.match(log, /Briefing answer/);
   } finally { api.closeAllConnections(); await new Promise<void>((resolve) => api.close(() => resolve())); rmSync(dir, { recursive: true, force: true }); }
 });

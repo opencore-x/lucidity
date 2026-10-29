@@ -9,6 +9,7 @@ import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry, nextPortBlock, nextWorkerTitle } from './workspaceRegistry.js';
 import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
 import { WorkspaceOverviews } from './workspaceOverview.js';
+import { overviewEntry } from './overviewSources.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function fixture() {
@@ -33,7 +34,8 @@ test('overviews use completed history, accepted corrections and the current Main
   const overviews = new WorkspaceOverviews(f.store, async input => {
     prompts.push(input.userPrompt);
     return { text: JSON.stringify({ title: 'Main work', summary: 'Discussing the toast.', topics: [
-      { title: 'Toast', summary: 'Keep its height.', decisions: ['Keep the height.'] }] }) };
+      { id: null, mergedFrom: [], title: 'Toast', summary: 'Keep its height.', sources: ['s0', 's1', 's2'],
+        decisions: [{ text: 'Keep the height.', sources: ['s1'] }] }] }) };
   });
   const registry = new WorkspaceRegistry(f.store, f.repos, f.base, overviews);
   try {
@@ -51,10 +53,43 @@ test('overviews use completed history, accepted corrections and the current Main
     assert.deepEqual(JSON.parse(prompts[0]!).conversation.map((e: { text: string }) => e.text),
       ['Improve the toast', 'Keep the height', 'Spacing changed.']);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'ready');
+    const summary = registry.overview({ repoId: 'repo' }).overviewState!.overview!;
+    const source = summary.topics[0]!.decisionSources![0]![0]!;
+    const corpus = registry.recallDocuments();
+    const topic = corpus.find(doc => doc.kind === 'topic')!;
+    assert.ok(topic.sourceIds?.length);
+    assert.ok(topic.sourceIds!.every(ref => corpus.some(doc => doc.id === ref.id && doc.revision === ref.revision && doc.kind === 'message')));
+    assert.equal(source.messageId, 'correction');
+    assert.equal(source.requestId, request.id);
+    const opened = await registry.command({ action: 'overview-source', repoId: 'repo', source });
+    assert.equal(opened.sourceResult?.status, 'available');
+    if (opened.sourceResult?.status === 'available') assert.equal(opened.sourceResult.text, 'Keep the height');
+    const wrongConversation = await registry.command({ action: 'overview-source', repoId: 'repo',
+      source: { ...source, conversationId: 'other' } });
+    assert.equal(wrongConversation.sourceResult?.status, 'unavailable');
+    registry.recordOverviewSteering(request.id, 'correction', 'Change the height');
+    assert.equal(registry.recallDocuments().some(doc => doc.kind === 'topic'), false);
+    assert.equal((await registry.command({ action: 'overview-source', repoId: 'repo', source })).sourceResult?.status, 'changed');
     await assert.rejects(registry.command({ action: 'overview', repoId: 'repo', workerId: uuidv7() }), /not registered/);
     await registry.command({ action: 'clear-history', checkout: true, repoId: 'repo' }, 'clear');
+    assert.equal((await registry.command({ action: 'overview-source', repoId: 'repo', source })).sourceResult?.status, 'unavailable');
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
   } finally { await overviews.drain(); f.close(); }
+});
+
+test('legacy source references resolve only while the exact imported message remains', async () => {
+  const f = fixture();
+  try {
+    const result = await f.registry.command({ action: 'import', checkout: true, repoId: 'repo',
+      legacy: { messages: [{ id: 'old-message', role: 'user', text: 'Keep this decision.' }] } });
+    const conversationId = `${result.checkout!.conversationId}:${result.checkout!.revision}`;
+    const source = overviewEntry({ conversationId, messageId: 'old-message', kind: 'legacy' }, 'user', 'Keep this decision.').source;
+    assert.equal((await f.registry.command({ action: 'overview-source', repoId: 'repo', source })).sourceResult?.status, 'available');
+    const missing = { ...source, messageId: 'missing-message' };
+    assert.equal((await f.registry.command({ action: 'overview-source', repoId: 'repo', source: missing })).sourceResult?.status, 'unavailable');
+    await f.registry.command({ action: 'clear-history', checkout: true, repoId: 'repo' }, 'clear-legacy');
+    assert.equal((await f.registry.command({ action: 'overview-source', repoId: 'repo', source })).sourceResult?.status, 'unavailable');
+  } finally { f.close(); }
 });
 
 test('Main history imports once, rebuilds after restart and stays separate from workers', async () => {

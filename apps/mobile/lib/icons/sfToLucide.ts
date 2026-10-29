@@ -145,6 +145,7 @@ const MAP: Record<string, LucideIcon> = {
   'sun.max.fill': Lucide.Sun,
   'moon.fill': Lucide.Moon,
   sparkles: Lucide.Sparkles,
+  brain: Lucide.Brain,
 
   // messaging and alerts
   bell: Lucide.Bell,
