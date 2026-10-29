@@ -6,6 +6,8 @@ import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidit
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
 import { ConversationRecall } from './recall/conversations.js';
+import { RecallService } from './recall/service.js';
+import { ProjectRecall } from './recall/projects.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
 import { join } from 'node:path';
 import {
@@ -448,7 +450,9 @@ async function main(): Promise<void> {
     }),
   });
   const chatServer = createChatServer({
-    recall: new ConversationRecall(turnLogs.runtime, workspaces, () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey })),
+    recall: new RecallService(
+      new ConversationRecall(turnLogs.runtime, workspaces, () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey })),
+      new ProjectRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request)),
     admission,
     signal: roomController.signal,
     config,

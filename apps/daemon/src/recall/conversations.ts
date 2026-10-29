@@ -13,9 +13,12 @@ export class ConversationRecall {
     if (!store.get('recall-owner', 'account')) store.set('recall-owner', 'account', this.owner);
   }
   private accountKey() { return createHash('sha256').update(JSON.stringify(this.account())).digest('hex'); }
-  private refresh() {
+  assertAccount() {
     if (this.accountKey() !== this.owner || this.store.get('recall-owner', 'account') !== this.owner)
       throw new Error('Saved conversation recall is unavailable for this account. The local history belongs to another pairing.');
+  }
+  private refresh() {
+    this.assertAccount();
     const scope = this.owner + this.workspaces.recallScope();
     if (!this.store.recall.current(scope)) this.store.transaction(() => this.store.recall.sync(scope, this.workspaces.recallDocuments()));
   }

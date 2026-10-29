@@ -22,11 +22,10 @@ import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
 import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
-import type { ConversationRecall } from '../recall/conversations.js';
-import { recallCommand } from '../recall/command.js';
+import { recallCommand, type RecallBackend } from '../recall/command.js';
 
 export interface ChatServerDeps {
-  recall?: ConversationRecall;
+  recall?: RecallBackend;
   admission?: WorkAdmission;
   signal?: AbortSignal;
   automations?: AutomationService;
@@ -110,7 +109,9 @@ export function createChatServer(deps: ChatServerDeps): Server {
       }
       if (!deps.recall) { res.writeHead(503); res.end(JSON.stringify({ error: 'Recall is unavailable on this computer.' })); return; }
       try {
-        const result = recallCommand(deps.recall, JSON.parse(await readBody(req)));
+        const result = await recallCommand(deps.recall, JSON.parse(await readBody(req)));
+        if (account !== createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex'))
+          throw new Error('The account changed during recall.');
         res.writeHead(200); res.end(JSON.stringify(result));
       } catch (error) {
         res.writeHead(400); res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid recall request.' }));
