@@ -41,7 +41,7 @@ test('recall requests stay local and reject pairing changes before and after a r
 test('both recall tools are read-only and reject unbounded requests', () => {
   const definitions = new Map<string, any[]>();
   registerRecallTools({ tool: (name: string, ...args: any[]) => definitions.set(name, args) } as any);
-  assert.deepEqual([...definitions.keys()], ['recall_project', 'search_conversations', 'read_recall_source']);
+  assert.deepEqual([...definitions.keys()], ['search_personal_context', 'recall_project', 'search_conversations', 'read_recall_source']);
   for (const args of definitions.values()) assert.equal(args[2].readOnlyHint, true);
   const search = definitions.get('search_conversations')![1];
   assert.equal(search.limit.safeParse(500).success, false);

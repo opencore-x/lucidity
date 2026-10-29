@@ -8,6 +8,7 @@ import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
 import { ConversationRecall } from './recall/conversations.js';
 import { RecallService } from './recall/service.js';
 import { ProjectRecall } from './recall/projects.js';
+import { PersonalRecall } from './recall/personal.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
 import { join } from 'node:path';
 import {
@@ -452,7 +453,8 @@ async function main(): Promise<void> {
   const chatServer = createChatServer({
     recall: new RecallService(
       new ConversationRecall(turnLogs.runtime, workspaces, () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey })),
-      new ProjectRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request)),
+      new ProjectRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request),
+      new PersonalRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request, config.notesPath)),
     admission,
     signal: roomController.signal,
     config,

@@ -73,6 +73,7 @@ export function buildLucidityMcpConfig(
               'mcp__lucidity__remember',
               'mcp__lucidity__forget',
               'mcp__lucidity__search_conversations',
+              'mcp__lucidity__search_personal_context',
               'mcp__lucidity__read_recall_source',
             ]
           : []),
