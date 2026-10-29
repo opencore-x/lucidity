@@ -1,3 +1,4 @@
+import { codingActivitiesRouter } from './routes/codingActivities.js';
 import dayPlanningRouter from './routes/dayPlanning.js';
 import goalsRouter from './routes/goals.js';
 import { createNodeWebSocket } from '@hono/node-ws';
@@ -149,6 +150,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/smart-capture', smartCaptureRouter);
   app.route('/api/commands', createCommandRouter({ client: options.commandClient }));
   app.route('/api/command-events', createCommandEventRouter());
+  app.route('/api/coding-activities', codingActivitiesRouter);
   app.route('/api/watch', createWatchCaptureRouter());
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id

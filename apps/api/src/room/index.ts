@@ -1,9 +1,11 @@
+import { codingActivityRelay } from '../liveActivities/service.js';
 import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
 import type { WebSocket as NodeWebSocket } from 'ws';
 import { RoomRegistry, type Role, type RoomStats } from './registry.js';
 import {
   ComputerHelloSchema,
+  CodingActivitySnapshotSchema,
   DaemonUpdateProbeSchema,
   type Computer,
   type ComputerRuntime,
@@ -49,6 +51,7 @@ export function closeAccountConnections(userId: string): void {
   accountEpoch++;
   closeUpdateAccountConnections(userId);
   registry.forgetAccount(userId);
+  codingActivityRelay.forget(userId);
 }
 export const captureBridge = new CaptureBridge(registry);
 
@@ -199,6 +202,7 @@ export function createRoomHandler(
       id: deviceId?.slice(0, 128) || 'legacy',
       name: machine?.trim().slice(0, 120) || 'Your computer',
     };
+    let lastActivityRevision = -1;
     let lastObserved = 0;
     let writes = Promise.resolve();
     const observe = (force = false) => {
@@ -301,6 +305,15 @@ export function createRoomHandler(
         if (controlText.length < 32_768) {
           try {
             const frame = JSON.parse(controlText);
+            if (frame?.type === 'coding_activity') {
+              const parsed = CodingActivitySnapshotSchema.safeParse(frame);
+              if (role === 'daemon' && parsed.success && parsed.data.computerId === identity.id
+                && parsed.data.revision > lastActivityRevision) {
+                lastActivityRevision = parsed.data.revision;
+                codingActivityRelay.accept(userId, ws, parsed.data);
+              }
+              return;
+            }
             if (frame?.type === 'daemon_update_probe' || frame?.type === 'daemon_update_ready') {
               const probe = DaemonUpdateProbeSchema.safeParse(frame);
               if (role === 'daemon' && probe.success)
@@ -425,6 +438,7 @@ export function createRoomHandler(
           if (role === 'daemon' && registry.peer(userId, role) === joined) {
             runtimes.delete(userId);
             runtimeComputers.delete(userId);
+            codingActivityRelay.disconnect(userId, joined);
           }
           registry.leave(userId, role, joined);
           void pushPresence(userId); // daemon dropped → tell the phone it's offline
@@ -436,6 +450,7 @@ export function createRoomHandler(
           if (role === 'daemon' && registry.peer(userId, role) === joined) {
             runtimes.delete(userId);
             runtimeComputers.delete(userId);
+            codingActivityRelay.disconnect(userId, joined);
           }
           registry.leave(userId, role, joined);
           void pushPresence(userId);
@@ -490,6 +505,7 @@ export function startRoomHeartbeat(
     // even for a user whose phone AND daemon are fully offline (no forward/replay
     // would otherwise sweep them). Lazy eviction on forward/replay covers the rest.
     registry.sweepExpired();
+    codingActivityRelay.sweep();
     sweepUpdateConnections();
     for (const raw of liveSockets) {
       if ((raw as Aliveable).isAlive === false) {
