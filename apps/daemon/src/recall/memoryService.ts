@@ -8,13 +8,20 @@ type Sources = { read: (id: string, revision: string) => Promise<RecallReadResul
 const notice = 'Private memories on this computer. Unknown provenance is not verified evidence. Forget removes learned memory and suppresses its retained sources in recall; it does not erase original chats or context already sent to a provider. Start a fresh chat after forgetting previously supplied context.';
 
 export class MemoryService {
-  constructor(readonly store: MemoryStore, private sources: Sources, private root: string) { store.importLegacy(root); }
+  constructor(readonly store: MemoryStore, private sources: Sources, private root: string, private budgetMs = 1500) { store.importLegacy(root); }
+  private async bounded<T>(work: Promise<T>, fallback: T): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([work.catch(() => fallback), new Promise<T>(resolve => {
+      timer = setTimeout(() => resolve(fallback), this.budgetMs);
+    })]); } finally { clearTimeout(timer); }
+  }
   private async evidence(memory: MemoryRecord): Promise<MemoryRecord> {
     if (memory.state === 'forgotten') return { ...memory, evidenceStatus: 'forgotten' };
     let status: MemoryRecord['evidenceStatus'] = memory.sources.length ? 'available' : 'unknown';
     if (!this.store.allows({ id: memory.id, text: memory.text, projectId: memory.projectId, sourceIds: memory.sources })) status = 'unavailable';
     for (const source of memory.sources) {
-      const current = await this.sources.read(source.id, source.revision);
+      const current = await this.bounded(this.sources.read(source.id, source.revision),
+        { status: 'unavailable', message: 'Source verification timed out or failed.' } as RecallReadResult);
       if (current.status !== 'available') { status = current.status; break; }
       if (!this.store.allows(current.document)) { status = 'unavailable'; break; }
     }
@@ -33,7 +40,8 @@ export class MemoryService {
     if (command.action === 'forget') {
       const prior = this.store.list(command.projectId).find(m => m.id === command.id);
       for (const source of [...(prior?.sources ?? []), ...(prior?.history.flatMap(h => h.sources) ?? [])]) {
-        const result = await this.sources.read(source.id, source.revision);
+        const result = await this.bounded(this.sources.read(source.id, source.revision),
+          { status: 'unavailable', message: 'Source verification failed.' } as RecallReadResult);
         if (result.status === 'available' && result.document.conversationId) suppressed.push(result.document.conversationId);
       }
     }
@@ -46,11 +54,13 @@ export class MemoryService {
           throw new Error('Use original user statements or verified records, not an assistant summary or reply, as supporting evidence.');
         if (doc.projectId !== command.projectId && doc.projectId)
           throw new Error('Project evidence must remain in that project scope.');
+        if (doc.conversationId) suppressed.push(doc.conversationId);
       }
     }
     if (command.projectId) await this.sources.project(command.projectId);
     this.sources.authorize();
     const all = command.action === 'list' ? this.store.list(command.projectId, command.includeForgotten) : [this.store.mutate(command, suppressed)];
+    const revision = this.store.revision();
     const offset = command.action === 'list' ? command.offset : 0, limit = command.action === 'list' ? command.limit : 1;
     const memories = await Promise.all(all.slice(offset, offset + limit).map(m => this.evidence(m)));
     if (command.projectId) await this.sources.project(command.projectId);
@@ -60,21 +70,30 @@ export class MemoryService {
     if (!command.projectId) {
       try { await this.export(); } catch { exportNotice = ' The readable export could not be updated; the SQLite change is saved. Retry reading memory to regenerate it.'; }
     }
+    this.sources.authorize();
+    if (command.projectId) await this.sources.project(command.projectId);
+    this.sources.authorize();
+    if (revision !== this.store.revision()) throw new Error('Memory changed while reading. Refresh before using this result.');
     return { memories, notice: notice + exportNotice, ...(all.length > offset + limit ? { nextOffset: offset + limit } : {}) };
   }
   async context(): Promise<string | undefined> {
     this.sources.authorize();
     const revision = this.store.revision();
-    const records = await Promise.all(this.store.list().map(m => this.evidence(m)));
+    // Context is a bounded selection; the paginated memory tools expose the rest.
+    const selected = this.store.list().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 50);
+    const records = await this.bounded(Promise.all(selected.map(m => this.evidence(m))), []);
     this.sources.authorize();
     if (revision !== this.store.revision()) return undefined; // A concurrent correction/forget wins over this snapshot.
     const usable = records.filter(m => m.text && ['available', 'unknown'].includes(m.evidenceStatus!));
-    return usable.length ? JSON.stringify(usable.map(m => ({ id: m.id, text: m.text, certainty: m.certainty,
-      provenance: m.provenance, sources: m.sources, updatedAt: m.updatedAt }))) : undefined;
+    return usable.length ? JSON.stringify({ coverage: 'Selected recent personal memories; use read_memory for more or project scope.',
+      memories: usable.map(m => ({ id: m.id, text: m.text, certainty: m.certainty,
+        provenance: m.provenance, sources: m.sources, updatedAt: m.updatedAt })) }) : undefined;
   }
   private async export() {
     const revision = this.store.revision();
-    const records = await Promise.all(this.store.list().map(m => this.evidence(m)));
+    const snapshot = this.store.list();
+    const unavailable = snapshot.map(m => ({ ...m, text: '', evidenceStatus: 'unavailable' as const }));
+    const records = await this.bounded(Promise.all(snapshot.map(m => this.evidence(m))), unavailable);
     this.sources.authorize();
     if (revision !== this.store.revision()) throw new Error('Memory changed while preparing the export.');
     mkdirSync(this.root, { recursive: true });

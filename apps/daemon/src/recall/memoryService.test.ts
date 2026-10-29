@@ -72,3 +72,31 @@ test('a forget during evidence retrieval wins over pending context and export sn
   release();
   assert.equal(await pending, undefined);
 });
+
+test('forget retains conversation suppression after its source is changed or deleted', async t => {
+  const f = fixture(t);
+  const saved = (await f.service.command(remember())).memories[0]!;
+  f.change({ status: 'changed', message: 'Edited after learning' });
+  await f.service.command({ action: 'forget', operationId: randomUUID(), id: saved.id, expectedVersion: saved.version });
+  assert.equal(f.store.allows({ id: 'assistant-copy', text: 'A paraphrase', conversationId: 'chat' }), false);
+});
+
+test('slow or failed evidence cannot stall fresh context or expose unverified text', async t => {
+  const f = fixture(t);
+  await f.service.command(remember());
+  const service = new MemoryService(f.store, { authorize() {}, project: async () => {},
+    read: async () => new Promise(() => {}) }, f.root, 10);
+  assert.equal(await service.context(), undefined);
+  const result = await service.command({ action: 'list' });
+  assert.equal(result.memories[0]?.text, '');
+  assert.doesNotMatch(readFileSync(join(f.root, 'MEMORY.export.md'), 'utf8'), /Prefers mornings/);
+});
+
+test('a later correction cannot silently relearn a forgotten fact through another record', async t => {
+  const f = fixture(t);
+  const old = (await f.service.command(remember())).memories[0]!;
+  await f.service.command({ action: 'forget', operationId: randomUUID(), id: old.id, expectedVersion: old.version });
+  const other = (await f.service.command(remember({ key: 'Other', text: 'Different fact', sources: [] }))).memories[0]!;
+  await assert.rejects(f.service.command({ action: 'correct', operationId: randomUUID(), id: other.id,
+    expectedVersion: other.version, text: old.text, sources: [], certainty: 'explicit' }), /forgotten/);
+});

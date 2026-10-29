@@ -36,6 +36,10 @@ export class MemoryStore {
     this.authorize();
     return hash(JSON.stringify([this.store.list('memories'), this.store.list('memory-tombstones')]));
   }
+  supportingConversations(id: string): string[] {
+    this.authorize();
+    return this.store.get<string[]>('memory-source-conversations', id) ?? [];
+  }
   /** Source IDs, not revisions, prevent automatic re-extraction after an original is edited. */
   allows(doc: Pick<RecallDocument, 'id' | 'text' | 'sourceIds' | 'projectId' | 'conversationId'>): boolean {
     this.authorize();
@@ -83,6 +87,7 @@ export class MemoryStore {
         if (prior.state !== 'active') throw new Error('This memory was forgotten. Use explicit re-remember to save it again.');
         const history = [...prior.history, { text: prior.text, certainty: prior.certainty, sources: prior.sources, version: prior.version, at: prior.updatedAt }];
         if (command.action === 'forget') {
+          suppressConversations = [...new Set([...suppressConversations, ...this.supportingConversations(prior.id)])];
           for (const conversation of suppressConversations) this.store.set('memory-hidden-conversations', conversation,
             [...new Set([...(this.store.get<string[]>('memory-hidden-conversations', conversation) ?? []), prior.id])]);
           this.store.set('memory-tombstones', prior.id, { id: prior.id, projectId: prior.projectId,
@@ -90,9 +95,16 @@ export class MemoryStore {
             conversations: [...new Set(suppressConversations)] } satisfies Tombstone);
           // Retain identity and minimal suppression metadata, never old words in memory history or receipts.
           memory = { ...prior, text: '', key: 'Forgotten memory', sources: [], history: [], state: 'forgotten', version: prior.version + 1, updatedAt: at };
-        } else memory = { ...prior, text: command.text, certainty: command.certainty, sources: command.sources,
-          provenance: command.sources.length ? 'source' : 'user', history, version: prior.version + 1, updatedAt: at };
+        } else {
+          if (!this.allows({ id: prior.id, text: command.text, projectId: command.projectId, sourceIds: command.sources }))
+            throw new Error('This was forgotten. Use explicit re-remember instead of a correction to restore it.');
+          memory = { ...prior, text: command.text, certainty: command.certainty, sources: command.sources,
+            provenance: command.sources.length ? 'source' : 'user', history, version: prior.version + 1, updatedAt: at };
+        }
       }
+      if (command.action !== 'forget') this.store.set('memory-source-conversations', memory.id,
+        [...new Set([...this.supportingConversations(memory.id), ...suppressConversations])]);
+      else this.store.delete('memory-source-conversations', memory.id);
       this.store.set('memories', memory.id, memory);
       this.store.set('memory-receipts', command.operationId, { fingerprint, id: memory.id });
       return memory;
