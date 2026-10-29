@@ -1,4 +1,6 @@
 import * as React from 'react';
+import Constants from 'expo-constants';
+import { recallMarkdown } from '@/lib/recallSources';
 import { Linking, StyleSheet, Text, View, type TextStyle } from 'react-native';
 import MarkdownIt, { type MarkdownItToken } from 'markdown-it';
 import { COLORS } from '@/lib/theme';
@@ -407,7 +409,8 @@ export function MarkdownView({
 
   const blocks = React.useMemo(() => {
     const cache = cacheRef.current;
-    const parsed = splitTopLevel(md.parse(content, {}), content.split('\n'));
+    const rendered = recallMarkdown(content, Constants.expoConfig?.scheme);
+    const parsed = splitTopLevel(md.parse(rendered, {}), rendered.split('\n'));
     const live = new Set<string>();
     const out: React.ReactNode[] = [];
     for (const b of parsed) {

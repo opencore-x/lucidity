@@ -9,7 +9,7 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
   log: (event: object) => void = event => console.info('[recall]', JSON.stringify(event))): Promise<string | undefined> {
   if (!needsRecall(query)) return undefined;
   const id = randomUUID(), started = performance.now();
-  const evidence: Array<Pick<RecallHit, 'id' | 'revision' | 'authority' | 'kind' | 'recordedAt' | 'excerpt'>> = [];
+  const evidence: Array<Pick<RecallHit, 'id' | 'revision' | 'authority' | 'kind' | 'recordedAt' | 'excerpt' | 'href'>> = [];
   let coverage: unknown;
   try {
     const terms = recallTerms(query).join(' ').slice(0, 500);
@@ -19,7 +19,7 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
     const add = (source: RecallHit) => {
       if (evidence.some(e => e.id === source.id)) return;
       const entry = { id: source.id, revision: source.revision, authority: source.authority, kind: source.kind,
-        recordedAt: source.recordedAt, excerpt: source.excerpt.slice(0, 700) };
+        recordedAt: source.recordedAt, href: source.href, excerpt: source.excerpt.slice(0, 700) };
       if (JSON.stringify({ evidence: [...evidence, entry], coverage }).length <= 3500) evidence.push(entry);
     };
     for (const selected of result.hits) {

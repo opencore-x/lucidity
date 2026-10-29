@@ -17,6 +17,7 @@ export class ConversationRecall {
     if (this.accountKey() !== this.owner || this.store.get('recall-owner', 'account') !== this.owner)
       throw new Error('Saved conversation recall is unavailable for this account. The local history belongs to another pairing.');
   }
+  binding() { this.assertAccount(); return this.owner; }
   private refresh() {
     this.assertAccount();
     const scope = this.owner + this.workspaces.recallScope();

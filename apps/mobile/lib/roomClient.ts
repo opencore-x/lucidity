@@ -4,6 +4,7 @@ import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
   VideoUploadReceiptSchema,
+  RecallResponseSchema,
   type VideoUploadCommand,
   type VideoUploadReceipt,
   AiUsageSchema,
@@ -197,6 +198,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onRecall?: (result: import('@lucidity/shared').RecallResponse) => void;
   onVideoUpload?: (receipt: VideoUploadReceipt) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
@@ -397,6 +399,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'video-upload' ||
       k === 'automations' ||
       k === 'workspaces' ||
+      k === 'recall' ||
       k === 'incident' ||
       k === 'attention')
   ) {
@@ -1281,6 +1284,16 @@ export class LucidRoomClient {
     });
   }
 
+  recall(command: import('@lucidity/shared').RecallCommand): Promise<import('@lucidity/shared').RecallResponse> {
+    return new Promise((resolve, reject) => {
+      this.enqueue({ kind: 'recall', command }, {
+        onDelta: () => {}, onDone: () => {}, onError: message => reject(new Error(message)),
+        onInterrupted: message => reject(new Error(message)), onGaveUp: () => reject(new Error('Reconnect your computer and read the source again.')),
+        onRecall: resolve,
+      }, CODE_FIRST_TOKEN_TIMEOUT);
+    });
+  }
+
   private automationRequest(request: {
     kind: string;
     [key: string]: unknown;
@@ -1756,6 +1769,10 @@ export class LucidRoomClient {
       cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
     } else if (resp.kind === 'workspaces') {
       cb.onWorkspaces?.(resp.snapshot);
+    } else if (resp.kind === 'recall') {
+      const result = RecallResponseSchema.safeParse(resp.result);
+      if (result.success) cb.onRecall?.(result.data);
+      else cb.onError('The computer returned an invalid recall response. Update Lucidity and retry.');
     } else if (resp.kind === 'automations') {
       cb.onAutomations?.(resp.snapshot);
     } else if (resp.kind === 'config') {

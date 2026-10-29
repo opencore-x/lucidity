@@ -37,6 +37,15 @@ function tmpStore() {
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
+test('recall source requests use the private backend without starting inference', async () => {
+  const { deps, sent } = harness({ ask: async () => assert.fail('Recall must not start a model') });
+  deps.recallService = { binding: () => 'owner', search: () => ({ hits: [], coverage: [] }),
+    read: () => ({ status: 'unavailable', message: 'This source was deleted.' }) };
+  await dispatchRequest(JSON.stringify({ id: rid(1300), kind: 'recall', command: {
+    action: 'read', id: 'original', revision: 'old', owner: 'owner' } }), deps);
+  assert.deepEqual(sent, [{ requestId: rid(1300), kind: 'recall', result: { status: 'unavailable', message: 'This source was deleted.' } }]);
+});
+
 test('usage replies are read-only and provider failures do not expose raw diagnostics', async () => {
   const { deps, sent } = harness({});
   const usage = { provider: 'codex' as const, status: 'available' as const, sampledAt: new Date().toISOString(), windows: [] };

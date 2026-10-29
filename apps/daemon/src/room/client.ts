@@ -1,4 +1,5 @@
 import type { HarnessFile } from '@lucidity/shared';
+import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
 import { computerId, computerRuntime } from './computer.js';
@@ -132,6 +133,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  recallService?: RecallBackend;
   admission?: WorkAdmission;
   videos?: VideoStore;
   workspaces?: WorkspaceRegistry;
@@ -762,6 +764,9 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         entries: result.entries,
         nextBefore: result.nextBefore,
       });
+    } else if (req.kind === 'recall') {
+      if (!deps.recallService) throw new Error('Update Lucidity on your computer to read recalled sources.');
+      send({ requestId: req.id, kind: 'recall', result: await recallCommand(deps.recallService, req.command) });
     } else if (req.kind === 'workspaces') {
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'continue-run') {
@@ -897,6 +902,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
   updateReadiness?: { version: string; changed: (ready: boolean) => void };
   admission?: WorkAdmission;
@@ -1217,6 +1223,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       sendRaw,
       turnLogs,
       workspaces: opts.workspaces,
+      recallService: opts.recallService,
       signal,
       codeHandler,
         cloneHandler,

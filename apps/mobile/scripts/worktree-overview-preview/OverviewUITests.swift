@@ -2,6 +2,30 @@ import XCTest
 
 @MainActor
 final class OverviewUITests: XCTestCase {
+  func testRecallSource() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.activate()
+    XCTAssertTrue(app.navigationBars["Overview preview"].waitForExistence(timeout: 60))
+    for appearance in ["dark", "light"] {
+      app.buttons["Recall source"].tap()
+      XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 10))
+      XCTAssertTrue(app.staticTexts["Original source"].exists)
+      let more = app.buttons["Read more"]
+      for _ in 0..<4 { if more.isHittable { break }; app.swipeUp() }
+      XCTAssertGreaterThanOrEqual(more.frame.height, 44)
+      more.tap()
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "remaining original message")).firstMatch.exists)
+      capture(app, "recall-source-" + appearance)
+      let again = app.buttons["Read again"]
+      for _ in 0..<4 { if again.isHittable { break }; app.swipeUp() }
+      again.tap()
+      XCTAssertTrue(app.staticTexts["This source changed. Search again for its current revision."].exists)
+      XCTAssertFalse(app.staticTexts["Original source"].exists)
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      app.buttons["Appearance"].tap()
+    }
+  }
   func testSourceLinks() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")

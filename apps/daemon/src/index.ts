@@ -454,7 +454,7 @@ async function main(): Promise<void> {
   const recall = new RecallService(
       new ConversationRecall(turnLogs.runtime, workspaces, () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey })),
       new ProjectRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request),
-      new PersonalRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request, config.notesPath));
+      new PersonalRecall(createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }).request, config.notesPath), computerId());
   const chatServer = createChatServer({
     recall,
     recallContext: query => recallContext(recall, query),
@@ -501,6 +501,7 @@ async function main(): Promise<void> {
   });
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
+    recallService: recall,
     recall: query => recallContext(recall, query),
     admission,
     updateReadiness: managed ? { version: managedVersion!, changed: (ready) => managed.relayChanged(ready) } : undefined,

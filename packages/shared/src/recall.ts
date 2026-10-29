@@ -12,6 +12,7 @@ export const RecallQuerySchema = z.object({
 export type RecallQuery = z.infer<typeof RecallQuerySchema>;
 export const RecallDocumentSchema = z.object({
   id: z.string(), revision: z.string(), title: z.string(), text: z.string(),
+  href: z.string().optional(),
   kind: z.enum(['message', 'topic', 'project', 'milestone', 'task', 'comment', 'note', 'journal', 'memory']),
   authority: z.enum(['original', 'derived', 'live']),
   repoId: z.string().optional(), projectId: z.string().optional(), conversationId: z.string().optional(),
@@ -26,6 +27,27 @@ export const RecallDocumentSchema = z.object({
 });
 export type RecallDocument = z.infer<typeof RecallDocumentSchema>;
 export type RecallHit = Omit<RecallDocument, 'text'> & { excerpt: string };
+export const RecallHitSchema = RecallDocumentSchema.omit({ text: true }).extend({ excerpt: z.string() });
+export const RecallResultSchema = z.object({
+  hits: z.array(RecallHitSchema), nextOffset: z.number().optional(),
+  coverage: z.array(z.object({ source: z.string(), status: z.enum(['available', 'partial', 'unavailable']), detail: z.string() })),
+});
+export const RecallReadResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('available'), document: RecallDocumentSchema,
+    related: z.array(RecallHitSchema).optional(), notice: z.string().optional(), nextOffset: z.number().optional() }),
+  z.object({ status: z.enum(['unavailable', 'changed']), message: z.string() }),
+]);
+export type RecallReadResult = z.infer<typeof RecallReadResultSchema>;
+export const RecallCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('search'), query: RecallQuerySchema }),
+  z.object({ action: z.literal('project'), query: RecallQuerySchema }),
+  z.object({ action: z.literal('personal'), source: z.enum(['notes', 'journal']), query: RecallQuerySchema }),
+  z.object({ action: z.literal('read'), id: z.string().min(1).max(4000), revision: z.string().min(1).max(100),
+    owner: z.string().max(100).optional(), offset: z.number().int().min(0).max(10_000_000).default(0) }),
+]);
+export type RecallCommand = z.input<typeof RecallCommandSchema>;
+export const RecallResponseSchema = z.union([RecallReadResultSchema, RecallResultSchema]);
+export type RecallResponse = z.infer<typeof RecallResponseSchema>;
 export interface RecallResult {
   hits: RecallHit[];
   nextOffset?: number;

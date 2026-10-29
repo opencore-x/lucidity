@@ -10,6 +10,7 @@ import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConversationSources } from '../../components/code/ConversationSources';
+import { RecallSource } from '../../components/code/RecallSource';
 import { ConversationOverviewSheet } from '../../components/code/ConversationOverviewSheet';
 import { OverviewButton } from '../../components/code/OverviewButton';
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
@@ -44,9 +45,18 @@ function Menu({ navigation }: any) {
   const { colorScheme, setColorScheme } = useColorScheme();
   return <View style={{ flex: 1, justifyContent: 'center' }}>
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
+    <Button title="Recall source" onPress={() => navigation.navigate('recall')} />
     {['Overview', 'Empty', 'Updating', 'Failed', 'Offline', 'Missing source', 'Changed source', 'Legacy'].map(state =>
       <Button key={state} title={state} onPress={() => navigation.navigate('chat', { state })} />)}
   </View>;
+}
+function RecallPreview() {
+  const [more, setMore] = React.useState(false);
+  const [changed, setChanged] = React.useState(false);
+  return <RecallSource pages={changed ? [{ status: 'changed', message: 'This source changed. Search again for its current revision.' }] : [{ status: 'available',
+    document: { id: 'fixture', revision: 'one', kind: 'message', authority: 'original', title: 'Architecture discussion', location: {}, recordedAt: '2026-10-28T12:00:00Z',
+      text: 'Keep Lucidity’s architecture and borrow useful ideas from Pi Durable.' + (more ? '\n\nThis synthetic source demonstrates reading the remaining original message.' : '') } }]}
+    onMore={!more && !changed ? () => setMore(true) : undefined} onRetry={() => setChanged(true)} />;
 }
 function Chat({ navigation, route }: any) {
   const { colorScheme } = useColorScheme();
@@ -90,6 +100,7 @@ function Preview() {
       <Stack.Navigator screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Screen name="menu" component={Menu} options={{ title: 'Overview preview' }} />
         <Stack.Screen name="sources" component={Sources} options={{ title: 'Original messages' }} />
+        <Stack.Screen name="recall" component={RecallPreview} options={{ title: 'Source' }} />
         <Stack.Screen name="chat" component={Chat} options={{ headerTransparent: true, headerShadowVisible: false }} />
       </Stack.Navigator>
     </NavigationContainer></BottomSheetModalProvider>

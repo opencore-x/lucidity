@@ -382,6 +382,7 @@ export const HARNESS_REQUEST_KINDS = [
   'video-upload',
   'usage',
   'workspaces',
+  'recall',
   'getAutomations',
   'automation',
   'queue-control',
