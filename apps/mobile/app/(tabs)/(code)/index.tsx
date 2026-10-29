@@ -29,7 +29,6 @@ import {
   promptFor,
   shortRepo,
   FAB_SCRIM,
-  type Suggestion,
   type EmptyNote,
 } from '@/components/native/lucidChat';
 import {
@@ -179,35 +178,6 @@ export default function CodeScreen() {
     () => Array.from(needsAttention).filter((id) => id !== ''),
     [needsAttention],
   );
-  // Empty-chat hints for a coding session, scoped to the open repo.
-  const codeSuggestions = React.useMemo<Suggestion[]>(
-    () =>
-      activeRepo
-        ? [
-            {
-              icon: 'doc.text.magnifyingglass',
-              label: 'Explain the codebase',
-              prompt: `Give me a high-level tour of ${activeRepo}: what it does and how it's structured.`,
-            },
-            {
-              icon: 'ladybug',
-              label: 'Find & fix a bug',
-              prompt: `Find a bug in ${activeRepo} and fix it.`,
-            },
-            {
-              icon: 'checkmark.seal',
-              label: 'Add tests',
-              prompt: `Add tests for the most important untested code in ${activeRepo}.`,
-            },
-            {
-              icon: 'arrow.triangle.branch',
-              label: 'Review changes',
-              prompt: `/review Review the changes in ${activeRepo} and flag anything risky.`,
-            },
-          ]
-        : [],
-    [activeRepo],
-  );
   // Show the fan wheel when explicitly opened OR when no repo is open. Gated on `hydrated`
   // so a returning user's restored coding session doesn't flash the wheel.
   const wheelVisible = hydrated && (showWheel || activeRepo == null);
@@ -279,24 +249,24 @@ export default function CodeScreen() {
       alive = false;
     };
   }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, worktrees.refreshWorkers]);
-  const emptyNote: EmptyNote = worker ? {
-    title: worker.title,
-    body: worker.setupState === 'creating' ? 'Preparing your worktree. You can write your first message now.'
-      : worker.setup === 'running' ? 'Running this repository\'s setup command. Your first message waits until it finishes.'
-      : worker.setup === 'failed' ? `The setup command did not finish.\n\n${worker.detail ?? ''}`.trim()
-      : worker.detail ?? 'Tell Lucid what you want to work on.',
-    ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => worktrees.retrySetup(worker.workerId) } }
-      : worker.setup === 'failed' ? { action: { label: 'Run setup again', onPress: () => void worktrees.runSetup(worker.workerId) } } : {}),
-  } : {
+  const emptyNote: EmptyNote | undefined = worker ? (
+    preparing || worker.setupState === 'setup_failed' || worker.setup === 'failed' ||
+    (worker.detail && (worker.status === 'failed' || worker.status === 'blocked')) ? {
+      title: worker.title,
+      body: worker.setupState === 'creating' ? 'Preparing your worktree. You can write your first message now.'
+        : worker.setup === 'running' ? 'Running this repository\'s setup command. Your first message waits until it finishes.'
+        : worker.setup === 'failed' ? `The setup command did not finish.\n\n${worker.detail ?? ''}`.trim()
+        : worker.detail ?? 'The worktree could not be prepared. Retry setup to continue.',
+      ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => worktrees.retrySetup(worker.workerId) } }
+        : worker.setup === 'failed' ? { action: { label: 'Run setup again', onPress: () => void worktrees.runSetup(worker.workerId) } } : {}),
+  } : undefined) : mainError || inPlace === 'denied' || (!mainReady && daemonConnected) ? {
     title: 'Main',
     body:
       mainError ??
       (inPlace === 'denied'
         ? 'This computer allows work in isolated worktrees. Create one from the workspace menu.'
-        : !mainReady && daemonConnected
-          ? 'Loading your conversation from the computer…'
-          : 'Continue work in your existing checkout, or create an independent worktree from the workspace menu.'),
-  };
+        : 'Loading your conversation from the computer…'),
+  } : undefined;
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[]) => {
       if (!activeRepo) return;
@@ -456,11 +426,10 @@ export default function CodeScreen() {
             }
             composerRole="code"
             messages={messages}
-            emptyHint={
-              activeRepo
-                ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:`
-                : ''
-            }
+            emptyHint=""
+            emptyTip={emptyNote ? undefined : workerId
+              ? 'Ask Lucid to review your changes'
+              : 'Try a worktree for independent work'}
             emptyNote={emptyNote}
             placeholder={
               !activeRepo
@@ -491,7 +460,6 @@ export default function CodeScreen() {
             composerRef={composerRef}
             scheme={scheme}
             dark={dark}
-            suggestions={codeSuggestions}
             topInset={headerHeight}
             // Just the bar's height above the home indicator — ChatSurface's full-height Host
             // already insets its content by the home-indicator safe area, so the full clearance
