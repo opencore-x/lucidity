@@ -1,0 +1,87 @@
+{
+  "sourceRevision": "0babc2468fad69a8fc4db45c2f8f97ff6e34d10a",
+  "deployedAt": "2026-10-29",
+  "host": "existing DigitalOcean API host",
+  "archiveSha256": "519f2570b821b7f9954d1b2c05ea46b99bd04b4de1e50ec2850c5a40053eb684",
+  "linuxBuilder": {
+    "platform": "linux/amd64",
+    "node": "24.22.1",
+    "pnpm": "10.28.1"
+  },
+  "validation": {
+    "apiTests": 534,
+    "deploymentTests": 17,
+    "failed": 0,
+    "skipped": 0,
+    "packagedRuntimeVerified": true
+  },
+  "databaseBackup": {
+    "path": "/opt/apps/lucidity-api/backups/pre-20261029-0babc246-pg17.dump",
+    "bytes": 1874274,
+    "mode": "0600",
+    "tocVerified": true
+  },
+  "productionEnvironmentUnchanged": true,
+  "colocatedServicesHealthy": true,
+  "temporarySshRuleRemoved": true,
+  "live": {
+    "checkedAt": "2026-10-29T13:49:29.886Z",
+    "http": [
+      {
+        "endpoint": "/",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/users/me",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/tasks?limit=1",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/conversations",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/lucid/identity",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/lucid/invocations?pending=1",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/lucid/followups",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/sync/keys",
+        "status": 200
+      },
+      {
+        "endpoint": "/api/users/me (unauthenticated)",
+        "status": 401
+      }
+    ],
+    "relay": {
+      "daemonConnected": true,
+      "readOnly": false,
+      "applicationFramesSent": 0
+    }
+  },
+  "automaticUpdatesEnabled": false,
+  "migrations": {
+    "applied": [
+      "0082_task_permanent_deletion",
+      "0083_coding_live_activities"
+    ],
+    "hashesVerified": true,
+    "existingRecordsPreserved": true,
+    "schemaObjectsVerified": true
+  },
+  "liveActivities": {
+    "enabled": false,
+    "apnsCredentialsConfigured": false
+  }
+}
