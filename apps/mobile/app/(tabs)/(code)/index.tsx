@@ -1,3 +1,8 @@
+import { worktreeActivity } from '@/lib/worktree-sync';
+import { useAuth } from '@clerk/clerk-expo';
+import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
+import { activityLinkMatches } from '@/lib/codingActivity/link';
+import { viewCodingConversation } from '@/lib/codingProgressNotification';
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { Alert, Keyboard, View } from 'react-native';
@@ -10,7 +15,7 @@ import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { ChatSwitchTransition } from '@/components/code/ChatSwitchTransition';
 import { ConversationOverviewSheet } from '@/components/code/ConversationOverviewSheet';
-import { OverviewButton } from '@/components/code/OverviewButton';
+import { getOverviewHeaderOptions } from '@/components/code/overviewHeader';
 import { useConversationOverview } from '@/hooks/useConversationOverview';
 import { useEnvStore } from '@/stores/envStore';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
@@ -29,7 +34,6 @@ import {
   promptFor,
   shortRepo,
   FAB_SCRIM,
-  type Suggestion,
   type EmptyNote,
 } from '@/components/native/lucidChat';
 import {
@@ -72,7 +76,9 @@ export default function CodeScreen() {
   const computerId = useComputerStore((state) => state.presence?.computer?.id);
   const computerAccount = useComputerStore((state) => state.account);
   const router = useRouter();
-  const params = useLocalSearchParams<{ worker?: string }>();
+  const { userId: activityAccount } = useAuth();
+  const activityTarget = usePendingCodingActivityStore(s => s.target);
+  const params = useLocalSearchParams<{ worker?: string; repo?: string; computer?: string }>();
 
   const {
     sessions,
@@ -115,6 +121,42 @@ export default function CodeScreen() {
   const worktrees = useWorktreesState();
   const { refreshWorkers } = worktrees;
   useFocusEffect(React.useCallback(() => { void refreshWorkers(); }, [refreshWorkers]));
+  const [activityLookup, setActivityLookup] = React.useState<typeof activityTarget>(null);
+  React.useEffect(() => {
+    if (!activityTarget || !worktrees.hydrated || status !== 'open' || !daemonConnected) return;
+    let cancelled = false;
+    void refreshWorkers().then(() => { if (!cancelled) setActivityLookup(activityTarget); });
+    const timeout = setTimeout(() => {
+      if (usePendingCodingActivityStore.getState().target !== activityTarget) return;
+      usePendingCodingActivityStore.getState().setTarget(null);
+      Alert.alert('Session unavailable', 'This session could not be found on your connected computer.');
+    }, 15_000);
+    return () => { cancelled = true; clearTimeout(timeout); };
+  }, [activityTarget, worktrees.hydrated, status, daemonConnected, refreshWorkers]);
+  React.useEffect(() => {
+    if (!activityTarget || !activityAccount || !worktrees.hydrated || status !== 'open' || !computerId) return;
+    if (!activityLinkMatches(activityTarget, activityAccount, computerId)) {
+      usePendingCodingActivityStore.getState().setTarget(null);
+      Alert.alert('Session unavailable', 'This activity belongs to another account or computer.');
+      return;
+    }
+    const target = activityTarget.worker === 'main' ? null : worktrees.state.workers[activityTarget.worker];
+    if (activityTarget.worker !== 'main' && !target) {
+      if (activityLookup !== activityTarget) return;
+      usePendingCodingActivityStore.getState().setTarget(null);
+      Alert.alert('Session unavailable', 'This worktree could not be found. Refresh your worktrees and try again.');
+      return;
+    }
+    if (activityTarget.worker === 'main' && !repos.some(r => r.id === activityTarget.repo)) return;
+    if (target && (target.archived || target.repoId !== activityTarget.repo || target.computerId !== computerId)) {
+      usePendingCodingActivityStore.getState().setTarget(null);
+      Alert.alert('Session unavailable', 'This worktree is no longer available on your computer.');
+      return;
+    }
+    openRepo(activityTarget.repo);
+    worktrees.selectWorktree(activityTarget.repo, target?.workerId ?? null);
+    usePendingCodingActivityStore.getState().setTarget(null);
+  }, [activityTarget, activityLookup, activityAccount, computerId, status, repos, worktrees.hydrated, worktrees.state.workers, worktrees.selectWorktree, openRepo]);
   const workerId = activeRepo ? worktrees.selectedWorker(activeRepo) : null;
   const worker = workerId ? worktrees.state.workers[workerId] : undefined;
   const commandAvailability = useComputerAvailability('commands', sessionProvider(worker?.resume));
@@ -123,19 +165,47 @@ export default function CodeScreen() {
     activeRepo != null && (!computerId || !checkoutContexts[activeRepo] || checkoutContexts[activeRepo].computerId === computerId)
       ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages) || !!worker?.sending;
-  const archiving = !!workerId && worktrees.archivingWorkers.has(workerId);
+  const lifecycleActivity = worktreeActivity(worker?.lifecycle);
+  const archiving = (!!workerId && worktrees.archivingWorkers.has(workerId)) || worker?.lifecycle?.state === 'running';
   const preparing = !worker?.archived && (worker?.setupState === 'creating' || worker?.setup === 'running');
   const workerClearDisabled = !worker?.resume || !commandAvailability.canSend || !!worker?.sending ||
     messages.some((message) => ['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? ''));
+  const [refreshedLink, setRefreshedLink] = React.useState<string>();
   React.useEffect(() => {
-    if (!params.worker || !worktrees.hydrated) return;
+    if (!params.worker || !worktrees.hydrated || !computerId) return;
+    let alive = true;
+    void refreshWorkers().finally(() => { if (alive) setRefreshedLink(params.worker); });
+    return () => { alive = false; };
+  }, [params.worker, worktrees.hydrated, computerId, refreshWorkers]);
+  React.useEffect(() => {
+    if (!worktrees.hydrated) return;
+    if (params.computer && !computerId) return;
+    if (params.computer && params.computer !== computerId) {
+      Alert.alert('Different computer', 'This notice belongs to another connected computer. Its conversation has not been opened.');
+      router.setParams({ worker: undefined, repo: undefined, computer: undefined });
+      return;
+    }
+    if (params.repo && !params.worker) {
+      openRepo(params.repo);
+      worktrees.selectWorktree(params.repo, null);
+      router.setParams({ repo: undefined, computer: undefined });
+      return;
+    }
+    if (!params.worker) return;
     const target = worktrees.state.workers[params.worker];
     // A restored worktree may arrive in the focus refresh after this link is opened.
-    if (!target || target.archived) return;
+    if (!target && refreshedLink !== params.worker) return;
+    if (!target || target.archived || (params.repo && target.repoId !== params.repo)) {
+      Alert.alert('Conversation unavailable', 'This worktree could not be opened. Reconnect to its computer or find it in your archived worktrees.');
+      router.setParams({ worker: undefined, repo: undefined, computer: undefined });
+      return;
+    }
     openRepo(target.repoId);
     worktrees.selectWorktree(target.repoId, target.workerId);
-    router.setParams({ worker: undefined });
-  }, [params.worker, worktrees.hydrated, worktrees.state.workers, worktrees.selectWorktree, openRepo, router]);
+    router.setParams({ worker: undefined, repo: undefined, computer: undefined });
+  }, [params.worker, params.repo, params.computer, computerId, refreshedLink, worktrees.hydrated, worktrees.state.workers, worktrees.selectWorktree, openRepo, router]);
+  useFocusEffect(React.useCallback(() => viewCodingConversation(computerId && activeRepo
+    ? { computerId, repoId: activeRepo, workerId: workerId ?? undefined } : undefined), [computerId, activeRepo, workerId]));
   const connState = useStableConnState(
     connStateOf(status, daemonConnected, closeCode, yielded),
   );
@@ -179,35 +249,6 @@ export default function CodeScreen() {
   const attentionList = React.useMemo(
     () => Array.from(needsAttention).filter((id) => id !== ''),
     [needsAttention],
-  );
-  // Empty-chat hints for a coding session, scoped to the open repo.
-  const codeSuggestions = React.useMemo<Suggestion[]>(
-    () =>
-      activeRepo
-        ? [
-            {
-              icon: 'doc.text.magnifyingglass',
-              label: 'Explain the codebase',
-              prompt: `Give me a high-level tour of ${activeRepo}: what it does and how it's structured.`,
-            },
-            {
-              icon: 'ladybug',
-              label: 'Find & fix a bug',
-              prompt: `Find a bug in ${activeRepo} and fix it.`,
-            },
-            {
-              icon: 'checkmark.seal',
-              label: 'Add tests',
-              prompt: `Add tests for the most important untested code in ${activeRepo}.`,
-            },
-            {
-              icon: 'arrow.triangle.branch',
-              label: 'Review changes',
-              prompt: `/review Review the changes in ${activeRepo} and flag anything risky.`,
-            },
-          ]
-        : [],
-    [activeRepo],
   );
   // Show the fan wheel when explicitly opened OR when no repo is open. Gated on `hydrated`
   // so a returning user's restored coding session doesn't flash the wheel.
@@ -280,24 +321,24 @@ export default function CodeScreen() {
       alive = false;
     };
   }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, worktrees.refreshWorkers]);
-  const emptyNote: EmptyNote = worker ? {
-    title: worker.title,
-    body: worker.setupState === 'creating' ? 'Preparing your worktree. You can write your first message now.'
-      : worker.setup === 'running' ? 'Running this repository\'s setup command. Your first message waits until it finishes.'
-      : worker.setup === 'failed' ? `The setup command did not finish.\n\n${worker.detail ?? ''}`.trim()
-      : worker.detail ?? 'Tell Lucid what you want to work on.',
-    ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => worktrees.retrySetup(worker.workerId) } }
-      : worker.setup === 'failed' ? { action: { label: 'Run setup again', onPress: () => void worktrees.runSetup(worker.workerId) } } : {}),
-  } : {
+  const emptyNote: EmptyNote | undefined = worker ? (
+    preparing || worker.setupState === 'setup_failed' || worker.setup === 'failed' ||
+    (worker.detail && (worker.status === 'failed' || worker.status === 'blocked')) ? {
+      title: worker.title,
+      body: worker.setupState === 'creating' ? 'Preparing your worktree. You can write your first message now.'
+        : worker.setup === 'running' ? 'Running this repository\'s setup command. Your first message waits until it finishes.'
+        : worker.setup === 'failed' ? `The setup command did not finish.\n\n${worker.detail ?? ''}`.trim()
+        : worker.detail ?? 'The worktree could not be prepared. Retry setup to continue.',
+      ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => worktrees.retrySetup(worker.workerId) } }
+        : worker.setup === 'failed' ? { action: { label: 'Run setup again', onPress: () => void worktrees.runSetup(worker.workerId) } } : {}),
+  } : undefined) : mainError || inPlace === 'denied' || (!mainReady && daemonConnected) ? {
     title: 'Main',
     body:
       mainError ??
       (inPlace === 'denied'
         ? 'This computer allows work in isolated worktrees. Create one from the workspace menu.'
-        : !mainReady && daemonConnected
-          ? 'Loading your conversation from the computer…'
-          : 'Continue work in your existing checkout, or create an independent worktree from the workspace menu.'),
-  };
+        : 'Loading your conversation from the computer…'),
+  } : undefined;
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[]) => {
       if (!activeRepo) return;
@@ -427,14 +468,10 @@ export default function CodeScreen() {
               getSnapshot={getSnapshot}
             />
           ),
-          headerRight: () => activeRepo ? (
-            <OverviewButton
-              onPress={() => {
-                Keyboard.dismiss();
-                setOverviewTarget(overviewKey);
-              }}
-            />
-          ) : null,
+          ...getOverviewHeaderOptions(activeRepo ? () => {
+            Keyboard.dismiss();
+            setOverviewTarget(overviewKey);
+          } : undefined),
         }}
       />
       <ChatGlow active={sending && !archiving && !preparing} scheme={scheme} />
@@ -461,11 +498,10 @@ export default function CodeScreen() {
             }
             composerRole="code"
             messages={messages}
-            emptyHint={
-              activeRepo
-                ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:`
-                : ''
-            }
+            emptyHint=""
+            emptyTip={emptyNote ? undefined : workerId
+              ? 'Ask Lucid to review your changes'
+              : 'Try a worktree for independent work'}
             emptyNote={emptyNote}
             placeholder={
               !activeRepo
@@ -496,7 +532,6 @@ export default function CodeScreen() {
             composerRef={composerRef}
             scheme={scheme}
             dark={dark}
-            suggestions={codeSuggestions}
             topInset={headerHeight}
             // Just the bar's height above the home indicator — ChatSurface's full-height Host
             // already insets its content by the home-indicator safe area, so the full clearance
@@ -590,11 +625,11 @@ export default function CodeScreen() {
       ) : null}
       <StatusBanner
         state={connState}
-        activityLabel={archiving
+        activityLabel={lifecycleActivity ?? (archiving
           ? 'Archiving worktree…'
           : worker?.setupState === 'creating'
           ? 'Preparing worktree…'
-          : worker?.setup === 'running' ? 'Running worktree setup…' : undefined}
+          : worker?.setup === 'running' ? 'Running worktree setup…' : undefined)}
         machine={machine}
         topInset={headerHeight}
         onReconnect={reconnect}

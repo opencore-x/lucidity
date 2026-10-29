@@ -1,0 +1,1091 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lucidity · iPad Deck study</title>
+    <style>
+      @font-face {
+        font-family: 'DM Sans';
+        font-style: normal;
+        font-weight: 400;
+        src: url('DMSans_400Regular.ttf') format('truetype');
+      }
+      @font-face {
+        font-family: 'DM Sans';
+        font-style: normal;
+        font-weight: 600;
+        src: url('DMSans_600SemiBold.ttf') format('truetype');
+      }
+      @font-face {
+        font-family: 'DM Sans';
+        font-style: normal;
+        font-weight: 700;
+        src: url('DMSans_700Bold.ttf') format('truetype');
+      }
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        font-family: 'DM Sans', system-ui, sans-serif;
+        color: #eee;
+        background: #141414;
+      }
+      body {
+        margin: 0;
+      }
+      button,
+      select {
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      [tabindex]:focus-visible {
+        outline: 3px solid #e9bc71;
+        outline-offset: 3px;
+      }
+      .study {
+        max-width: 1446px;
+        margin: 0 auto;
+        padding: 26px 32px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .study strong {
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .study small {
+        display: block;
+        margin-top: 5px;
+        color: #aaa;
+        font-size: 12px;
+      }
+      .settings {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .settings button,
+      select {
+        background: #242424;
+        border: 1px solid #444;
+        border-radius: 30px;
+        padding: 10px 16px;
+        min-height: 44px;
+        color: #eee;
+      }
+      .settings button[aria-pressed='true'] {
+        color: #151515;
+        background: #f1eee8;
+        border-color: #f1eee8;
+      }
+      .device {
+        width: min(1366px, calc(100vw - 64px));
+        aspect-ratio: 4 / 3;
+        margin: 0 auto;
+        overflow: hidden;
+        position: relative;
+        container-type: size;
+        background: var(--bg);
+        color: var(--fg);
+        border: 1px solid #303030;
+        border-radius: 30px;
+        --bg: #090909;
+        --fg: #f6f5f3;
+        --muted: #aaa9a5;
+        --card: #202020;
+        --line: #ffffff14;
+        --glass: #272727d9;
+      }
+      .device.light {
+        --bg: #f4f3ef;
+        --fg: #252621;
+        --muted: #73746d;
+        --card: #fff;
+        --line: #00000012;
+        --glass: #ffffffe0;
+      }
+      .status {
+        position: absolute;
+        inset: 14px 24px auto;
+        display: flex;
+        justify-content: space-between;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .header {
+        position: absolute;
+        top: 41px;
+        left: 24px;
+        right: 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .circle,
+      .dock button,
+      .nav-button {
+        color: var(--fg);
+        background: transparent;
+        border: none;
+        width: 44px;
+        height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .glass {
+        border: 1px solid var(--line);
+        background: var(--glass);
+        backdrop-filter: blur(20px);
+        box-shadow:
+          inset 0 1px 1px #ffffff0d,
+          0 6px 22px #00000012;
+      }
+      .circle {
+        border-radius: 50%;
+      }
+      .history {
+        color: #e9bd61;
+      }
+      .avatar {
+        background: #73725b;
+        color: #fff;
+        font-size: 13px;
+      }
+      svg {
+        width: 21px;
+        height: 21px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex-shrink: 0;
+      }
+      .viewport {
+        --card-w: clamp(204px, calc((100cqh - 276px) * 0.375), 306px);
+        --card-h: calc(var(--card-w) * 4 / 3);
+        --gap: 18px;
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 100px;
+        bottom: 132px;
+        display: flex;
+        align-items: center;
+      }
+      .shelf {
+        display: grid;
+        grid-auto-flow: column;
+        grid-template-rows: repeat(2, var(--card-h));
+        grid-auto-columns: var(--card-w);
+        gap: var(--gap);
+        overflow-x: auto;
+        padding: 12px 32px;
+        width: 100%;
+        scrollbar-width: none;
+        scroll-snap-type: x mandatory;
+        scroll-padding-left: 32px;
+        overscroll-behavior-x: contain;
+      }
+      .shelf::-webkit-scrollbar {
+        display: none;
+      }
+      .card {
+        min-width: 0;
+        position: relative;
+        border-radius: 24px;
+        background: var(--card);
+        padding: 21px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        scroll-snap-align: start;
+        overflow: hidden;
+        border: 1px solid var(--line);
+      }
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--muted);
+        font-size: 10px;
+        letter-spacing: 0.5px;
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+      .eyebrow svg {
+        width: 14px;
+        height: 14px;
+      }
+      h2 {
+        margin: 0;
+        font-size: clamp(24px, 2.05cqw, 29px);
+        font-weight: 700;
+        line-height: 1.18;
+        letter-spacing: -0.9px;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .card p {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .card .body {
+        flex: 1;
+        min-height: 0;
+      }
+      .footer {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: auto;
+      }
+      .action {
+        min-height: 44px;
+        border: none;
+        border-radius: 28px;
+        padding: 0 16px;
+        background: var(--fg);
+        color: var(--bg);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .action svg {
+        width: 15px;
+        height: 15px;
+      }
+      .info {
+        width: 44px;
+        height: 44px;
+        background: none;
+        color: var(--muted);
+        border: none;
+        display: grid;
+        place-items: center;
+        margin-right: -10px;
+        flex-shrink: 0;
+      }
+      .info svg {
+        width: 18px;
+        height: 18px;
+      }
+      .amber {
+        color: #e9bd71;
+      }
+      .light .amber {
+        color: #946219;
+      }
+      .today .body {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .today .micro {
+        padding-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      .today .micro span {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 5px;
+      }
+      .tinted {
+        background: #28362b;
+        --fg: #ecf1df;
+        --muted: #afbaa4;
+        --line: #ffffff12;
+        --bg: #28362b;
+      }
+      .light .tinted {
+        background: #e3ead5;
+        --fg: #303c28;
+        --muted: #67725d;
+        --line: #00000012;
+        --bg: #e3ead5;
+      }
+      .stat {
+        font-size: 48px;
+        font-weight: 600;
+        line-height: 1;
+        letter-spacing: -2px;
+      }
+      .stat small {
+        font-size: 14px;
+        letter-spacing: 0;
+        font-weight: 400;
+        color: var(--muted);
+      }
+      .graph {
+        display: grid;
+        grid-template-rows: repeat(7, 1fr);
+        grid-auto-flow: column;
+        gap: 4px;
+        width: 100%;
+        margin: 14px 0 9px;
+      }
+      .cell {
+        aspect-ratio: 1;
+        border-radius: 2px;
+        background: var(--line);
+      }
+      .cell.on {
+        background: #9fbe74;
+      }
+      .github .cell.on {
+        background: #6ebd83;
+      }
+      .graph-label {
+        display: flex;
+        justify-content: space-between;
+        color: var(--muted);
+        font-size: 10px;
+      }
+      .goal {
+        background: #293238;
+        --fg: #e9eef1;
+        --muted: #a9b6be;
+        --bg: #293238;
+        --line: #ffffff14;
+      }
+      .light .goal {
+        background: #e0e9ed;
+        --fg: #283944;
+        --muted: #667b87;
+        --bg: #e0e9ed;
+        --line: #00000014;
+      }
+      .progress {
+        height: 7px;
+        border-radius: 8px;
+        overflow: hidden;
+        background: var(--line);
+        margin: 20px 0 10px;
+      }
+      .progress span {
+        display: block;
+        width: 68%;
+        height: 100%;
+        border-radius: inherit;
+        background: #a9c6d3;
+      }
+      .light .progress span {
+        background: #668e9e;
+      }
+      .focus {
+        background: #332b24;
+        --fg: #f4eadb;
+        --muted: #c1b19c;
+        --bg: #332b24;
+        --line: #ffffff14;
+      }
+      .light .focus {
+        background: #efe1cd;
+        --fg: #51412f;
+        --muted: #8c7861;
+        --bg: #efe1cd;
+        --line: #00000014;
+      }
+      .timer {
+        width: 142px;
+        height: 142px;
+        border: 3px solid var(--line);
+        border-top-color: #dab37f;
+        border-right-color: #dab37f;
+        border-radius: 50%;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+      .timer strong {
+        font-size: 35px;
+        letter-spacing: -1px;
+        font-weight: 500;
+      }
+      .timer span {
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .focus .body {
+        display: flex;
+        align-items: center;
+      }
+      .bars {
+        height: 88px;
+        display: flex;
+        align-items: end;
+        gap: 9px;
+        margin: 20px 0 8px;
+      }
+      .bars span {
+        flex: 1;
+        border-radius: 4px 4px 2px 2px;
+        background: #b5b0a3;
+      }
+      .bars span:last-child {
+        background: #e6be75;
+      }
+      .days {
+        display: flex;
+        justify-content: space-around;
+        font-size: 9px;
+        color: var(--muted);
+      }
+      .rhythm-list {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        margin-top: 22px;
+        font-size: 14px;
+      }
+      .rhythm-list span {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .rhythm-list svg {
+        color: #a7bd89;
+        width: 18px;
+        height: 18px;
+      }
+      .pagination {
+        position: absolute;
+        bottom: 85px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      .pagination span {
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+        min-width: 90px;
+        text-align: center;
+      }
+      .nav-button {
+        width: 32px;
+      }
+      .dock-wrap {
+        position: absolute;
+        bottom: 20px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 12px;
+      }
+      .dock {
+        display: flex;
+        padding: 4px;
+        border-radius: 40px;
+      }
+      .dock button {
+        border-radius: 50%;
+        width: 48px;
+        height: 48px;
+        color: var(--muted);
+      }
+      .dock button.active {
+        background: #ffffff17;
+        color: var(--fg);
+      }
+      .light .dock button.active {
+        background: #0000000b;
+      }
+      .lucid {
+        width: 56px;
+        height: 56px;
+      }
+      .shelf.stacked {
+        grid-auto-columns: calc(var(--card-w) - 10px);
+        column-gap: 0;
+        padding-right: 65px;
+      }
+      .stacked .card {
+        width: var(--card-w);
+        box-shadow: -8px 0 18px #00000038;
+        transform: rotate(-0.7deg);
+        transform-origin: center;
+        transition: transform 0.2s;
+      }
+      .stacked .card:nth-child(even) {
+        transform: rotate(0.7deg);
+      }
+      .stacked .card:focus-within,
+      .stacked .card:hover {
+        transform: translateY(-4px);
+        z-index: 2;
+      }
+      .stacked .info {
+        margin-right: 0;
+      }
+      .note {
+        max-width: 1366px;
+        margin: 18px auto 30px;
+        padding: 0 32px;
+        display: flex;
+        justify-content: space-between;
+        gap: 30px;
+        color: #aaa;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      .note strong {
+        color: #eee;
+        font-weight: 500;
+      }
+      dialog {
+        background: var(--card);
+        color: var(--fg);
+        border: 1px solid var(--line);
+        border-radius: 24px;
+        width: min(440px, 88vw);
+        padding: 28px;
+      }
+      dialog::backdrop {
+        background: #0008;
+        backdrop-filter: blur(6px);
+      }
+      dialog h2 {
+        font-size: 25px;
+      }
+      dialog p {
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      dialog .action {
+        float: right;
+      }
+      .toast {
+        position: absolute;
+        left: 50%;
+        bottom: 150px;
+        transform: translateX(-50%);
+        border-radius: 20px;
+        padding: 14px 22px;
+        color: var(--fg);
+        font-size: 13px;
+        white-space: nowrap;
+        z-index: 5;
+      }
+      .toast:empty {
+        display: none;
+      }
+      body.capture {
+        background: #090909;
+      }
+      body.capture .study,
+      body.capture .note {
+        display: none;
+      }
+      body.capture .device {
+        width: 100vw;
+        height: 100vh;
+        border: none;
+        border-radius: 0;
+      }
+      .device.portrait {
+        width: min(834px, calc(100vw - 64px));
+        aspect-ratio: 834 / 1194;
+      }
+      .portrait .viewport {
+        --card-w: min(340px, calc((100cqw - 82px) / 2));
+      }
+      .portrait .shelf {
+        column-gap: 22px;
+      }
+      .portrait .shelf.stacked {
+        column-gap: 0;
+      }
+      .device.phone {
+        width: min(393px, calc(100vw - 32px));
+        aspect-ratio: 393 / 852;
+      }
+      .phone .viewport {
+        --card-w: calc(100cqw - 32px);
+        top: 102px;
+        bottom: 148px;
+      }
+      .phone .shelf,
+      .phone .shelf.stacked {
+        grid-template-rows: var(--card-h);
+        grid-auto-columns: var(--card-w);
+        gap: 16px;
+        padding: 12px 16px;
+        scroll-padding-left: 16px;
+      }
+      .phone .stacked .card {
+        transform: none;
+        box-shadow: none;
+      }
+      .phone h2 {
+        font-size: 34px;
+      }
+      .phone .card {
+        padding: 24px;
+      }
+      .phone .eyebrow {
+        font-size: 12px;
+      }
+      .phone .action {
+        font-size: 14px;
+      }
+      .phone .dock button {
+        width: 44px;
+      }
+      .phone .dock button:nth-child(n + 6) {
+        display: none;
+      }
+      .phone .status {
+        font-size: 11px;
+      }
+      @container (max-height: 900px) and (min-width: 700px) {
+        .card {
+          padding: 16px;
+          gap: 12px;
+          border-radius: 21px;
+        }
+        h2 {
+          font-size: 23px;
+        }
+        .stat {
+          font-size: 36px;
+        }
+        .stat small {
+          font-size: 11px;
+        }
+        .card p {
+          font-size: 11px;
+        }
+        .graph {
+          margin-top: 10px;
+          gap: 3px;
+          grid-template-rows: repeat(7, 9px);
+        }
+        .graph .cell {
+          aspect-ratio: auto;
+        }
+        .action {
+          padding: 0 12px;
+          font-size: 11px;
+        }
+        .timer {
+          width: 120px;
+          height: 120px;
+        }
+        .timer strong {
+          font-size: 30px;
+        }
+        .bars {
+          height: 60px;
+          margin-top: 12px;
+        }
+        .rhythm-list {
+          gap: 12px;
+          margin-top: 14px;
+          font-size: 12px;
+        }
+        .goal .body > p:last-child,
+        .tinted .body > p {
+          display: none;
+        }
+      }
+      @media (max-width: 700px) {
+        .study,
+        .note {
+          flex-direction: column;
+          align-items: flex-start;
+          padding: 20px 16px;
+          gap: 12px;
+        }
+        .device {
+          width: calc(100vw - 24px);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          scroll-behavior: auto !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="study">
+      <div>
+        <strong>Lucidity / A wider Deck</strong
+        ><small>iPad layout study · 29 October 2026 · sample content</small>
+      </div>
+      <div class="settings" aria-label="Preview controls">
+        <button id="grid" aria-pressed="true">01 · Shelves</button>
+        <button id="stack" aria-pressed="false">02 · Stacked</button>
+        <select id="size" aria-label="Preview size">
+          <option value="landscape">iPad landscape</option>
+          <option value="portrait">iPad portrait</option>
+          <option value="phone">iPhone</option>
+        </select>
+        <button id="theme" aria-pressed="false">Light appearance</button>
+      </div>
+    </header>
+    <main
+      class="device"
+      id="device"
+      aria-label="Interactive Deck concept, sample data"
+    >
+      <div class="status" aria-hidden="true">
+        <span>1:34 pm &nbsp; Thu 29 Oct</span><span>◔ &nbsp; 86% ▰</span>
+      </div>
+      <div class="header">
+        <button
+          class="circle glass history"
+          aria-label="Automations"
+          data-preview="Automations"
+        ></button
+        ><button
+          class="circle glass avatar"
+          aria-label="Profile"
+          data-preview="Profile"
+        >
+          AS
+        </button>
+      </div>
+      <div class="viewport">
+        <section
+          class="shelf"
+          id="shelf"
+          aria-label="Dashboard cards. Scroll horizontally for more."
+          tabindex="0"
+        ></section>
+      </div>
+      <div class="pagination">
+        <button
+          class="nav-button"
+          id="previous"
+          aria-label="Previous cards"
+        ></button
+        ><span id="range">1–8 of 10 cards</span
+        ><button class="nav-button" id="next" aria-label="Next cards"></button>
+      </div>
+      <div class="dock-wrap">
+        <nav class="dock glass" aria-label="Main navigation"></nav>
+        <button
+          class="circle glass lucid"
+          aria-label="Ask Lucid"
+          data-preview="Ask Lucid"
+        ></button>
+      </div>
+      <div class="toast glass" role="status" aria-live="polite"></div>
+      <dialog id="detail">
+        <h2 id="detail-title"></h2>
+        <p id="detail-text"></p>
+        <form method="dialog"><button class="action">Done</button></form>
+      </dialog>
+    </main>
+    <footer class="note">
+      <span id="direction"
+        ><strong>01 / Shelves.</strong> Two rows, clear edges, every action
+        within reach. Swipe sideways to browse.</span
+      ><span
+        >HTML concept, not a native app capture.<br />All values are examples.
+        No account changes.</span
+      >
+    </footer>
+    <script>
+      const paths = {
+        sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+        arrow: '<path d="M6 18 18 6M6 6h12v12"/>',
+        info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
+        grid: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/>',
+        clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2M3 4v5h5"/>',
+        check: '<circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-7"/>',
+        leaf: '<path d="M19 3C9 2 3 8 6 15s16 2 13-12ZM5 21l9-12"/>',
+        github:
+          '<path d="M9 21v-4c-4 1-4-2-5-2m11 6v-4c0-1-.5-2-1-2 4-.5 6-2 6-5a5 5 0 0 0-1-3c0-2 0-3-1-4-2 0-3 1-4 1h-4c-1 0-2-1-4-1-1 1-1 2-1 4a5 5 0 0 0-1 3c0 3 2 4.5 6 5-.5 0-1 1-1 2"/>',
+        flag: '<path d="M5 22V3c5-5 9 5 14 0v10c-5 5-9-5-14 0"/>',
+        focus:
+          '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+        chart: '<path d="M4 20h16M6 16v-5m6 5V4m6 12V8"/>',
+        note: '<path d="M5 3h10l4 4v14H5ZM14 3v6h5M8 13h8m-8 4h5"/>',
+        chat: '<path d="M3 4h18v13H9l-6 4Z"/>',
+        tasks: '<path d="m3 5 2 2 3-4m3 2h10M3 12h4m4 0h10M3 19h4m4 0h10"/>',
+        people:
+          '<circle cx="9" cy="7" r="3"/><path d="M2 21v-4a7 7 0 0 1 14 0v4m0-17a3 3 0 0 1 0 6m3 3c3 1 3 4 3 8"/>',
+        code: '<path d="m4 6 6 6-6 6m9 0h7"/>',
+        folder: '<path d="M3 5h7l2 3h9v13H3Z"/>',
+        mic: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>',
+        settings:
+          '<circle cx="12" cy="12" r="4"/><path d="m9 2-1 3-3 1-3 3 2 3-1 4 3 3 4-1 3 3 4-1 1-4 3-2-1-4-3-1-1-4Z"/>',
+        bolt: '<path d="m13 2-9 12h7l-1 8 10-13h-8Z"/>',
+        left: '<path d="m14 6-6 6 6 6"/>',
+        right: '<path d="m10 6 6 6-6 6"/>',
+      };
+      const icon = (name) =>
+        `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.grid}</svg>`;
+      const graph = (seed, binary = false) =>
+        `<div class="graph" aria-hidden="true">${Array.from(
+          { length: 91 },
+          (_, i) => {
+            const n = (i * 17 + seed * 11 + Math.floor(i / 7) * 3) % 13;
+            return `<span class="cell ${n > 4 ? 'on' : ''}" ${n > 4 && !binary ? `style="opacity:${0.3 + n / 18}"` : ''}></span>`;
+          },
+        ).join(
+          '',
+        )}</div><div class="graph-label"><span>Aug</span><span>Sep</span><span>Oct</span></div>`;
+      const cards = [
+        {
+          id: 'today',
+          title: 'Today',
+          icon: 'sun',
+          className: 'today',
+          content:
+            '<h2><span class="muted">You have </span><span class="amber">17 overdue tasks</span><span class="muted"> to catch up on.</span></h2>',
+          action: 'Open today',
+        },
+        {
+          id: 'focus',
+          title: 'Focus',
+          icon: 'focus',
+          className: 'focus',
+          content:
+            '<div class="timer"><strong>25:00</strong><span>A little room to think.</span></div>',
+          action: 'Start focus',
+        },
+        {
+          id: 'habit',
+          title: 'Evening reading',
+          icon: 'leaf',
+          className: 'tinted',
+          content: `<div class="stat">42 <small>days logged</small></div><p class="muted" style="margin-top:7px">A few pages, a little more often.</p>${graph(3, true)}`,
+          action: 'Mark today',
+        },
+        {
+          id: 'week',
+          title: 'Week in view',
+          icon: 'chart',
+          className: '',
+          content:
+            '<h2>Small steps.<br>A good week.</h2><div class="bars" aria-label="Example completed tasks, Monday to Sunday"><span style="height:32%"></span><span style="height:58%"></span><span style="height:42%"></span><span style="height:86%"></span><span style="height:24%"></span><span style="height:18%"></span><span style="height:65%"></span></div><div class="days"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>',
+          action: 'See this week',
+        },
+        {
+          id: 'github',
+          title: 'GitHub',
+          icon: 'github',
+          className: 'github',
+          content: `<div class="stat">128</div><p class="muted" style="margin-top:7px">contributions in the last 13 weeks</p>${graph(7)}`,
+          action: 'Open activity',
+        },
+        {
+          id: 'rhythm',
+          title: 'Daily rhythm',
+          icon: 'check',
+          className: '',
+          content:
+            '<h2>Make a little<br>time for yourself.</h2><div class="rhythm-list"><span>' +
+            icon('check') +
+            ' Morning walk</span><span>' +
+            icon('check') +
+            ' Read a few pages</span><span class="muted">' +
+            icon('leaf') +
+            ' Stretch before bed</span></div>',
+          action: 'Open habits',
+        },
+        {
+          id: 'goal',
+          title: 'A bigger picture',
+          icon: 'flag',
+          className: 'goal',
+          content:
+            '<h2>Build something<br>worth keeping.</h2><div class="progress"><span></span></div><p><strong>17 of 25</strong> <span class="muted">steps complete</span></p><p class="muted" style="margin-top:18px">One useful step at a time.</p>',
+          action: 'Open goal',
+        },
+        {
+          id: 'attention',
+          title: 'Attention',
+          icon: 'sun',
+          className: '',
+          content:
+            '<h2><span class="muted">Leave a little room for </span>what matters next.</h2><p class="muted" style="margin-top:18px">A quieter afternoon starts with one clear priority.</p>',
+          action: 'Make a plan',
+        },
+        {
+          id: 'habit2',
+          title: 'Morning walk',
+          icon: 'leaf',
+          className: 'tinted',
+          content: `<div class="stat">28 <small>days outside</small></div><p class="muted" style="margin-top:7px">A change of pace.</p>${graph(9, true)}`,
+          action: 'Mark today',
+        },
+        {
+          id: 'studio',
+          title: 'Card Studio',
+          icon: 'grid',
+          className: '',
+          content:
+            '<h2>Make space<br>for your world.</h2><p class="muted" style="margin-top:18px">Habits, goals, ideas and everything in between.</p>',
+          action: 'Explore cards',
+        },
+      ];
+      const shelf = document.querySelector('#shelf');
+      shelf.innerHTML = cards
+        .map(
+          (c) =>
+            `<article class="card ${c.className}" data-id="${c.id}" aria-label="${c.title}"><div class="eyebrow">${icon(c.icon)}${c.title}</div><div class="body">${c.content}</div><div class="footer"><button class="action" data-action="${c.id}">${c.action}${icon(c.id.startsWith('habit') ? 'check' : 'arrow')}</button><button class="info" aria-label="About ${c.title}" data-info="${c.id}">${icon('info')}</button></div></article>`,
+        )
+        .join('');
+      const nav = [
+        ['grid', 'Dashboard'],
+        ['chat', 'Messages'],
+        ['tasks', 'Tasks'],
+        ['people', 'Team'],
+        ['code', 'Code'],
+        ['sun', 'Today'],
+        ['folder', 'Projects'],
+        ['flag', 'Goals'],
+        ['note', 'Notes'],
+        ['mic', 'Capture'],
+        ['settings', 'Settings'],
+      ];
+      document.querySelector('.dock').innerHTML = nav
+        .map(
+          ([glyph, label], i) =>
+            `<button aria-label="${label}" class="${i === 0 ? 'active' : ''}" data-preview="${label}">${icon(glyph)}</button>`,
+        )
+        .join('');
+      document.querySelector('.history').innerHTML = icon('clock');
+      document.querySelector('.lucid').innerHTML = icon('bolt');
+      document.querySelector('#previous').innerHTML = icon('left');
+      document.querySelector('#next').innerHTML = icon('right');
+      const device = document.querySelector('#device');
+      const params = new URLSearchParams(location.search);
+      let toastTimer;
+      function toast(message) {
+        const el = document.querySelector('.toast');
+        el.textContent = message;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => (el.textContent = ''), 2800);
+      }
+      function direction(stacked) {
+        shelf.classList.toggle('stacked', stacked);
+        document
+          .querySelector('#grid')
+          .setAttribute('aria-pressed', String(!stacked));
+        document
+          .querySelector('#stack')
+          .setAttribute('aria-pressed', String(stacked));
+        document.querySelector('#direction').innerHTML = stacked
+          ? '<strong>02 / Stacked.</strong> Two loose rows with overlapping edges. A more playful, tactile alternative.'
+          : '<strong>01 / Shelves.</strong> Two rows, clear edges, every action within reach. Swipe sideways to browse.';
+        requestAnimationFrame(updateRange);
+      }
+      function appearance(light) {
+        device.classList.toggle('light', light);
+        document
+          .querySelector('#theme')
+          .setAttribute('aria-pressed', String(light));
+        document.querySelector('#theme').textContent = light
+          ? 'Dark appearance'
+          : 'Light appearance';
+      }
+      function size(value) {
+        device.classList.toggle('portrait', value === 'portrait');
+        device.classList.toggle('phone', value === 'phone');
+        document.querySelector('#size').value = value;
+        shelf.scrollLeft = 0;
+        requestAnimationFrame(updateRange);
+      }
+      function updateRange() {
+        const box = shelf.getBoundingClientRect();
+        const visible = [...shelf.children]
+          .map((c, i) => ({ i, b: c.getBoundingClientRect() }))
+          .filter(
+            ({ b }) => b.left >= box.left - 2 && b.right <= box.right + 2,
+          );
+        document.querySelector('#range').textContent = visible.length
+          ? `${visible[0].i + 1}–${visible.at(-1).i + 1} of ${cards.length} cards`
+          : 'Swipe to explore';
+      }
+      document.querySelector('#grid').onclick = () => direction(false);
+      document.querySelector('#stack').onclick = () => direction(true);
+      document.querySelector('#theme').onclick = () =>
+        appearance(!device.classList.contains('light'));
+      document.querySelector('#size').onchange = (e) => size(e.target.value);
+      function move(sign) {
+        const card = shelf.firstElementChild.getBoundingClientRect();
+        shelf.scrollBy({
+          left: sign * (card.width + 18),
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+            ? 'instant'
+            : 'smooth',
+        });
+      }
+      document.querySelector('#previous').onclick = () => move(-1);
+      document.querySelector('#next').onclick = () => move(1);
+      shelf.addEventListener('keydown', (e) => {
+        if (e.target !== shelf) return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          move(e.key === 'ArrowRight' ? 1 : -1);
+        }
+      });
+      shelf.addEventListener('scroll', updateRange, { passive: true });
+      new ResizeObserver(updateRange).observe(shelf);
+      document.addEventListener('click', (e) => {
+        const button = e.target.closest('button');
+        if (!button) return;
+        if (button.dataset.info) {
+          const c = cards.find((c) => c.id === button.dataset.info);
+          document.querySelector('#detail-title').textContent = c.title;
+          document.querySelector('#detail-text').textContent =
+            'Sample content for the iPad layout study. In the app, this opens the existing card information and controls. Your account has not been read or changed.';
+          document.querySelector('#detail').showModal();
+        }
+        if (button.dataset.action) {
+          const id = button.dataset.action;
+          if (id.startsWith('habit')) {
+            const marked = button.getAttribute('aria-pressed') !== 'true';
+            button.setAttribute('aria-pressed', String(marked));
+            button.innerHTML =
+              (marked ? 'Marked today' : 'Mark today') + icon('check');
+            toast(
+              marked
+                ? 'Sample day marked. Tap again to undo.'
+                : 'Sample mark cleared.',
+            );
+          } else {
+            toast('Preview: ' + cards.find((c) => c.id === id).action);
+          }
+        }
+        if (button.dataset.preview) toast('Preview: ' + button.dataset.preview);
+      });
+      if (params.has('capture')) document.body.classList.add('capture');
+      direction(params.get('layout') === 'stack');
+      appearance(params.get('theme') === 'light');
+      size(params.get('size') || 'landscape');
+    </script>
+  </body>
+</html>

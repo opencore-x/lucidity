@@ -1371,3 +1371,39 @@ test('interrupted video chunks reject promptly and are not replayed as coding tu
   await tick();
   assert.equal(client.snapshot().pending, 0);
 });
+
+test('progress notices are validated and deduplicated without entering the answer', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const notices: unknown[] = [], answers: string[] = [];
+  const id = client.code('repo', 'work', { ...NOOP,
+    onCodingProgress: progress => notices.push(progress), onDone: text => answers.push(text) });
+  const progress = { state: 'uncertain', detail: 'Still running', checkedAt: 2000, lastActivityAt: 1000 };
+  socket().message({ type: 'coding_progress', requestId: id, seq: 1, progress: { ...progress, state: 'kill' } });
+  socket().message({ type: 'coding_progress', requestId: id, seq: 2, progress });
+  socket().message({ type: 'coding_progress', requestId: id, seq: 2, progress });
+  socket().message({ type: 'done', requestId: id, seq: 3, text: 'Finished' });
+  assert.deepEqual(notices, [progress]);
+  assert.deepEqual(answers, ['Finished']);
+  assert.equal(socket().sent.some(frame => JSON.parse(frame).kind === 'cancel'), false);
+});
+
+test('unsolicited worktree updates are schema-validated and bound to the connected computer', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const computerId = client.getComputerPresence()!.computer!.id;
+  const received: unknown[] = [];
+  const unsubscribe = client.subscribeWorkspaces((snapshot, id) => received.push({ snapshot, id }));
+  const snapshot = { workers: [], operations: [], scope: { repoIds: ['repo'], revision: 1 } };
+  socket().message({ kind: 'workspace-update', computerId: 'wrong', snapshot });
+  socket().message({ kind: 'workspace-update', computerId, snapshot: { workers: 'invalid' } });
+  socket().message({ kind: 'workspace-update', computerId, snapshot: { workers: [] } });
+  assert.equal(received.length, 0);
+  socket().message({ kind: 'workspace-update', computerId, snapshot });
+  assert.deepEqual(received, [{ snapshot, id: computerId }]);
+  unsubscribe();
+  socket().message({ kind: 'workspace-update', computerId, snapshot });
+  assert.equal(received.length, 1);
+});

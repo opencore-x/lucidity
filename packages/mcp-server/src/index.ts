@@ -19,6 +19,7 @@ import { registerNoteTools } from './tools/notes.js';
 import { registerMemoryTools } from './tools/memory.js';
 import { registerRecallTools } from './tools/recall.js';
 import { registerJournalTools } from './tools/journal.js';
+import { registerWorktreeTools } from './tools/worktrees.js';
 import { registerAutomationTools } from './tools/automations.js';
 import { registerCommandEventTools } from './tools/commandEvents.js';
 
@@ -55,6 +56,7 @@ if (process.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS) registerArtifactTools(server);
 registerJournalTools(server);
 registerCommandEventTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);
+if (process.env.LUCIDITY_DAEMON_CONFIG_PATH && process.env.LUCIDITY_WORKTREE_TOOLS === '1') registerWorktreeTools(server);
 // Lucid's own long-term memory — only when the daemon runs us with a vault
 // (`LUCIDITY_VAULT_PATH`). Standalone clients can opt in with the same variable.
 if (process.env['LUCIDITY_VAULT_PATH']?.trim() || process.env.LUCIDITY_RECALL_CONFIG_PATH?.trim()) registerMemoryTools(server);

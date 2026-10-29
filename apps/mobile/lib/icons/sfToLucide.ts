@@ -60,6 +60,8 @@ const MAP: Record<string, LucideIcon> = {
   'circle.fill': Lucide.Circle,
   'exclamationmark.circle': Lucide.CircleAlert,
   'info.circle': Lucide.Info,
+  'questionmark.circle': Lucide.CircleHelp,
+  info: Lucide.Info,
   'exclamationmark.triangle.fill': Lucide.TriangleAlert,
 
   // actions
@@ -143,6 +145,7 @@ const MAP: Record<string, LucideIcon> = {
   'sun.max.fill': Lucide.Sun,
   'moon.fill': Lucide.Moon,
   sparkles: Lucide.Sparkles,
+  brain: Lucide.Brain,
 
   // messaging and alerts
   bell: Lucide.Bell,

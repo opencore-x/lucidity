@@ -142,7 +142,28 @@ export const RunReviewSchema = z.object({
   continuationId: z.uuidv7(), continuedAt: z.string().optional(), instruction: z.string().optional(),
 });
 export type RunReview = z.infer<typeof RunReviewSchema>;
+/** Durable receipt for a requested worktree lifetime change. */
+export const WorktreeOperationSchema = z.object({
+  id: z.string().uuid(), repoId: z.string(), workerId: z.uuidv7(), title: z.string(),
+  action: z.enum(['archive', 'delete']),
+  state: z.enum(['waiting', 'running', 'done', 'blocked', 'failed']),
+  message: z.string(), updatedAt: z.string(),
+});
+export type WorktreeOperation = z.infer<typeof WorktreeOperationSchema>;
+export const WorktreeLifecycleRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('list') }),
+  z.object({ action: z.enum(['archive', 'delete']), id: z.string().uuid(),
+    repoId: z.string().min(1), workerId: z.uuidv7(),
+    /** Only after the owner explicitly approves discarding the reported unmerged work. */
+    force: z.boolean().optional(),
+  }),
+]);
+export type WorktreeLifecycleRequest = z.infer<typeof WorktreeLifecycleRequestSchema>;
+
 export const WorkspaceSnapshotSchema = z.object({
+  /** Present only for complete lists, never history or other partial replies. */
+  scope: z.object({ repoIds: z.array(z.string()), revision: z.number().int().nonnegative() }).optional(),
+  operations: z.array(WorktreeOperationSchema).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.nullable().optional(),
   workers: z.array(WorkerWorkspaceSchema),
   overviewState: ConversationOverviewStateSchema.optional(),

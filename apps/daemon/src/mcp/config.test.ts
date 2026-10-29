@@ -24,6 +24,7 @@ test('coding exposes the Lucidity tool catalog even when companion tasks are off
     assert.equal(lucidity.env.LUCIDITY_VAULT_PATH, memory ? config.vaultPath : '');
     assert.ok(lucidity.env.LUCIDITY_DAEMON_CONFIG_PATH);
     assert.ok(lucidity.env.LUCIDITY_RECALL_CONFIG_PATH);
+    assert.equal(lucidity.env.LUCIDITY_WORKTREE_TOOLS, '1');
     assert.deepEqual(JSON.parse(lucidity.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS).slice(0, 2), [join(dir, 'app'), join(dir, 'repos')]);
     assert.equal(statSync(wiring.configPath).mode & 0o777, 0o600);
     if (!memory) assert.equal(buildLucidityMcpConfig(config, dir), undefined);

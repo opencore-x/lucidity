@@ -18,6 +18,7 @@ export const MessageCircle: ImageSourcePropType = require('../../assets/icons/ta
 export const MilestoneIcon: ImageSourcePropType = require('../../assets/icons/task-sheet/milestone.png');
 export const Plus: ImageSourcePropType = require('../../assets/icons/task-sheet/plus.png');
 export const Repeat2: ImageSourcePropType = require('../../assets/icons/task-sheet/repeat-2.png');
+export const Share2: ImageSourcePropType = require('../../assets/icons/task-sheet/share-2.png');
 export const Sparkles: ImageSourcePropType = require('../../assets/icons/task-sheet/sparkles.png');
 export const Target: ImageSourcePropType = require('../../assets/icons/task-sheet/target.png');
 export const UserRound: ImageSourcePropType = require('../../assets/icons/task-sheet/user-round.png');

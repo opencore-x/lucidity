@@ -13,7 +13,7 @@ import { ConversationSources } from '../../components/code/ConversationSources';
 import { RecallSource } from '../../components/code/RecallSource';
 import { MemoryPanel } from '../../components/code/MemoryPanel';
 import { ConversationOverviewSheet } from '../../components/code/ConversationOverviewSheet';
-import { OverviewButton } from '../../components/code/OverviewButton';
+import { getOverviewHeaderOptions } from '../../components/code/overviewHeader';
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
 import { ChatSurface, HeaderTitle } from '../../components/native/lucidChat';
 import { useColorScheme } from '../../hooks/useColorScheme';
@@ -37,6 +37,10 @@ const overview: ConversationOverview = {
     { id: 'summaries', sources: [source('3')], decisionSources: [[source('3')], [source('3')]], title: 'Conversation summaries', summary: 'Use the top-right button to open a summary with a connected topic history.', decisions: ['Keep the worktree label in the header.', 'Keep the footer free for the composer.'] },
   ],
 };
+const longOverview: ConversationOverview = {
+  ...overview,
+  summary: 'Started with Aurora feedback and a distinct effect for worktree creation. The discussion then moved to the archive toast: preserve its height, leave more space above navigation, and keep the action available for longer. Next came an evolving overview to help identify worktrees and follow changes in direction. The worktree label stays in the header, and the top-right button opens a sheet with connected topics and expandable decisions. The latest refinement makes progress visible while AI updates the summary, keeping the previous version readable until the refreshed version is ready.',
+};
 const messages: AskMessage[] = [
   { id: '1', role: 'user', text: 'Keep the toast height, give it more space above navigation, and show it for eight seconds.', state: 'done' },
   { id: '2', role: 'lucid', text: 'The toast keeps its height, stays for eight seconds, and has more clearance above navigation.', state: 'done' },
@@ -48,7 +52,7 @@ function Menu({ navigation }: any) {
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
     <Button title="Recall source" onPress={() => navigation.navigate('recall')} />
     <Button title="Memory controls" onPress={() => navigation.navigate('memory')} />
-    {['Overview', 'Empty', 'Updating', 'Failed', 'Offline', 'Missing source', 'Changed source', 'Legacy'].map(state =>
+    {['Overview', 'Empty', 'Loading', 'Creating', 'Updating', 'Refresh completes', 'Failed', 'Offline', 'Missing source', 'Changed source', 'Legacy'].map(state =>
       <Button key={state} title={state} onPress={() => navigation.navigate('chat', { state })} />)}
   </View>;
 }
@@ -78,20 +82,30 @@ function Chat({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const [open, setOpen] = React.useState(false);
   const [retried, setRetried] = React.useState(false);
+  const [refreshed, setRefreshed] = React.useState(false);
   const state = route.params.state;
+  React.useEffect(() => {
+    if (!open || state !== 'Refresh completes') return;
+    const timer = setTimeout(() => setRefreshed(true), 10_000);
+    return () => clearTimeout(timer);
+  }, [open, state]);
+  const updating = state === 'Updating' || (state === 'Refresh completes' && !refreshed);
+  const currentOverview = ['Empty', 'Loading', 'Creating'].includes(state) ? undefined
+    : updating ? longOverview : refreshed ? { ...overview, summary: 'The latest turn is now included in the summary.', updatedAt: new Date().toISOString() } : overview;
   React.useLayoutEffect(() => {
     navigation.setOptions({ headerTitle: () => <HeaderTitle title="Lucidity" subtitle="Worktree 12" scheme={colorScheme} />,
-      headerRight: () => <OverviewButton onPress={() => { Keyboard.dismiss(); setOpen(true); }} /> });
+      ...getOverviewHeaderOptions(() => { Keyboard.dismiss(); setOpen(true); }) });
   }, [navigation, colorScheme]);
   return <View style={{ flex: 1 }}>
     <ChatSwitchTransition scheme={colorScheme}>{onReady => <ChatSurface onReady={onReady} messages={messages} sending={false} emptyHint="Start a conversation" draftKey="overview-preview"
       dark={colorScheme === 'dark'} scheme={colorScheme} composerRole="code" onSubmit={() => {}}
       topInset={insets.top + 44} placeholder="Ask Lucid" />}</ChatSwitchTransition>
     <ConversationOverviewSheet visible={open} onClose={() => setOpen(false)} label="Worktree 12" repoLabel="opencore/lucidity"
-      overview={state === 'Empty' ? undefined : state === 'Legacy' ? { ...overview, sourceVersion: undefined,
-        topics: overview.topics.map(({ id: _id, sources: _sources, decisionSources: _decisions, ...topic }) => topic) } : overview}
+      overview={state === 'Legacy' ? { ...overview, sourceVersion: undefined,
+        topics: overview.topics.map(({ id: _id, sources: _sources, decisionSources: _decisions, ...topic }) => topic) } : currentOverview}
       onOpenSources={sources => { setOpen(false); navigation.navigate('sources', { sources, state }); }}
-      status={state === 'Empty' ? 'empty' : state === 'Updating' ? 'updating' : 'ready'}
+      status={state === 'Empty' ? 'empty' : updating || state === 'Creating' ? 'updating' : 'ready'}
+      loading={state === 'Loading'}
       notice={state === 'Offline' ? 'Connect your computer to update the overview.' : state === 'Failed' && !retried ? 'Couldn’t update the overview.' : undefined}
       onRetry={state === 'Failed' ? () => setRetried(true) : undefined} />
   </View>;

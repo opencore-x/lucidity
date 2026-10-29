@@ -13,6 +13,8 @@ import {
   RECALL_GUIDANCE,
   withCurrentContext,
 } from '@lucidity/runtime';
+import { WorktreeLifecycleRequestSchema } from '@lucidity/shared';
+import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import type { DaemonConfig, ChatAgentWiring } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
@@ -29,6 +31,7 @@ export interface ChatServerDeps {
   admission?: WorkAdmission;
   signal?: AbortSignal;
   automations?: AutomationService;
+  workspaces?: WorkspaceRegistry;
   config: DaemonConfig;
   executor: AgentExecutor;
   token: string;
@@ -90,7 +93,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall'].includes(req.url ?? '')
+      !['/chat', '/automations', '/recall', '/worktrees'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -115,6 +118,25 @@ export function createChatServer(deps: ChatServerDeps): Server {
         res.writeHead(200); res.end(JSON.stringify(result));
       } catch (error) {
         res.writeHead(400); res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid recall request.' }));
+      }
+      return;
+    }
+    if (req.url === '/worktrees') {
+      res.setHeader('Content-Type', 'application/json');
+      try {
+        if (!deps.workspaces) throw new Error('Worktree management is unavailable on this daemon.');
+        const request = WorktreeLifecycleRequestSchema.parse(JSON.parse(await readBody(req)));
+        const workspaces = deps.workspaces;
+        const execute = async () => {
+          const operation = request.action === 'list' ? undefined : workspaces.requestLifecycle(request);
+          return { ...workspaces.snapshot(), locations: workspaces.locations(), operation };
+        };
+        const snapshot = deps.admission ? await deps.admission.run(execute) : await execute();
+        res.writeHead(200);
+        res.end(JSON.stringify(snapshot));
+      } catch (error) {
+        res.writeHead(400);
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid worktree request' }));
       }
       return;
     }

@@ -1,3 +1,4 @@
+import { codingActivitiesRouter } from './routes/codingActivities.js';
 import dayPlanningRouter from './routes/dayPlanning.js';
 import goalsRouter from './routes/goals.js';
 import { createNodeWebSocket } from '@hono/node-ws';
@@ -33,6 +34,7 @@ import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
 import publicRouter from './routes/public.js';
 import inviteLandingRouter from './routes/inviteLanding.js';
+import taskShareLandingRouter from './routes/taskShareLanding.js';
 import messagingSafetyRouter from './routes/messagingSafety.js';
 import connectionRouter from './routes/connections.js';
 import conversationRouter from './routes/conversations.js';
@@ -111,6 +113,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   // HTML, not JSON — the destination of an invitation email, which is opened by a
   // browser. Sits outside /api because it's a page, and it's the URL we print in mail.
   app.route('/invite', inviteLandingRouter);
+  app.route('/task', taskShareLandingRouter);
 
   app.route('/api/auth/api-key', apiKeyRouter);
   app.route('/api/sync', syncRouter);
@@ -149,6 +152,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/smart-capture', smartCaptureRouter);
   app.route('/api/commands', createCommandRouter({ client: options.commandClient }));
   app.route('/api/command-events', createCommandEventRouter());
+  app.route('/api/coding-activities', codingActivitiesRouter);
   app.route('/api/watch', createWatchCaptureRouter());
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id

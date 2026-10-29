@@ -24,6 +24,7 @@ async function connect(
     apiUrl?: string;
     daemonConfig?: string;
     recallConfig?: string;
+    worktrees?: boolean;
     clientName?: string;
   } = {},
 ) {
@@ -54,6 +55,7 @@ async function connect(
       LUCIDITY_VAULT_PATH: options.memory ? root : '',
       LUCIDITY_DAEMON_CONFIG_PATH: options.daemonConfig ?? '',
       LUCIDITY_RECALL_CONFIG_PATH: options.recallConfig ?? '',
+      LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
     },
     stderr: 'pipe',
   });
@@ -735,4 +737,34 @@ test('task-sheet action tools preserve reply links, goal revisions, suggestion d
   assert.ok(!(await call('create_comment', { task_id: taskId, content: 'Reply', reply_to_id: otherId, source: 'claude', agent_client: 'Lucid' })).isError);
   assert.equal(requests.at(-1)!.body.replyToId, otherId);
   assert.equal(requests.at(-1)!.body.source, 'claude');
+});
+
+
+test('coding stdio exposes worktree tools only when enabled and forwards lifecycle IDs without forcing deletion', { timeout: 15000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-worktrees-'));
+  const bodies: any[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
+    assert.equal(req.url, '/worktrees');
+    assert.equal(req.headers.authorization, 'Bearer local-worktree-token');
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ operation: { state: 'waiting' }, workers: [] }));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
+  const config = join(root, 'config.json');
+  writeFileSync(config, JSON.stringify({ apiKey: 'luc_test_key_not_a_real_credential', chatPort: (server.address() as { port: number }).port }));
+  writeFileSync(join(root, 'chat-token'), 'local-worktree-token');
+  const disabled = await connect(t, { daemonConfig: config });
+  assert.ok(!(await disabled.client.listTools()).tools.some(tool => tool.name === 'manage_worktree'));
+  const { client } = await connect(t, { daemonConfig: config, worktrees: true });
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'get_worktrees'));
+  assert.ok(!(await client.callTool({ name: 'get_worktrees', arguments: {} })).isError);
+  const args = { action: 'delete', repo_id: 'repo', worker_id: '0190bd5e-6c3f-7abc-8def-000000001900', request_id: '0190bd5e-6c3f-7abc-8def-000000001901' };
+  const result = await client.callTool({ name: 'manage_worktree', arguments: args });
+  assert.ok(!result.isError);
+  assert.match(JSON.stringify(result.content), /waiting/);
+  assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id }]);
 });

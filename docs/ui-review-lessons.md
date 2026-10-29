@@ -175,6 +175,14 @@ The 25 October archive-toast review found that a 44-point frame on a SwiftUI But
 
 The 28 October conversation-overview preview caught the same issue in a navigation-bar button: a 44-point Button frame exposed a 16-point glyph. Apply that label sizing to header and sheet-close actions too. The [overview native test](../apps/mobile/scripts/worktree-overview-preview/OverviewUITests.swift) checks the header target before opening the sheet.
 
+The subsequent phone review found that the custom overview button's 44-point label made the navigation bar's outer glass oval: UIKit adds horizontal padding around a custom header view. For a simple header icon, use a native symbol bar item so UIKit owns its glass and touch geometry. On iOS 26.5 the revised information item draws a 44-point circle but exposes a 36-point accessibility frame. The native test now verifies actual taps 21 points from the center in all four directions, in addition to square accessibility geometry and inspected dark/light captures. A square child frame alone does not prove circular outer chrome, and an accessibility frame alone does not establish a native bar item's full touch area.
+
+When the owner then requested a smaller “i”, symbol sizing needed a custom label. Give that label a 44-point frame/content shape and an explicitly circular glass effect, and set the header item's `hidesSharedBackground` so UIKit does not add a second oval around it. Preserve the touch target independently of the 17-point symbol. Native accessibility coordinates can include floating-point rounding such as 43.99999999999999; use a small tolerance for frame measurements and retain the edge-tap checks.
+
+## Summary updates in a half-height sheet
+
+The 28 October phone report found the overview appearing idle until its latest summary arrived. Its progress row followed the saved summary, so a long summary could put the indicator below the visible part of the sheet. Keep loading/generation feedback in the fixed header, with the updated timestamp occupying that row when ready. The overview native fixture now uses a long saved summary, verifies visible feedback before scrolling and after scrolling, and exercises an update completing while the sheet stays open. A short fixture and a screenshot named “updating” did not establish that the feedback was actually visible.
+
 ## Android chat clipping after sending
 
 The 25 October Android review found a sent message missing from both pixels and the accessibility tree after the keyboard resized the list. Its request status remained visible. Native MenuView hosts inside FlatList lost their message view when Android detached clipped children. Disabling `removeClippedSubviews` restored the bubble while retaining FlatList virtualization. The same native send sequence failed without the flag and passed with it. Capture the composer with the keyboard before Send, then separately verify the persisted message after Send; a screenshot name is not evidence that the keyboard was visible.
@@ -297,3 +305,39 @@ capture actual executor inputs for two worktrees and Main. Check a retained
 provider after changing shared defaults too. A stale read or late save must retain
 its original account, computer and conversation key. Older computers must require
 an update instead of silently falling back to the global settings write.
+
+## Leave room for the empty-state mark on phones
+
+The 29 October Code preview showed the centered head on iPad but hid it on a normal-sized iPhone. The rule for hiding it in short spaces reserved the mark's entire height below its center, although only half extends below it. Account for half the mark and the desired gap when comparing its center to the tip. Check the phone with its stacked floating controls as well as the tablet's side controls; both reduce the available space differently. The [empty-chat fixture](../apps/mobile/scripts/code-empty-preview/README.md) exercises the production surface with both arrangements.
+
+## Keep Live Activity preview evidence separate from delivery evidence
+
+The coding-activity fixture on 29 October created a real local ActivityKit activity and rendered the production card in a SwiftUI host. That established packaging and sample creation, not APNs delivery while locked. Simulator menu automation timed out before Lock Screen inspection. Record the exact surface inspected and retain a physical-device gate for background pushes. The compact card shows two rows, or one at larger text sizes, with an overflow count; three stacked title/subtitle rows would consume the system's limited Lock Screen height. Larger-text visual acceptance remains pending in the [activity checkpoint](coding-live-activities.md).
+
+The follow-up used idb's Lock button on the existing iPad to reach the actual Lock Screen. Normal and accessibility-large captures confirmed the two-row and one-row layouts, and the stale date changed the header to Updates paused. Accept the fixture's named system permission before capturing evidence; a host preview still cannot establish system presentation or remote delivery. Preserve the existing app installation and restore simulator preferences after testing.
+
+## Size progress controls through their labels
+
+The 29 October coding-progress preview found the same small-target issue on text buttons: a 44-point frame on the SwiftUI Button still exposed a 20-point label. Apply the minimum height to the custom Text label. The corrected Check again and Stop controls measured 44 points at accessibility-large; both actions and the Keep running confirmation path were exercised. Use semantic text styles for the notice so its explanation scales with Dynamic Type. Inspect the scrolled end as well as the accessibility labels.
+
+## Inspect the system share panel before diagnosing presentation
+
+The 29 October task-share test reported no Copy button even though the native share panel was visible. iOS 26.5 exposed Copy as a collection cell inside its remote share view. Inspect both the screenshot and accessibility hierarchy, select the actual element, then verify the copied URL as well as dismissal. Native SwiftUI ShareLink now covers the task header and comment menus; the fixture checks both appearances and the exact focused-comment destination.
+
+## Keep provider identity when shortening attribution
+
+The 29 October comment refinement moves model and client strings into the menu while keeping the person and provider mark visible. Apply that pairing to linked-comment views too: their old monogram would hide the provider once the longer attribution text was removed. Keep explicit provider metadata as the source for the mark; an unknown provider keeps the neutral AI symbol even when a model or client is known.
+
+## Separate menu information from menu actions
+
+The 29 October follow-up found that four disabled attribution rows still competed visually with Share and Report. Render that metadata as the SwiftUI menu section title, which uses the system's smaller information style, or a small Compose text block above the actions. Verify the actual popup: native menu labels do not necessarily retain arbitrary view font styling. Keep relative timestamps beside the author so secondary metadata does not consume another comment row.
+
+## Keep compact lifecycle toasts short
+
+In task #548's native worktree preview, a title plus the full waiting explanation
+truncated before the user could understand the status. Use a short status in the
+existing compact toast and offer Details for the worktree name and explanation.
+Keep the full reason in the chat notice as well. Verify both the transition and
+its action: archive Undo must restore the same worker, while deletion must not
+inherit an Undo action from an earlier archive receipt. The isolated
+`scripts/worktree-lifecycle-preview` drives the production hook, toast and FAB.

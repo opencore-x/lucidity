@@ -31,6 +31,7 @@ const computers = {
  * stub resolves the userId from a `?userId=` query param so two clients can pair.
  */
 
+const progressAlerts: { account: string; computer: string; frame: unknown }[] = [];
 let server: ServerType;
 let port: number;
 
@@ -49,7 +50,9 @@ before(async () => {
   };
   app.get(
     '/api/room',
-    createRoomHandler(upgradeWebSocket, fakeAuth as never, computers),
+    createRoomHandler(upgradeWebSocket, fakeAuth as never, computers, {
+      async receive(account, computer, frame) { progressAlerts.push({ account, computer, frame }); },
+    }),
   );
 
   port = await new Promise<number>((resolve) => {
@@ -555,4 +558,49 @@ test('only an authenticated joined daemon receives update readiness, and phones 
   await rejected.open;
   assert.equal(await rejected.closed, 4401);
   assert.equal(rejected.inbox.some((frame) => frame.includes(probe.nonce)), false);
+});
+
+test('coding activity accepts only the current daemon identity and marks disconnects', async t => {
+  const { codingActivityRelay } = await import('../liveActivities/service.js');
+  const uid = 'activity-owner';
+  const daemon = connect('daemon', uid, { id: 'mac' });
+  const phone = connect('phone', uid);
+  t.after(() => { daemon.ws.close(); phone.ws.close(); codingActivityRelay.forget(uid); });
+  await Promise.all([daemon.open, phone.open]);
+  const snapshot = { type: 'coding_activity', protocol: 1, computerId: 'mac', revision: 1, sessions: [] };
+  phone.ws.send(JSON.stringify(snapshot)); phone.ws.send('barrier');
+  await waitFor(() => daemon.inbox.includes('barrier'));
+  assert.equal(codingActivityRelay.current(uid), null);
+  daemon.ws.send(JSON.stringify({ ...snapshot, computerId: 'another-mac' }));
+  daemon.ws.send('barrier'); await waitFor(() => phone.inbox.includes('barrier'));
+  assert.equal(codingActivityRelay.current(uid), null);
+  daemon.ws.send(JSON.stringify(snapshot));
+  await waitFor(() => codingActivityRelay.current(uid)?.state.connected === true);
+  assert.equal(phone.inbox.some(s => s.includes('coding_activity')), false);
+  daemon.ws.close(); await daemon.closed;
+  await waitFor(() => codingActivityRelay.current(uid)?.state.connected === false);
+});
+
+test('progress alerts use only the active authenticated daemon and its account identity', async (t) => {
+  const user = randomUUID();
+  const computer = randomUUID();
+  const daemon = connect('daemon', user);
+  const phone = connect('phone', user);
+  t.after(() => { daemon.ws.close(); phone.ws.close(); });
+  await Promise.all([daemon.open, phone.open]);
+  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: computer, name: 'Mac', runtime: {
+    protocol: 1, features: ['ask'], permissions: [], defaults: { chat: 'claude', code: 'codex' },
+    providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } },
+  } }));
+  await waitFor(() => savedComputers.get(user)?.id === computer);
+  const frame = { type: 'coding_progress', requestId: '00000000-0000-7000-8000-000000000001',
+    accountId: 'forged-account', computerId: 'forged-computer', repoId: 'repo', notify: true,
+    progress: { state: 'uncertain', detail: 'Unknown', checkedAt: Date.now(), lastActivityAt: 0 } };
+  const wire = JSON.stringify(frame);
+  phone.ws.send(wire);
+  await waitFor(() => daemon.inbox.includes(wire));
+  assert.equal(progressAlerts.filter(a => a.account === user).length, 0);
+  daemon.ws.send(wire);
+  await waitFor(() => phone.inbox.includes(wire));
+  assert.deepEqual(progressAlerts.filter(a => a.account === user), [{ account: user, computer, frame }]);
 });

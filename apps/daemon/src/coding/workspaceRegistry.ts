@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -34,14 +34,107 @@ export function nextPortBlock(taken: Array<number | undefined>): number {
   return port;
 }
 type SavedWorker = WorkerWorkspace & { path?: string; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
+type SavedOperation = WorktreeOperation & { force?: boolean };
 type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages?: WorkspaceSnapshot['legacyMessages']; resume?: string };
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
   private lanes = new LaneQueue();
   private setups = new Map<string, Promise<void>>();
+  private listeners = new Set<() => void>();
+  private processing = false;
+  private archiving = new Set<string>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
-    private readonly overviews?: WorkspaceOverviews) {}
+    private readonly overviews?: WorkspaceOverviews) {
+    // An archive hook may have run before the crash. Never replay an uncertain mutation.
+    for (const operation of this.store.list<SavedOperation>('worktree-operations')) {
+      if (operation.state === 'running') this.saveOperation({ ...operation, state: 'failed',
+        message: 'The computer restarted during this operation. Inspect the worktree before retrying.' });
+    }
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+  private changed(): void {
+    this.store.set('workspace-revision', 'current', this.revision() + 1);
+    for (const listener of this.listeners) { try { listener(); } catch { /* Reconnect repairs a missed push. */ } }
+  }
+  private revision(): number { return this.store.get<number>('workspace-revision', 'current') ?? 0; }
+  snapshot(repoId?: string): WorkspaceSnapshot {
+    const repoIds = this.repos().map(r => r.id).filter(id => !repoId || id === repoId);
+    return { workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
+      operations: this.store.list<SavedOperation>('worktree-operations')
+        .filter(op => repoIds.includes(op.repoId)).filter((op, index, all) => op.state === 'waiting' || op.state === 'running' || index >= all.length - 100).map(({ force: _, ...op }) => op) };
+  }
+  /** Local tools can match the exact checkout without guessing IDs from branch names. */
+  locations() {
+    return this.store.list<SavedWorker>('workers').filter(w => this.repos().some(r => r.id === w.repoId))
+      .map(w => ({ workerId: w.workerId, repoId: w.repoId, path: w.path }));
+  }
+  private saveOperation(operation: SavedOperation): void {
+    this.store.set('worktree-operations', operation.id, { ...operation, updatedAt: new Date().toISOString() });
+    this.changed();
+  }
+  private pending(workerId: string): SavedOperation | undefined {
+    return this.store.list<SavedOperation>('worktree-operations').find(op => op.workerId === workerId &&
+      (op.state === 'waiting' || op.state === 'running'));
+  }
+  requestLifecycle(request: Exclude<WorktreeLifecycleRequest, { action: 'list' }>): WorktreeOperation {
+    this.repo(request.repoId);
+    const previous = this.store.get<SavedOperation>('worktree-operations', request.id);
+    if (previous) {
+      if (previous.repoId !== request.repoId || previous.workerId !== request.workerId ||
+        previous.action !== request.action || !!previous.force !== !!request.force)
+        throw new Error('This operation ID already belongs to a different request.');
+      return previous;
+    }
+    const worker = this.store.get<SavedWorker>('workers', request.workerId);
+    if (!worker || worker.repoId !== request.repoId) throw new Error('This worktree is not registered in this repository.');
+    if (request.force && (request.action !== 'delete' || worker.state !== 'archived'))
+      throw new Error('Archive and inspect saved work before confirming its permanent deletion.');
+    if (worker.sessionCheckout) throw new Error('The shared session checkout cannot be removed through an agent tool.');
+    const pending = this.pending(worker.workerId);
+    if (pending) {
+      if (pending.action !== request.action || !!pending.force !== !!request.force)
+        throw new Error('A different operation is already waiting for this worktree.');
+      return pending;
+    }
+    const operation: SavedOperation = { ...request, title: worker.title, state: 'waiting',
+      message: 'Waiting for active work, queued messages and setup to finish.', updatedAt: new Date().toISOString() };
+    this.saveOperation(operation);
+    return operation;
+  }
+  /** Called by the daemon, independently of the agent's HTTP request or the phone connection. */
+  async processLifecycle(): Promise<void> {
+    if (this.processing) return;
+    this.processing = true;
+    try {
+      for (const operation of this.store.list<SavedOperation>('worktree-operations')) {
+        if (operation.state !== 'waiting') continue;
+        const worker = this.store.get<SavedWorker>('workers', operation.workerId);
+        if (worker && (this.archiving.has(worker.workerId) || worker.state === 'creating' || this.setups.has(worker.workerId) || this.store.unfinished(worker.conversationId))) continue;
+        this.saveOperation({ ...operation, state: 'running',
+          message: operation.action === 'delete' ? 'Deleting worktree…' : 'Archiving worktree…' });
+        try {
+          if (worker && worker.state !== 'archived') await this.archive(worker);
+          if (operation.action === 'delete') {
+            const unmerged = await this.delete(operation.repoId, operation.workerId, operation.force);
+            if (unmerged) {
+              this.saveOperation({ ...operation, state: 'blocked', message:
+                `Worktree archived, but not deleted: ${unmerged.commits} unmerged commits${unmerged.uncommitted ? ' and uncommitted files' : ''}. Review its saved work before confirming deletion.` });
+              continue;
+            }
+          } else if (!worker) throw new Error('This worktree no longer exists.');
+          this.saveOperation({ ...operation, state: 'done',
+            message: operation.action === 'delete' ? 'Worktree deleted' : 'Worktree archived' });
+        } catch (error) {
+          this.saveOperation({ ...operation, state: 'failed', message: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    } finally { this.processing = false; }
+  }
 
   private repo(id: string) {
     const repo = resolveRepo(id, this.repos());
@@ -171,23 +264,27 @@ export class WorkspaceRegistry {
   /** Run the archive command, then free the folder. Shared by the phone's Archive and archive-on-merge. */
   private async archive(worker: SavedWorker): Promise<void> {
     const { repoId, workerId } = worker;
-    if (worker.state === 'creating' || this.setups.has(workerId)) throw new Error('Wait for workspace setup to finish before archiving.');
-    if (this.store.unfinished(worker.conversationId))
-      throw new Error('Stop this worker and its queued messages before archiving it.');
-    // The session checkout is shared with the classic single session, so its folder stays.
-    if (!worker.sessionCheckout) {
-      const root = this.repo(repoId).root;
-      const settings = this.settings(repoId);
-      const path = sessionWorktreePath(repoId, this.baseDir, workerId);
-      if (settings.archiveScript && existsSync(path))
-        await runSetupScript(root, path, worker.title, settings.archiveScript, worker.port).catch((error) => {
-          const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
-          throw new Error(`The archive command failed, so this worktree was kept. ${detail}`);
-        });
-      await archiveWorktree(root, { path, branch: worker.branch ?? sessionBranch(repoId, workerId), mode: 'worktree' },
-        workerId, { deleteBranch: settings.deleteBranchOnArchive });
-    }
-    this.save({ ...worker, state: 'archived' });
+    if (this.archiving.has(workerId)) throw new Error('This worktree is already being archived.');
+    this.archiving.add(workerId);
+    try {
+      if (worker.state === 'creating' || this.setups.has(workerId)) throw new Error('Wait for workspace setup to finish before archiving.');
+      if (this.store.unfinished(worker.conversationId))
+        throw new Error('Stop this worker and its queued messages before archiving it.');
+      // The session checkout is shared with the classic single session, so its folder stays.
+      if (!worker.sessionCheckout) {
+        const root = this.repo(repoId).root;
+        const settings = this.settings(repoId);
+        const path = sessionWorktreePath(repoId, this.baseDir, workerId);
+        if (settings.archiveScript && existsSync(path))
+          await runSetupScript(root, path, worker.title, settings.archiveScript, worker.port).catch((error) => {
+            const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
+            throw new Error(`The archive command failed, so this worktree was kept. ${detail}`);
+          });
+        await archiveWorktree(root, { path, branch: worker.branch ?? sessionBranch(repoId, workerId), mode: 'worktree' },
+          workerId, { deleteBranch: settings.deleteBranchOnArchive });
+      }
+      this.save({ ...worker, state: 'archived' });
+    } finally { this.archiving.delete(workerId); }
   }
   /** Remove an archived worktree for good: its local branch, its snapshot and its record. Answers
    *  with the work that would be lost, deleting nothing, unless there is none or `force` is set. */
@@ -215,9 +312,11 @@ export class WorkspaceRegistry {
       }
       // The conversation's runs stay: they are the receipts that stop a replayed request running twice.
       this.store.transaction(() => {
+        this.store.set('deleted-workers', workerId, { repoId, deletedAt: new Date().toISOString() });
         this.store.delete('workers', workerId);
         this.store.delete('workspaces', worker.conversationId);
       });
+      this.changed();
       return undefined;
     });
   }
@@ -226,7 +325,7 @@ export class WorkspaceRegistry {
   async archiveMerged(mergedHead: (repoRoot: string, branch: string) => Promise<string | undefined>): Promise<string[]> {
     const archived: string[] = [];
     for (const worker of this.store.list<SavedWorker>('workers')) {
-      if (worker.state !== 'ready' || worker.sessionCheckout || !worker.path || !worker.branch) continue;
+      if (this.pending(worker.workerId) || worker.state !== 'ready' || worker.sessionCheckout || !worker.path || !worker.branch) continue;
       try {
         if (!this.settings(worker.repoId).archiveOnMerge || !existsSync(worker.path)) continue;
         const merged = await mergedHead(this.repo(worker.repoId).root, worker.branch);
@@ -239,6 +338,7 @@ export class WorkspaceRegistry {
   }
   private save(worker: SavedWorker): void {
     this.store.set('workers', worker.workerId, { ...worker, updatedAt: new Date().toISOString() });
+    this.changed();
   }
 
   resume(request: CodeTurnRequest): string | undefined {
@@ -286,6 +386,9 @@ export class WorkspaceRegistry {
   async create(repoId: string, workerId: string, title?: string, brief = '', options: { deferSetup?: boolean; signal?: AbortSignal } = {}): Promise<WorkerWorkspace> {
     const repo = this.repo(repoId);
     return this.lanes.run(repo.root, async () => {
+      if (this.store.get('deleted-workers', workerId))
+        throw new Error('This worktree was deleted. Create a new worktree to continue.');
+      if (this.archiving.has(workerId) || this.pending(workerId)?.state === 'running') throw new Error('This worktree is being archived or deleted.');
       const previous = this.store.get<SavedWorker>('workers', workerId);
       if (previous && previous.repoId !== repoId) throw new Error('This worker belongs to another repository.');
       if (previous?.state === 'archived') throw new Error('Restore this worker before continuing.');
@@ -450,7 +553,7 @@ export class WorkspaceRegistry {
     if (command.action === 'clear-history') throw new Error('Select Main checkout to clear its history.');
     const { action, repoId } = command;
     let workerId = command.workerId;
-    if (action === 'list') return { workers: this.list(repoId) };
+    if (action === 'list') return this.snapshot(repoId);
     if (action === 'settings' || action === 'save-settings') {
       if (!repoId) throw new Error('Select a repository.');
       this.repo(repoId);
@@ -463,6 +566,10 @@ export class WorkspaceRegistry {
     }
     if (!repoId || !workerId) throw new Error('Select a repository and worker.');
     this.repo(repoId);
+    if (['create', 'import', 'restore', 'setup'].includes(action) && this.store.get('deleted-workers', workerId))
+      throw new Error('This worktree was deleted. Create a new worktree to continue.');
+    if (['create', 'import', 'restore', 'archive', 'delete', 'setup'].includes(action) && (this.pending(workerId) || this.archiving.has(workerId)))
+      throw new Error('A worktree archive or deletion is already pending. Wait for its result.');
     if (action === 'create') await this.create(repoId, workerId, command.title, command.brief);
     else if (action === 'import') {
       const previous = this.store.get<SavedWorker>('workers', workerId);

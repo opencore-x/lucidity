@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
 import { createHash as videoAccountHash } from 'node:crypto';
@@ -288,6 +289,7 @@ async function main(): Promise<void> {
   const admission = managed?.admission ?? new WorkAdmission();
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
+  const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
       chatExecutor.run({ ...input, signal: roomController.signal }))));
@@ -468,6 +470,7 @@ async function main(): Promise<void> {
     mcp,
     chatAgent,
     automations,
+    workspaces,
   });
   const chatListening = once(chatServer, 'listening');
   chatServer.listen(config.chatPort, '127.0.0.1');
@@ -544,6 +547,7 @@ async function main(): Promise<void> {
     // Coding (M7/#78) is enabled when the config declares explicit repos OR
     // trusted roots. Each turn resolves against the LIVE allowlist so a repo
     // cloned into a root is codeable without a restart.
+    progressChecks,
     codeHandler:
       config.repos.length || config.repoRoots.length
         ? (req, ctx) => {
@@ -551,13 +555,14 @@ async function main(): Promise<void> {
             return runCodeTurn(request, {
               recall: (query, repoId) => recallContext(recall, query, repoId),
               memoryContext: () => recall.memoryContext(),
+              progress: progressChecks,
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),
               executor,
               mcp: codingMcp,
               onApproval: (approval) =>
-                controls.request(req.id, approval, ctx.signal, ctx.send),
+                controls.request(req.id, approval, ctx.signal, ctx.send, null),
               send: ctx.send,
               signal: ctx.signal,
               model: config.codeModel,
@@ -630,6 +635,13 @@ async function main(): Promise<void> {
     void admission.run(() => workspaces.archiveMerged(mergedPrHead)).catch(() => {});
   }, 5 * 60_000);
   mergedSweep.unref();
+  const lifecycleSweep = setInterval(() => {
+    if (!admission.accepting) return;
+    void admission.run(() => workspaces.processLifecycle()).catch(error => {
+      console.error(`[worktrees] ${String(error)}`);
+    });
+  }, 1_000);
+  lifecycleSweep.unref();
 
   const tz = config.timezone ? ` ${config.timezone}` : '';
   const next = automationStore
@@ -666,6 +678,7 @@ async function main(): Promise<void> {
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);
+    clearInterval(lifecycleSweep);
     roomClient.stop();
     roomController.abort();
     cleaningUp = (async () => {

@@ -46,6 +46,7 @@ export class AgentControls {
     approval: ExecutorApproval,
     signal: AbortSignal | undefined,
     send: (frame: unknown) => void,
+    timeoutMs: number | null = 5 * 60_000,
   ): Promise<boolean> {
     if (signal?.aborted) return Promise.resolve(false);
     const id = uuidv7();
@@ -61,7 +62,7 @@ export class AgentControls {
         resolve(allow);
       };
       const abort = () => settle(false);
-      const timer = setTimeout(abort, 5 * 60_000);
+      const timer = timeoutMs === null ? undefined : setTimeout(abort, timeoutMs);
       const publish = () =>
         send({
           type: 'approval_request',

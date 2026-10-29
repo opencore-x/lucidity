@@ -50,6 +50,11 @@ export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'proc
 
 /** Screens that are deliberately not places, each with why. Routes with a `[param]` never are. */
 export const NOT_PLACES: Record<string, string> = {
+  '/memory': 'private memory controls opened from Settings; no Fast AI phrase yet',
+  '/recall/source': 'an exact source revision opened from a citation with its account and computer scope',
+  '/(tabs)/(code)/sources': 'original messages opened from a timeline with its repository and conversation scope',
+  '/coding-activity': 'a Live Activity link that resolves its selected coding session',
+  '/live-activities': 'Live Activity preferences opened from Settings; no Fast AI phrase yet',
   '/followups': 'private follow-up reminders opened from Settings; no Fast AI phrase yet',
   '/task-sync': 'saved-change recovery, opened from Tasks or Settings when local sync is enabled',
   '/(tabs)/(code)/task-handoff': 'an explicit handoff for one task, opened from its sheet',

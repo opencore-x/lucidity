@@ -1,3 +1,4 @@
+import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
@@ -219,6 +220,7 @@ export interface AskCallbacks {
     },
     seq?: number
   ) => void;
+  onCodingProgress?: (progress: CodingProgress, seq?: number) => void;
   onApprovalResolved?: (id: string, seq?: number) => void;
   /** A streamed token. `seq` is the frame's daemon-authored sequence number (absent from an
    *  older daemon) — the caller persists it as the turn's high-water mark so a later `pull`
@@ -356,6 +358,7 @@ type RNWebSocketCtor = new (
 
 function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
+  if (t === 'coding_progress' && !CodingProgressSchema.safeParse(m.progress).success) return null;
   if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
     typeof m.requestId === 'string' &&
@@ -364,6 +367,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'session' ||
       t === 'approval_request' ||
       t === 'approval_resolved' ||
+      t === 'coding_progress' ||
       t === 'delta' ||
       t === 'done' ||
       t === 'error' ||
@@ -516,6 +520,11 @@ export type ProviderSwitchFields = {
 
 export class LucidRoomClient {
   private computerPresence: ComputerPresence | null = null;
+  private workspaceListeners = new Set<(snapshot: WorkspaceUpdateSnapshot, computerId: string) => void>();
+  subscribeWorkspaces(listener: (snapshot: WorkspaceUpdateSnapshot, computerId: string) => void): () => void {
+    this.workspaceListeners.add(listener);
+    return () => { this.workspaceListeners.delete(listener); };
+  }
   availability(feature = 'ask', provider?: ComputerProvider) {
     return computerAvailability(
       this.computerPresence,
@@ -1193,6 +1202,7 @@ export class LucidRoomClient {
 
   private control(
     payload:
+      | { kind: 'progress-check'; targetId: string }
       | { kind: 'steer'; targetId: string; prompt: string }
       | { kind: 'queue-control'; targetId: string; action: 'cancel' | 'steer'; activeId?: string }
       | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' }
@@ -1214,6 +1224,9 @@ export class LucidRoomClient {
   }
   controlQueued(targetId: string, action: 'cancel' | 'steer', activeId?: string): Promise<void> {
     return this.control({ kind: 'queue-control', targetId, action, activeId });
+  }
+  checkProgress(targetId: string): Promise<void> {
+    return this.control({ kind: 'progress-check', targetId });
   }
   permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
@@ -1587,9 +1600,16 @@ export class LucidRoomClient {
       return;
     }
 
-    // Daemon-pushed repo list (#121 follow-up). Unsolicited — no requestId — so, like the
-    // attention board above, it must be caught here before the seq dedup and pending-request
-    // lookup below (both key on requestId). A dropped push heals on the next `repos` poll.
+    // Workspace and repo pushes have no requestId. Handle them before per-turn lookup;
+    // complete list refreshes repair missed pushes on reconnect and foreground.
+    if (msg.kind === 'workspace-update') {
+      const parsed = WorkspaceSnapshotSchema.safeParse(msg.snapshot);
+      if (parsed.success && parsed.data.scope && typeof msg.computerId === 'string' &&
+        msg.computerId === this.computerPresence?.computer?.id) {
+        for (const listener of this.workspaceListeners) listener(parsed.data, msg.computerId);
+      }
+      return;
+    }
     if (msg.kind === 'repos' && typeof msg.requestId !== 'string') {
       const repos = Array.isArray(msg.repos) ? (msg.repos as RepoRow[]) : [];
       this.opts.onReposPush?.(repos);
@@ -1658,6 +1678,9 @@ export class LucidRoomClient {
         this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
     } else if (ev.type === 'session') {
       cb.onSession?.(ev.sessionId, seq);
+    } else if (ev.type === 'coding_progress') {
+      this.clearTimeout(ev.requestId);
+      cb.onCodingProgress?.(ev.progress, seq);
     } else if (ev.type === 'approval_request') {
       this.clearTimeout(ev.requestId);
       cb.onApproval?.(ev, seq);

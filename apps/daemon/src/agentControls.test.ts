@@ -37,3 +37,15 @@ test('replayed control IDs execute once and cannot change their payload', async 
     false,
   );
 });
+
+test('coding approvals remain open for days until an explicit decision', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const controls = new AgentControls([]);
+  const frames: any[] = [];
+  const pending = controls.request('long', { id: 'tool', toolName: 'Shell', toolInput: {} },
+    undefined, frame => frames.push(frame), null);
+  t.mock.timers.tick(3 * 24 * 60 * 60_000);
+  assert.equal(frames.length, 1);
+  controls.approve('long', frames[0].id, true);
+  assert.equal(await pending, true);
+});
