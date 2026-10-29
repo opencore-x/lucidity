@@ -1,29 +1,33 @@
 import { createHash } from 'node:crypto';
 import { codingActivities, and, eq, gt, sql } from '@lucidity/db';
-import { db } from '../lib/db.js';
+import { db, withDatabaseTransaction } from '../lib/db.js';
 
 export const capabilityHash = (token: string) => createHash('sha256').update(token).digest('hex');
 export type Subscription = typeof codingActivities.$inferSelect;
 export type Enrollment = Omit<Subscription, 'createdAt' | 'pushToken' | 'revision' | 'disabled'>;
 export const activityStore = {
   async register(entry: Enrollment): Promise<boolean> {
-    const result = await db.execute(sql`
-      WITH lock AS MATERIALIZED (SELECT pg_advisory_xact_lock(hashtext(${entry.userId}))),
-      capacity AS (SELECT count(*) AS n FROM coding_activities, lock
-        WHERE user_id = ${entry.userId}::uuid AND NOT disabled AND expires_at > now())
-      INSERT INTO coding_activities (id, user_id, clerk_user_id, session_id, computer_id, app_id, environment, key_hash, expires_at)
-      SELECT ${entry.id}::uuid, ${entry.userId}::uuid, ${entry.clerkUserId}, ${entry.sessionId}, ${entry.computerId},
-        ${entry.appId}, ${entry.environment}, ${entry.keyHash}, ${entry.expiresAt.toISOString()}::timestamptz
-      FROM capacity WHERE n < 8
-      ON CONFLICT (id) DO NOTHING RETURNING id`);
-    if (result.rows.length) return true;
-    const [existing] = await db.select().from(codingActivities).where(and(
-      eq(codingActivities.id, entry.id), eq(codingActivities.userId, entry.userId),
-      eq(codingActivities.sessionId, entry.sessionId), eq(codingActivities.keyHash, entry.keyHash),
-      eq(codingActivities.clerkUserId, entry.clerkUserId), eq(codingActivities.computerId, entry.computerId),
-      eq(codingActivities.appId, entry.appId), eq(codingActivities.environment, entry.environment),
-      eq(codingActivities.disabled, false), gt(codingActivities.expiresAt, new Date())));
-    return Boolean(existing);
+    return withDatabaseTransaction(async () => {
+      // Count in a new statement after acquiring the lock. A single-statement CTE
+      // retains its pre-lock snapshot and can miss another enrollment's commit.
+      await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${entry.userId}))`);
+      const result = await db.execute(sql`
+        WITH capacity AS (SELECT count(*) AS n FROM coding_activities
+          WHERE user_id = ${entry.userId}::uuid AND NOT disabled AND expires_at > now())
+        INSERT INTO coding_activities (id, user_id, clerk_user_id, session_id, computer_id, app_id, environment, key_hash, expires_at)
+        SELECT ${entry.id}::uuid, ${entry.userId}::uuid, ${entry.clerkUserId}, ${entry.sessionId}, ${entry.computerId},
+          ${entry.appId}, ${entry.environment}, ${entry.keyHash}, ${entry.expiresAt.toISOString()}::timestamptz
+        FROM capacity WHERE n < 8
+        ON CONFLICT (id) DO NOTHING RETURNING id`);
+      if (result.rows.length) return true;
+      const [existing] = await db.select().from(codingActivities).where(and(
+        eq(codingActivities.id, entry.id), eq(codingActivities.userId, entry.userId),
+        eq(codingActivities.sessionId, entry.sessionId), eq(codingActivities.keyHash, entry.keyHash),
+        eq(codingActivities.clerkUserId, entry.clerkUserId), eq(codingActivities.computerId, entry.computerId),
+        eq(codingActivities.appId, entry.appId), eq(codingActivities.environment, entry.environment),
+        eq(codingActivities.disabled, false), gt(codingActivities.expiresAt, new Date())));
+      return Boolean(existing);
+    });
   },
   async find(hash: string) {
     const [row] = await db.select().from(codingActivities).where(eq(codingActivities.keyHash, hash));
