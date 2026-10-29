@@ -1,7 +1,8 @@
-import { openContentReport } from '@/lib/reportContent';
+import { CommentActions } from './CommentActions';
 import * as React from 'react';
 import {
   ActivityIndicator,
+  Image as RNImage,
   Pressable,
   ScrollView,
   Text,
@@ -14,7 +15,10 @@ import { ApiError } from '@/api/client';
 import { useComments } from '@/hooks/useComments';
 import { useMarkCommentRead } from '@/hooks/useNotifications';
 import { commentsWithAnchor } from '@/lib/commentLinks';
-import { commentAuthorLabel, commentLucidRequester } from '@/lib/commentAttribution';
+import { commentAgent, commentAuthorName, commentAttributionDetails, commentLucidRequester } from '@/lib/commentAttribution';
+import { Sparkles } from 'lucide-react-native';
+import { commentAgentAsset } from './commentAgentAssets';
+import type { Comment } from '@lucidity/shared';
 import { FONTS } from '@/lib/fonts';
 import { COLORS } from '@/lib/theme';
 import { CommentMarkdown } from './CommentMarkdown';
@@ -151,7 +155,6 @@ export function FocusedCommentThread({
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         {action('Task details', onDetails)}
         {onReply ? action('Reply', onReply) : null}
-        {anchor.data ? action('Report comment', () => openContentReport('comment', commentId)) : null}
       </View>
       {anchor.isError ? (
         <View style={{ padding: 16 }}>
@@ -247,24 +250,26 @@ export function FocusedCommentThread({
             <View
               style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
             >
-              {commentLucidRequester(comment, myUserId) ? null : <RNMonogram
-                name={comment.authorName}
-                handle={comment.authorHandle}
-                avatarUrl={comment.authorAvatarUrl}
-              />}
+              <CommentAuthorMark comment={comment} scheme={scheme} />
               <Text
+                numberOfLines={1}
                 style={{
-                  flex: 1,
+                  flexShrink: 1,
                   color: colors.foreground,
                   fontFamily: FONTS.semibold,
                   fontSize: 16,
                   fontWeight: '600',
                 }}
               >
-                {commentLucidRequester(comment, myUserId) ? 'Lucid' : commentAuthorLabel(comment, 'Unknown author')}
+                {commentLucidRequester(comment, myUserId) ? 'Lucid' : commentAuthorName(comment, 'Unknown author')}
               </Text>
+              <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontFamily: FONTS.regular, fontSize: 12 }}>
+                {formatRelativeTime(comment.createdAt)}
+              </Text>
+              <View style={{ flex: 1 }} />
+              <CommentActions taskId={taskId} commentId={comment.id} scheme={scheme} details={commentAttributionDetails(comment)} />
             </View>
-            <Text
+            {commentLucidRequester(comment, myUserId) ? <Text
               style={{
                 color: colors.mutedForeground,
                 fontFamily: FONTS.regular,
@@ -272,8 +277,8 @@ export function FocusedCommentThread({
                 marginVertical: 8,
               }}
             >
-              {commentLucidRequester(comment, myUserId) ? `${commentLucidRequester(comment, myUserId)} · ` : ''}{formatRelativeTime(comment.createdAt)}
-            </Text>
+              {commentLucidRequester(comment, myUserId)}
+            </Text> : null}
             <CommentMarkdown comment={comment} scheme={scheme} />
             {comment.lucidInvocation ? <LucidMessageStatus mine={comment.lucidInvocation.invokerId === myUserId} run={comment.lucidInvocation} rowId={comment.id} scheme={scheme}
               author={comment.authorHandle ? `@${comment.authorHandle}` : comment.authorName || 'the author'}
@@ -283,4 +288,15 @@ export function FocusedCommentThread({
       </ScrollView>
     </View>
   );
+}
+
+function CommentAuthorMark({ comment, scheme }: { comment: Comment; scheme: 'light' | 'dark' }) {
+  const agent = commentAgent(comment);
+  if (!agent) return <RNMonogram name={comment.authorName} handle={comment.authorHandle} avatarUrl={comment.authorAvatarUrl} />;
+  const asset = comment.lucidInvocation
+    ? scheme === 'dark' ? require('@/assets/images/lucidity-mark-chalk.png') : require('@/assets/images/lucidity-mark-ink.png')
+    : commentAgentAsset(agent.provider, scheme === 'dark');
+  return asset
+    ? <RNImage source={asset} accessibilityLabel={`${agent.name} AI comment`} style={{ width: comment.lucidInvocation ? 16 : 20, height: comment.lucidInvocation ? 16 : 20 }} />
+    : <Sparkles size={20} color={COLORS[scheme].mutedForeground} accessibilityLabel="AI comment" />;
 }

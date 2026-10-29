@@ -1,3 +1,4 @@
+import type { CodingProgressChecks } from '../coding/progress.js';
 import type { HarnessFile } from '@lucidity/shared';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
@@ -75,6 +76,7 @@ const STREAM_EVENT_TYPES = new Set([
   'session',
   'approval_request',
   'approval_resolved',
+  'coding_progress',
   'delta',
   'tool_call',
   'artifact',
@@ -141,6 +143,7 @@ export interface DispatchDeps {
   turnQueue?: DurableTurnQueue;
   recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;
+  progressChecks?: CodingProgressChecks;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
@@ -265,7 +268,7 @@ export async function dispatchRequest(
   const execute = () => dispatchParsedRequest(req, deps);
   if (!deps.admission) return execute();
   try {
-    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control'].includes(req.kind)
+    const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check'].includes(req.kind)
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
     else await deps.admission.run(execute);
@@ -441,6 +444,16 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     return;
   }
 
+  if (req.kind === 'progress-check') {
+    try {
+      if (!deps.progressChecks) throw new Error('Update Lucidity on your computer to check progress.');
+      await deps.progressChecks.check(req.targetId);
+      send({ kind: 'control', requestId: req.id, accepted: true });
+    } catch (error) {
+      send({ kind: 'control', requestId: req.id, accepted: false, message: (error as Error).message });
+    }
+    return;
+  }
   if (req.kind === 'steer' || req.kind === 'permission') {
     const control = req;
     const result = deps.controls
@@ -907,6 +920,7 @@ export interface RoomClientOptions {
   computerId?: string;
   providerHealth?: () => { claude: ProviderHealth; codex: ProviderHealth };
   onProviderHealth?: (listener: () => void) => () => void;
+  progressChecks?: CodingProgressChecks;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
@@ -1214,6 +1228,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       recordAcceptance: true,
       runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
       controls: opts.controls,
+      progressChecks: opts.progressChecks,
       models: opts.models,
       usage: opts.usage,
       commands: opts.commands,

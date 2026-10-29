@@ -245,6 +245,10 @@ export {
   AgentProviderSchema,
   SteerRequestSchema,
   PermissionRequestSchema,
+  ProgressCheckRequestSchema,
+  CodingProgressSchema,
+  CodingProgressEventSchema,
+  type CodingProgress,
   ModelsRequestSchema,
   ControlResponseSchema,
   ModelsResponseSchema,
@@ -463,3 +467,4 @@ export * from './lucidFollowups.js';
 export * from './videos.js';
 export * from './updateControl.js';
 export * from './codingActivity.js';
+export * from './taskSharing.js';

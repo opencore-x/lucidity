@@ -304,3 +304,19 @@ The 29 October Code preview showed the centered head on iPad but hid it on a nor
 The coding-activity fixture on 29 October created a real local ActivityKit activity and rendered the production card in a SwiftUI host. That established packaging and sample creation, not APNs delivery while locked. Simulator menu automation timed out before Lock Screen inspection. Record the exact surface inspected and retain a physical-device gate for background pushes. The compact card shows two rows, or one at larger text sizes, with an overflow count; three stacked title/subtitle rows would consume the system's limited Lock Screen height. Larger-text visual acceptance remains pending in the [activity checkpoint](coding-live-activities.md).
 
 The follow-up used idb's Lock button on the existing iPad to reach the actual Lock Screen. Normal and accessibility-large captures confirmed the two-row and one-row layouts, and the stale date changed the header to Updates paused. Accept the fixture's named system permission before capturing evidence; a host preview still cannot establish system presentation or remote delivery. Preserve the existing app installation and restore simulator preferences after testing.
+
+## Size progress controls through their labels
+
+The 29 October coding-progress preview found the same small-target issue on text buttons: a 44-point frame on the SwiftUI Button still exposed a 20-point label. Apply the minimum height to the custom Text label. The corrected Check again and Stop controls measured 44 points at accessibility-large; both actions and the Keep running confirmation path were exercised. Use semantic text styles for the notice so its explanation scales with Dynamic Type. Inspect the scrolled end as well as the accessibility labels.
+
+## Inspect the system share panel before diagnosing presentation
+
+The 29 October task-share test reported no Copy button even though the native share panel was visible. iOS 26.5 exposed Copy as a collection cell inside its remote share view. Inspect both the screenshot and accessibility hierarchy, select the actual element, then verify the copied URL as well as dismissal. Native SwiftUI ShareLink now covers the task header and comment menus; the fixture checks both appearances and the exact focused-comment destination.
+
+## Keep provider identity when shortening attribution
+
+The 29 October comment refinement moves model and client strings into the menu while keeping the person and provider mark visible. Apply that pairing to linked-comment views too: their old monogram would hide the provider once the longer attribution text was removed. Keep explicit provider metadata as the source for the mark; an unknown provider keeps the neutral AI symbol even when a model or client is known.
+
+## Separate menu information from menu actions
+
+The 29 October follow-up found that four disabled attribution rows still competed visually with Share and Report. Render that metadata as the SwiftUI menu section title, which uses the system's smaller information style, or a small Compose text block above the actions. Verify the actual popup: native menu labels do not necessarily retain arbitrary view font styling. Keep relative timestamps beside the author so secondary metadata does not consume another comment row.

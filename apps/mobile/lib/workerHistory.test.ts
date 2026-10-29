@@ -233,3 +233,22 @@ test('history refresh retains the point where an acknowledged correction entered
     assert.equal(visible.at(-1)?.log, ' After.');
   }
 });
+
+test('progress notices update separately from model text and survive history reconstruction', () => {
+  const progress = { state: 'uncertain', detail: 'Still running.', assessment: 'A build may be in progress.', checkedAt: 2000, lastActivityAt: 1000 };
+  const run = { requestId: 'long', prompt: 'Build it', terminated: false, frames: [
+    { seq: 1, type: 'delta', text: 'Building' },
+    { seq: 2, type: 'coding_progress', progress: { ...progress, state: 'checking' } },
+    { seq: 3, type: 'coding_progress', progress },
+  ] };
+  const messages = workerRunMessages(run);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[1].text, 'Building');
+  assert.deepEqual(messages[1].progress, progress);
+  assert.equal(messages[1].state, 'streaming');
+  assert.deepEqual(workerRunMessages(run, messages), messages);
+  const completed = workerRunMessages({ ...run, terminated: true, frames: [...run.frames, { seq: 4, type: 'done', text: 'Built' }] });
+  assert.equal(completed[1].state, 'done');
+  assert.deepEqual(completed[1].progress, progress);
+  assert.equal(completed[1].text, 'Built');
+});

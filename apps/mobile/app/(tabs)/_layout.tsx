@@ -24,6 +24,7 @@ import { useEnvStore } from '@/stores/envStore';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { usePendingInviteStore } from '@/stores/pendingInviteStore';
 import { Redirect, usePathname, useSegments } from 'expo-router';
+import { usePendingTaskShareStore } from '@/stores/pendingTaskShareStore';
 
 /**
  * The tab shell.
@@ -58,7 +59,9 @@ export default function TabLayout() {
   const hasHydrated = useNavPrefsStore((s) => s.hasHydrated);
   const pendingInvite = usePendingInviteStore((s) => s.token);
   const inviteHydrated = usePendingInviteStore((s) => s.hasHydrated);
-  useAiConsentPrompt(hasHydrated && inviteHydrated && hasOnboarded && !pendingInvite);
+  const pendingTask = usePendingTaskShareStore((s) => s.target);
+  const taskShareHydrated = usePendingTaskShareStore((s) => s.hasHydrated);
+  useAiConsentPrompt(hasHydrated && inviteHydrated && taskShareHydrated && hasOnboarded && !pendingInvite && !pendingTask);
 
   // Nothing below may run on either store's DEFAULTS. `persist` reads SecureStore asynchronously,
   // so for the first render or two every field is still its initial value — and BOTH redirects
@@ -76,7 +79,7 @@ export default function TabLayout() {
   //
   // Renders nothing rather than a spinner — this is a couple of frames under the splash screen,
   // and a flash of loading UI would be more noticeable than the wait.
-  if (!hasHydrated || !inviteHydrated || !codingHydrated) return null;
+  if (!hasHydrated || !inviteHydrated || !codingHydrated || !taskShareHydrated) return null;
 
   // Back to the invitation somebody opened while signed out. Signing in doesn't
   // navigate — Clerk flips `isSignedIn` and the root `Stack.Protected` rebuilds the
@@ -87,6 +90,7 @@ export default function TabLayout() {
   // isn't skipped, just deferred — `hasOnboarded` is still false, so it fires the
   // next time anything lands on the tabs.
   if (pendingInvite) return <Redirect href={`/invite/${pendingInvite}`} />;
+  if (pendingTask) return <Redirect href={{ pathname: '/task/[id]', params: { id: pendingTask.taskId, ...(pendingTask.commentId ? { commentId: pendingTask.commentId } : {}) } }} />;
 
   // The one-time welcome, redirected to from HERE rather than from the root layout.
   // The root returns before its `Stack` renders, so a redirect there points at a

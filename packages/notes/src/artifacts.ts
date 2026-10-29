@@ -1,5 +1,5 @@
 import { constants, createReadStream, createWriteStream } from 'node:fs';
-import { lstat, mkdir, open, realpath, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, realpath, rm, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
@@ -68,21 +68,31 @@ export async function saveArtifact(root: string, source: string, options: {
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || size !== after.size)
       throw new Error('The file changed while attaching it. Finish saving it and try again.');
     const id = hash.digest('hex');
-    // A fresh directory makes publication atomic without ever replacing a user-edited copy.
-    const destination = await directory(folder, [randomUUID()]);
+    const destination = await directory(folder, [new Date().toISOString().slice(0, 10)]);
     const original = basename(source);
     const extension = extname(original);
     const name = /^\.[a-z0-9]{1,16}$/i.test(extension)
       ? segment(original.slice(0, -extension.length)) + extension
       : segment(original);
-    const path = relative(vault, join(destination, name)).split(sep).join('/');
-    const artifact = ArtifactSchema.parse({ id, path, name, size,
-      mediaType: mediaTypes[extname(name).toLowerCase()] ?? 'application/octet-stream',
-      ...(options.caption ? { caption: options.caption } : {}),
-    });
-    await rename(staging, join(destination, name));
-    staging = undefined;
-    return artifact;
+    let filename = name;
+    while (true) {
+      const target = join(destination, filename);
+      const path = relative(vault, target).split(sep).join('/');
+      const artifact = ArtifactSchema.parse({ id, path, name, size,
+        mediaType: mediaTypes[extname(name).toLowerCase()] ?? 'application/octet-stream',
+        ...(options.caption ? { caption: options.caption } : {}),
+      });
+      try {
+        // Exclusive copies protect existing files, including concurrent saves and user edits.
+        // Return the receipt only once all bytes have been copied.
+        await copyFile(staging, target, constants.COPYFILE_EXCL);
+        return artifact;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        const suffix = extname(name);
+        filename = name.slice(0, name.length - suffix.length) + '-' + randomUUID() + suffix;
+      }
+    }
   } finally {
     await handle.close();
     if (staging) await rm(staging, { force: true });

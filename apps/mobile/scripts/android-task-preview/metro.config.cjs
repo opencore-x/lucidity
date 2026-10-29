@@ -1,5 +1,19 @@
 const path = require('node:path');
+const { createReadStream } = require('node:fs');
 const config = require('../../metro.config.js');
+const enhance = config.server.enhanceMiddleware;
+config.server.enhanceMiddleware = (middleware, server) => {
+  const next = enhance(middleware, server);
+  return (req, res, done) => {
+    const font = /^\/__preview\/font\/(400Regular|500Medium|600SemiBold|700Bold|800ExtraBold)$/.exec(req.url);
+    if (font) {
+      res.setHeader('Content-Type', 'font/ttf');
+      createReadStream(require.resolve(`@expo-google-fonts/dm-sans/${font[1]}/DMSans_${font[1]}.ttf`)).pipe(res);
+      return;
+    }
+    next(req, res, done);
+  };
+};
 const rewrite = config.server.rewriteRequestUrl;
 config.server.rewriteRequestUrl = (url) => {
   const result = rewrite(url);
@@ -19,6 +33,8 @@ config.resolver.resolveRequest = (context, name, platform) => {
     return { type: 'sourceFile', filePath: path.join(__dirname, 'computer.ts') };
   if (name === '@react-native/assets-registry/registry')
     return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };
+  if (name === 'expo-secure-store')
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'secure-store.ts') };
   if (name === '@clerk/clerk-expo')
     return { type: 'sourceFile', filePath: path.join(__dirname, 'clerk.ts') };
   if (name === 'expo-router')

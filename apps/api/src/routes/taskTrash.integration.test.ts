@@ -30,6 +30,8 @@ describe('task Trash and retention', { skip: !hasDb && 'set TEST_DATABASE_URL' }
     }
     assert.equal((await alice('GET', '/api/tasks')).body.tasks.length, 0);
     assert.equal((await alice('GET', '/api/search?q=Original')).body.tasks.length, 0);
+    const { findPlanningTasks } = await import('../lib/planningTasks.js');
+    assert.deepEqual(await findPlanningTasks(ALICE.id, 'Original'), []);
     assert.equal((await alice('PATCH', `/api/tasks/${taskId}`, { title: 'Late edit' })).status, 404);
     assert.equal((await alice('GET', '/api/tasks/trash')).body.tasks[0].deletedBy, BOB.id);
     assert.equal((await carol('GET', '/api/tasks/trash')).body.tasks.length, 0);
@@ -101,4 +103,108 @@ describe('task Trash and retention', { skip: !hasDb && 'set TEST_DATABASE_URL' }
     assert.equal((await alice('POST', `/api/tasks/${taskId}/restore`)).status, 404);
     assert.equal((await create('After purging')).taskNumber, current.taskNumber + 1);
   });
+  const permanent = (id: string, deletionBatchId: string, caller = alice) =>
+    caller('DELETE', `/api/tasks/${id}/permanent`, { deletionBatchId });
+  const batch = async (id: string) => (await alice('GET', '/api/tasks/trash')).body.tasks.find((t: any) => t.id === id).deletionBatchId;
+
+  test('permanent deletion removes the whole trashed tree, content and sync rows but reserves every identity', async () => {
+    const child = await create('Earlier deletion', taskId);
+    await alice('POST', `/api/tasks/${child.id}/comments`, { content: 'Private context' });
+    await alice('DELETE', `/api/tasks/${child.id}`);
+    await alice('DELETE', `/api/tasks/${taskId}`);
+    const response = await permanent(taskId, await batch(taskId), bob);
+    assert.equal(response.status, 200);
+    assert.deepEqual(new Set(response.body.deletedIds), new Set([taskId, child.id]));
+    const { db } = await import('../lib/db.js');
+    const { sql } = await import('@lucidity/db');
+    const counts = await db.execute(sql`SELECT
+      (SELECT count(*) FROM tasks) AS tasks,
+      (SELECT count(*) FROM comments) AS comments,
+      (SELECT count(*) FROM task_events) AS events,
+      (SELECT count(*) FROM task_sync_tasks) AS sync,
+      (SELECT count(*) FROM task_tombstones) AS tombstones,
+      (SELECT count(*) FROM task_identifiers) AS identifiers`);
+    assert.deepEqual(counts.rows[0], { tasks: '0', comments: '0', events: '0', sync: '0', tombstones: '2', identifiers: '2' });
+    assert.equal((await alice('POST', `/api/tasks/${taskId}/restore`)).status, 404);
+    assert.equal((await create('Next number')).taskNumber, child.taskNumber + 1);
+  });
+
+  test('permanent deletion requires a current confirmation and write access', async () => {
+    assert.equal((await alice('DELETE', `/api/tasks/${taskId}/permanent`, {})).status, 400);
+    await alice('DELETE', `/api/tasks/${taskId}`);
+    const first = await batch(taskId);
+    await alice('POST', `/api/projects/${projectId}/members`, { identifier: '@carol', access: 'view' });
+    assert.equal((await permanent(taskId, first, carol)).status, 403);
+    await alice('POST', `/api/tasks/${taskId}/restore`);
+    assert.equal((await permanent(taskId, first)).status, 409);
+    await alice('DELETE', `/api/tasks/${taskId}`);
+    assert.equal((await permanent(taskId, first)).status, 409);
+    assert.equal((await permanent(taskId, await batch(taskId))).status, 200);
+  });
+
+  test('permanent deletion checks inaccessible trashed descendants before removing anything', async () => {
+    const child = await create('Other project child', taskId);
+    const other = (await alice('POST', '/api/projects', { name: 'Private project', key: 'PRIV' })).body;
+    const { db } = await import('../lib/db.js');
+    const { sql } = await import('@lucidity/db');
+    // Moving a parent leaves a previously trashed child in its original project.
+    await alice('DELETE', `/api/tasks/${child.id}`);
+    await db.execute(sql`UPDATE tasks SET project_id = ${other.id}, task_number = 1 WHERE id = ${taskId}`);
+    await alice('POST', `/api/projects/${other.id}/members`, { identifier: '@bob', access: 'edit' });
+    await db.execute(sql`DELETE FROM project_members WHERE project_id = ${projectId} AND user_id = ${BOB.id}`);
+    await alice('DELETE', `/api/tasks/${taskId}`);
+    assert.equal((await permanent(taskId, await batch(taskId), bob)).status, 403);
+    assert.equal((await alice('GET', '/api/tasks/trash')).body.tasks.length, 2);
+    assert.equal((await permanent(taskId, await batch(taskId))).status, 200);
+  });
+
+  test('private-request descendants cannot be purged through a writable parent', async () => {
+    const child = await create('Private request', taskId);
+    const { db } = await import('../lib/db.js');
+    const s = await import('@lucidity/db');
+    const { uuidv7 } = await import('uuidv7');
+    const orgId = uuidv7();
+    await db.insert(s.organizations).values({ id: orgId, name: 'Private requests', handle: 'trash-privacy', createdBy: ALICE.id, inviteToken: 'trash-privacy' });
+    await db.insert(s.requests).values({ id: uuidv7(), taskId: child.id, organizationId: orgId, isPrivate: true });
+    await alice('DELETE', `/api/tasks/${taskId}`);
+    assert.equal((await permanent(taskId, await batch(taskId), bob)).status, 403);
+    assert.equal((await alice('GET', '/api/tasks/trash')).body.tasks.length, 2);
+    assert.equal((await permanent(taskId, await batch(taskId))).status, 200);
+  });
+
+  test('restore and permanent delete serialize without resurrecting purged content', async () => {
+    await alice('DELETE', `/api/tasks/${taskId}`);
+    const deletionBatchId = await batch(taskId);
+    const [restored, removed] = await Promise.all([
+      alice('POST', `/api/tasks/${taskId}/restore`), permanent(taskId, deletionBatchId),
+    ]);
+    if (removed.status === 200) {
+      assert.equal(restored.status, 404);
+      assert.equal((await alice('GET', `/api/tasks/${taskId}`)).status, 404);
+    } else {
+      assert.equal(removed.status, 409);
+      assert.equal(restored.status, 200);
+      assert.equal(restored.body.task.id, taskId);
+      assert.ok(restored.body.tasks.every((task: any) => task?.id));
+      assert.equal((await alice('GET', `/api/tasks/${taskId}`)).status, 200);
+    }
+  });
+
+  test('retention includes the exact 30-day boundary and never expires completed tasks', async () => {
+    const complete = await create('Completed indefinitely');
+    await alice('PATCH', `/api/tasks/${complete.id}`, { status: 'completed' });
+    await alice('DELETE', `/api/tasks/${taskId}`);
+    const { db, withDatabaseTransaction } = await import('../lib/db.js');
+    const { sql } = await import('@lucidity/db');
+    const { purgeExpiredTasks } = await import('../lib/taskTrash.js');
+    await withDatabaseTransaction(async () => {
+      await db.execute(sql`SELECT set_config('lucidity.task_lifecycle', 'restore', true)`);
+      await db.execute(sql`UPDATE tasks SET deleted_at = now() - interval '30 days' + interval '1 millisecond' WHERE id = ${taskId}`);
+      assert.equal(await purgeExpiredTasks(), 0);
+      await db.execute(sql`UPDATE tasks SET deleted_at = now() - interval '30 days' WHERE id = ${taskId}`);
+      assert.equal(await purgeExpiredTasks(), 1);
+    });
+    assert.equal((await alice('GET', `/api/tasks/${complete.id}`)).body.status, 'completed');
+  });
+
 });

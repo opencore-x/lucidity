@@ -1,4 +1,5 @@
 import { codingActivityRelay } from '../liveActivities/service.js';
+import { CodingProgressAlerts } from './codingProgressAlerts.js';
 import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
 import type { WebSocket as NodeWebSocket } from 'ws';
@@ -46,6 +47,10 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
  */
 
 const registry = new RoomRegistry();
+const codingAlerts = new CodingProgressAlerts(async (alert) => {
+  const { sendCodingProgressPush } = await import('../lib/codingProgressPush.js');
+  await sendCodingProgressPush(alert);
+});
 let accountEpoch = 0;
 export function closeAccountConnections(userId: string): void {
   accountEpoch++;
@@ -148,6 +153,7 @@ export function createRoomHandler(
   upgradeWebSocket: UpgradeWebSocket<NodeWebSocket>,
   authenticate: RoomAuthenticator = defaultAuthenticate,
   computers: ComputerStore = computerStore,
+  progressAlerts: Pick<CodingProgressAlerts, 'receive'> = codingAlerts,
 ) {
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
@@ -322,6 +328,9 @@ export function createRoomHandler(
             }
           } catch { /* ordinary opaque frame */ }
         }
+        if (role === 'daemon' && identity && controlText.includes('coding_progress')) {
+          try { void progressAlerts.receive(userId, identity.id, JSON.parse(controlText)); } catch { /* malformed frame */ }
+        }
         if (role === 'daemon' && captureBridge.receive(userId, data)) return;
         // Only the active authenticated daemon may publish computer metadata.
         if (
@@ -361,7 +370,7 @@ export function createRoomHandler(
           if (state !== 'ready') {
             let request: { id?: string; kind?: string; targetId?: string; command?: { action?: string } } = {};
             try { request = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)) ?? {}; } catch {}
-            const control = ['cancel', 'permission', 'steer', 'queue-control', 'pull'].includes(request.kind ?? '')
+            const control = ['cancel', 'permission', 'steer', 'queue-control', 'pull', 'progress-check'].includes(request.kind ?? '')
               || (request.kind === 'automation' && request.command?.action === 'cancel');
             if (!control) {
               if (typeof request.id === 'string') ws.send(JSON.stringify({ type: 'error', requestId: request.id,

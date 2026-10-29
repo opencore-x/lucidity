@@ -1,4 +1,4 @@
-import { ArtifactSchema, withArtifact } from '@lucidity/shared';
+import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
@@ -32,6 +32,10 @@ export function workerRunMessages(
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
     message.lastSeq = seq;
+    if (frame.type === 'coding_progress') {
+      const progress = CodingProgressSchema.safeParse(frame.progress);
+      if (progress.success) message.progress = progress.data;
+    }
     if (frame.type === 'artifact') {
       const parsed = ArtifactSchema.safeParse(frame.artifact);
       if (parsed.success) message.artifacts = withArtifact(message.artifacts, parsed.data);

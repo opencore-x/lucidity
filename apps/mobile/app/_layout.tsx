@@ -267,6 +267,7 @@ function Routes() {
             what you were invited to". */}
         <Stack.Screen name="coding-activity" options={{ title: 'Coding session' }} />
         <Stack.Screen name="invite/[token]" options={{ title: 'Invitation' }} />
+        <Stack.Screen name="task/[id]" options={{ title: 'Shared task', headerBackButtonDisplayMode: 'minimal' }} />
       </Stack>
 
       {/* Single global native sheets (replace per-screen mounts) */}

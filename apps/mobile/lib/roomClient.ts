@@ -1,3 +1,4 @@
+import { CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
@@ -217,6 +218,7 @@ export interface AskCallbacks {
     },
     seq?: number
   ) => void;
+  onCodingProgress?: (progress: CodingProgress, seq?: number) => void;
   onApprovalResolved?: (id: string, seq?: number) => void;
   /** A streamed token. `seq` is the frame's daemon-authored sequence number (absent from an
    *  older daemon) — the caller persists it as the turn's high-water mark so a later `pull`
@@ -354,6 +356,7 @@ type RNWebSocketCtor = new (
 
 function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
+  if (t === 'coding_progress' && !CodingProgressSchema.safeParse(m.progress).success) return null;
   if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
     typeof m.requestId === 'string' &&
@@ -362,6 +365,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'session' ||
       t === 'approval_request' ||
       t === 'approval_resolved' ||
+      t === 'coding_progress' ||
       t === 'delta' ||
       t === 'done' ||
       t === 'error' ||
@@ -1190,6 +1194,7 @@ export class LucidRoomClient {
 
   private control(
     payload:
+      | { kind: 'progress-check'; targetId: string }
       | { kind: 'steer'; targetId: string; prompt: string }
       | { kind: 'queue-control'; targetId: string; action: 'cancel' | 'steer'; activeId?: string }
       | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' }
@@ -1211,6 +1216,9 @@ export class LucidRoomClient {
   }
   controlQueued(targetId: string, action: 'cancel' | 'steer', activeId?: string): Promise<void> {
     return this.control({ kind: 'queue-control', targetId, action, activeId });
+  }
+  checkProgress(targetId: string): Promise<void> {
+    return this.control({ kind: 'progress-check', targetId });
   }
   permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
@@ -1645,6 +1653,9 @@ export class LucidRoomClient {
         this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
     } else if (ev.type === 'session') {
       cb.onSession?.(ev.sessionId, seq);
+    } else if (ev.type === 'coding_progress') {
+      this.clearTimeout(ev.requestId);
+      cb.onCodingProgress?.(ev.progress, seq);
     } else if (ev.type === 'approval_request') {
       this.clearTimeout(ev.requestId);
       cb.onApproval?.(ev, seq);

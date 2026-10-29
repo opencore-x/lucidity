@@ -18,7 +18,7 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
   let eligible = true;
   const reminderAt = new Date(Date.now() + 60000);
   const mocks: Record<string, unknown> = {
-    'expo-notifications': { setNotificationHandler() {}, AndroidImportance: { HIGH: 4 }, SchedulableTriggerInputTypes: { DATE: 'date' },
+    'expo-notifications': { setNotificationHandler() {}, AndroidImportance: { HIGH: 4, DEFAULT: 3 }, SchedulableTriggerInputTypes: { DATE: 'date' },
       getPermissionsAsync: () => permissions(), requestPermissionsAsync: () => { prompts++; return permissions(); },
       getExpoPushTokenAsync: () => token(), setNotificationChannelAsync: async (id: string) => { channels.push(id); },
       getAllScheduledNotificationsAsync: async () => [...scheduled.values()],
@@ -28,7 +28,8 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
     'expo-secure-store': { getItemAsync: async (key: string) => storage.get(key) ?? null,
       setItemAsync: async (key: string, value: string) => { storage.set(key, value); }, deleteItemAsync: async (key: string) => { storage.delete(key); } },
     'expo-constants': { default: { easConfig: { projectId: 'test-project' }, expoConfig: { ios: { bundleIdentifier: 'com.lucidity.app.dev' }, android: { package: 'com.lucidity.app.dev' } } } },
-    'react-native': { Platform: { OS: platform }, Alert: { alert: (...args: unknown[]) => alerts.push(args) } },
+    './codingProgressNotification': { viewingCodingNotification: () => false },
+    'react-native': { AppState: { currentState: 'active' }, Platform: { OS: platform }, Alert: { alert: (...args: unknown[]) => alerts.push(args) } },
     uuidv7: { uuidv7: () => 'device-id' },
     '@/api/client': { getApiUrl: () => 'https://example.test', apiClient: async () => ({ tasks: eligible ? [{ id: 'task', reminderAt }] : [] }),
       apiFetch: async (url: string, options: RequestInit) => { requests.push({ url, ...options }); return request(); } },
@@ -142,7 +143,7 @@ test('Android registers its package for permitted repeating reminders without a 
   const f = setup(undefined, 'android');
   f.api.setReminderAccount('alice');
   await f.api.reconcileSavedTaskReminder({ id: 'task', title: 'Birthday', recurringReminder: { daysBefore: 1, time: '22:00' } } as any);
-  assert.deepEqual(f.channels, ['task-reminders', 'task-mentions']);
+  assert.deepEqual(f.channels, ['task-reminders', 'coding-progress', 'task-mentions']);
   assert.equal(JSON.parse(f.requests[0].body).appId, 'com.lucidity.app.dev');
   assert.equal(f.scheduled.size, 0);
   assert.equal(f.alerts.length, 0);

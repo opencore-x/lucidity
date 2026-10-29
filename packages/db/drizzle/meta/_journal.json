@@ -579,8 +579,15 @@
     {
       "idx": 82,
       "version": "7",
+      "when": 1793258988876,
+      "tag": "0082_task_permanent_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
       "when": 1793259854645,
-      "tag": "0082_coding_live_activities",
+      "tag": "0083_coding_live_activities",
       "breakpoints": true
     }
   ]

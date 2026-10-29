@@ -26,7 +26,7 @@ export class LiveTurns {
     if (input.signal?.aborted) abort();
     else input.signal?.addEventListener('abort', abort, { once: true });
     let timedOut = false;
-    const timer = setTimeout(() => {
+    const timer = input.timeoutMs === null ? undefined : setTimeout(() => {
       timedOut = true;
       abort();
     }, input.timeoutMs ?? 120_000);
