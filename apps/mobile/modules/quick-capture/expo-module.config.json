@@ -1,7 +1,16 @@
 {
-  "platforms": ["apple"],
+  "platforms": [
+    "apple"
+  ],
   "apple": {
-    "modules": ["QuickCaptureModule", "WatchCaptureModule"],
-    "appDelegateSubscribers": ["WatchCaptureAppDelegateSubscriber"]
+    "modules": [
+      "QuickCaptureModule",
+      "WatchCaptureModule",
+      "CodingActivityModule"
+    ],
+    "appDelegateSubscribers": [
+      "WatchCaptureAppDelegateSubscriber",
+      "CodingActivityAppDelegateSubscriber"
+    ]
   }
 }
