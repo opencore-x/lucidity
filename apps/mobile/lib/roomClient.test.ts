@@ -1370,3 +1370,22 @@ test('progress notices are validated and deduplicated without entering the answe
   assert.deepEqual(answers, ['Finished']);
   assert.equal(socket().sent.some(frame => JSON.parse(frame).kind === 'cancel'), false);
 });
+
+test('unsolicited worktree updates are schema-validated and bound to the connected computer', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const computerId = client.getComputerPresence()!.computer!.id;
+  const received: unknown[] = [];
+  const unsubscribe = client.subscribeWorkspaces((snapshot, id) => received.push({ snapshot, id }));
+  const snapshot = { workers: [], operations: [], scope: { repoIds: ['repo'], revision: 1 } };
+  socket().message({ kind: 'workspace-update', computerId: 'wrong', snapshot });
+  socket().message({ kind: 'workspace-update', computerId, snapshot: { workers: 'invalid' } });
+  socket().message({ kind: 'workspace-update', computerId, snapshot: { workers: [] } });
+  assert.equal(received.length, 0);
+  socket().message({ kind: 'workspace-update', computerId, snapshot });
+  assert.deepEqual(received, [{ snapshot, id: computerId }]);
+  unsubscribe();
+  socket().message({ kind: 'workspace-update', computerId, snapshot });
+  assert.equal(received.length, 1);
+});

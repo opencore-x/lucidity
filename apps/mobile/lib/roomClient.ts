@@ -1,4 +1,4 @@
-import { CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
+import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
@@ -517,6 +517,11 @@ export type ProviderSwitchFields = {
 
 export class LucidRoomClient {
   private computerPresence: ComputerPresence | null = null;
+  private workspaceListeners = new Set<(snapshot: WorkspaceUpdateSnapshot, computerId: string) => void>();
+  subscribeWorkspaces(listener: (snapshot: WorkspaceUpdateSnapshot, computerId: string) => void): () => void {
+    this.workspaceListeners.add(listener);
+    return () => { this.workspaceListeners.delete(listener); };
+  }
   availability(feature = 'ask', provider?: ComputerProvider) {
     return computerAvailability(
       this.computerPresence,
@@ -1582,9 +1587,16 @@ export class LucidRoomClient {
       return;
     }
 
-    // Daemon-pushed repo list (#121 follow-up). Unsolicited — no requestId — so, like the
-    // attention board above, it must be caught here before the seq dedup and pending-request
-    // lookup below (both key on requestId). A dropped push heals on the next `repos` poll.
+    // Workspace and repo pushes have no requestId. Handle them before per-turn lookup;
+    // complete list refreshes repair missed pushes on reconnect and foreground.
+    if (msg.kind === 'workspace-update') {
+      const parsed = WorkspaceSnapshotSchema.safeParse(msg.snapshot);
+      if (parsed.success && parsed.data.scope && typeof msg.computerId === 'string' &&
+        msg.computerId === this.computerPresence?.computer?.id) {
+        for (const listener of this.workspaceListeners) listener(parsed.data, msg.computerId);
+      }
+      return;
+    }
     if (msg.kind === 'repos' && typeof msg.requestId !== 'string') {
       const repos = Array.isArray(msg.repos) ? (msg.repos as RepoRow[]) : [];
       this.opts.onReposPush?.(repos);

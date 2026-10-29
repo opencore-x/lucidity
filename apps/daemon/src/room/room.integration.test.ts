@@ -1,7 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -810,5 +810,40 @@ test('managed readiness requires a matching relay probe and is lost on disconnec
   } finally {
     client.stop(); await client.drain(); wss.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('agent lifecycle requests push authoritative worktree state without a phone request', { timeout: 10000 }, async () => {
+  const { WorkspaceRegistry } = await import('../coding/workspaceRegistry.js');
+  const { server, wss, port } = await startTestServer();
+  const store = tmpTurnStore();
+  const workerId = rid(1900);
+  store.runtime.set('workers', workerId, { workerId, repoId: 'repo', title: 'Fixture', brief: '', workspaceId: workerId,
+    conversationId: 'fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  const root = mkdtempSync(join(tmpdir(), 'lifecycle-room-'));
+  mkdirSync(join(root, '.git'));
+  const registry = new WorkspaceRegistry(store.runtime, () => [{ id: 'repo', path: root }]);
+  let receive!: (value: Record<string, any>) => void;
+  const received = new Promise<Record<string, any>>(resolve => { receive = resolve; });
+  wss.on('connection', ws => {
+    ws.on('message', raw => {
+      const frame = JSON.parse(raw.toString());
+      if (frame.type === 'computer_hello') registry.requestLifecycle({ action: 'archive', id: rid(1901), repoId: 'repo', workerId });
+      if (frame.kind === 'workspace-update') receive(frame);
+    });
+  });
+  const client = startRoomClient({ computerId: 'lifecycle-mac', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: store, workspaces: registry, logger: () => {} });
+  try {
+    const frame = await received;
+    assert.equal(frame.computerId, 'lifecycle-mac');
+    assert.equal(frame.requestId, undefined);
+    assert.deepEqual(frame.snapshot.scope.repoIds, ['repo']);
+    assert.equal(frame.snapshot.operations[0].state, 'waiting');
+    assert.equal((await registry.command({ action: 'list' })).operations?.[0]?.state, 'waiting');
+  } finally {
+    client.stop(); await client.drain(); wss.close();
+    rmSync(root, { recursive: true, force: true });
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });

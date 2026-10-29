@@ -320,3 +320,13 @@ The 29 October comment refinement moves model and client strings into the menu w
 ## Separate menu information from menu actions
 
 The 29 October follow-up found that four disabled attribution rows still competed visually with Share and Report. Render that metadata as the SwiftUI menu section title, which uses the system's smaller information style, or a small Compose text block above the actions. Verify the actual popup: native menu labels do not necessarily retain arbitrary view font styling. Keep relative timestamps beside the author so secondary metadata does not consume another comment row.
+
+## Keep compact lifecycle toasts short
+
+In task #548's native worktree preview, a title plus the full waiting explanation
+truncated before the user could understand the status. Use a short status in the
+existing compact toast and offer Details for the worktree name and explanation.
+Keep the full reason in the chat notice as well. Verify both the transition and
+its action: archive Undo must restore the same worker, while deletion must not
+inherit an Undo action from an earlier archive receipt. The isolated
+`scripts/worktree-lifecycle-preview` drives the production hook, toast and FAB.

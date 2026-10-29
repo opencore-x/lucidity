@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -72,4 +72,41 @@ test('local chat waiting for its lane does not start after an update pause', asy
   await occupied;
   assert.match(await response.text(), /new work is paused/);
   assert.equal(calls, 0);
+});
+
+test('worktree gateway authenticates, validates, and durably acknowledges without waiting for execution', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-worktree-gateway-'));
+  mkdirSync(join(directory, '.git'));
+  const { RuntimeStore } = await import('../runtimeStore.js');
+  const { WorkspaceRegistry } = await import('../coding/workspaceRegistry.js');
+  const { uuidv7 } = await import('uuidv7');
+  const store = new RuntimeStore(join(directory, 'runtime.sqlite'));
+  const workerId = uuidv7();
+  store.set('workers', workerId, { workerId, repoId: 'repo', title: 'Fixture', brief: '', workspaceId: workerId,
+    conversationId: 'fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  const workspaces = new WorkspaceRegistry(store, () => [{ id: 'repo', path: directory }]);
+  const admission = new WorkAdmission(); admission.resume();
+  const server = createChatServer({ admission, workspaces, token: 'test-token',
+    config: { vaultPath: directory } as DaemonConfig,
+    executor: { name: 'fixture', run: async () => { throw new Error('Unexpected inference'); } },
+  });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    store.close(); rmSync(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/worktrees`;
+  const send = (body: unknown, token = 'test-token') => fetch(url, { method: 'POST',
+    headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  assert.equal((await send({ action: 'list' }, 'wrong-token')).status, 401);
+  assert.equal((await send({ action: 'delete', workerId })).status, 400);
+  const request = { action: 'archive', id: uuidv7(), repoId: 'repo', workerId };
+  const response = await send(request);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).operation.state, 'waiting');
+  assert.equal(workspaces.list()[0]?.state, 'ready');
+  assert.equal((await (await send({ action: 'list' })).json()).operations[0].id, request.id);
+  await admission.pause();
+  assert.equal((await send({ ...request, id: uuidv7() })).status, 400);
 });

@@ -99,6 +99,7 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
             LUCIDITY_API_KEY: config.apiKey,
             LUCIDITY_API_URL: config.apiUrl,
             LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
+            LUCIDITY_WORKTREE_TOOLS: '1',
             LUCIDITY_ARTIFACT_SOURCE_ROOTS: JSON.stringify([
               ...config.repos.map((repo) => repo.path), ...config.repoRoots,
               join(homedir(), '.lucidity', 'worktrees'),
