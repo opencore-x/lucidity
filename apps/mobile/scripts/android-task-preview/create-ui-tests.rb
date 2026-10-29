@@ -12,4 +12,6 @@ project.save
 scheme = Xcodeproj::XCScheme.new
 scheme.add_build_target(target)
 scheme.add_test_target(target)
+scheme.test_action.should_use_launch_scheme_args_env = false
+scheme.test_action.environment_variables = Xcodeproj::XCScheme::EnvironmentVariables.new([{ key: "TASK_PREVIEW_URL", value: ENV.fetch("TASK_PREVIEW_URL", "localhost:8099"), enabled: true }])
 scheme.save_as(project.path, 'TaskSheetUITests', true)

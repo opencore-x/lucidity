@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, truncate } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink, truncate } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { ARTIFACT_MAX_BYTES, artifactFromToolResult, ArtifactSchema } from '@lucidity/shared';
@@ -49,6 +49,33 @@ test('outside sources, source links, destination links and oversized files are r
   await truncate(source, ARTIFACT_MAX_BYTES + 1);
   await assert.rejects(saveArtifact(f.vault, source, f), /100 MB/);
   assert.equal(await readFile(outside, 'utf8'), 'private');
+});
+
+test('daily folders group concurrent attachments without replacing existing files or user edits', async (t) => {
+  const f = await fixture(t);
+  const source = join(f.checkout, 'Screen.png');
+  await writeFile(source, 'original');
+  const first = await saveArtifact(f.vault, source, f);
+  assert.match(first.path, /^Artifacts\/Coding\/\d{4}-\d{2}-\d{2}\/Screen\.png$/);
+  await writeFile(join(f.vault, first.path), 'user edit');
+  const copies = await Promise.all(Array.from({ length: 8 }, async (_, index) => {
+    const folder = join(f.checkout, String(index));
+    await mkdir(folder);
+    const source = join(folder, 'Screen.png');
+    const content = `screenshot ${index}`;
+    await writeFile(source, content);
+    return { artifact: await saveArtifact(f.vault, source, f), content };
+  }));
+  assert.equal(new Set([first.path, ...copies.map(({ artifact }) => artifact.path)]).size, 9);
+  for (const { artifact, content } of copies) {
+    assert.equal(dirname(artifact.path), dirname(first.path));
+    assert.equal(artifact.name, 'Screen.png');
+    assert.ok(artifact.path.endsWith('.png'));
+    assert.equal(await readFile(join(f.vault, artifact.path), 'utf8'), content);
+    assert.equal(artifact.id, createHash('sha256').update(content).digest('hex'));
+  }
+  assert.equal(await readFile(join(f.vault, first.path), 'utf8'), 'user edit');
+  assert.deepEqual(await readdir(join(f.vault, 'Artifacts', 'Coding')), [dirname(first.path).split('/').at(-1)]);
 });
 
 test('receipts reject traversal and never interpret arbitrary tool prose as an artifact', () => {

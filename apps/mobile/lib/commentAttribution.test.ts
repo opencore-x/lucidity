@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Comment } from '@lucidity/shared';
-import { commentAgent, commentAuthorLabel, commentLucidRequester } from './commentAttribution';
+import { commentAgent, commentAuthorLabel, commentAuthorName, commentAttributionDetails, commentLucidRequester } from './commentAttribution';
 
 const comment = {
   authorKind: 'agent',
@@ -50,6 +50,11 @@ test('model and host are displayed independently without guessing a logo', () =>
   const row = { ...comment, agentModel: 'GPT-6 Astra', agentClient: 'Conductor' };
   assert.equal(commentAuthorLabel(row, 'Unknown'), '@alex · via GPT-6 Astra (Conductor)');
   assert.equal(commentAgent(row)?.provider, null);
+  assert.equal(commentAuthorName(row, 'Unknown'), '@alex');
+  assert.deepEqual(commentAttributionDetails(row), ['@alex', 'Via AI', 'Model: GPT-6 Astra', 'Client: Conductor']);
+  assert.deepEqual(commentAttributionDetails({ ...row, agentProvider: 'codex', authorName: 'Alex Morgan' }),
+    ['Alex Morgan (@alex)', 'Via Codex', 'Model: GPT-6 Astra', 'Client: Conductor']);
+  assert.deepEqual(commentAttributionDetails({ ...row, authorKind: 'human' }), ['@alex']);
   assert.equal(commentAgent({ ...row, agentProvider: 'codex' })?.provider, 'codex');
   assert.equal(commentAuthorLabel({ ...row, authorKind: 'human' }, 'Unknown'), '@alex');
 });

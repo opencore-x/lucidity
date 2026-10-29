@@ -22,10 +22,27 @@ export function commentAgent(comment: Pick<Comment, 'authorKind' | 'agentProvide
   }
 }
 
+/** Compact row label; the provider mark carries the AI attribution. */
+export function commentAuthorName(comment: Comment, fallbackName: string): string {
+  return comment.authorHandle ? `@${comment.authorHandle}` : comment.authorName || fallbackName;
+}
+
+/** Preserve explicit metadata in the menu without inferring a provider from a model or host. */
+export function commentAttributionDetails(comment: Comment): string[] {
+  const who = commentAuthorName(comment, 'Unknown author');
+  const details = [comment.authorName && comment.authorHandle
+    ? `${comment.authorName} (${who})` : who];
+  const agent = commentAgent(comment);
+  if (agent) {
+    details.push(`Via ${agent.name}`);
+    if (comment.agentModel) details.push(`Model: ${comment.agentModel}`);
+    if (comment.agentClient) details.push(`Client: ${comment.agentClient}`);
+  }
+  return details;
+}
+
 export function commentAuthorLabel(comment: Comment, fallbackName: string): string {
-  const who = comment.authorHandle
-    ? `@${comment.authorHandle}`
-    : comment.authorName || fallbackName;
+  const who = commentAuthorName(comment, fallbackName);
   const agent = commentAgent(comment);
   if (!agent) return who;
   if (comment.lucidInvocation) return `${who} · via Lucid`;
