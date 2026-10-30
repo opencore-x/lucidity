@@ -1492,7 +1492,7 @@ export function ChatSurface({
           </VStack>
         </ScrollView>
         </React.Profiler>
-        {messages.length === 0 && !transcriptOverride && emptyTip ? (
+        {messages.length === 0 && !transcriptOverride && emptyTip && !keyboardUp ? (
           <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
             bottomInset={readOnly ? 24 : composerHeight + liftInset + 24 + (wide ? 0 : fabStackHeight + BOTTOM_STACK_SPACING)} />
         ) : null}
