@@ -2,7 +2,9 @@ const config = require('../chat-switch-preview/metro.config.cjs');
 const path = require('node:path');
 const resolve = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, name, platform) => {
-  if (['@/lib/roomClient', '@/stores/computerStore'].includes(name))
+  if (name === 'expo-router')
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'router.ts') };
+  if (['@/lib/roomClient', '@/stores/computerStore', '@/hooks/useComputerUpdates'].includes(name))
     return { type: 'sourceFile', filePath: path.join(__dirname, 'mocks.ts') };
   return resolve(context, name, platform);
 };

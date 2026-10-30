@@ -18,6 +18,8 @@ import {
   fabGlass,
 } from '../../components/native/lucidChat';
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
+import { ChatGlow } from '../../components/native/ChatGlow';
+import { StatusBanner } from '../../components/native/StatusBanner';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
 import { BAR_RESERVED, BAR_SAFE_AREA_OVERLAP, TAB_BAR_BOTTOM_PADDING } from '../../components/tabbar/barGeometry';
@@ -40,7 +42,7 @@ function Menu({ navigation }: any) {
           setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')
         }
       />
-      {['Main', 'Worktree', 'Setup failed'].map((state) => (
+      {['Main', 'Worktree', 'Loading Main', 'Creating worktree', 'Running setup', 'Setup failed', 'History'].map((state) => (
         <Button
           key={state}
           title={state}
@@ -54,20 +56,24 @@ function Chat({ navigation, route }: any) {
   const { colorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
   const state = route.params.state;
-  const [messages, setMessages] = React.useState<any[]>([]);
+  const main = state === 'Main' || state === 'Loading Main';
+  const preparing = state === 'Creating worktree' || state === 'Running setup';
+  const [messages, setMessages] = React.useState<any[]>(() => state === 'History'
+    ? Array.from({ length: 30 }, (_, i) => ({ id: `history-${i}`, role: 'user', state: 'done', text: `Earlier message ${i}. Review the keyboard and keep the draft while scrolling.` })) : []);
   React.useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: () => (
         <HeaderTitle
           title="lucidity"
-          subtitle={state === 'Main' ? 'Main' : 'Worktree'}
+          subtitle={main ? 'Main' : 'Worktree'}
           scheme={colorScheme}
         />
       ),
     });
-  }, [state, colorScheme, navigation]);
+  }, [main, colorScheme, navigation]);
   return (
     <View style={{ flex: 1 }}>
+      <ChatGlow active={preparing} scheme={colorScheme} variant="create" />
       <ChatSwitchTransition scheme={colorScheme}>
         {(onReady) => (
           <ChatSurface
@@ -75,11 +81,11 @@ function Chat({ navigation, route }: any) {
             messages={messages}
             sending={false}
             emptyHint=""
-            draftKey={`empty-${state}`}
+            draftKey={`empty-${main ? 'main' : 'worktree'}`}
             emptyTip={
               state === 'Setup failed'
                 ? undefined
-                : state === 'Main'
+                : main
                   ? 'Try a worktree for independent work'
                   : 'Ask Lucid to review your changes'
             }
@@ -107,7 +113,7 @@ function Chat({ navigation, route }: any) {
             topInset={insets.top + 44}
             bottomInset={BAR_RESERVED}
             placeholder={
-              state === 'Main'
+              main
                 ? 'You are working in main checkout'
                 : 'You are working in a worktree'
             }
@@ -130,6 +136,10 @@ function Chat({ navigation, route }: any) {
           />
         )}
       </ChatSwitchTransition>
+      <StatusBanner state="healthy" activityLabel={preparing
+        ? state === 'Running setup' ? 'Running worktree setup…' : 'Preparing worktree…'
+        : undefined} machine="Preview computer" topInset={insets.top + 44}
+        onReconnect={() => {}} colorScheme={colorScheme} />
       <View accessible accessibilityLabel="Preview bottom navigation" pointerEvents="none"
         style={{ position: 'absolute', left: 16, right: 16,
           bottom: Math.max(0, insets.bottom + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP),
