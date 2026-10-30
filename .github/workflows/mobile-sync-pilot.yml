@@ -1,13 +1,7 @@
 name: Mobile sync pilot
 
 on:
-  pull_request:
-    paths:
-      - 'spikes/mobile-sync/**'
-      - '.github/workflows/mobile-sync-pilot.yml'
-      - 'apps/mobile/lib/local-sync/**'
-      - 'apps/mobile/lib/request-timeout.ts'
-      - 'packages/shared/src/**'
+  workflow_call:
   workflow_dispatch:
     inputs:
       include_watermelon:

@@ -1,0 +1,45 @@
+name: Package API candidate
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: lucidity_api_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:local-test-only@127.0.0.1:5432/lucidity_api_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Build, test migrations and package Linux release
+        run: bash infra/api/build-release.sh "$RUNNER_TEMP/api-release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-release-${{ github.sha }}
+          path: ${{ runner.temp }}/api-release/*
+          if-no-files-found: error
+          retention-days: 7

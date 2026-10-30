@@ -27,88 +27,48 @@ on:
       - '!**/AGENTS.md'
       - '!**/CLAUDE.md'
       - '!**/docs/**'
-  pull_request:
-    paths:
-      - 'apps/api/**'
-      - 'packages/db/**'
-      - 'packages/decisions/**'
-      - 'packages/shared/**'
-      - 'packages/typescript-config/**'
-      - 'infra/api/**'
-      - '.github/workflows/api-deploy.yml'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - '.npmrc'
-      - '.pnpmfile.cjs'
-      - '.node-version'
-      - '.nvmrc'
-      - '.tool-versions'
-      - 'patches/**'
-      - 'turbo.json'
-      - 'tsconfig*.json'
-      - '!**/README*'
-      - '!**/CHANGELOG*'
-      - '!**/AGENTS.md'
-      - '!**/CLAUDE.md'
-      - '!**/docs/**'
   workflow_dispatch:
     inputs:
       deploy:
-        description: Deploy after checks (main only; false builds and tests only)
+        description: Deploy the approved candidate archive (main only; false checks approval only)
         type: boolean
         default: true
 
 permissions:
   contents: read
+  actions: read
 
-# Serialize the whole production run, including builds. Never cancel an active migration.
+# Serialize production approval and deployment. Never cancel an active migration.
 concurrency:
   group: api-deploy-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: local-test-only
-          POSTGRES_DB: lucidity_api_test
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      TEST_DATABASE_URL: postgresql://postgres:local-test-only@127.0.0.1:5432/lucidity_api_test
+  approved:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.receipt.outputs.run_id }}
+      revision: ${{ steps.receipt.outputs.revision }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Validate manual deployment target
-        if: github.event_name == 'workflow_dispatch' && inputs.deploy
-        run: test "$GITHUB_REF" = refs/heads/main
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
-          cache: pnpm
-      - name: Build, test migrations and package Linux release
-        run: bash infra/api/build-release.sh "$RUNNER_TEMP/api-release"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: api-release-${{ github.sha }}
-          path: ${{ runner.temp }}/api-release/*
-          if-no-files-found: error
-          retention-days: 7
+          node-version: 22
+      - name: Find the passing receipt for this exact production source
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          import { assertRelease } from './scripts/prerelease/verify.mjs';
+          const receipt = assertRelease('api');
+          appendFileSync(process.env.GITHUB_OUTPUT, `run_id=${receipt.runId}\nrevision=${receipt.commit}\n`);
+          JS
 
   deploy:
-    needs: build
+    needs: approved
     if: >-
       github.repository == 'opencore-x/lucidity' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy))
@@ -116,6 +76,7 @@ jobs:
     environment: production-api
     timeout-minutes: 20
     env:
+      SOURCE_REVISION: ${{ needs.approved.outputs.revision }}
       API_DEPLOY_HOST: ${{ vars.API_DEPLOY_HOST }}
       API_DEPLOY_USER: ${{ vars.API_DEPLOY_USER || 'deploy' }}
       API_FIREWALL_ID: ${{ vars.API_FIREWALL_ID }}
@@ -128,7 +89,9 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          name: api-release-${{ github.sha }}
+          name: api-release-${{ needs.approved.outputs.revision }}
+          run-id: ${{ needs.approved.outputs.run_id }}
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/api-release
       - name: Configure verified SSH access
         env:
@@ -149,7 +112,7 @@ jobs:
       - name: Upload, migrate and deploy the verified release
         run: |
           cd "$RUNNER_TEMP/api-release"
-          archive="lucidity-api-$GITHUB_SHA.tar.gz"
+          archive="lucidity-api-$SOURCE_REVISION.tar.gz"
           sha256sum --check "$archive.sha256"
           digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
           upload="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -162,8 +125,8 @@ jobs:
             if [[ "$attempt" == 12 ]]; then exit 1; fi
             sleep 5
           done
-          scp "${ssh_args[@]}" "$archive" "$target:/opt/apps/lucidity-api/incoming/$GITHUB_SHA-$upload.tar.gz"
-          ssh "${ssh_args[@]}" "$target" bash -s -- "$GITHUB_SHA" "$digest" "$upload" < "$GITHUB_WORKSPACE/infra/api/install-release.sh"
+          scp "${ssh_args[@]}" "$archive" "$target:/opt/apps/lucidity-api/incoming/$SOURCE_REVISION-$upload.tar.gz"
+          ssh "${ssh_args[@]}" "$target" bash -s -- "$SOURCE_REVISION" "$digest" "$upload" < "$GITHUB_WORKSPACE/infra/api/install-release.sh"
           curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 https://api.lucidity.my/
       - name: Remove only this run's temporary SSH rule
         if: always()

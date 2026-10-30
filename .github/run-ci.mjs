@@ -7,9 +7,15 @@ if (!Array.isArray(packages) || !packages.length || packages.some((pkg) => !know
   throw new Error('CI_PACKAGES must contain known workspace names.');
 }
 const filters = packages.map((pkg) => `--filter=${pkg}`);
-const commands = [
-  ['exec', 'turbo', 'run', 'check-types', 'lint', 'test', ...filters],
-];
+const feature = process.env.CI_FEATURE === 'true';
+const commands = feature ? [
+  ['exec', 'turbo', 'run', 'check-types', 'lint', ...filters],
+  // The mobile integration suite is separate; API database tests skip when no
+  // TEST_DATABASE_URL is supplied. Keep their pure unit tests on feature PRs.
+  ['exec', 'turbo', 'run', 'test', ...filters.filter((f) => f !== '--filter=@lucidity/mobile')],
+] : [['exec', 'turbo', 'run', 'check-types', 'lint', 'test', ...filters]];
+if (feature && packages.length === 1 && packages[0] === '@lucidity/mobile') commands.pop();
+if (feature && packages.includes('@lucidity/mobile')) commands.push(['--filter', '@lucidity/mobile', 'test:unit']);
 if (packages.includes('@lucidity/runtime')) commands.unshift(['--filter', '@lucidity/runtime', 'check-runtime-pins']);
 // This cross-package check owns the same test database as the API suite. Run it
 // after Turbo finishes, never concurrently with API fixtures resetting tables.
