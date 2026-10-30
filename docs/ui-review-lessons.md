@@ -2,6 +2,10 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Reset revealed text when steering splits a reply
+
+The 30 October phone report showed earlier progress duplicated below a mid-run instruction until the real reply arrived. The transcript correctly split the text, but the continuation retained its bubble identity and animation state. The reveal loop only advanced when the new target was longer, leaving the old text visible while streaming. The shared `useRevealedText` hook now hides an invalid prefix during render and restarts from the new content on the next frame. Its regression uses the production steering split, fails with the old hook, and covers empty, shorter and equal-length replacements plus interrupted and saved replies. Both platform renderers use the hook; this check does not establish native or physical-device acceptance.
+
 ## Stop isolated previews after native checks
 
 An idle iOS recall preview accumulated enough Metro connections to exhaust the host's ephemeral TCP ports. Unrelated MCP stdio tests then failed with `EADDRNOTAVAIL` even though their authentication and routing were correct. Terminating the test app let the transport suite pass. Check the failing socket's cause and local `TIME_WAIT` destinations before changing production networking, and stop isolated preview apps after collecting evidence.
