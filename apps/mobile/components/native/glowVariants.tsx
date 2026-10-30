@@ -121,8 +121,8 @@ function Curtain({
     transform: [
       { translateX: interpolate(s.value, [0, 1], [-swayPx, swayPx]) },
       { rotate: `${interpolate(s.value, [0, 1], [-tiltDeg, tiltDeg])}deg` },
-      // Center at 10% with a 60% vertical radius: the gradient ends around 70%.
-      { scaleY: ((h * 1.2) / w) * (breathing ? 0.94 + s.value * 0.06 : 1) },
+      // Center at 10% with a 70% vertical radius: the gradient ends around 80%.
+      { scaleY: ((h * 1.4) / w) * (breathing ? 0.94 + s.value * 0.06 : 1) },
       { scaleX: 0.55 },
     ],
     opacity: 0.6 + s.value * 0.4,
