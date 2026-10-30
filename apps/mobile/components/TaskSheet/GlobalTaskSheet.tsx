@@ -27,6 +27,7 @@ import {
   Section,
   DatePicker,
   Menu,
+  Picker,
   ShareLink,
 } from '@expo/ui/swift-ui';
 import {
@@ -64,6 +65,9 @@ import {
   useScrollGeometryChange,
   animation,
   Animation,
+  pickerStyle,
+  tag,
+  controlSize,
 } from '@/lib/ui/modifiers';
 import { useRouter, type Href } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -494,12 +498,15 @@ function TaskTimeline({ taskId, readOnly }: { taskId: string; readOnly: boolean 
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
   const list = taskTimeline(comments.data ?? [], commentsOnly ? [] : activity.data?.pages.flatMap(page => page.events) ?? []);
   return <Section>
-    <HStack spacing={12} modifiers={[listRowBackground('transparent'), listRowSeparator('hidden')]}>
+    <VStack alignment="leading" spacing={10} modifiers={[listRowBackground('transparent'), listRowSeparator('hidden')]}>
       <Text modifiers={[font({ size: 17, weight: 'semibold' })]}>Activity</Text>
-      <Spacer />
-      <Button label="All" onPress={() => setCommentsOnly(false)} modifiers={[buttonStyle('borderless'), font({ weight: commentsOnly ? 'regular' : 'bold' }), accessibilityLabel(`All activity${commentsOnly ? '' : ', selected'}`)]} />
-      <Button label="Comments" onPress={() => setCommentsOnly(true)} modifiers={[buttonStyle('borderless'), font({ weight: commentsOnly ? 'bold' : 'regular' }), accessibilityLabel(`Comments only${commentsOnly ? ', selected' : ''}`)]} />
-    </HStack>
+      <Picker label="Activity filter" selection={commentsOnly ? 'comments' : 'all'}
+        onSelectionChange={value => setCommentsOnly(value === 'comments')}
+        modifiers={[pickerStyle('segmented'), controlSize('large')]}>
+        <Text modifiers={[tag('all')]}>All</Text>
+        <Text modifiers={[tag('comments')]}>Comments</Text>
+      </Picker>
+    </VStack>
     {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
     {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
     {!commentsOnly && activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}

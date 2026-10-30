@@ -97,7 +97,7 @@ final class TaskSheetUITests: XCTestCase {
       if themeButton.exists { themeButton.tap() }
       app.buttons["Open task"].tap()
       XCTAssertTrue(app.buttons["Share task"].waitForExistence(timeout: 15))
-      scrollTaskTo(app, element: app.buttons["All activity, selected"])
+      scrollTaskTo(app, element: app.segmentedControls.buttons["All"])
       scrollTaskTo(app, element: app.buttons["Comment actions"].firstMatch)
       let card = app.buttons["Comment actions"].firstMatch
       let distance = max(0, card.frame.minY - app.frame.height * 0.32)
@@ -186,16 +186,16 @@ final class TaskSheetUITests: XCTestCase {
     let composer = app.buttons["Write a comment…"]
     XCTAssertTrue(composer.waitForExistence(timeout: 15), app.debugDescription)
     XCTAssertTrue(composer.isHittable)
-    let all = app.buttons["All activity, selected"]
+    let all = app.segmentedControls.buttons["All"]
     for _ in 0..<14 { if all.exists && all.isHittable { break }; app.swipeUp() }
     XCTAssertTrue(all.isHittable, app.debugDescription)
     XCTAssertTrue(composer.isHittable)
     capture(app, "task-unified-timeline")
-    app.buttons["Comments only"].tap()
-    XCTAssertTrue(app.buttons["Comments only, selected"].exists)
+    app.segmentedControls.buttons["Comments"].tap()
+    XCTAssertTrue(app.segmentedControls.buttons["Comments"].isSelected)
     XCTAssertFalse(app.buttons["Activity actions"].exists)
     capture(app, "task-comments-filter")
-    app.buttons["All activity"].tap()
+    app.segmentedControls.buttons["All"].tap()
     let actions = app.buttons["Activity actions"].firstMatch
     for _ in 0..<5 { if actions.exists && actions.isHittable { break }; app.swipeUp() }
     XCTAssertTrue(actions.isHittable, app.debugDescription)
@@ -235,7 +235,7 @@ final class TaskSheetUITests: XCTestCase {
       for _ in 0..<5 { if fewer.exists && fewer.isHittable { break }; app.swipeDown() }
       fewer.tap()
       XCTAssertFalse(goal.exists)
-      let all = app.buttons["All activity, selected"]
+      let all = app.segmentedControls.buttons["All"]
       for _ in 0..<8 { if all.exists && all.isHittable { break }; app.swipeUp() }
       let distance = max(0, all.frame.minY - 290)
       if distance > 0 {
@@ -476,14 +476,14 @@ final class TaskSheetUITests: XCTestCase {
       XCTAssertTrue(copy.waitForExistence(timeout: 10), app.debugDescription)
       capture(app, "comment-share-\(theme)")
       copy.tap()
-      let filter = app.buttons["Comments only"]
+      let filter = app.segmentedControls.buttons["Comments"]
       for _ in 0..<12 {
         if filter.exists && filter.isHittable { break }
         app.swipeDown()
       }
       XCTAssertTrue(filter.exists && filter.isHittable, app.debugDescription)
       filter.tap()
-      XCTAssertTrue(app.buttons["Comments only, selected"].exists)
+      XCTAssertTrue(app.segmentedControls.buttons["Comments"].isSelected)
       capture(app, "task-comments-filter-\(theme)")
     }
   }
