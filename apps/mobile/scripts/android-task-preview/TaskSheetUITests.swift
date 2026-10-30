@@ -109,9 +109,10 @@ final class TaskSheetUITests: XCTestCase {
       captureDevice("conversation-\(tablet ? "ipad" : "iphone")-\(theme)-portrait")
       if tablet {
         XCUIDevice.shared.orientation = .landscapeLeft
+        let landscape = NSPredicate { _, _ in app.frame.width > app.frame.height }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: nil)], timeout: 10), .completed)
         XCTAssertTrue(app.staticTexts["Properties"].waitForExistence(timeout: 10))
         captureDevice("conversation-ipad-\(theme)-landscape")
-        XCUIDevice.shared.orientation = .portrait
       }
       let actions = app.buttons.matching(identifier: "Activity actions").allElementsBoundByIndex.first(where: { $0.isHittable }) ?? app.buttons["Activity actions"].firstMatch
       scrollTaskTo(app, element: actions)
@@ -124,7 +125,12 @@ final class TaskSheetUITests: XCTestCase {
       XCTAssertTrue(app.buttons["Share comment"].waitForExistence(timeout: 5))
       XCTAssertTrue(app.buttons["Report comment"].exists)
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
-      if tablet { app.buttons["Close task"].tap() } else { dismissTask(app) }
+      if tablet {
+        app.buttons["Close task"].tap()
+        XCUIDevice.shared.orientation = .portrait
+        let portrait = NSPredicate { _, _ in app.frame.height > app.frame.width }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: portrait, object: nil)], timeout: 10), .completed)
+      } else { dismissTask(app) }
     }
     app.buttons["Open task"].tap()
     let composer = app.buttons["Write a comment…"]

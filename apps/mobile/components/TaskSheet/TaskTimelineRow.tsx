@@ -35,7 +35,8 @@ export function TaskTimelineRow({ last, comment, event, children }: {
   const surface = colorScheme === 'dark' ? '#2C2C2E' : '#E5E5EA';
   const rowModifiers = [
     fixedSize({ horizontal: false, vertical: true }),
-    listRowInsets({ top: 0, bottom: 0, leading: 16, trailing: 16 }),
+    // The inset-grouped List already supplies the outer page margin.
+    listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
     listRowSeparator('hidden'), listRowBackground('transparent'),
   ];
   if (comment) return <VStack alignment="leading" spacing={0} modifiers={rowModifiers}>

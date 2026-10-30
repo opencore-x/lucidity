@@ -368,3 +368,12 @@ intended name. Put the accessibility label on the Button itself and verify the n
 accessibility tree alongside the screenshot. For timeline badges, keep the rail
 behind the circular icon while retaining a separate 44-point touch target; putting
 line segments outside that target creates visible gaps around the icon.
+
+## Count list margins before adding card padding
+
+The 30 October task timeline feedback identified comments and the description as
+too narrow. An inset-grouped List already reserves outer margins; adding 16-point
+row insets and then a padded card shrank the reading area again. Timeline cards
+should use zero horizontal row insets and retain their internal text padding.
+Keep unrelated description styling intact when changing comments: its original
+native row was restored instead of adding another bordered, padded container.

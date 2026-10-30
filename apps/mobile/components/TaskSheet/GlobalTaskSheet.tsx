@@ -1143,11 +1143,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
               <VStack
                 alignment="leading"
                 modifiers={[
-                  frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 14 }),
-                  background(colorScheme === 'dark' ? '#1C1C1E' : '#FFFFFF'),
-                  clipShape('roundedRectangle', 11), padding({ all: 1 }),
-                  background(colorScheme === 'dark' ? '#48484A' : '#D1D1D6', shapes.roundedRectangle({ cornerRadius: 12 })),
-                  listRowBackground('transparent'), listRowSeparator('hidden'),
+                  frame({ maxWidth: Infinity, alignment: 'leading' }),
                   contentShape(shapes.rectangle()),
                   onTapGesture(() => {
                     if (!readOnly) setEditingDesc(true);
