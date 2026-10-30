@@ -52,6 +52,8 @@ import {
   accessibilityLabel,
   clipShape,
   listStyle,
+  listRowBackground,
+  listRowSeparator,
   font,
   textFieldStyle,
   scrollDismissesKeyboard,
@@ -467,7 +469,7 @@ function TaskTimeline({ taskId, readOnly }: { taskId: string; readOnly: boolean 
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
   const list = taskTimeline(comments.data ?? [], commentsOnly ? [] : activity.data?.pages.flatMap(page => page.events) ?? []);
   return <Section>
-    <HStack spacing={12}>
+    <HStack spacing={12} modifiers={[listRowBackground('transparent'), listRowSeparator('hidden')]}>
       <Text modifiers={[font({ size: 17, weight: 'semibold' })]}>Activity</Text>
       <Spacer />
       <Button label="All" onPress={() => setCommentsOnly(false)} modifiers={[buttonStyle('borderless'), font({ weight: commentsOnly ? 'regular' : 'bold' }), accessibilityLabel(`All activity${commentsOnly ? '' : ', selected'}`)]} />
