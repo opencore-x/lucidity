@@ -475,7 +475,7 @@ const UserBubble = React.memo(function UserBubble({
             modifiers={[
               foregroundStyle(BUBBLE_FG[scheme]),
               font({ size: 16 }),
-              padding({ horizontal: 15, vertical: 9 }),
+              padding({ horizontal: 15, vertical: 12 }),
               glassEffect({
                 glass: { variant: 'regular' },
                 shape: 'roundedRectangle',
@@ -775,7 +775,7 @@ const LucidBubble = React.memo(function LucidBubble({
 
   return (
     <CopyContextMenu text={copyText} speakText={msg.text || undefined} dark={dark}>
-      <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
+      <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
         {working
           ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} />)
           : null}

@@ -752,7 +752,7 @@ const LucidBubble = React.memo(function LucidBubble({
       speakText={msg.text || undefined}
       scheme={scheme}
       onTap={onTap}>
-      <View style={styles.leadingColumn}>
+      <View style={[styles.leadingColumn, styles.replyPadding]}>
         {working
           ? msg.approvals?.map((approval) => (
               <ApprovalCard key={approval.id} approval={approval} dark={dark} />
@@ -1704,7 +1704,8 @@ const styles = StyleSheet.create({
   inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   thumbRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
 
-  userBubble: { paddingHorizontal: 15, paddingVertical: 9, borderRadius: 20 },
+  userBubble: { paddingHorizontal: 15, paddingVertical: 12, borderRadius: 20 },
+  replyPadding: { paddingVertical: 3 },
   userText: { fontSize: 16 },
   notice: {
     alignSelf: 'stretch',
