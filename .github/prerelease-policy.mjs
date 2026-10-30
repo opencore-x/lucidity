@@ -13,7 +13,7 @@ export function releaseScope(files) {
     if (/^(packages\/|\.github\/|scripts\/prerelease\/)/.test(file) || !/^(apps\/|infra\/|spikes\/)/.test(file)) return all;
     if (/^(apps\/api\/|infra\/api\/)/.test(file)) scope.api = true;
     if (/^(infra\/powersync\/|apps\/api\/)/.test(file)) scope.sync = true;
-    if (/^(spikes\/mobile-sync\/|apps\/mobile\/lib\/local-sync\/)/.test(file)) scope.pilot = true;
+    if (/^(spikes\/mobile-sync\/|apps\/mobile\/lib\/local-sync\/|apps\/mobile\/lib\/request-timeout\.ts$)/.test(file)) scope.pilot = true;
     if (/^apps\/mobile\//.test(file)) scope.keyboard = true;
     if (/^apps\/mobile\/(watch|modules\/quick-capture)\//.test(file)) scope.watch = true;
     // Unknown infrastructure must receive the full candidate suite.
@@ -23,6 +23,9 @@ export function releaseScope(files) {
 }
 
 export function requireResults(scope, needs) {
+  const jobs = ['verify', 'api', 'sync', 'pilot', 'watch', 'keyboard'];
+  if (!scope || Object.keys(scope).length !== jobs.length || scope.verify !== true ||
+      jobs.some((job) => typeof scope[job] !== 'boolean')) throw new Error('Incomplete candidate scope.');
   if (needs.plan?.result !== 'success') throw new Error('Candidate planning did not pass.');
   for (const [job, required] of Object.entries(scope)) {
     if (required && needs[job]?.result !== 'success') throw new Error(`Required ${job} checks did not pass.`);

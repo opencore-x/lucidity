@@ -75,3 +75,4 @@ jobs:
           path: prerelease-receipt.json
           if-no-files-found: error
           retention-days: 30
+          overwrite: true

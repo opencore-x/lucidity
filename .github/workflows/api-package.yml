@@ -43,3 +43,4 @@ jobs:
           path: ${{ runner.temp }}/api-release/*
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
