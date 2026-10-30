@@ -3,14 +3,16 @@ import { appendFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertRelease } from '../../../scripts/prerelease/verify.mjs';
 
 const mobile = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
 const cli = join(dirname(require.resolve('eas-cli/package.json')), 'bin/run');
 const activeStatuses = ['NEW', 'IN_PROGRESS', 'WAITING', 'ACTION_REQUIRED'];
 
-export function submitBeta(platform, run = execFileSync) {
+export function submitBeta(platform, run = execFileSync, approve = assertRelease) {
   if (!['all', 'android', 'ios'].includes(platform)) throw new Error('Choose all, android or ios.');
+  approve('mobile');
   const call = (args) => JSON.parse(run(process.execPath, [cli, ...args], {
     cwd: mobile, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
   }));

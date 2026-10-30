@@ -4,6 +4,9 @@ inputs:
   packages:
     description: JSON array of affected workspace names
     required: true
+  feature:
+    description: Run unit checks without integration databases
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -15,8 +18,9 @@ runs:
     - shell: bash
       run: pnpm install --frozen-lockfile
     - shell: bash
-      run: node --test .github/ci-scope.test.mjs
+      run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs
     - shell: bash
       env:
+        CI_FEATURE: ${{ inputs.feature }}
         CI_PACKAGES: ${{ inputs.packages }}
       run: node .github/run-ci.mjs

@@ -1,17 +1,11 @@
 name: Watch capture native
 
 on:
-  pull_request:
-    paths:
-      - 'apps/mobile/watch/**'
-      - 'apps/mobile/modules/quick-capture/**'
-      - '.github/workflows/watch-capture.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/mobile/watch/**'
-      - 'apps/mobile/modules/quick-capture/**'
-      - '.github/workflows/watch-capture.yml'
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: watch-capture-${{ github.ref }}

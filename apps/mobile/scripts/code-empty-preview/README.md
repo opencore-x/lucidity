@@ -1,5 +1,18 @@
 # Empty coding conversations
 
+The reusable [Code keyboard workflow](../../../../.github/workflows/code-keyboard.yml)
+runs this fixture on disposable GitHub-hosted macOS and Android runners. It builds
+fresh debug clients from the candidate source, runs the complete iPhone suite at
+normal and accessibility-large text, and runs the Android eight-Send matrix.
+Screenshots, iPhone xcresult bundles and logs are retained for 30 days, including
+on failure. No provider, signing or production secrets are passed to these jobs.
+The workflow can also be dispatched explicitly for an early check on a risky
+feature branch. A manual early run is diagnostic, not a release approval.
+
+This automation requires working GitHub Actions billing. Its initial hosted run
+must be verified before calling the new runner setup accepted; the local results
+below establish the fixture, not this fresh-runner build pipeline.
+
 Run from the repository root with `LUCIDITY_PORT=4380 node apps/mobile/scripts/code-empty-preview/metro.config.cjs`, then launch an installed compatible simulator client with `xcrun simctl launch --terminate-running-process UDID com.lucidity.app.dev -RCT_jsLocation localhost:4381`.
 
 The menu opens Main, Worktree, loading Main, creating a worktree, running setup, a setup failure and a populated history; Appearance switches light/dark. It renders the production chat surface, composer and empty state. Sending adds a synthetic local message; Retry setup changes to the ready worktree. Services, model choices and floating session controls are synthetic. A noninteractive placeholder uses the bottom navigation's real geometry. No live messages or worktrees are created. The font endpoint uses port 4381.

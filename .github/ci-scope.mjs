@@ -53,7 +53,7 @@ export function changedFiles(base, head, run = execFileSync) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const files = process.env.CI_FULL === 'true' ? null : changedFiles(process.env.BASE_SHA, process.env.HEAD_SHA);
   const packages = affectedPackages(files, workspaces());
-  const output = `packages=${JSON.stringify(packages)}\nrun=${packages.length > 0}\ndatabase=${packages.includes('@lucidity/api')}\n`;
+  const output = `packages=${JSON.stringify(packages)}\nrun=${packages.length > 0}\ndatabase=${process.env.CI_FEATURE !== 'true' && packages.includes('@lucidity/api')}\n`;
   console.log(files === null ? 'Full verification (manual run or no usable diff).' : `Changed files: ${files.length}`);
   console.log(output);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output);

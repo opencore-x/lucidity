@@ -29,7 +29,9 @@ recovery remain enabled.
 
 ## Publish a compatible update
 
-From a clean, tested release commit:
+First follow the [development and prerelease workflow](development-workflow.md).
+From a clean checkout of current `main` with a passing prerelease receipt that
+includes native keyboard verification:
 
 ```sh
 cd apps/mobile
@@ -48,14 +50,24 @@ Publishing requires EAS authentication. Neither a commit nor a merge publishes
 an OTA automatically. If one platform fails, check `eas update:list` before
 retrying just that platform; the preceding upload may already have succeeded.
 
+The wrapper also requires authenticated GitHub access (`gh auth login`, or
+`GH_TOKEN` with Actions read access). It checks the exact source tree against the
+passing `Prerelease` run. Failed/skipped checks and stale receipts stop publication.
+Before uploading either platform, it generates each platform's native fingerprint
+under its release profile and requires a matching finished EAS store build with
+a runtime. No matching build or missing fingerprint metadata blocks the OTA;
+build and distribute a compatible binary first. Do not bypass this with raw
+`eas update`. `--dry-run` prints the export plan without claiming release approval.
+
 Create each channel once (`eas channel:create beta --non-interactive`) and verify
 its branch mapping with `eas channel:view beta`. The EAS update branch is separate
 from the Git branch. Verify published platform/runtime pairs with `eas update:view`.
 
 ## Native compatibility and rollback
 
-The current runtimes are Android `5-android-push-speech` and production iOS
-`7-icloud-journal-watch-capture`. Android builds on runtime `3` need a new native build for device speech and Firebase push registration before taking current main. The intermediate speech-only runtime `4-android-device-speech` was not released. JavaScript-only fixes retain these values.
+Read the current runtime values from `apps/mobile/app.config.ts` and verify the
+target binary's runtime and native fingerprint in EAS. Historical runtime numbers
+in release notes do not establish compatibility with today's source.
 Native dependency/module, SDK, permission, entitlement or other native changes
 need a new runtime and store build before publishing dependent JavaScript.
 

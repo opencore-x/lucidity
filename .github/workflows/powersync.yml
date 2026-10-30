@@ -1,15 +1,6 @@
 name: PowerSync integration
 on:
-  pull_request:
-    paths:
-      - 'infra/powersync/**'
-      - 'packages/db/**'
-      - 'packages/shared/src/taskSync.ts'
-      - 'apps/api/src/lib/authz*'
-      - 'apps/api/src/lib/taskSync*'
-      - 'apps/api/src/lib/powerSync*'
-      - 'apps/api/src/routes/sync*'
-      - '.github/workflows/powersync.yml'
+  workflow_call:
   workflow_dispatch:
     inputs:
       runner:

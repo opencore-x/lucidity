@@ -1,0 +1,111 @@
+name: Code keyboard native regression
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  APP_ENV: development
+  EXPO_NO_TELEMETRY: '1'
+  EXPO_NO_DOTENV: '1'
+  DOTENV_CONFIG_QUIET: 'true'
+  EXPO_PUBLIC_API_URL: http://localhost:58081
+  EXPO_PUBLIC_TASK_SYNC_ENABLED: '1'
+  EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_bG9jYWwtc3luYy5pbnZhbGlkJA
+  LUCIDITY_ICLOUD_VAULT: '0'
+  LUCIDITY_PORT: '4380'
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
+      - run: pnpm --filter @lucidity/shared --filter @lucidity/db build
+      - run: node scripts/prerelease/prepare-native.mjs ios
+      - run: pnpm --filter @lucidity/mobile exec expo prebuild --platform ios --no-install
+      - run: pod install --project-directory=apps/mobile/ios
+      - name: Install the UI-test project generator in the runner Ruby environment
+        run: gem install --user-install xcodeproj -v 1.27.0 --no-document
+      - name: Build a fresh development client for this candidate
+        run: |
+          mkdir -p .context/code-keyboard
+          set -o pipefail
+          xcodebuild -workspace apps/mobile/ios/Lucidity.xcworkspace -scheme Lucidity \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath .context/code-keyboard/client -jobs 2 "ARCHS=$(uname -m)" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee .context/code-keyboard/build.log
+      - name: Exercise Send, setup, Retry, tips and draft retention at both text sizes
+        run: bash scripts/prerelease/keyboard-ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: code-keyboard-ios
+          path: |
+            .context/code-keyboard/*.log
+            .context/code-keyboard/*.xcresult
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GRADLE_OPTS: >-
+        -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
+        -Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reserve space for the disposable native build
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
+      - run: pnpm --filter @lucidity/shared --filter @lucidity/db build
+      - run: node scripts/prerelease/prepare-native.mjs android
+      - run: pnpm --filter @lucidity/mobile exec expo prebuild --platform android --no-install
+      - name: Build a fresh development client for this candidate
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:assembleDebug -PreactNativeArchitectures=x86_64 --no-daemon --max-workers=2
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: bash scripts/prerelease/keyboard-android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: code-keyboard-android
+          path: .context/code-keyboard/android
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30

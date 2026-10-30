@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Serialize dispatches; the script refuses another active beta workflow in EAS.
 concurrency:
@@ -39,6 +40,7 @@ jobs:
       - name: Submit selected commit without waiting for the build
         working-directory: apps/mobile
         env:
+          GH_TOKEN: ${{ github.token }}
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           RELEASE_PLATFORM: ${{ inputs.platform }}
         run: |

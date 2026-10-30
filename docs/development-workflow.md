@@ -1,0 +1,142 @@
+# Development, promotion and release
+
+`dev` is the integration/default branch. `main` is the production release branch.
+Start feature branches and worktrees from current `origin/dev`, and explicitly
+open feature PRs with `gh pr create --base dev`. Existing worktrees must fetch and
+merge `origin/dev` before opening a new PR; do not reset or rewrite someone else's
+work. Review every commit, retain focused commits and use real merges or rebase
+merges, never squash. An authorized feature merge goes into `dev`, not `main`.
+
+## Feature checks and release batches
+
+- Feature PRs into `dev` run affected-package lint, types and unit checks. Mobile
+  sync integration and API PostgreSQL tests are deferred to promotion. Other
+  packages retain their existing test scripts; further splitting is tracked in
+  task #549. Documentation-only PRs still receive the aggregate check.
+- The `Prerelease` workflow runs on PRs targeting `main`. It has no path filter
+  that could leave a required aggregate waiting forever. Draft candidates cannot
+  receive approval. Mark a small, frozen batch ready to run the expensive checks.
+- The tested source is GitHub's candidate merge with the current `main` base.
+  The workflow selects API packaging, PowerSync, mobile sync pilot, watch and
+  Code keyboard jobs as applicable. Shared/tooling changes and missing diffs
+  select everything. Any mobile change, including JS-only OTA changes, selects
+  the keyboard matrix. The full package checks run with PostgreSQL where needed.
+- The `Prerelease approval` aggregate requires every applicable job to succeed.
+  A skipped, failed, cancelled or missing required job cannot produce a receipt.
+  The receipt binds the run attempt, PR head/base and exact Git tree.
+- API packaging and native/integration workflows remain manually runnable on a
+  feature branch for early investigation. These diagnostic runs do not authorize
+  promotion or publication. Full mobile compilation and npm publication remain
+  explicitly dispatched workflows.
+
+Keep a ready promotion PR frozen. If other work must continue on `dev`, create a
+release branch for the frozen batch and target `main`. New head commits, a changed
+base or a release-version/config change require a new candidate run. Never
+substitute old feature-PR results. Retarget any pre-existing feature PRs from
+`main` to `dev` and confirm their diff before merging.
+
+## Promotion commands for humans and AI agents
+
+After permission to publish/merge, first merge the reviewed feature PRs into
+`dev`, then create the batch PR:
+
+```sh
+git fetch origin main dev
+gh pr create --base main --head dev --title 'Promote verified development batch' --body-file /path/to/reviewed-description.md
+# Review commits and diff; wait for Prerelease approval and inspect native evidence.
+node scripts/prerelease/promote.mjs PR_NUMBER
+```
+
+The promotion command verifies the live base/head and merge tree, obtains a
+passing receipt from GitHub, and uses a real merge commit with a head-SHA guard.
+It verifies the resulting main tree too. Use this command instead of raw
+`gh pr merge` for a main promotion. A real merge keeps `dev` history connected;
+after promotion, integrate `main` back into `dev` through a reviewed sync PR
+(or fast-forward when possible) before the next batch. This also carries release
+version changes back to development. Do not delete `dev` after promotion.
+
+For a hotfix, branch from current `main`, target `main` and run the same prerelease
+gate. Promote with the command above, then merge the hotfix back into `dev`.
+
+The verifier searches the most recent 30 successful prerelease runs. Set
+`PRERELEASE_RUN_ID` to an exact older run when necessary; it is still validated,
+and expired/missing artifacts are rejected. Rerun `Prerelease` on `main` for a
+release retry needing fresh evidence. A standalone native or package run is not
+enough. Manual prerelease dispatches on other branches fail.
+
+## Release enforcement and current infrastructure limits
+
+Configure GitHub branch protection for `main` to require **Prerelease approval**
+and an up-to-date base. Require **Feature checks** for `dev`. On 30 October 2026,
+the private organization repository's branch-protection/ruleset APIs returned
+403 because the current plan does not support them. GitHub Team/Enterprise or
+equivalent server-side enforcement is still needed. No plan purchase is implied.
+
+Until that is resolved, the supported promotion command is a procedural guard;
+GitHub's UI/API can still bypass it. It cannot make a base check and GitHub merge
+atomic. The post-merge tree check detects a concurrent base change, and release
+tools independently refuse an unapproved tree. Never describe optional green
+checks as repository-enforced protection.
+
+GitHub Actions billing was also blocked on 30 October. Billing failures, queued
+jobs and skipped dependents are not passing prerelease evidence. Do not bypass
+the gate for a release. Feature changes may be reviewed with documented local
+checks while infrastructure is repaired; main promotion and release wait for the
+new candidate's actual passing receipt.
+
+## API, native mobile and OTA releases
+
+Relevant `main` pushes deploy the API only after a passing receipt for that exact
+tree. Deployment downloads the Linux archive from that prerelease run instead of
+building it again. Its directory and `SOURCE_REVISION` retain the tested candidate
+merge SHA; the receipt connects it to the final main tree. Migration, checksums,
+SSH verification and health checks remain mandatory. `api-deploy.yml` with
+`deploy=false` checks approval only; use `api-package.yml` for diagnostic packaging.
+API archives last 7 days; receipts/native evidence last 30 days. Reverify if a
+needed archive expires. See [API deployment](api-deployment.md).
+
+Supported mobile commands (`release:beta`, `android:release:internal`, local
+`ios:testflight`/`android:release`, and `update:beta`/`update:production`) require a
+clean checkout of current `main` and a receipt that includes native keyboard
+verification. Bump version/config before the candidate run. A main commit with
+only API/docs checks cannot authorize a mobile release; run full `Prerelease`
+manually on that main commit if needed.
+
+OTA publication additionally generates each platform's native fingerprint using
+its release profile and requires a matching finished EAS store build with a
+runtime. Both platforms are checked before the first upload. Missing fingerprint
+metadata, incompatible native inputs or unavailable EAS/GitHub evidence block
+publication. Build/distribute a compatible binary first; do not weaken the check
+to force an OTA. See [OTA releases](mobile-ota-updates.md).
+
+Authenticate `gh` for local release commands. GitHub jobs use their read-only
+`GH_TOKEN` with `actions:read`; EAS authentication remains separate. Raw EAS CLI,
+the EAS website and direct host deployment are credential-owner escape hatches,
+not supported substitutes for the guarded release commands. Do not use them to
+bypass missing approval. Restrict release credentials and configure server-side
+protection to enforce this beyond the repository's supported entry points.
+
+Rollback is a separate authorized recovery operation. Restore a known-good API
+release using the host runbook; code rollback does not undo database migrations.
+For an OTA, roll back the affected channel/runtime to known-good content or its
+embedded bundle and verify delivery. Subsequent fixes follow the same candidate
+gate. Do not manufacture a new approval for old or changed source.
+
+## Ongoing optimization and acceptance
+
+Keep Lucidity task **#549** (project `019c3705-bee7-7d39-aed8-18bfd0344ae1`)
+open for further agents. Read its live fields/comments before changing it. Record
+actual run URLs, source commits, runner duration/cost when available, coverage
+retained and unresolved findings. Do not present configured timeouts as measured
+savings. No hosted success or cost reduction is established until jobs execute.
+
+Remaining acceptance includes the first successful fresh-runner native matrix,
+an intentionally failing keyboard run that blocks the real promotion/release
+path, and resolution of billing and server-side branch protection. Unit tests
+exercise failed/skipped native results and stale receipts locally; they do not
+replace that hosted exercise. Inspect retained xcresults/screenshots too.
+
+Future optimization: compatible native-client caching, more focused unit scripts
+for other packages, redundant dependency installation and build setup, and API
+suite overlap between package CI and archive validation. Retain deployment
+verification and exact-source provenance when reducing work.

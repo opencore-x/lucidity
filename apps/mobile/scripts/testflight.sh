@@ -17,6 +17,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Signed release builds must come from the approved main source.
+node ../../scripts/prerelease/verify.mjs mobile
+
 UPLOAD=0
 ARCHIVE_STEP=1
 for arg in "$@"; do
