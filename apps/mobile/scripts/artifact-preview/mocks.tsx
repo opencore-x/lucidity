@@ -5,7 +5,8 @@ import { createNavigationContainerRef, useNavigation, useRoute } from 'expo-rout
 import ICloudVault from '../../modules/icloud-vault';
 import { createICloudBackend } from '../../lib/notes/createICloudBackend';
 let sampleFiles = false;
-export const enableSampleFileActions = () => { sampleFiles = true; };
+let sampleOpenDelay = 0;
+export const enableSampleFileActions = (delay = 0) => { sampleFiles = true; sampleOpenDelay = delay; };
 const nativeBackend = createICloudBackend(ICloudVault);
 const samplePath = (path: string) => path.endsWith('Project.png') ? path.replace('Project.png', 'Renamed.png') : path;
 export const notesBackend = {
@@ -19,6 +20,7 @@ export const notesBackend = {
   },
   async presentArtifact(artifact: Parameters<NonNullable<typeof nativeBackend.presentArtifact>>[0], action: 'preview' | 'export') {
     if (!sampleFiles) return nativeBackend.presentArtifact!(artifact, action);
+    await new Promise(resolve => setTimeout(resolve, sampleOpenDelay));
     Alert.alert(`${action === 'preview' ? 'Open' : 'Share'} ${artifact.name}`, 'Sample action received. Native file presentation is disabled in this layout preview.');
   },
   async releaseArtifact(uri: string) { if (!sampleFiles) await nativeBackend.releaseArtifact?.(uri); },

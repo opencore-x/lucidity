@@ -1,3 +1,4 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import * as React from 'react';
 import { Info } from 'lucide-react-native';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -27,11 +28,17 @@ export function CardShell({
   children: React.ReactNode;
 }) {
   const colors = useCardColors();
+  const tile = useDeckCardLayout();
   const info = useCardInfo();
   const busy = !!(action.pending || action.busy);
   const actionLabel = busy ? (action.pendingLabel ?? 'Opening…') : action.label;
   return (
-    <View style={[styles.card, { gap: spacing, backgroundColor: colors.background }]}>
+    <View
+      style={[
+        styles.card,
+        { gap: tile ? Math.min(spacing, 12) : spacing, backgroundColor: colors.background },
+        tile && { padding: 16, paddingBottom: 16 },
+      ]}>
       <View style={styles.eyebrowRow}>
         {typeof icon === 'string' ? <SfIcon name={icon} size={13} color={colors.muted} /> : icon}
         <Text style={[styles.eyebrow, { color: colors.muted }]} numberOfLines={1}>
@@ -54,11 +61,12 @@ export function CardShell({
           onPress={action.onPress}
           style={({ pressed }) => [
             styles.action,
+            tile && { paddingHorizontal: 12 },
             { backgroundColor: colors.foreground },
             pressed && styles.pressed,
           ]}>
           <Text
-            style={[styles.actionText, { color: colors.background }]}
+            style={[styles.actionText, { color: colors.background }, tile && { fontSize: 13 }]}
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.8}>

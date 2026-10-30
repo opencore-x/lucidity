@@ -45,8 +45,6 @@ const FAB_ICON_SIZE = 24;
  *
  * The trigger takes `cardRaised` (Material `surfaceContainerHigh`), opaque on purpose: this
  * circle floats over a scrolling transcript, and opacity is what stops text garbling through it.
- * That is also why the `scrim` prop goes unread. On iOS it is a faint disc painted behind
- * translucent glass for exactly that reason; with no glass to see through it has nothing to do.
  */
 export function SessionActionsMenu({
   githubBase,
@@ -126,13 +124,13 @@ export function SessionActionsMenu({
   return (
     <MenuView
       actions={actions}
-      onPressAction={onPressAction}
-      style={[styles.fab, { backgroundColor: SURFACES[scheme].cardRaised }]}>
+      onPressAction={onPressAction}>
       {/* A plain View, not a Pressable: MenuView already wraps the trigger in its own Pressable,
           and a second one here would claim the touch and the menu would never open. That also
           costs the ripple a control like this would normally get — elevation and the menu itself
           opening are the whole feedback. */}
-      <View accessible accessibilityRole="button" accessibilityLabel="Session actions">
+      <View accessible accessibilityRole="button" accessibilityLabel="Session actions"
+        style={[styles.fab, { backgroundColor: SURFACES[scheme].cardRaised }]}>
         {/* Yellow means the same thing here as on iOS and on the session switcher: something in
             this menu wants you. Otherwise the neutral accent, which on the greyscale Android
             palette is white on dark and black on light. */}

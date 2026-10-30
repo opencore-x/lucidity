@@ -10,6 +10,21 @@ The conversation list and other tab destinations are placeholders. This checks
 composer clearance, tab switching and back navigation without an authenticated
 session; **Open chat** retains the standalone composer preview.
 
+For composer keyboard checks, tap empty glass beside the field and in the control
+row, away from Send. Both should open the software keyboard. Enter a draft, drag
+down from empty transcript space, and inspect intermediate frames as well as the
+settled state: the composer must follow the keyboard and retain the draft. Repeat
+with **Chat with navigation**, then Send and confirm the field clears. Start the
+drag outside a message so its long-press menu cannot dismiss the keyboard instead.
+
+On 30 October, the direct SwiftUI composer layout passed blank-area focus,
+software-keyboard scroll dismissal, draft retention and sample Send/clear on the
+existing iPad Pro 13-inch / iOS 26.5 simulator. An inspected recording confirmed
+the composer follows intermediate keyboard positions. With the real navigation
+bar, Send returned to 11 points above it after dismissal. The keyboard-open Send
+position matched the standalone route. Physical iPhone interaction, Android-native
+interaction and live message delivery were not rerun for this iOS change.
+
 On 28 October 2026, iPhone 17 Pro and iPad Pro 11-inch simulators (iOS 26.5,
 debug client 2399) showed Send 11 points above the compact and expanded bars.
 The iPhone check covered typing, drag dismissal with the draft retained, switching

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Button, Platform, Text, View } from 'react-native';
+import { Button, NativeModules, Text, View } from 'react-native';
 import { registerRootComponent } from 'expo';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
@@ -10,8 +10,8 @@ import { useUsageSheetStore } from '../../stores/usageSheetStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { useFixture, useComputerStore, presence } from './mocks';
 const client = new QueryClient();
-const host = Platform.OS === 'android' ? '10.0.2.2' : '127.0.0.1';
-const fonts = Object.fromEntries(['400Regular', '500Medium', '600SemiBold', '700Bold', '800ExtraBold'].map(weight => [`DMSans_${weight}`, `http://${host}:8123/__preview/font/${weight}`]));
+const origin = new URL(NativeModules.SourceCode.getConstants().scriptURL).origin;
+const fonts = Object.fromEntries(['400Regular', '500Medium', '600SemiBold', '700Bold', '800ExtraBold'].map(weight => [`DMSans_${weight}`, `${origin}/__preview/font/${weight}`]));
 function Preview() {
   const [loaded, error] = useFonts(fonts);
   const { colorScheme, setColorScheme } = useColorScheme();
@@ -28,7 +28,7 @@ function Preview() {
   if (!loaded) return <Text>{error?.message ?? 'Loading fonts…'}</Text>;
   return <View style={{ flex: 1, paddingTop: 80, backgroundColor: colorScheme === 'dark' ? '#111111' : '#FFFFFF' }}>
     <Text style={{ color: colorScheme === 'dark' ? 'white' : 'black', textAlign: 'center', fontSize: 24 }}>Usage preview</Text>
-    {['live', 'loading', 'offline', 'unavailable', 'extra', 'fast-only'].map(mode => <Button key={mode} title={mode} onPress={() => choose(mode)} />)}
+    {['live', 'loading', 'staggered', 'slow-provider', 'failed-provider', 'offline', 'unavailable', 'extra', 'fast-only'].map(mode => <Button key={mode} title={mode} onPress={() => choose(mode)} />)}
     <Button title="Switch account" onPress={() => {
       useFixture.setState({ account: 'other-preview', mode: 'offline' });
       useComputerStore.setState({ account: 'other-preview', status: 'closed' });

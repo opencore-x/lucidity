@@ -1,5 +1,7 @@
 import * as React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
+import { MenuView, type MenuAction } from '@expo/ui/community/menu';
+import { ArrowUp, Pencil, Trash2 } from '@/components/TaskSheet/taskSheetIcons.android';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
 import { SfIcon } from '@/lib/icons/sfToLucide';
@@ -66,87 +68,97 @@ export function QueueStrip({
       </Pressable>
       {open ? (
         <View style={{ paddingLeft: 14, paddingRight: 6, paddingBottom: 4, gap: 2 }}>
-          {queued.map((message) => {
+          {queued.map((message, index) => {
             const textOnly = canSteerQueued(messages, message.id);
             const canSend = !!running && !running.observed && textOnly && pending === null;
+            const canChange = pending === null && message.state === 'queued';
+            const actions: MenuAction[] = [
+              ...(onEdit
+                ? [
+                    {
+                      id: 'edit',
+                      title: 'Edit',
+                      image: Pencil,
+                      attributes: { disabled: !canChange },
+                    },
+                  ]
+                : []),
+              ...(onSteer
+                ? [
+                    {
+                      id: 'send',
+                      title: 'Send to current turn',
+                      image: ArrowUp,
+                      attributes: { disabled: !canSend },
+                    },
+                  ]
+                : []),
+              ...(onDrop
+                ? [
+                    {
+                      id: 'remove',
+                      title: 'Delete',
+                      image: Trash2,
+                      attributes: { disabled: !canChange, destructive: true },
+                    },
+                  ]
+                : []),
+            ];
             return (
-              <View key={message.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 0 }}>
-                <View style={{ flex: 1, gap: 3 }}>
-                  <Text
-                    numberOfLines={2}
-                    style={{ fontSize: 14, color: COLORS[scheme].foreground }}>
-                    {promptFor(messages, message.id)}
-                  </Text>
-                  {message.blockedBy ? <Text style={{ fontSize: 12, color: muted }}>Held for review of the interrupted turn</Text> : null}
-                  {message.state === 'sending' ? (
-                    <Text style={{ fontSize: 12, color: muted }}>Sending…</Text>
+              <View key={message.id}>
+                {index > 0 ? (
+                  <View
+                    style={{
+                      height: 0.5,
+                      marginVertical: 4,
+                      backgroundColor: COLORS[scheme].border,
+                    }}
+                  />
+                ) : null}
+                <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 0 }}>
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text
+                      numberOfLines={2}
+                      style={{ fontSize: 14, color: COLORS[scheme].foreground }}>
+                      {promptFor(messages, message.id)}
+                    </Text>
+                    {message.blockedBy ? (
+                      <Text style={{ fontSize: 12, color: muted }}>
+                        Held for review of the interrupted turn
+                      </Text>
+                    ) : null}
+                    {message.state === 'sending' ? (
+                      <Text style={{ fontSize: 12, color: muted }}>Sending…</Text>
+                    ) : null}
+                  </View>
+                  {actions.length ? (
+                    <MenuView
+                      actions={actions}
+                      testID={`queue-actions-${message.id}`}
+                      onPressAction={({ nativeEvent: { event } }) => {
+                        if (event === 'send' && canSend) void run('send', message.id);
+                        if ((event === 'edit' || event === 'remove') && canChange)
+                          void run(event, message.id);
+                      }}>
+                      <View
+                        accessible
+                        accessibilityRole="button"
+                        accessibilityLabel="Queued message actions"
+                        accessibilityState={{
+                          busy: pending?.id === message.id || message.state === 'sending',
+                        }}
+                        style={actionStyle}>
+                        {pending?.id === message.id || message.state === 'sending' ? (
+                          <ActivityIndicator size="small" color={accent} />
+                        ) : (
+                          <View style={{ transform: [{ rotate: '90deg' }] }}>
+                            <SfIcon name="ellipsis" size={18} color={muted} />
+                          </View>
+                        )}
+                      </View>
+                    </MenuView>
                   ) : null}
                 </View>
-                {onEdit ? (
-                  <Pressable
-                    onPress={() => void run('edit', message.id)}
-                    disabled={pending !== null || message.state !== 'queued'}
-                    testID={`queue-edit-${message.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel="Edit queued message"
-                    accessibilityState={{
-                      disabled: pending !== null || message.state !== 'queued',
-                    }}
-                    style={actionStyle}>
-                    {pending?.id === message.id && pending.action === 'edit' ? (
-                      <ActivityIndicator size="small" color={accent} />
-                    ) : (
-                      <SfIcon name="pencil" size={18} color={muted} />
-                    )}
-                  </Pressable>
-                ) : null}
-                {onDrop ? (
-                  <Pressable
-                    onPress={() => void run('remove', message.id)}
-                    disabled={pending !== null || message.state !== 'queued'}
-                    testID={`queue-remove-${message.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel="Delete queued message"
-                    accessibilityState={{
-                      disabled: pending !== null || message.state !== 'queued',
-                    }}
-                    style={actionStyle}>
-                    {pending?.id === message.id && pending.action === 'remove' ? (
-                      <ActivityIndicator size="small" color={accent} />
-                    ) : (
-                      <SfIcon name="trash" size={18} color={muted} />
-                    )}
-                  </Pressable>
-                ) : null}
-                {onSteer ? (
-                  <Pressable
-                    onPress={() => void run('send', message.id)}
-                    disabled={!canSend}
-                    testID={`queue-send-${message.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel="Send to current turn"
-                    accessibilityHint={
-                      message.state === 'sending'
-                        ? 'Waiting for the computer to receive this message'
-                        : textOnly
-                          ? 'Send this message into the current response now'
-                          : 'Messages with photos wait for their own turn'
-                    }
-                    accessibilityState={{
-                      disabled: !canSend,
-                      busy:
-                        (pending?.id === message.id && pending.action === 'send') ||
-                        message.state === 'sending',
-                    }}
-                    style={actionStyle}>
-                    {(pending?.id === message.id && pending.action === 'send') ||
-                    message.state === 'sending' ? (
-                      <ActivityIndicator size="small" color={accent} />
-                    ) : (
-                      <SfIcon name="arrow.up" size={18} color={canSend ? accent : muted} />
-                    )}
-                  </Pressable>
-                ) : null}
               </View>
             );
           })}
