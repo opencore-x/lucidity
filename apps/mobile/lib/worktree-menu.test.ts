@@ -25,10 +25,30 @@ test('worktree labels keep their identity alongside an evolving overview title',
     selectedWorker: 'one', repos: [], attention: [], scrim: '', onWorker: id => selected.push(id),
     onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
   const item = groups[1]!.items.find(row => row.id === 'one')!;
-  assert.equal(item.title, 'Worktree 12 · Worktree experience');
+  assert.equal(item.title, 'wt 12 · Worktree…');
   assert.equal(item.selected, true);
   item.action();
   assert.deepEqual(selected, ['one']);
+});
+test('menu labels stay compact without changing saved overview titles', () => {
+  const titles = [
+    ['Worktree 25', 'Keyboard fixes', 'wt 25 · Keyboard fixes'],
+    ['Worktree 33', undefined, 'wt 33'],
+    ['Worktree 25', 'LUCIDITY Code Chat Keyboard and preparation-screen fixes', 'wt 25 · LUCIDITY Code…'],
+    ['Worktree 25', '  Keyboard\n  fixes  ', 'wt 25 · Keyboard fixes'],
+    ['Worktree 25', '   ', 'wt 25'],
+    ['Auth cleanup', undefined, 'Auth cleanup'],
+    ['Worktree 25', '🔧'.repeat(30), `wt 25 · ${'🔧'.repeat(15)}…`],
+  ] as const;
+  for (const [title, topic, expected] of titles) {
+    const worker: WorkerLane = { ...lane('one', 'lucidity'), title,
+      overview: topic === undefined ? undefined : { title: topic, summary: '', topics: [], updatedAt: '2026-10-30T00:00:00Z' } };
+    const groups = workspaceMenuGroups({ repoId: 'lucidity', repoLabel: 'Lucidity', workers: [worker],
+      selectedWorker: 'one', repos: [], attention: [], scrim: '',
+      onWorker() {}, onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
+    assert.equal(groups[1]!.items[1]!.title, expected);
+    assert.equal(worker.overview?.title, topic);
+  }
 });
 test('the shared menu puts Main first, scopes worktrees to the repo, and keeps repository switching separate', () => {
   const calls: unknown[] = [];

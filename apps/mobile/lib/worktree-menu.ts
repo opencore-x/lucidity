@@ -23,6 +23,19 @@ export interface WorkspaceMenuItem {
   attention?: boolean;
   action: () => void;
 }
+
+function compactWorktreeLabel(lane: WorkerLane): string {
+  const name = lane.title.replace(/^Worktree\s+(\d+)$/i, 'wt $1');
+  const topic = lane.overview?.title.replace(/\s+/g, ' ').trim();
+  const label = topic ? `${name} · ${topic}` : name;
+  const characters = Array.from(label);
+  if (characters.length <= 24) return label;
+  const clipped = characters.slice(0, 23).join('');
+  const wordEnd = clipped.lastIndexOf(' ');
+  const topicStart = topic ? name.length + 3 : 0;
+  return `${(wordEnd > topicStart ? clipped.slice(0, wordEnd) : clipped).trimEnd()}…`;
+}
+
 /** The question asked before an archived worktree that still holds work is deleted. */
 export function deleteWorktreePrompt(unmerged: UnmergedWork): string {
   if (!unmerged.commits)
@@ -65,7 +78,7 @@ export function workspaceMenuGroups(
           .filter((lane) => !lane.archived)
           .map((lane) => ({
             id: lane.workerId,
-            title: lane.overview ? `${lane.title} · ${lane.overview.title}` : lane.title,
+            title: compactWorktreeLabel(lane),
             selected: lane.workerId === props.selectedWorker,
             attention: workerNeedsAttention(lane, props.selectedWorker),
             action: () => props.onWorker(lane.workerId),
