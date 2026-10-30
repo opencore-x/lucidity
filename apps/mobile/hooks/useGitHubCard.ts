@@ -1,3 +1,4 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import { useState } from 'react';
 import { Linking, useWindowDimensions } from 'react-native';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
@@ -10,7 +11,10 @@ export function useGitHubCard() {
   const [linkError, setLinkError] = useState(false);
   const { width } = useWindowDimensions();
   const large = useIsLargeScreen();
-  const contentWidth = (large ? Math.min(width, READABLE_CONTENT_WIDTH) : width) - 32 - 48;
+  const tile = useDeckCardLayout();
+  const contentWidth = tile
+    ? tile.width - 32
+    : (large ? Math.min(width, READABLE_CONTENT_WIDTH) : width) - 32 - 48;
   const snapshot = query.data?.snapshot;
   const needsConnection =
     query.isAccountLoaded && (!query.connected || query.data?.status === 'disconnected');

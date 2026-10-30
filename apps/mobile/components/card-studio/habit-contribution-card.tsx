@@ -1,3 +1,4 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import * as React from 'react';
 import {
   ActivityIndicator,
@@ -415,6 +416,7 @@ function HabitFace({
   status?: string;
 }) {
   const editing = variant === 'act';
+  const tile = useDeckCardLayout();
   const habitPalette = useHabitPalette(editing ? draft.color : (habit.color ?? 'green'));
   const cardColors = useCardColors();
   const palette = editing
@@ -433,6 +435,7 @@ function HabitFace({
       testID={`habit-contribution-${editing ? 'edit' : 'graph'}`}
       style={[
         styles.card,
+        tile && { padding: 16 },
         {
           backgroundColor: palette.background,
           borderColor: palette.border,
@@ -568,13 +571,18 @@ export function HabitContributionCard({ habitId }: { habitId?: string }) {
   const router = useRouter();
   const info = useCardInfo();
   const palette = useHabitPalette('green');
+  const tile = useDeckCardLayout();
   const habit = studio.data?.habits.find((item) => item.id === habitId && !item.archived);
   if (habit) return <ExistingHabit key={habit.id} habit={habit} />;
   const loading = !studio.data && !studio.isError;
   const failed = !studio.data && studio.isError;
   return (
     <View
-      style={[styles.card, { backgroundColor: palette.background, borderColor: palette.border }]}>
+      style={[
+        styles.card,
+        { backgroundColor: palette.background, borderColor: palette.border },
+        tile && { padding: 16 },
+      ]}>
       <ScrollView
         contentContainerStyle={{ gap: 16 }}
         style={{ flex: 1 }}

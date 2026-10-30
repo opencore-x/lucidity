@@ -1,3 +1,4 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import * as React from 'react';
 import { View, Text, ScrollView, StyleSheet, Keyboard } from 'react-native';
 import { FlipHorizontal2, Info } from 'lucide-react-native';
@@ -86,6 +87,7 @@ export function GoalCardFace({
   onOpen: (section: 'progress' | 'links' | 'action') => void;
 }) {
   const colors = useCardColors();
+  const tile = useDeckCardLayout();
   const router = useRouter();
   const editing = variant === 'act';
   const observation = goalCardObservation(detail, now);
@@ -104,7 +106,11 @@ export function GoalCardFace({
         : 'Not checked yet';
   return (
     <View
-      style={[styles.card, { backgroundColor: colors.background }]}
+      style={[
+        styles.card,
+        { backgroundColor: colors.background },
+        tile && { padding: 16, gap: 12 },
+      ]}
       testID={`goal-card-${variant}`}>
       <StudioText maxFontSizeMultiplier={1.6} size={12} bold muted>
         {editing ? 'YOUR GOAL' : `GOAL   /   ${goalTimeLabel(detail.goal.timeframe).toUpperCase()}`}
@@ -128,7 +134,13 @@ export function GoalCardFace({
           </>
         ) : (
           <>
-            <Text maxFontSizeMultiplier={1.6} style={[styles.title, { color: colors.foreground }]}>
+            <Text
+              maxFontSizeMultiplier={1.6}
+              style={[
+                styles.title,
+                { color: colors.foreground },
+                tile && { fontSize: 26, lineHeight: 30 },
+              ]}>
               {detail.goal.title}
             </Text>
             <StudioText
@@ -264,15 +276,31 @@ export function GoalCard({ goalId }: { goalId?: string }) {
   const query = useGoals();
   const router = useRouter();
   const colors = useCardColors();
+  const tile = useDeckCardLayout();
   const detail = query.data?.goals.find((item) => item.goal.id === goalId);
   if (detail) return <ExistingGoal key={detail.goal.id} detail={detail} offline={query.isError} />;
   return (
-    <View style={[styles.card, { backgroundColor: colors.background }]}>
+    <View
+      style={[
+        styles.card,
+        { backgroundColor: colors.background },
+        tile && { padding: 16, gap: 12 },
+      ]}>
       <StudioText maxFontSizeMultiplier={1.6} size={12} muted bold>
         GOALS
       </StudioText>
-      <View style={{ flex: 1, gap: 16 }}>
-        <Text maxFontSizeMultiplier={1.6} style={[styles.title, { color: colors.foreground }]}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ gap: 16 }}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator={false}>
+        <Text
+          maxFontSizeMultiplier={1.6}
+          style={[
+            styles.title,
+            { color: colors.foreground },
+            tile && { fontSize: 26, lineHeight: 30 },
+          ]}>
           {query.isPending
             ? 'Getting your goals…'
             : query.isError
@@ -284,7 +312,7 @@ export function GoalCard({ goalId }: { goalId?: string }) {
             ? 'Your goals couldn’t load. Reconnect and try again.'
             : 'Give it a timeframe. Lucid will quietly connect your everyday work to the bigger picture.'}
         </StudioText>
-      </View>
+      </ScrollView>
       <StudioButton
         maxFontSizeMultiplier={1.6}
         label={query.isError ? 'Try again' : 'Create a goal'}

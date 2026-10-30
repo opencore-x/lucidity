@@ -1,3 +1,4 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import * as React from 'react';
 import {
   ActivityIndicator,
@@ -50,6 +51,7 @@ export function StudioButton({
 }) {
   const colors = useCardColors();
   const reduceMotion = useReducedMotion();
+  const tile = useDeckCardLayout();
   const scale = useSharedValue(1);
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
   return (
@@ -67,6 +69,7 @@ export function StudioButton({
       onPress={onPress}
       style={[
         ui.button,
+        tile && { paddingHorizontal: 12, gap: 6 },
         {
           backgroundColor: secondary ? 'transparent' : colors.foreground,
           opacity: disabled ? 0.45 : 1,
@@ -82,7 +85,7 @@ export function StudioButton({
           maxFontSizeMultiplier={maxFontSizeMultiplier}
           style={{
             fontFamily: FONTS.semibold,
-            fontSize: 15,
+            fontSize: tile ? 13 : 15,
             color: secondary ? colors.foreground : colors.background,
             flexShrink: 1,
           }}

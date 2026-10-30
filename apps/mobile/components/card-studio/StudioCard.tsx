@@ -1,5 +1,6 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import * as React from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   Check,
@@ -58,8 +59,14 @@ function CardFrame({
   const flip = useCardFlip();
   const router = useRouter();
   const Icon = ICONS[id];
+  const tile = useDeckCardLayout();
   return (
-    <View style={[styles.card, { backgroundColor: colors.background }]}>
+    <View
+      style={[
+        styles.card,
+        { backgroundColor: colors.background },
+        tile && { padding: 16, paddingBottom: 16, gap: 12 },
+      ]}>
       <View style={ui.row}>
         <Icon size={15} color={colors.muted} strokeWidth={1.8} />
         <StudioText size={12} bold muted style={{ flex: 1 }}>
@@ -71,7 +78,18 @@ function CardFrame({
           </StudioText>
         )}
       </View>
-      <View style={styles.content}>{children}</View>
+      {tile ? (
+        <ScrollView
+          style={{ flex: 1, alignSelf: 'stretch' }}
+          contentContainerStyle={{ flexGrow: 1, gap: 12 }}
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled">
+          {children}
+        </ScrollView>
+      ) : (
+        <View style={styles.content}>{children}</View>
+      )}
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
         <StudioButton
           label={label}
@@ -121,6 +139,8 @@ function useVariant(id: NewCardId, variant?: CardStyle) {
   return { ...studio, variant: variant ?? studio.data?.preferences.styles[id] ?? 'act' };
 }
 function Heading({ children, size = 30 }: { children: React.ReactNode; size?: number }) {
+  const tile = useDeckCardLayout();
+  if (tile) size = Math.min(size, 26);
   return (
     <StudioText
       size={size}
@@ -239,7 +259,8 @@ export function HabitsCard({
             {first.goal || 'A little, every day.'}
           </StudioText>
           <View style={{ flex: 1, justifyContent: 'center', gap: 14 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <View
+              style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
               {days.map((day) => {
                 const checked = first.days.includes(day);
                 return (
