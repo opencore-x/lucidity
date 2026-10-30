@@ -213,3 +213,12 @@ physical-device behavior, live worktree setup, or provider delivery.
 | Creating worktree, logo and tip, dark | [Native capture](../assets/ui/2026-10-30/code-creating-dark.png) |
 | Send above prediction strip, normal text, dark | [Native capture](../assets/ui/2026-10-30/code-send-keyboard-dark.png) |
 | Long draft, accessibility-large, light | [Native capture](../assets/ui/2026-10-30/code-send-keyboard-large-light.png) |
+
+## Code FABs, 30 October 2026
+
+Existing iPad Pro 13-inch (M5), iOS 26.5, installed development client, default text size, light appearance. Source `45e5d516` plus the glass and FAB-preview changes. The overview fixture uses production chat, menus and summary controls with synthetic data. Both FABs measured 56 × 56 points; the switcher opened with the full Worktree 12 name, and the top-right information action opened the summary sheet. Dark appearance was also inspected before the final scroll-wrapper shadow correction. These final light captures show that correction. Android preview bundling passed, but native checks were blocked by the existing emulator's launcher hangs and script-loading failure. Physical devices and larger text were not checked. The [fixture README](../../apps/mobile/scripts/worktree-overview-preview/README.md) records the glass audit and remaining limits.
+
+| Surface | Inspected capture |
+| --- | --- |
+| Circular glass FABs, light | [Native capture](../assets/ui/2026-10-30/code-fab-glass-light.png) |
+| Full worktree label, light | [Native capture](../assets/ui/2026-10-30/code-worktree-menu-light.png) |

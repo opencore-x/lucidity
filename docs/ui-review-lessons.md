@@ -17,6 +17,8 @@ the glass material even though its touch response still worked. Use a transparen
 Liquid Glass is available and retain a solid fallback for older builds. Review the resting
 surface as well as its interaction; a native effect does not guarantee a native appearance.
 
+The 30 October FAB review found the same layering in `fabGlass` and `QueueStrip`: `FAB_SCRIM` added a 50% white or 60% black disc behind native glass. Remove that extra fill from the worktree/actions, speaker and jump controls and the queue panel. The [overview fixture](../apps/mobile/scripts/worktree-overview-preview/README.md) now includes the production workspace and session menus. Keep the workspace glass on the outer fixed-size scroll wrapper, since putting it on the menu label clips its light-mode shadow into a square. Check Android's trigger child too: applying a 56-point surface to the menu's outer wrapper leaves only the inner glyph inside its Pressable. Put the circle on the label so the visible surface and touch target match.
+
 ## Verify modified Return with a hardware keyboard
 
 SwiftUI's multiline field can invoke `onSubmit` for Shift+Return as well as Return. Native

@@ -15,6 +15,8 @@ import { MemoryPanel } from '../../components/code/MemoryPanel';
 import { ConversationOverviewSheet } from '../../components/code/ConversationOverviewSheet';
 import { getOverviewHeaderOptions } from '../../components/code/overviewHeader';
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
+import { WorkspaceMenu } from '../../components/native/WorkspaceMenu';
+import { SessionActionsMenu } from '../../components/native/SessionActionsMenu';
 import { ChatSurface, HeaderTitle } from '../../components/native/lucidChat';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
@@ -80,6 +82,9 @@ function MemoryPreview() {
 function Chat({ navigation, route }: any) {
   const { colorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const [selectedWorker, setSelectedWorker] = React.useState<string | null>('preview-worker');
+  const [action, setAction] = React.useState('');
+  const workspaceLabel = selectedWorker ? 'Worktree 12' : 'Main';
   const [open, setOpen] = React.useState(false);
   const [retried, setRetried] = React.useState(false);
   const [refreshed, setRefreshed] = React.useState(false);
@@ -93,14 +98,23 @@ function Chat({ navigation, route }: any) {
   const currentOverview = ['Empty', 'Loading', 'Creating'].includes(state) ? undefined
     : updating ? longOverview : refreshed ? { ...overview, summary: 'The latest turn is now included in the summary.', updatedAt: new Date().toISOString() } : overview;
   React.useLayoutEffect(() => {
-    navigation.setOptions({ headerTitle: () => <HeaderTitle title="Lucidity" subtitle="Worktree 12" scheme={colorScheme} />,
+    navigation.setOptions({ headerTitle: () => <HeaderTitle title="Lucidity" subtitle={workspaceLabel} scheme={colorScheme} />,
       ...getOverviewHeaderOptions(() => { Keyboard.dismiss(); setOpen(true); }) });
-  }, [navigation, colorScheme]);
+  }, [navigation, colorScheme, workspaceLabel]);
   return <View style={{ flex: 1 }}>
-    <ChatSwitchTransition scheme={colorScheme}>{onReady => <ChatSurface onReady={onReady} messages={messages} sending={false} emptyHint="Start a conversation" draftKey="overview-preview"
+    <ChatSwitchTransition scheme={colorScheme}>{onReady => <ChatSurface onReady={onReady} messages={action ? [...messages, { id: 'action', role: 'notice', text: action, state: 'done' }] : messages} sending={false} emptyHint="Start a conversation" draftKey="overview-preview"
       dark={colorScheme === 'dark'} scheme={colorScheme} composerRole="code" onSubmit={() => {}}
-      topInset={insets.top + 44} placeholder="Ask Lucid" />}</ChatSwitchTransition>
-    <ConversationOverviewSheet visible={open} onClose={() => setOpen(false)} label="Worktree 12" repoLabel="opencore/lucidity"
+      topInset={insets.top + 44} placeholder="Ask Lucid"
+      fab={<>
+        <WorkspaceMenu repoId="preview" repoLabel="Lucidity" selectedWorker={selectedWorker}
+          workers={[{ workerId: 'preview-worker', repoId: 'preview', computerId: 'fixture', title: 'Worktree 12',
+            brief: '', status: 'review', messages: [], overview }]}
+          repos={[]} attention={[]} onMain={() => setSelectedWorker(null)} onWorker={setSelectedWorker}
+          onNewWorker={() => setAction('New worktree selected')} onRepo={() => {}} onChooseRepo={() => setAction('Choose repo selected')} />
+        <SessionActionsMenu githubMarkUri={null} prMarkUri={null} onShare={() => setAction('Share selected')}
+          onSettings={() => setAction('Repo settings selected')} />
+      </>} />}</ChatSwitchTransition>
+    <ConversationOverviewSheet visible={open} onClose={() => setOpen(false)} label={workspaceLabel} repoLabel="opencore/lucidity"
       overview={state === 'Legacy' ? { ...overview, sourceVersion: undefined,
         topics: overview.topics.map(({ id: _id, sources: _sources, decisionSources: _decisions, ...topic }) => topic) } : currentOverview}
       onOpenSources={sources => { setOpen(false); navigation.navigate('sources', { sources, state }); }}
