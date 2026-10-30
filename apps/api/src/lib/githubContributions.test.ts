@@ -52,8 +52,11 @@ function cache(initial: Partial<ContributionCacheRecord> = {}) {
   };
   const store: ContributionCache = {
     read: async () => ({ ...state }),
-    claim: async (time) => {
-      if (state.refreshAfter > time) return null;
+    claim: async (time, expectedRefreshAfter) => {
+      if (
+        state.refreshAfter > time &&
+        (state.refreshing || state.refreshAfter !== expectedRefreshAfter)
+      ) return null;
       state = { ...state, refreshing: true, refreshAfter: time + 60_000 };
       return 'lease';
     },
@@ -196,6 +199,49 @@ test('simultaneous opens return stale data while one request owns the refresh', 
   assert.deepEqual(second.snapshot, old);
   resolve(snapshot);
   assert.deepEqual((await first).snapshot, snapshot);
+});
+
+test('manual refresh bypasses the twelve-hour cache but coalesces repeated pulls for a minute', async () => {
+  const store = cache({ snapshot, refreshAfter: now + GITHUB_REFRESH_MS });
+  let calls = 0;
+  let time = now + 59_999;
+  const load = async () => {
+    calls++;
+    return { ...snapshot, fetchedAt: time, totalContributions: 7 };
+  };
+  await getGitHubContributions(store, load, () => time, true);
+  assert.equal(calls, 0);
+  time++;
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      getGitHubContributions(store, load, () => time, true)),
+  );
+  assert.equal(calls, 1);
+  assert.ok(results.some((result) => result.snapshot?.totalContributions === 7));
+  await getGitHubContributions(store, load, () => time, true);
+  assert.equal(calls, 1);
+});
+
+test('manual refresh preserves failed snapshots and cannot bypass rate-limit or reconnect cooldowns', async () => {
+  for (const reconnect of [false, true]) {
+    const store = cache({ snapshot, refreshAfter: now + GITHUB_REFRESH_MS });
+    const time = now + 60_000;
+    const retryAt = time + GITHUB_RETRY_MS * 2;
+    const result = await getGitHubContributions(
+      store,
+      async () => { throw new GitHubFetchError(reconnect, retryAt); },
+      () => time,
+      true,
+    );
+    assert.deepEqual(result.snapshot, snapshot);
+    assert.equal(result.retryAt, retryAt);
+    await getGitHubContributions(
+      store,
+      async () => assert.fail('cooldown bypassed'),
+      () => time + 60_000,
+      true,
+    );
+  }
 });
 
 test('a failed refresh preserves the last good snapshot and applies a retry cooldown', async () => {

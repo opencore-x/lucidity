@@ -103,7 +103,7 @@ export type ContributionCacheRecord = {
 
 export interface ContributionCache {
   read(): Promise<ContributionCacheRecord>;
-  claim(now: number): Promise<string | null>;
+  claim(now: number, expectedRefreshAfter?: number): Promise<string | null>;
   finish(
     lease: string,
     snapshot: GitHubContributionSnapshot | null,
@@ -117,6 +117,7 @@ export async function getGitHubContributions(
   cache: ContributionCache,
   load: () => Promise<GitHubContributionSnapshot>,
   now = Date.now,
+  refresh = false,
 ): Promise<GitHubContributionsResponse> {
   const fromRecord = (
     record: ContributionCacheRecord,
@@ -133,8 +134,20 @@ export async function getGitHubContributions(
           : 'unavailable',
   });
   const record = await cache.read();
-  if (record.refreshAfter > now()) return fromRecord(record);
-  const lease = await cache.claim(now());
+  // Only a successful snapshot's normal freshness window may be bypassed.
+  // Failure cooldowns and active leases must still be respected.
+  const refreshReady =
+    refresh &&
+    !record.refreshing &&
+    !record.reconnect &&
+    record.snapshot !== null &&
+    now() >= record.snapshot.fetchedAt + 60_000 &&
+    record.refreshAfter === record.snapshot.fetchedAt + GITHUB_REFRESH_MS;
+  if (record.refreshAfter > now() && !refreshReady) return fromRecord(record);
+  const lease = await cache.claim(
+    now(),
+    refreshReady ? record.refreshAfter : undefined,
+  );
   if (!lease) return fromRecord(await cache.read());
   try {
     const snapshot = await load();

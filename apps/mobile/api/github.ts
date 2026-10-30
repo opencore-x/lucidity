@@ -23,9 +23,9 @@ export const githubApi = {
         body: JSON.stringify(data),
       })
     ),
-  contributions: async (signal?: AbortSignal) =>
+  contributions: async (signal?: AbortSignal, refresh = false) =>
     GitHubContributionsResponseSchema.parse(
-      await apiClient<unknown>('/api/github/contributions', { signal })
+      await apiClient<unknown>(`/api/github/contributions${refresh ? '?refresh=1' : ''}`, { signal })
     ),
 };
 

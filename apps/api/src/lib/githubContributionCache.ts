@@ -1,4 +1,4 @@
-import { and, eq, lte, ne, githubContributionCache } from '@lucidity/db';
+import { and, eq, isNull, lte, ne, or, githubContributionCache } from '@lucidity/db';
 import { GitHubContributionSnapshotSchema } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import { db } from './db.js';
@@ -38,12 +38,26 @@ export async function contributionCacheFor(
         reconnect: row?.lastStatus === 'reconnect',
       };
     },
-    async claim(now) {
+    async claim(now, expectedRefreshAfter) {
       const leaseId = uuidv7();
       const claimed = await db
         .update(table)
         .set({ leaseId, refreshAfter: new Date(now + 60_000) })
-        .where(and(identity, lte(table.refreshAfter, new Date(now))))
+        .where(
+          and(
+            identity,
+            or(
+              lte(table.refreshAfter, new Date(now)),
+              expectedRefreshAfter === undefined
+                ? undefined
+                : and(
+                    eq(table.refreshAfter, new Date(expectedRefreshAfter)),
+                    isNull(table.leaseId),
+                    eq(table.lastStatus, 'ready'),
+                  ),
+            ),
+          ),
+        )
         .returning({ userId: table.userId });
       return claimed.length ? leaseId : null;
     },

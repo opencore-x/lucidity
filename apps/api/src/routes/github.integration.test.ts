@@ -104,6 +104,26 @@ describe(
       assert.ok(await next.claim(time));
     });
 
+    test('manual refresh claims a ready snapshot once and cannot steal its lease', async () => {
+      const caches = await Promise.all(
+        Array.from({ length: 5 }, () => cacheFor(ALICE.id, 'account-a')),
+      );
+      const first = (await caches[0].claim(time))!;
+      const refreshAfter = time + GITHUB_REFRESH_MS;
+      await caches[0].finish(first, snapshot, refreshAfter, false);
+      const leases = await Promise.all(
+        caches.map((cache) => cache.claim(time + 60_000, refreshAfter)),
+      );
+      assert.equal(leases.filter(Boolean).length, 1);
+      assert.equal(await caches[0].claim(time + 60_001, refreshAfter), null);
+      const updated = { ...snapshot, fetchedAt: time + 60_000, totalContributions: 7 };
+      await caches[0].finish(
+        leases.find(Boolean)!, updated, updated.fetchedAt + GITHUB_REFRESH_MS, false,
+      );
+      assert.equal(await caches[0].claim(time + 60_002, refreshAfter), null);
+      assert.equal((await caches[0].read()).snapshot?.totalContributions, 7);
+    });
+
     function appFor(clerkId: string | null, connected = true) {
       let tokenCalls = 0;
       const app = new Hono();
@@ -156,7 +176,9 @@ describe(
       assert.equal(tokenCalls(), 0);
     });
 
-    test('HTTP caches a real-shaped GitHub response and never exposes credentials', async () => {
+    test('HTTP caches contributions and manual refresh retrieves a changed graph', async (t) => {
+      let now = time;
+      t.mock.method(Date, 'now', () => now);
       const { app, tokenCalls } = appFor('clerk_alice');
       const original = globalThis.fetch;
       let fetches = 0;
@@ -169,7 +191,7 @@ describe(
               login: snapshot.login,
               contributionsCollection: {
                 contributionCalendar: {
-                  totalContributions: snapshot.totalContributions,
+                  totalContributions: snapshot.totalContributions + fetches - 1,
                   weeks: snapshot.weeks,
                 },
               },
@@ -187,6 +209,14 @@ describe(
         assert.equal((await app.request('/github/contributions')).status, 200);
         assert.equal(tokenCalls(), 1);
         assert.equal(fetches, 1);
+        now += 60_000;
+        await app.request('/github/contributions');
+        assert.equal(fetches, 1);
+        const refreshed = await app.request('/github/contributions?refresh=1');
+        assert.equal((await refreshed.json()).snapshot.totalContributions, 4);
+        assert.equal(tokenCalls(), 2);
+        await app.request('/github/contributions?refresh=1');
+        assert.equal(fetches, 2);
       } finally {
         globalThis.fetch = original;
       }
@@ -302,6 +332,9 @@ describe(
     test('the same GitHub identity can authorize two Lucidity users regardless of its email', async (t) => {
       configureOAuth();
       let challenge = '';
+      let now = Date.now();
+      let graphFetches = 0;
+      t.mock.method(Date, 'now', () => now);
       t.mock.method(
         globalThis,
         'fetch',
@@ -330,6 +363,7 @@ describe(
               login: snapshot.login,
               email: BOB.email,
             });
+          graphFetches++;
           return Response.json(graphBody);
         },
       );
@@ -353,6 +387,13 @@ describe(
           await app.request('/github/contributions')
         ).json()) as any;
         assert.equal(contributions.snapshot.totalContributions, 3);
+        const beforeRefresh = graphFetches;
+        now += 60_000;
+        await app.request('/github/contributions');
+        assert.equal(graphFetches, beforeRefresh);
+        const refreshed = await app.request('/github/contributions?refresh=1');
+        assert.equal((await refreshed.json()).snapshot.fetchedAt, now);
+        assert.equal(graphFetches, beforeRefresh + 1);
       }
       assert.notEqual(ids[0], ids[1]);
       const rows = await database.select().from(schema.githubConnections);

@@ -21,8 +21,12 @@ GitHub account can be authorized independently by multiple Lucidity users.
 - Successful snapshots are reusable for 12 hours. The Postgres row has a 60-second
   lease so concurrent devices and API processes cannot both start a refresh. Lease
   IDs prevent late responses from overwriting a newer account or refresh.
+- Pulling to refresh the Deck also checks the GitHub connection and requests
+  contributions with `?refresh=1`. This bypasses a successful snapshot's 12-hour
+  window once it is at least one minute old. Repeated pulls, active leases and
+  failure cooldowns still reuse the saved graph.
 - The phone hydrates a saved snapshot before fetching. It checks connection identity on mount/foreground; the contribution request
-  runs only when the persisted `retryAt` has elapsed. A stale graph
+  normally runs only when the persisted `retryAt` has elapsed. A stale graph
   stays visible throughout the request.
 - Failures retain the last good snapshot and normally wait 15 minutes before another
   attempt. GitHub `Retry-After` and exhausted-rate-limit reset times take precedence.
