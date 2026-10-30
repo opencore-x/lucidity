@@ -14,8 +14,8 @@ new Live Activity extension uses provisioning profile `378JKG57DX` and the
 existing distribution certificate. iOS 0.16.0 (1217) is built and verified;
 the user authorized its TestFlight submission, which completed successfully.
 Apple reports `VALID` and `IN_BETA_TESTING` for build 1217. Android
-0.16.0 (1216) is built, verified, and attached; it has not been submitted to
-Google Play. EAS Free cloud
+0.16.0 (1216) is built, verified, attached, and available on Google Play's
+internal testing track. EAS Free cloud
 quota is exhausted (30/30, including 15/15
 for each platform) until 1 November. Local builds avoid that quota.
 
@@ -87,7 +87,18 @@ The unchanged AAB and verification receipt are retained beside the iOS release
 under `~/.lucidity/releases/0.16.0-2026-10-29/`; retained hashes matched. The AAB
 contains native debug metadata and was attached through Lucidity into the Notes
 vault. The completed Android build scratch was removed after retention and
-verification. No Google Play submission or physical-device acceptance occurred.
+verification. Physical-device acceptance has not been performed.
+
+On 30 October, the user authorized Google Play upload if it was still missing.
+The pre-upload check found internal release 0.15.0 (1215), no uploaded bundle
+1216, and no active Android submission. The unchanged verified AAB was submitted
+with the existing `play-internal` profile and service account.
+[EAS submission b2b1f7f7](https://expo.dev/accounts/ankitsejwal/projects/lucidity/submissions/b2b1f7f7-8a21-4c9a-aa84-6a41104def53)
+finished at 2026-10-30 05:10:43 UTC. Independent Google verification at 05:11:44
+UTC confirmed release 0.16.0/code 1216 is `completed` on `internal`, and Google's
+bundle SHA256 matches the verified AAB exactly. The temporary inspection edit was
+discarded. This was an internal testing release, not public production rollout;
+private receipts are `android-submission-status.log` and `play-status.json`.
 
 ## API: deployed and verified
 
