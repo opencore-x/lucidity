@@ -2,12 +2,9 @@ name: CI
 
 on:
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
-      - '.claude/**'
-      - '.agents/**'
+    branches: [dev]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -33,6 +30,7 @@ jobs:
           CI_FULL: ${{ github.event_name == 'workflow_dispatch' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CI_FEATURE: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
         run: node .github/ci-scope.mjs
 
   verify:
@@ -46,6 +44,7 @@ jobs:
       - uses: ./.github/actions/verify
         with:
           packages: ${{ needs.scope.outputs.packages }}
+          feature: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
 
   verify-database:
     name: Verify with PostgreSQL
@@ -74,3 +73,15 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lucidity_test
         with:
           packages: ${{ needs.scope.outputs.packages }}
+          feature: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+
+  result:
+    name: Feature checks
+    if: always()
+    needs: [scope, verify, verify-database]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every applicable check to pass
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node -e 'const n=JSON.parse(process.env.NEEDS_JSON); if(n.scope.result!=="success" || (n.scope.outputs.run==="true" && n[n.scope.outputs.database==="true"?"verify-database":"verify"].result!=="success")) process.exit(1)'

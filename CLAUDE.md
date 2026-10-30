@@ -1,5 +1,22 @@
 # CLAUDE.md
 
+## Development and release workflow
+
+Read [docs/development-workflow.md](docs/development-workflow.md) before PRs,
+merges, CI changes or releases. Feature branches start from `origin/dev` and PRs
+explicitly target `dev`. `main` accepts reviewed release batches or hotfixes after
+the exact candidate passes **Prerelease approval**. Use
+`node scripts/prerelease/promote.mjs PR_NUMBER` for main promotions; do not bypass
+it with a raw merge. Preserve focused commit history and never squash. A new
+source, version/config change or changed main base requires new verification.
+
+Use the guarded mobile release/OTA scripts and the API deployment workflow.
+Missing, failed, cancelled or skipped required checks cannot authorize release.
+GitHub billing failures are infrastructure blockers, not passes. Branch
+protection is still plan-dependent; report that limitation instead of claiming
+the GitHub UI prevents merges. Keep task #549 open, recording measured CI
+optimization and verification results for future agents.
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 For an approved npm release, use the existing GitHub Actions workflow `.github/workflows/npm-package.yml`: `gh workflow run npm-package.yml --ref main -f publish=true -f version=X.Y.Z`. It supports npm trusted publishing through OIDC. Ordinary branch pushes do not trigger it; `npm-v*` tags and manual runs without `publish=true` only check packages. Read the [release runbook](npm/README.md#building-a-release) and [automation handoff](docs/release-automation-handoff.md) for setup and verified status.

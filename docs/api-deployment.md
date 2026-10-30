@@ -4,11 +4,22 @@ The API runs on the shared DigitalOcean Droplet; its PostgreSQL database remains
 
 ## Triggers and checks
 
-Once the workflow is on `main`, relevant pushes automatically build and deploy. Pull requests run the same build, API tests and deployment tests without production credentials or deployment. Documentation-only and mobile-only changes skip this workflow; API packages, database migrations, shared dependencies, infrastructure scripts and root dependency/build inputs trigger it. The shared lockfile is included because it can change API dependencies.
+Follow the [development workflow](development-workflow.md): feature PRs target
+`dev` and do not package or deploy the API. Relevant ready promotion/hotfix PRs to
+`main` run API tests and package the Linux archive within `Prerelease`, without
+production credentials. Relevant `main` pushes deploy only when a passing receipt
+matches that exact source tree. Deployment reuses the candidate archive, retaining
+its original `SOURCE_REVISION`, rather than repeating its build and tests.
+Documentation-only and mobile-only changes skip deployment. API packages,
+database migrations, shared dependencies, infrastructure and root build inputs
+remain in its path filter.
 
 Each build uses Linux amd64, Node 24, the repository's pinned pnpm version and a disposable PostgreSQL 17 service. The release archive contains the checked revision, compiled packages, Linux dependencies and checksums. The migration runner must also load from the packaged dependency tree. API integration tests cannot silently skip for lack of a test database.
 
-Production runs are serialized with `cancel-in-progress: false` so a newer push does not interrupt a migration. The deploy job only runs for `main` in `opencore-x/lucidity`; manual builds from other branches must use `deploy=false`. See [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) for path filters, environments and concurrency behavior.
+Production runs are serialized with `cancel-in-progress: false` so a newer push
+does not interrupt a migration. The deploy job only runs for `main` in
+`opencore-x/lucidity`. Diagnostic packaging on other branches uses `api-package.yml`;
+it cannot authorize deployment. Missing approval or expired artifacts fail closed.
 
 ## GitHub configuration
 
@@ -44,14 +55,24 @@ Rollback restores API code/configuration; it does not undo committed database mi
 ## Manual runs
 
 ```sh
-# Build and deploy the current main revision after checks succeed.
+# Deploy the approved archive for current main.
 gh workflow run api-deploy.yml --ref main -f deploy=true
 
-# Validate and package without deploying.
+# Check that current main has valid approval without deploying.
 gh workflow run api-deploy.yml --ref main -f deploy=false
+
+# Full verification and fresh artifacts for a release retry.
+gh workflow run prerelease.yml --ref main
+
+# Diagnostic packaging only, not release approval.
+gh workflow run api-package.yml --ref dev
 ```
 
-Re-running a workflow deploys that run's tested revision. Start a new manual run when the intended target is current `main`. A verified release directory is retained for retries and rollback; repeated uploads do not replace an existing release directory.
+The release verifier requires current `main`, not an outdated queued commit. Start
+a new manual run for current main after the approval workflow finishes. Receipts
+last 30 days and API archives 7 days; reverify when either expires. A verified host
+release directory is retained for retries and rollback; repeated uploads do not
+replace an existing release directory.
 
 ## Previous Render setup
 

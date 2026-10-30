@@ -49,6 +49,17 @@ test('a failed platform publication stops the release and preserves arguments wi
     assert.equal(args[args.indexOf('--message') + 1], message);
     assert.equal(options.env.LUCIDITY_ICLOUD_VAULT, '1');
     throw new Error('Upload failed');
-  }), /Upload failed/);
+  }, () => {}, () => {}), /Upload failed/);
   assert.equal(calls, 2);
+});
+
+test('failed prerelease and incompatible native builds prevent every OTA upload', () => {
+  const plan = updatePlan('beta', 'all', 'Fix');
+  let calls = 0;
+  const run = () => { calls++; };
+  assert.throws(() => publishUpdates(plan, run, () => { throw new Error('Keyboard regression'); }, () => assert.fail()), /Keyboard/);
+  assert.equal(calls, 1);
+  calls = 0;
+  assert.throws(() => publishUpdates(plan, run, () => {}, () => { throw new Error('Native mismatch'); }), /Native/);
+  assert.equal(calls, 1);
 });

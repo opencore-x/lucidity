@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertRelease } from '../../../scripts/prerelease/verify.mjs';
+import { ensureOtaCompatibility } from './ota-compatibility.mjs';
 
 const mobile = fileURLToPath(new URL('../', import.meta.url));
 const eas = JSON.parse(readFileSync(join(mobile, 'eas.json'), 'utf8'));
@@ -25,6 +27,7 @@ export function updatePlan(channel, platform, message) {
     const profile = channel === 'production' ? 'production' : target === 'ios' ? 'testflight' : 'play-internal';
     return {
       platform: target,
+      profile,
       env: profileEnvironment(profile, target),
       args: ['update', '--channel', channel, '--platform', target, '--environment', 'production',
         '--message', message, '--non-interactive'],
@@ -32,9 +35,13 @@ export function updatePlan(channel, platform, message) {
   });
 }
 
-export function publishUpdates(plan, run = execFileSync) {
+export function publishUpdates(plan, run = execFileSync, approve = assertRelease, compatible = ensureOtaCompatibility) {
   // Fail before publishing anything when tracked source differs from the release commit.
   run('git', ['diff', '--quiet', 'HEAD', '--'], { cwd: mobile, stdio: 'inherit' });
+  approve('mobile');
+  // Check every platform before publishing the first one. A stale receipt or
+  // incompatible binary must not leave a partially published multi-platform OTA.
+  compatible(plan);
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('eas-cli/package.json')), 'bin/run');
   for (const update of plan) {

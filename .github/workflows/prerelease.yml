@@ -1,0 +1,78 @@
+name: Prerelease
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prerelease-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      tree: ${{ steps.plan.outputs.tree }}
+      api: ${{ steps.plan.outputs.api }}
+      sync: ${{ steps.plan.outputs.sync }}
+      pilot: ${{ steps.plan.outputs.pilot }}
+      watch: ${{ steps.plan.outputs.watch }}
+      keyboard: ${{ steps.plan.outputs.keyboard }}
+    steps:
+      # The default PR checkout is the candidate merged with its current base.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        run: node .github/prerelease-policy.mjs
+
+  verify:
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+  api:
+    needs: plan
+    if: needs.plan.outputs.api == 'true'
+    uses: ./.github/workflows/api-package.yml
+  sync:
+    needs: plan
+    if: needs.plan.outputs.sync == 'true'
+    uses: ./.github/workflows/powersync.yml
+  pilot:
+    needs: plan
+    if: needs.plan.outputs.pilot == 'true'
+    uses: ./.github/workflows/mobile-sync-pilot.yml
+  watch:
+    needs: plan
+    if: needs.plan.outputs.watch == 'true'
+    uses: ./.github/workflows/watch-capture.yml
+  keyboard:
+    needs: plan
+    if: needs.plan.outputs.keyboard == 'true'
+    uses: ./.github/workflows/code-keyboard.yml
+
+  approval:
+    name: Prerelease approval
+    if: always()
+    needs: [plan, verify, api, sync, pilot, watch, keyboard]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require every applicable result and record the tested tree
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          SCOPE_JSON: ${{ needs.plan.outputs.scope }}
+          SOURCE_TREE: ${{ needs.plan.outputs.tree }}
+        run: node scripts/prerelease/receipt.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prerelease-receipt
+          path: prerelease-receipt.json
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
