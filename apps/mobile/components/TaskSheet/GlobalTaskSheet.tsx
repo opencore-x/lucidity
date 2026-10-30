@@ -1064,7 +1064,10 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
       </HStack>
 
       <HStack alignment="top" spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-      <VStack spacing={12} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+      <VStack spacing={12} modifiers={[
+        frame({ maxWidth: Infinity, maxHeight: Infinity }),
+        animation(Animation.easeInOut({ duration: 0.28 }), compactTitle),
+      ]}>
       {task ? (
         editingTitle ? (
           <EditableField
@@ -1096,7 +1099,8 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
             key={`${task.title}|${task.projectId ?? ''}|${numberLabel ?? ''}`}
             modifiers={[
               font({ size: compactTitle ? 17 : 22, weight: 'semibold' }),
-              ...(compactTitle ? [lineLimit(2)] : []),
+              // Keep the modifier chain stable so the title can animate in place.
+              compactTitle ? lineLimit(2) : lineLimit(),
               multilineTextAlignment('leading'),
               frame({ maxWidth: Infinity, alignment: 'leading' }),
               padding({ leading: 16, trailing: 16, top: 8, bottom: -8 }),
@@ -1104,7 +1108,6 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
               onTapGesture(() => {
                 if (!readOnly) setEditingTitle(true);
               }),
-              animation(Animation.easeInOut({ duration: 0.2 }), compactTitle),
             ]}>
             <Text>{task.title}</Text>
             {numberLabel ? (
