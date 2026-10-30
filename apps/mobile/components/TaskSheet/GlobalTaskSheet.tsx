@@ -182,17 +182,11 @@ const PRIORITY_OPTIONS = [
 /** Menu selection sentinel for "nobody", since MenuRow speaks in strings. */
 const UNASSIGNED = '__unassigned__';
 
-function SidebarOptionRow(props: React.ComponentProps<typeof MenuRow>) {
-  return <MenuRow {...props} layout="stacked" />;
-}
-
 function PriorityRow({
   priority,
   readOnly,
   onCommit,
-  layout = 'inline',
 }: {
-  layout?: 'inline' | 'stacked';
   priority: number;
   readOnly: boolean;
   onCommit: (priority: number) => void;
@@ -205,7 +199,6 @@ function PriorityRow({
     <MenuRow
       icon="exclamationmark.circle"
       label="Priority"
-      layout={layout}
       value={selected?.label ?? custom.label}
       selection={selection}
       options={selected ? PRIORITY_OPTIONS : [custom, ...PRIORITY_OPTIONS]}
@@ -593,7 +586,6 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   // the same properties through an explicit toggle instead of squeezing the text.
   const [showProperties, setShowProperties] = React.useState(false);
   const hasSidebar = fullPage && pageWidth >= 700;
-  const PropertyRow = fullPage ? SidebarOptionRow : MenuRow;
   const { colorScheme } = useColorScheme();
   const lucidMarkUri = useBundledImageUri(
     colorScheme === 'dark'
@@ -843,13 +835,15 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
 
   const taskProperties = task ? (<>
     {fullPage ? <Section>
-      <VStack alignment="leading" spacing={8}>
-        <Text modifiers={[font({ size: 13 }), foregroundStyle(MENU_VALUE_GRAY)]}>Status</Text>
+      <HStack spacing={8}>
+        <Image systemName="checkmark.circle" size={ICON_SIZE} color={ICON_BLUE} modifiers={[frame({ width: ICON_COL })]} />
+        <Text>Status</Text>
+        <Spacer />
         <StatusPill status={task.status} onStatusChange={status => handleUpdateField({ status })} readOnly={readOnly} />
-      </VStack>
+      </HStack>
     </Section> : null}
     <Section>
-      <PropertyRow
+      <MenuRow
         readOnly={readOnly || updateTask.isPending}
         icon="folder"
         label="Project"
@@ -876,7 +870,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
           task: an Inbox task is private, so you are the only possible
           assignee and a picker would be noise. */}
       {task.projectId ? (
-        <PropertyRow
+        <MenuRow
           readOnly={readOnly || updateTask.isPending}
           icon="person"
           label="Assignee"
@@ -896,7 +890,6 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
       ) : null}
 
       <PriorityRow
-        layout={fullPage ? 'stacked' : 'inline'}
         priority={task.priority}
         readOnly={readOnly}
         onCommit={(priority) => handleUpdateField({ priority })}
@@ -958,7 +951,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
     {fullPage || detailsExpanded ? <>
       <Section>
         {task.projectId ? (
-          <PropertyRow
+          <MenuRow
             readOnly={readOnly || updateTask.isPending}
             icon="flag"
             label="Milestone"
@@ -981,7 +974,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
           />
         ) : null}
 
-        <PropertyRow
+        <MenuRow
           icon="target"
           label="Goal"
           value={goals.value}
@@ -992,7 +985,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
         />
 
         {/* Parent task — native Menu (lists valid parents; None detaches) */}
-        <PropertyRow
+        <MenuRow
           readOnly={readOnly || updateTask.isPending}
           icon="arrow.up.left"
           label="Parent"
@@ -1002,7 +995,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
           onSelect={(value) => handleParentChange(value === PARENT_NONE ? null : value)}
         />
         {task.dueDate ? (
-          <PropertyRow
+          <MenuRow
             readOnly={readOnly || updateTask.isPending}
             icon="repeat"
             label="Repeat"
@@ -1306,7 +1299,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
         <Divider />
         <VStack alignment="leading" spacing={8} modifiers={[frame({ width: Math.min(360, Math.max(300, pageWidth * 0.32)), maxHeight: Infinity })]}>
           <Text modifiers={[font({ size: 17, weight: 'semibold' }), padding({ horizontal: 20, top: 12 })]}>Properties</Text>
-          <List modifiers={[listStyle('plain'), scrollContentBackground('hidden'), scrollDismissesKeyboard('interactively')]}>
+          <List modifiers={[listStyle('insetGrouped'), scrollContentBackground('hidden'), scrollDismissesKeyboard('interactively')]}>
             {taskProperties}
           </List>
         </VStack>
