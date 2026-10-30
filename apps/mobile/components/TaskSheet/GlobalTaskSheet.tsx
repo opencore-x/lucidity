@@ -58,6 +58,7 @@ import {
   listStyle,
   listRowBackground,
   listRowSeparator,
+  listRowInsets,
   font,
   textFieldStyle,
   scrollDismissesKeyboard,
@@ -1012,6 +1013,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
 
   // Share task controls across presentations. iPad shows the current stack entry in
   // one page; iPhone keeps one native sheet per level.
+  const showCommentEntry = !!task && !fullPage && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id;
   const fullContent = (
     <VStack spacing={12}>
       {/* iPhone keeps its sheet header; iPad has explicit page navigation. */}
@@ -1228,24 +1230,32 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
                 <Spacer />
               </HStack>
             </Section> : null}
+            {showCommentEntry ? <Spacer modifiers={[
+              frame({ height: 64 }), listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
+              listRowBackground('transparent'), listRowSeparator('hidden'),
+            ]} /> : null}
           </List>
         )) : null}
 
-        <NativeUndoBar />
+        {/* The glass entry floats over the list; the final spacer lets the last
+            row scroll clear of it without creating a fixed opaque footer. */}
+        <VStack spacing={8}>
+          <NativeUndoBar />
 
-        {task && composeMode ? (
-          <Composer key={composeMode} replyToId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined} mode={composeMode} task={task} onClose={closeComposer} />
-        ) : null}
+          {showCommentEntry ? (
+            <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16, bottom: 8 })]}>
+              <HStack spacing={10} modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 16 }), contentShape(shapes.rectangle()), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' })]}>
+                <Image systemName="bubble.left" size={18} color={MENU_VALUE_GRAY} />
+                <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Write a comment…</Text>
+                <Spacer />
+              </HStack>
+            </Button>
+          ) : null}
+          {task && composeMode ? (
+            <Composer key={composeMode} replyToId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined} mode={composeMode} task={task} onClose={closeComposer} />
+          ) : null}
+        </VStack>
       </ZStack>
-      {task && !fullPage && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id ? (
-        <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16, bottom: 8 })]}>
-          <HStack spacing={10} modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 16 }), contentShape(shapes.rectangle()), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' })]}>
-            <Image systemName="bubble.left" size={18} color={MENU_VALUE_GRAY} />
-            <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Write a comment…</Text>
-            <Spacer />
-          </HStack>
-        </Button>
-      ) : null}
       </VStack>
       {hasSidebar ? <>
         <Divider />

@@ -377,3 +377,11 @@ row insets and then a padded card shrank the reading area again. Timeline cards
 should use zero horizontal row insets and retain their internal text padding.
 Keep unrelated description styling intact when changing comments: its original
 native row was restored instead of adding another bordered, padded container.
+
+## Float glass controls over the content they should reveal
+
+The 30 October task-sheet feedback found that the glass comment entry sat in a
+separate footer below the list, so scrolling content could not pass behind it.
+Place floating controls in the scroll container’s overlay and reserve clearance
+at the end of the scrollable content. Keep the overlay backing transparent and
+stack temporary undo controls above the entry so their touch targets do not overlap.
