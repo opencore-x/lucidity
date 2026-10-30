@@ -4,6 +4,36 @@ import XCTest
 final class TaskSheetUITests: XCTestCase {
   override func setUpWithError() throws { continueAfterFailure = false }
 
+  func testUnifiedActivity() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 90), app.debugDescription)
+    app.buttons["Open task"].tap()
+    let composer = app.buttons["Write a comment…"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 15), app.debugDescription)
+    XCTAssertTrue(composer.isHittable)
+    let all = app.buttons["All activity, selected"]
+    for _ in 0..<14 { if all.exists && all.isHittable { break }; app.swipeUp() }
+    XCTAssertTrue(all.isHittable, app.debugDescription)
+    XCTAssertTrue(composer.isHittable)
+    capture(app, "task-unified-timeline")
+    app.buttons["Comments only"].tap()
+    XCTAssertTrue(app.buttons["Comments only, selected"].exists)
+    XCTAssertFalse(app.buttons["Activity actions"].exists)
+    capture(app, "task-comments-filter")
+    app.buttons["All activity"].tap()
+    let actions = app.buttons["Activity actions"].firstMatch
+    for _ in 0..<5 { if actions.exists && actions.isHittable { break }; app.swipeUp() }
+    XCTAssertTrue(actions.isHittable, app.debugDescription)
+    actions.tap()
+    XCTAssertTrue(app.buttons["Report activity"].waitForExistence(timeout: 5))
+    app.tap()
+    composer.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    capture(app, "task-timeline-composer")
+  }
+
   func testTrashPermanentDeletion() {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
     app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]

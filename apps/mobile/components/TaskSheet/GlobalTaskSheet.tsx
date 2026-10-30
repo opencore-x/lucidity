@@ -77,7 +77,7 @@ import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks
 import { useTaskActivity } from '@/hooks/useTaskActivity';
 import { useMe, useMyUserId } from '@/hooks/useMe';
 import { taskTimeline } from '@/lib/taskActivity';
-import { commentsWithAnchor } from '@/lib/commentLinks';
+import { TaskTimelineRow } from './TaskTimelineRow';
 import { TaskActivityRow } from './TaskActivityRow';
 import { useUser } from '@clerk/clerk-expo';
 import { StatusPill } from '@/components/TaskSheet/StatusPill';
@@ -369,12 +369,14 @@ function CommentRow({
   avatarUrl,
   onPressAuthor,
   deletable = false,
+  onDelete,
 }: {
   comment: Comment;
   displayName: string;
   avatarUrl: string | null;
   onPressAuthor?: () => void;
   deletable?: boolean;
+  onDelete?: () => void;
 }) {
   // Branch on authorKind, not `source`. `source` is the legacy field and the server now
   // keeps the two in lockstep, but authorKind is the one that means what it says.
@@ -439,6 +441,7 @@ function CommentRow({
               modifiers={[disabled(!canShareTask({ taskId: comment.taskId, commentId: comment.id }))]}>
               <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
             </ShareLink>
+            {deletable && onDelete ? <Button label="Delete comment" systemImage="trash" onPress={onDelete} /> : null}
             <Button label="Report comment" systemImage="flag" onPress={() => openContentReport('comment', comment.id)} />
           </Section>
         </Menu>
@@ -453,74 +456,39 @@ function CommentRow({
   );
 }
 
-function CommentsSection({ taskId, readOnly, onAdd }: {
-  taskId: string;
-  readOnly: boolean;
-  onAdd: () => void;
-}) {
+function TaskTimeline({ taskId, readOnly }: { taskId: string; readOnly: boolean }) {
   const { user } = useUser();
   const comments = useComments(taskId);
+  const activity = useTaskActivity(taskId);
   const me = useMe();
   const { deleteComment } = useUndoableDeleteComment();
   const router = useRouter();
+  const [commentsOnly, setCommentsOnly] = React.useState(false);
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
-  const list = commentsWithAnchor(comments.data ?? []);
-  const renderComment = (comment: Comment) => (
-    <CommentRow
-      key={comment.id}
-      comment={comment}
-      displayName={commentAuthorName(comment, userName)}
-      avatarUrl={comment.authorAvatarUrl ?? null}
-      deletable={!readOnly && comment.userId === me.data?.id}
-      onPressAuthor={comment.authorHandle ? () => router.push(`/profile/${comment.authorHandle}`) : undefined}
-    />
-  );
-  return (
-    <Section title="Comments">
-      {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
-      {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
-      {comments.isSuccess && !list.length ? <Text>No comments yet.</Text> : null}
-      {readOnly ? list.map(renderComment) : (
-        <List.ForEach onDelete={(indices) => {
-          indices.forEach((i) => {
-            const comment = list[i];
-            if (comment?.userId === me.data?.id) deleteComment(taskId, comment.id);
-          });
-        }}>
-          {list.map(renderComment)}
-        </List.ForEach>
-      )}
-      {readOnly ? null : <Button label="Add Comment" systemImage="plus.circle.fill" onPress={onAdd} />}
-    </Section>
-  );
-}
-
-function ActivitySection({ taskId }: { taskId: string }) {
-  const activity = useTaskActivity(taskId);
-  const list = taskTimeline([], activity.data?.pages.flatMap((page) => page.events) ?? []);
-  const [expanded, setExpanded] = React.useState(true);
-  return (
-    <Section>
-      <Button onPress={() => setExpanded((value) => !value)} modifiers={[buttonStyle('plain')]}>
-        <HStack spacing={6} modifiers={[frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>
-          <Image systemName="clock.arrow.circlepath" size={ICON_SIZE - 4} color={MENU_VALUE_GRAY} />
-          <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Activity</Text>
-          <Spacer />
-          <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={13} color={MENU_VALUE_GRAY} />
-        </HStack>
-      </Button>
-      {expanded ? <>
-        {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
-        {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
-        {activity.hasNextPage ? (
-          <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
-            onPress={() => void activity.fetchNextPage()} modifiers={[disabled(activity.isFetching)]} />
-        ) : null}
-        {activity.isSuccess && !list.length ? <Text>No activity yet.</Text> : null}
-        {list.map((entry) => entry.kind === 'event' ? <TaskActivityRow key={entry.id} event={entry.event} /> : null)}
-      </> : null}
-    </Section>
-  );
+  const list = taskTimeline(comments.data ?? [], commentsOnly ? [] : activity.data?.pages.flatMap(page => page.events) ?? []);
+  return <Section>
+    <HStack spacing={12}>
+      <Text modifiers={[font({ size: 17, weight: 'semibold' })]}>Activity</Text>
+      <Spacer />
+      <Button label="All" onPress={() => setCommentsOnly(false)} modifiers={[buttonStyle('borderless'), font({ weight: commentsOnly ? 'regular' : 'bold' }), accessibilityLabel(`All activity${commentsOnly ? '' : ', selected'}`)]} />
+      <Button label="Comments" onPress={() => setCommentsOnly(true)} modifiers={[buttonStyle('borderless'), font({ weight: commentsOnly ? 'bold' : 'regular' }), accessibilityLabel(`Comments only${commentsOnly ? ', selected' : ''}`)]} />
+    </HStack>
+    {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
+    {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
+    {!commentsOnly && activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+    {!commentsOnly && activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
+    {!commentsOnly && activity.hasNextPage ? <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
+      onPress={() => void activity.fetchNextPage()} modifiers={[disabled(activity.isFetching)]} /> : null}
+    {comments.isSuccess && (commentsOnly || activity.isSuccess) && !list.length ? <Text>{commentsOnly ? 'No comments yet.' : 'No activity yet.'}</Text> : null}
+    {list.map((entry, index) => <TaskTimelineRow key={entry.id} last={index === list.length - 1} comment={entry.kind === 'comment'}>
+      {entry.kind === 'comment' ? <CommentRow comment={entry.comment}
+        displayName={commentAuthorName(entry.comment, userName)} avatarUrl={entry.comment.authorAvatarUrl ?? null}
+        deletable={!readOnly && entry.comment.userId === me.data?.id}
+        onDelete={() => deleteComment(taskId, entry.comment.id)}
+        onPressAuthor={entry.comment.authorHandle ? () => router.push(`/profile/${entry.comment.authorHandle}`) : undefined} />
+        : <TaskActivityRow event={entry.event} />}
+    </TaskTimelineRow>)}
+  </Section>;
 }
 
 /**
@@ -1140,8 +1108,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
 
             {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
 
-            <CommentsSection taskId={task.id} readOnly={readOnly} onAdd={addComment} />
-            <ActivitySection taskId={task.id} />
+            <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly} />
 
             <Section>
               <Button label="Report task" onPress={() => openContentReport('task', task.id)} />
@@ -1164,6 +1131,15 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           <Composer key={composeMode} replyToId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined} mode={composeMode} task={task} onClose={closeComposer} />
         ) : null}
       </ZStack>
+      {task && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id ? (
+        <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16, bottom: 8 })]}>
+          <HStack spacing={10} modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 16 }), contentShape(shapes.rectangle()), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' })]}>
+            <Image systemName="bubble.left" size={18} color={MENU_VALUE_GRAY} />
+            <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Write a comment…</Text>
+            <Spacer />
+          </HStack>
+        </Button>
+      ) : null}
     </VStack>
   );
 
