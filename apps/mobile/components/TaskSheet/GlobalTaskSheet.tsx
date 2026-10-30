@@ -1246,7 +1246,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
           <NativeUndoBar />
 
           {showCommentEntry ? (
-            <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16, bottom: 8 })]}>
+            <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16 })]}>
               <HStack spacing={10} modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 16 }), contentShape(shapes.rectangle()), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' })]}>
                 <Image systemName="bubble.left" size={18} color={MENU_VALUE_GRAY} />
                 <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Write a comment…</Text>
