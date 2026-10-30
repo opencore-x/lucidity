@@ -787,7 +787,8 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   // sheet) so both present identically.
   const sheetGroupModifiers = [
     frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
-    padding({ top: 28, leading: 8, trailing: 8 }),
+    // Children already provide native list margins or their own horizontal padding.
+    padding({ top: 28 }),
     presentationDetents(commentFocus?.taskId === task?.id ? ['large'] : ['medium', 'large']),
     presentationDragIndicator('visible'),
     interactiveDismissDisabled(updateTask.isPending),
