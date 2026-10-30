@@ -1254,12 +1254,23 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
 
             {/* iPad exposes these actions in the toolbar menu. */}
             {!fullPage ? <Section>
-              <HStack spacing={12} modifiers={[listRowInsets({ top: 0, bottom: 0, leading: 16, trailing: 16 })]}>
+              <HStack spacing={12} modifiers={[
+                listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
+                listRowBackground('transparent'), listRowSeparator('hidden'),
+              ]}>
                 <Button onPress={() => openContentReport('task', task.id)} modifiers={[buttonStyle('plain')]}>
-                  <Text modifiers={[foregroundStyle(ICON_BLUE), frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>Report task</Text>
+                  <Text modifiers={[
+                    foregroundStyle(ICON_BLUE), padding({ horizontal: 12 }), frame({ minHeight: 44, maxWidth: Infinity }),
+                    background(colorScheme === 'dark' ? '#2C2C2E' : '#F2F2F7', shapes.roundedRectangle({ cornerRadius: 12 })),
+                    contentShape(shapes.rectangle()),
+                  ]}>Report task</Text>
                 </Button>
                 {!readOnly ? <Button onPress={handleDeleteTask} role="destructive" modifiers={[buttonStyle('plain')]}>
-                  <Text modifiers={[foregroundStyle(DESTRUCTIVE_RED), frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>Delete Task</Text>
+                  <Text modifiers={[
+                    foregroundStyle(DESTRUCTIVE_RED), padding({ horizontal: 12 }), frame({ minHeight: 44, maxWidth: Infinity }),
+                    background(colorScheme === 'dark' ? '#2C2C2E' : '#F2F2F7', shapes.roundedRectangle({ cornerRadius: 12 })),
+                    contentShape(shapes.rectangle()),
+                  ]}>Delete Task</Text>
                 </Button> : null}
               </HStack>
             </Section> : null}
