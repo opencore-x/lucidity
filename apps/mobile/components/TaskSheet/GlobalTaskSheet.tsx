@@ -645,6 +645,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // The description is likewise tap-to-edit: rendered markdown when read-only, raw markdown
   // in the same body font while editing.
   const [editingDesc, setEditingDesc] = React.useState(false);
+  const [detailsExpanded, setDetailsExpanded] = React.useState(false);
   const blurFieldRef = React.useRef<(() => void) | null>(null);
   const handleFieldFocus = React.useCallback((blur: () => void) => {
     blurFieldRef.current = blur;
@@ -938,7 +939,6 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               readOnly={readOnly}
             />
 
-            {/* Placement — where the task lives (project / milestone / parent) */}
             <Section>
               <MenuRow
                 icon="folder"
@@ -984,57 +984,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 />
               ) : null}
 
-              {task.projectId ? (
-                <MenuRow
-                  icon="flag"
-                  label="Milestone"
-                  value={
-                    task.milestoneId
-                      ? (milestones.find((m) => m.id === task.milestoneId)?.name ?? 'None')
-                      : 'None'
-                  }
-                  selection={task.milestoneId ?? MILESTONE_NONE}
-                  options={[
-                    { value: MILESTONE_NONE, label: 'None' },
-                    ...milestones.map((m) => ({ value: m.id, label: m.name })),
-                  ]}
-                  onSelect={(value) => {
-                    const milestoneId = value === MILESTONE_NONE ? null : value;
-                    if (milestoneId !== task.milestoneId) {
-                      handleUpdateField({ milestoneId });
-                    }
-                  }}
-                />
-              ) : null}
-
-              <MenuRow
-                icon="target"
-                label="Goal"
-                value={goals.value}
-                selection={goals.selection}
-                options={goals.options}
-                onSelect={goals.toggle}
-                readOnly={goals.disabled}
-              />
-
-              {/* Parent task — native Menu (lists valid parents; None detaches) */}
-              <MenuRow
-                icon="arrow.up.left"
-                label="Parent"
-                value={allTasks.find((t) => t.id === task.parentTaskId)?.title ?? 'None'}
-                selection={task.parentTaskId ?? PARENT_NONE}
-                options={parentOptions}
-                onSelect={(value) => handleParentChange(value === PARENT_NONE ? null : value)}
-              />
               <PriorityRow
                 priority={task.priority}
                 readOnly={readOnly}
                 onCommit={(priority) => handleUpdateField({ priority })}
               />
-            </Section>
-
-            {/* Scheduling — when/how the task is due */}
-            <Section>
               {formatCapturedDueDate(task) ? <Text>{formatCapturedDueDate(task)!.label}</Text> : null}
               {/* Due date — single row: Add when empty, picker + clear when set */}
               {task.dueDate ? (
@@ -1078,35 +1032,91 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 </HStack>
               )}
 
-              {task.dueDate ? (
-                <MenuRow
-                  icon="repeat"
-                  label="Repeat"
-                  value={
-                    REPEAT_OPTIONS.find((r) => r.value === task.recurringFrequency)?.label ??
-                    'Never'
-                  }
-                  selection={task.recurringFrequency ?? REPEAT_NONE}
-                  options={[
-                    { value: REPEAT_NONE, label: 'Never' },
-                    ...REPEAT_OPTIONS.map((r) => ({ value: r.value, label: r.label })),
-                  ]}
-                  onSelect={(value) => {
-                    const rf =
-                      value === REPEAT_NONE
-                        ? null
-                        : (value as 'daily' | 'weekly' | 'monthly' | 'yearly');
-                    if (rf !== task.recurringFrequency) {
-                      handleUpdateField({ recurringFrequency: rf });
-                    }
-                  }}
-                />
-              ) : null}
-
-              <TaskReminderRows task={task} readOnly={readOnly} onUpdate={handleUpdateField} />
+              <Button onPress={() => setDetailsExpanded(open => !open)} modifiers={[buttonStyle('plain')]}>
+                <HStack spacing={8} modifiers={[frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>
+                  <VStack alignment="leading" spacing={2}>
+                    <Text>{detailsExpanded ? 'Fewer details' : 'More details'}</Text>
+                    {!detailsExpanded ? <Text modifiers={[font({ size: 12 }), foregroundStyle(MENU_VALUE_GRAY), fixedSize({ horizontal: false, vertical: true })]}>Milestone, goal, parent, repeat, reminder</Text> : null}
+                  </VStack>
+                  <Spacer />
+                  <Image systemName={detailsExpanded ? 'chevron.up' : 'chevron.down'} size={13} color={MENU_VALUE_GRAY} />
+                </HStack>
+              </Button>
             </Section>
+            {detailsExpanded ? <>
+              <Section>
+                {task.projectId ? (
+                  <MenuRow
+                    icon="flag"
+                    label="Milestone"
+                    value={
+                      task.milestoneId
+                        ? (milestones.find((m) => m.id === task.milestoneId)?.name ?? 'None')
+                        : 'None'
+                    }
+                    selection={task.milestoneId ?? MILESTONE_NONE}
+                    options={[
+                      { value: MILESTONE_NONE, label: 'None' },
+                      ...milestones.map((m) => ({ value: m.id, label: m.name })),
+                    ]}
+                    onSelect={(value) => {
+                      const milestoneId = value === MILESTONE_NONE ? null : value;
+                      if (milestoneId !== task.milestoneId) {
+                        handleUpdateField({ milestoneId });
+                      }
+                    }}
+                  />
+                ) : null}
 
+                <MenuRow
+                  icon="target"
+                  label="Goal"
+                  value={goals.value}
+                  selection={goals.selection}
+                  options={goals.options}
+                  onSelect={goals.toggle}
+                  readOnly={goals.disabled}
+                />
+
+                {/* Parent task — native Menu (lists valid parents; None detaches) */}
+                <MenuRow
+                  icon="arrow.up.left"
+                  label="Parent"
+                  value={allTasks.find((t) => t.id === task.parentTaskId)?.title ?? 'None'}
+                  selection={task.parentTaskId ?? PARENT_NONE}
+                  options={parentOptions}
+                  onSelect={(value) => handleParentChange(value === PARENT_NONE ? null : value)}
+                />
+                {task.dueDate ? (
+                  <MenuRow
+                    icon="repeat"
+                    label="Repeat"
+                    value={
+                      REPEAT_OPTIONS.find((r) => r.value === task.recurringFrequency)?.label ??
+                      'Never'
+                    }
+                    selection={task.recurringFrequency ?? REPEAT_NONE}
+                    options={[
+                      { value: REPEAT_NONE, label: 'Never' },
+                      ...REPEAT_OPTIONS.map((r) => ({ value: r.value, label: r.label })),
+                    ]}
+                    onSelect={(value) => {
+                      const rf =
+                        value === REPEAT_NONE
+                          ? null
+                          : (value as 'daily' | 'weekly' | 'monthly' | 'yearly');
+                      if (rf !== task.recurringFrequency) {
+                        handleUpdateField({ recurringFrequency: rf });
+                      }
+                    }}
+                  />
+                ) : null}
+
+                <TaskReminderRows task={task} readOnly={readOnly} onUpdate={handleUpdateField} />
+              </Section>
             {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
+
+            </> : null}
 
             <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly} />
 

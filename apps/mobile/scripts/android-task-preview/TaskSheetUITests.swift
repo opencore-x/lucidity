@@ -34,6 +34,42 @@ final class TaskSheetUITests: XCTestCase {
     capture(app, "task-timeline-composer")
   }
 
+  func testCompactDetailsAndTimeline() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 90))
+    for theme in ["light", "dark"] {
+      let themeButton = app.buttons["Use \(theme) theme"]
+      if themeButton.exists { themeButton.tap() }
+      app.buttons["Open task"].tap()
+      XCTAssertTrue(app.buttons["Write a comment…"].waitForExistence(timeout: 15))
+      capture(app, "task-compact-opening-\(theme)")
+      let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More details")).firstMatch
+      for _ in 0..<8 { if more.exists && more.isHittable { break }; app.swipeUp() }
+      XCTAssertTrue(more.isHittable, app.debugDescription)
+      more.tap()
+      XCTAssertTrue(app.buttons["Fewer details"].waitForExistence(timeout: 5), app.debugDescription)
+      let goal = app.buttons["Goal: None"]
+      for _ in 0..<8 { if goal.exists && goal.isHittable { break }; app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))) }
+      XCTAssertTrue(goal.isHittable, app.debugDescription)
+      let fewer = app.buttons["Fewer details"]
+      for _ in 0..<5 { if fewer.exists && fewer.isHittable { break }; app.swipeDown() }
+      fewer.tap()
+      XCTAssertFalse(goal.exists)
+      let all = app.buttons["All activity, selected"]
+      for _ in 0..<8 { if all.exists && all.isHittable { break }; app.swipeUp() }
+      let distance = max(0, all.frame.minY - 290)
+      if distance > 0 {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)).press(forDuration: 0.1,
+          thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: max(0.25, 0.82 - distance / app.frame.height))))
+      }
+      XCTAssertTrue(app.buttons["Write a comment…"].isHittable)
+      capture(app, "task-timeline-content-\(theme)")
+      dismissTask(app)
+    }
+  }
+
   func testTrashPermanentDeletion() {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
     app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
@@ -68,6 +104,9 @@ final class TaskSheetUITests: XCTestCase {
     open.tap()
     var selected = "In Progress"
     XCTAssertTrue(app.buttons["Status: \(selected)"].waitForExistence(timeout: 60))
+    let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More details")).firstMatch
+    for _ in 0..<8 { if more.exists && more.isHittable { break }; app.swipeUp() }
+    more.tap()
     let repeatMenu = app.buttons["Repeat: Weekly"]
     for _ in 0..<10 { if repeatMenu.exists && repeatMenu.isHittable { break }; app.swipeUp() }
     repeatMenu.tap()
@@ -103,6 +142,9 @@ final class TaskSheetUITests: XCTestCase {
     XCTAssertTrue(open.waitForExistence(timeout: 60))
     open.tap()
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Polish the task sheet")).firstMatch.waitForExistence(timeout: 60))
+    let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More details")).firstMatch
+    for _ in 0..<8 { if more.exists && more.isHittable { break }; app.swipeUp() }
+    more.tap()
     let goal = app.buttons["Goal: None"]
     for _ in 0..<7 { if goal.exists && goal.isHittable { break }; app.swipeUp() }
     XCTAssertTrue(goal.exists, app.debugDescription)
@@ -198,6 +240,9 @@ final class TaskSheetUITests: XCTestCase {
     app.buttons["Open task"].tap()
     XCTAssertTrue(app.buttons["Work on task with Lucid"].waitForExistence(timeout: 10))
     capture(app, "task-light-header")
+    let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More details")).firstMatch
+    for _ in 0..<8 { if more.exists && more.isHittable { break }; app.swipeUp() }
+    more.tap()
     let goal = app.buttons["Goal: None"]
     for _ in 0..<7 { if goal.exists && goal.isHittable { break }; app.swipeUp() }
     capture(app, "task-light-goals")
@@ -253,14 +298,15 @@ final class TaskSheetUITests: XCTestCase {
       XCTAssertTrue(copy.waitForExistence(timeout: 10), app.debugDescription)
       capture(app, "comment-share-\(theme)")
       copy.tap()
-      let activity = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Activity")).firstMatch
+      let filter = app.buttons["Comments only"]
       for _ in 0..<12 {
-        if activity.exists && activity.isHittable { break }
-        app.swipeUp()
+        if filter.exists && filter.isHittable { break }
+        app.swipeDown()
       }
-      XCTAssertTrue(activity.exists && activity.isHittable, app.debugDescription)
-      activity.tap()
-      capture(app, "task-activity-collapsed-\(theme)")
+      XCTAssertTrue(filter.exists && filter.isHittable, app.debugDescription)
+      filter.tap()
+      XCTAssertTrue(app.buttons["Comments only, selected"].exists)
+      capture(app, "task-comments-filter-\(theme)")
     }
   }
 

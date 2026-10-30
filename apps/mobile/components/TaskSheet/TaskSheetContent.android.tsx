@@ -1132,17 +1132,6 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
               />
               <Divider />
               <ChoiceRow
-                label="Goal"
-                icon={Target}
-                value=""
-                displayValue={goals.value}
-                selections={goals.selection}
-                options={goals.options}
-                enabled={!goals.disabled}
-                onSelect={goals.toggle}
-              />
-              <Divider />
-              <ChoiceRow
                 label="Assignee"
                 icon={UserRound}
                 value={task.assigneeId ?? NONE}
@@ -1181,6 +1170,17 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
               />
               {detailsExpanded ? (
                 <>
+                  <Divider />
+                  <ChoiceRow
+                    label="Goal"
+                    icon={Target}
+                    value=""
+                    displayValue={goals.value}
+                    selections={goals.selection}
+                    options={goals.options}
+                    enabled={!goals.disabled}
+                    onSelect={goals.toggle}
+                  />
                   <Divider />
                   <ChoiceRow
                     label="Milestone"
@@ -1255,7 +1255,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                   </Text>
                   {!detailsExpanded ? (
                     <Text color={colors.onSurfaceVariant} style={{ fontSize: 11, lineHeight: 16 }}>
-                      Milestone, parent, repeat, reminder
+                      Milestone, goal, parent, repeat, reminder
                     </Text>
                   ) : null}
                 </Column>
@@ -1265,7 +1265,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
           </Section>
 
           {canEdit && props.onCaptureUpdated ? <SmartCaptureSection task={task} onUpdated={props.onCaptureUpdated} onOpen={props.onOpenSubtask} /> : null}
-          {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={!editable} /> : null}
+          {detailsExpanded && (task.recurringFrequency || task.recurrenceVersion) ? <TaskRecurrenceSection task={task} readOnly={!editable} /> : null}
           <Column modifiers={[fillMaxWidth()]}>
             <Row verticalAlignment="center" modifiers={[fillMaxWidth(), testID('task-activity')]}>
               <Text style={{ fontWeight: '600' }} modifiers={[weight(1)]}>Activity</Text>
