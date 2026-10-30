@@ -1252,16 +1252,15 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
               </Button>
             </Section> : null}
 
-            {!fullPage ? <Section>
-              <Button label="Report task" onPress={() => openContentReport('task', task.id)} />
-            </Section> : null}
             {/* iPad exposes these actions in the toolbar menu. */}
-            {!fullPage && !readOnly ? <Section>
-              <HStack
-                modifiers={[contentShape(shapes.rectangle()), onTapGesture(handleDeleteTask)]}>
-                <Spacer />
-                <Text modifiers={[foregroundStyle(DESTRUCTIVE_RED)]}>Delete Task</Text>
-                <Spacer />
+            {!fullPage ? <Section>
+              <HStack spacing={12} modifiers={[listRowInsets({ top: 0, bottom: 0, leading: 16, trailing: 16 })]}>
+                <Button onPress={() => openContentReport('task', task.id)} modifiers={[buttonStyle('plain')]}>
+                  <Text modifiers={[foregroundStyle(ICON_BLUE), frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>Report task</Text>
+                </Button>
+                {!readOnly ? <Button onPress={handleDeleteTask} role="destructive" modifiers={[buttonStyle('plain')]}>
+                  <Text modifiers={[foregroundStyle(DESTRUCTIVE_RED), frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>Delete Task</Text>
+                </Button> : null}
               </HStack>
             </Section> : null}
             {canShowCommentEntry ? <Spacer modifiers={[
