@@ -61,6 +61,9 @@ import {
   textFieldStyle,
   scrollDismissesKeyboard,
   scrollContentBackground,
+  useScrollGeometryChange,
+  animation,
+  Animation,
 } from '@/lib/ui/modifiers';
 import { useRouter, type Href } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -607,6 +610,18 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   // task this level shows, but it can go stale (e.g. the #number the server assigns on
   // create lands in the ['tasks'] cache, not here).
   const stackTask = depth < taskStack.length ? taskStack[depth] : null;
+  const [titleScroll, setTitleScroll] = React.useState<{ taskId?: string; compact: boolean }>({ compact: false });
+  const compactTitle = titleScroll.taskId === stackTask?.id && titleScroll.compact;
+  const titleScrollModifier = useScrollGeometryChange(({ contentOffsetY }) => {
+    setTitleScroll(previous => {
+      const wasCompact = previous.taskId === stackTask?.id && previous.compact;
+      // Separate thresholds prevent the changing header height from flickering
+      // between layouts. Restore the full title when returning to the top.
+      const compact = wasCompact ? contentOffsetY > 8 : contentOffsetY > 96;
+      if (previous.taskId === stackTask?.id && compact === previous.compact) return previous;
+      return { taskId: stackTask?.id, compact };
+    });
+  });
   // This level's sheet is presented once the stack has reached (or passed) it.
   const presented = isPresented && taskStack.length > depth;
   const router = useRouter();
@@ -993,7 +1008,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   const fullContent = (
     <VStack spacing={12}>
       {/* iPhone keeps its sheet header; iPad has explicit page navigation. */}
-      <HStack spacing={8} modifiers={[padding({ horizontal: fullPage ? 16 : 6, top: fullPage ? 8 : 0 })]}>
+      <HStack spacing={8} modifiers={[padding({ horizontal: fullPage ? 16 : 14, top: fullPage ? 8 : 0 })]}>
         {fullPage ? <>
           <Button onPress={closeSheet} modifiers={[...circleGlass, accessibilityLabel('Close task'), disabled(isEditingText || !!composeMode || updateTask.isPending)]}>
             <Image systemName="xmark" size={18} modifiers={[frame({ width: 44, height: 44 })]} />
@@ -1071,7 +1086,8 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
           <Text
             key={`${task.title}|${task.projectId ?? ''}|${numberLabel ?? ''}`}
             modifiers={[
-              font({ size: 22, weight: 'semibold' }),
+              font({ size: compactTitle ? 17 : 22, weight: 'semibold' }),
+              ...(compactTitle ? [lineLimit(2)] : []),
               multilineTextAlignment('leading'),
               frame({ maxWidth: Infinity, alignment: 'leading' }),
               padding({ leading: 16, trailing: 16, top: 8, bottom: -8 }),
@@ -1079,6 +1095,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
               onTapGesture(() => {
                 if (!readOnly) setEditingTitle(true);
               }),
+              animation(Animation.easeInOut({ duration: 0.2 }), compactTitle),
             ]}>
             <Text>{task.title}</Text>
             {numberLabel ? (
@@ -1109,17 +1126,15 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
         </Text>
       ) : null}
 
-      {/* List + bottom-floating bars share a ZStack so the in-sheet composer and undo
-          bar float over the List's insetGrouped background — glass needs opaque content
-          behind it to read transparent (a VStack sibling exposes the bare sheet → opaque).
-          Mirrors the inline-composer pattern in app/project/[id].tsx. */}
+      {/* Keep the composer and undo bar over the scrolling content. The list uses
+          the sheet's own background so there is no solid color seam below the title. */}
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
         {task ? (commentFocus?.taskId === task.id ? (
           <FocusedCommentView key={commentFocus.commentId} taskId={task.id} commentId={commentFocus.commentId}
               scheme={colorScheme === 'dark' ? 'dark' : 'light'} onDetails={clearCommentFocus}
               onReply={readOnly ? undefined : addComment} />
         ) : (
-          <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), ...(fullPage ? [scrollContentBackground('hidden')] : [])]}>
+          <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), scrollContentBackground('hidden'), ...(titleScrollModifier ? [titleScrollModifier] : [])]}>
             {/* Description lives in the scrollable list (not pinned) so a long note
                     scrolls away instead of hogging the top of the sheet. Tap-to-edit: the
                     rendered markdown shows read-only; tapping swaps in a body-text field
