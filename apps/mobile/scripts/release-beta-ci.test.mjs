@@ -8,7 +8,7 @@ test('refuses an active beta release before submitting another', () => {
     commands.push(args);
     return JSON.stringify(args.includes('IN_PROGRESS') ? [{ id: 'active-release' }] : []);
   };
-  assert.throws(() => submitBeta('ios', run), /active-release is IN_PROGRESS/);
+  assert.throws(() => submitBeta('ios', run, () => {}), /active-release is IN_PROGRESS/);
   assert.equal(commands.some((args) => args.includes('workflow:run')), false);
 });
 
@@ -17,7 +17,7 @@ test('submits the chosen platform without waiting and retains the EAS URL', () =
   const result = submitBeta('android', (_, args) => {
     commands.push(args);
     return JSON.stringify(args.includes('workflow:run') ? { id: 'new-release', url: 'https://expo.dev/run' } : []);
-  });
+  }, () => {});
   assert.equal(commands.length, 5);
   const submission = commands.at(-1);
   assert.ok(submission.includes('--no-wait'));
@@ -27,7 +27,11 @@ test('submits the chosen platform without waiting and retains the EAS URL', () =
 });
 
 test('fails closed when status lookup fails or returns an invalid shape', () => {
-  assert.throws(() => submitBeta('all', () => { throw new Error('EAS unavailable'); }), /EAS unavailable/);
-  assert.throws(() => submitBeta('all', () => '{}'), /unexpected run list/);
+  assert.throws(() => submitBeta('all', () => { throw new Error('EAS unavailable'); }, () => {}), /EAS unavailable/);
+  assert.throws(() => submitBeta('all', () => '{}', () => {}), /unexpected run list/);
   assert.throws(() => submitBeta('macos', () => assert.fail('must not call EAS')), /Choose/);
+});
+
+test('failed prerelease approval prevents EAS submission', () => {
+  assert.throws(() => submitBeta('all', () => assert.fail('must not call EAS'), () => { throw new Error('No passing receipt'); }), /receipt/);
 });
