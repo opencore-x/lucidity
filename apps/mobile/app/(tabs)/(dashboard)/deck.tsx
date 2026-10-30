@@ -97,6 +97,8 @@ export default function DashboardScreen() {
         refresh(),
         studio.refetch(),
         queryClient.invalidateQueries({ queryKey: ['card-studio-weekly'] }),
+        queryClient.invalidateQueries({ queryKey: ['githubConnection'] }),
+        queryClient.invalidateQueries({ queryKey: ['githubContributions'] }),
       ]);
     } finally {
       setRefreshing(false);

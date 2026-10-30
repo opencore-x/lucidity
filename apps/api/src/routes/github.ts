@@ -103,17 +103,22 @@ router.post('/reconnected', async (c) => {
 
 router.get('/contributions', async (c) => {
   const user = await getCurrentUser(c);
+  const refresh = c.req.query('refresh') === '1';
   const stored = await storedGitHubConnection(user.id);
   if (stored?.connectionId) {
     if (!publicGitHubConnection(stored))
       return c.json({ status: 'disconnected', snapshot: null, retryAt: 0 });
     const cache = await contributionCacheFor(user.id, stored.connectionId);
     return c.json(
-      await getGitHubContributions(cache, async () =>
-        fetchGitHubContributions(
-          await connectedGitHubToken(stored),
-          stored.githubUserId!,
-        ),
+      await getGitHubContributions(
+        cache,
+        async () =>
+          fetchGitHubContributions(
+            await connectedGitHubToken(stored),
+            stored.githubUserId!,
+          ),
+        Date.now,
+        refresh,
       ),
     );
   }
@@ -126,14 +131,19 @@ router.get('/contributions', async (c) => {
     return c.json({ status: 'disconnected', snapshot: null, retryAt: 0 });
   }
   const cache = await contributionCacheFor(user.id, account.id);
-  const result = await getGitHubContributions(cache, async () => {
-    const tokens = await clerk.users.getUserOauthAccessToken(clerkId, 'github');
-    const token = tokens.data.find(
-      (entry) => entry.externalAccountId === account.id,
-    )?.token;
-    if (!token) throw new GitHubFetchError(true);
-    return fetchGitHubContributions(token, account.providerUserId);
-  });
+  const result = await getGitHubContributions(
+    cache,
+    async () => {
+      const tokens = await clerk.users.getUserOauthAccessToken(clerkId, 'github');
+      const token = tokens.data.find(
+        (entry) => entry.externalAccountId === account.id,
+      )?.token;
+      if (!token) throw new GitHubFetchError(true);
+      return fetchGitHubContributions(token, account.providerUserId);
+    },
+    Date.now,
+    refresh,
+  );
   return c.json(result);
 });
 

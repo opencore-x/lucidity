@@ -36,8 +36,9 @@ export function useGitHubContributions() {
     enabled: !!scope && hydrated === scope,
     queryFn: async ({ signal }): Promise<GitHubContributionsResponse> => {
       const cached = client.getQueryData<GitHubContributionsResponse>(queryKey);
-      if (cached && !githubRefreshDue(cached, Date.now())) return cached;
-      const result = await githubApi.contributions(signal);
+      const refresh = client.getQueryState(queryKey)?.isInvalidated === true;
+      if (!refresh && cached && !githubRefreshDue(cached, Date.now())) return cached;
+      const result = await githubApi.contributions(signal, refresh);
       if (scope) await saveGitHubContributions(scope, result);
       return result;
     },
