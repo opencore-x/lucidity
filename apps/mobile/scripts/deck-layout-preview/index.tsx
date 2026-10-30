@@ -2,7 +2,7 @@ import * as React from 'react';
 import { registerRootComponent } from 'expo';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
-import { Button, ScrollView, Text, TextInput } from 'react-native';
+import { Button, ScrollView, Text, TextInput, LogBox } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
@@ -15,6 +15,8 @@ import { useColorScheme } from '../../hooks/useColorScheme';
 import { navigationRef } from './router';
 import { refreshCards } from './mocks';
 
+// Standalone Metro has no Expo devtools connection; keep its warning off the fixture.
+LogBox.ignoreAllLogs();
 const Stack = createNativeStackNavigator();
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 function Controls() {

@@ -5,7 +5,7 @@ import { frame, ignoreSafeArea, padding, tabViewStyle } from '@/lib/ui/modifiers
 import { DeckPagination } from './DeckPagination';
 import type { DeckPage } from './types';
 
-export * from './deckLayout';
+export { DECK_ASPECT, preferredDeckHeight } from './deckLayout';
 
 /**
  * The Deck — a horizontally paged portrait surface holding the Dashboard's cards (#320).

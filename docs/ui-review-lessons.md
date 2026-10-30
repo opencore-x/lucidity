@@ -366,3 +366,7 @@ The 30 October attachment review found that the transcript's SwiftUI tap gesture
 ## Keep keyboard positioning native with a SwiftUI composer
 
 The 30 October Messages review found a composer floating above a partially dismissed keyboard. Its SwiftUI field lived inside an RN absolute footer and KeyboardAvoidingView. Put the composer directly in the bottom-aligned SwiftUI layout so native keyboard avoidance owns its position; bridge the transcript separately. Include blank composer padding in the field's focus target while keeping Send, reply and voice controls independent. Verify intermediate software-keyboard frames, draft retention and navigation clearance. A swipe starting on a message can open its long-press menu and dismiss the keyboard, which does not verify interactive scroll dismissal.
+
+## Size dashboard cards from their container
+
+The 30 October shelf review found that GitHub's graph derived its width from the window, which is too wide when several cards share that window. Pass the tile's geometry to card content and check dense graphs alongside editable cards. Keep tile keys flat and stable when changing row counts so rotation does not discard an open editor. Check live system text-size changes as well as a fresh launch: React Native action labels can retain stale measurements, so recreate the label, rather than its stateful card, when the font scale changes.
