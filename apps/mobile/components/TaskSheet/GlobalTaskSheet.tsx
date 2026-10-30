@@ -9,9 +9,11 @@ import { displayTaskDueDate } from '@lucidity/shared';
 import { TaskRecurrenceSection, TaskReminderRows } from './TaskRecurrenceSection';
 import { TaskOptionRow as MenuRow } from './TaskOptionRow';
 import * as React from 'react';
+import { Modal, Platform, View, useWindowDimensions } from 'react-native';
 import { Asset } from 'expo-asset';
 import {
   Host,
+  Divider,
   BottomSheet,
   Group,
   VStack,
@@ -28,6 +30,7 @@ import {
   ShareLink,
 } from '@expo/ui/swift-ui';
 import {
+  background,
   frame,
   padding,
   presentationDetents,
@@ -52,9 +55,17 @@ import {
   accessibilityLabel,
   clipShape,
   listStyle,
+  listRowBackground,
+  listRowSeparator,
+  listRowInsets,
   font,
   textFieldStyle,
   scrollDismissesKeyboard,
+  scrollContentBackground,
+  useScrollGeometryChange,
+  animation,
+  Animation,
+  onGeometryChange,
 } from '@/lib/ui/modifiers';
 import { useRouter, type Href } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -77,7 +88,7 @@ import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks
 import { useTaskActivity } from '@/hooks/useTaskActivity';
 import { useMe, useMyUserId } from '@/hooks/useMe';
 import { taskTimeline } from '@/lib/taskActivity';
-import { commentsWithAnchor } from '@/lib/commentLinks';
+import { TaskTimelineRow } from './TaskTimelineRow';
 import { TaskActivityRow } from './TaskActivityRow';
 import { useUser } from '@clerk/clerk-expo';
 import { StatusPill } from '@/components/TaskSheet/StatusPill';
@@ -369,12 +380,14 @@ function CommentRow({
   avatarUrl,
   onPressAuthor,
   deletable = false,
+  onDelete,
 }: {
   comment: Comment;
   displayName: string;
   avatarUrl: string | null;
   onPressAuthor?: () => void;
   deletable?: boolean;
+  onDelete?: () => void;
 }) {
   // Branch on authorKind, not `source`. `source` is the legacy field and the server now
   // keeps the two in lockstep, but authorKind is the one that means what it says.
@@ -388,10 +401,18 @@ function CommentRow({
   const avatarLocalUri = useRemoteImageUri(agent ? null : avatarUrl);
   return (
     <VStack
-      spacing={4}
+      spacing={0}
       alignment="leading"
-      modifiers={[deleteDisabled(!deletable), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-      <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+      modifiers={[
+        deleteDisabled(!deletable), frame({ maxWidth: Infinity, alignment: 'leading' }),
+        background(colorScheme === 'dark' ? '#1C1C1E' : '#FFFFFF'),
+        clipShape('roundedRectangle', 11), padding({ all: 1 }),
+        background(colorScheme === 'dark' ? '#48484A' : '#D1D1D6', shapes.roundedRectangle({ cornerRadius: 12 })),
+      ]}>
+      <HStack spacing={6} modifiers={[
+        frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ leading: 12, trailing: 4 }),
+        background(colorScheme === 'dark' ? '#252528' : '#F2F2F7'),
+      ]}>
         {agent && agentLogoUri ? (
           <Image
             uiImage={agentLogoUri}
@@ -439,88 +460,60 @@ function CommentRow({
               modifiers={[disabled(!canShareTask({ taskId: comment.taskId, commentId: comment.id }))]}>
               <HStack><Image systemName="square.and.arrow.up" /><Text>Share comment</Text></HStack>
             </ShareLink>
+            {deletable && onDelete ? <Button label="Delete comment" systemImage="trash" onPress={onDelete} /> : null}
             <Button label="Report comment" systemImage="flag" onPress={() => openContentReport('comment', comment.id)} />
           </Section>
         </Menu>
       </HStack>
+      <Divider />
+      <VStack alignment="leading" spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 12 })]}>
       {requester ? <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(),
         fixedSize({ horizontal: false, vertical: true }), padding({ bottom: 8 })]}>{requester}</Text> : null}
       {comment.replyToId ? <Button label="View replied comment" onPress={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} /> : null}
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}
       {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
+      </VStack>
     </VStack>
   );
 }
 
-function CommentsSection({ taskId, readOnly, onAdd }: {
+function TaskTimeline({ taskId, readOnly, onHeadingLayout }: {
   taskId: string;
   readOnly: boolean;
-  onAdd: () => void;
+  onHeadingLayout?: (layout: { y: number }) => void;
 }) {
   const { user } = useUser();
   const comments = useComments(taskId);
+  const activity = useTaskActivity(taskId);
   const me = useMe();
   const { deleteComment } = useUndoableDeleteComment();
   const router = useRouter();
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
-  const list = commentsWithAnchor(comments.data ?? []);
-  const renderComment = (comment: Comment) => (
-    <CommentRow
-      key={comment.id}
-      comment={comment}
-      displayName={commentAuthorName(comment, userName)}
-      avatarUrl={comment.authorAvatarUrl ?? null}
-      deletable={!readOnly && comment.userId === me.data?.id}
-      onPressAuthor={comment.authorHandle ? () => router.push(`/profile/${comment.authorHandle}`) : undefined}
-    />
-  );
-  return (
-    <Section title="Comments">
-      {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
-      {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
-      {comments.isSuccess && !list.length ? <Text>No comments yet.</Text> : null}
-      {readOnly ? list.map(renderComment) : (
-        <List.ForEach onDelete={(indices) => {
-          indices.forEach((i) => {
-            const comment = list[i];
-            if (comment?.userId === me.data?.id) deleteComment(taskId, comment.id);
-          });
-        }}>
-          {list.map(renderComment)}
-        </List.ForEach>
-      )}
-      {readOnly ? null : <Button label="Add Comment" systemImage="plus.circle.fill" onPress={onAdd} />}
-    </Section>
-  );
-}
-
-function ActivitySection({ taskId }: { taskId: string }) {
-  const activity = useTaskActivity(taskId);
-  const list = taskTimeline([], activity.data?.pages.flatMap((page) => page.events) ?? []);
-  const [expanded, setExpanded] = React.useState(true);
-  return (
-    <Section>
-      <Button onPress={() => setExpanded((value) => !value)} modifiers={[buttonStyle('plain')]}>
-        <HStack spacing={6} modifiers={[frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>
-          <Image systemName="clock.arrow.circlepath" size={ICON_SIZE - 4} color={MENU_VALUE_GRAY} />
-          <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Activity</Text>
-          <Spacer />
-          <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={13} color={MENU_VALUE_GRAY} />
-        </HStack>
-      </Button>
-      {expanded ? <>
-        {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
-        {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
-        {activity.hasNextPage ? (
-          <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
-            onPress={() => void activity.fetchNextPage()} modifiers={[disabled(activity.isFetching)]} />
-        ) : null}
-        {activity.isSuccess && !list.length ? <Text>No activity yet.</Text> : null}
-        {list.map((entry) => entry.kind === 'event' ? <TaskActivityRow key={entry.id} event={entry.event} /> : null)}
-      </> : null}
-    </Section>
-  );
+  const list = taskTimeline(comments.data ?? [], activity.data?.pages.flatMap(page => page.events) ?? []);
+  return <Section>
+    <VStack alignment="leading" spacing={10} modifiers={[
+      listRowBackground('transparent'), listRowSeparator('hidden'),
+      ...(onHeadingLayout ? [onGeometryChange(onHeadingLayout)] : []),
+    ]}>
+      <Text modifiers={[font({ size: 17, weight: 'semibold' })]}>Activity</Text>
+    </VStack>
+    {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
+    {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
+    {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+    {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
+    {activity.hasNextPage ? <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
+      onPress={() => void activity.fetchNextPage()} modifiers={[disabled(activity.isFetching)]} /> : null}
+    {comments.isSuccess && activity.isSuccess && !list.length ? <Text>No activity yet.</Text> : null}
+    {list.map((entry, index) => <TaskTimelineRow key={entry.id} last={index === list.length - 1} comment={entry.kind === 'comment'} event={entry.kind === 'event' ? entry.event : undefined}>
+      {entry.kind === 'comment' ? <CommentRow comment={entry.comment}
+        displayName={commentAuthorName(entry.comment, userName)} avatarUrl={entry.comment.authorAvatarUrl ?? null}
+        deletable={!readOnly && entry.comment.userId === me.data?.id}
+        onDelete={() => deleteComment(taskId, entry.comment.id)}
+        onPressAuthor={entry.comment.authorHandle ? () => router.push(`/profile/${entry.comment.authorHandle}`) : undefined} />
+        : <TaskActivityRow event={entry.event} />}
+    </TaskTimelineRow>)}
+  </Section>;
 }
 
 /**
@@ -588,7 +581,11 @@ const PARENT_NONE = '__noparent__';
  * no task at this depth, so exactly `taskStack.length` levels render (plus one pre-
  * mounted look-ahead so the next drill animates in).
  */
-function TaskSheetLevel({ depth }: { depth: number }) {
+function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: number; fullPage?: boolean; pageWidth?: number }) {
+  // Both iPad orientations keep the sidebar. Narrow multitasking windows expose
+  // the same properties through an explicit toggle instead of squeezing the text.
+  const [showProperties, setShowProperties] = React.useState(false);
+  const hasSidebar = fullPage && pageWidth >= 700;
   const { colorScheme } = useColorScheme();
   const lucidMarkUri = useBundledImageUri(
     colorScheme === 'dark'
@@ -610,6 +607,45 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // task this level shows, but it can go stale (e.g. the #number the server assigns on
   // create lands in the ['tasks'] cache, not here).
   const stackTask = depth < taskStack.length ? taskStack[depth] : null;
+  const [activityEntry, setActivityEntry] = React.useState<{ taskId?: string; visible: boolean }>({ visible: false });
+  const activityGeometry = React.useRef<{
+    taskId?: string; scrollY: number; viewportBottom?: number; headingY?: number; headingScrollY: number;
+  }>({ scrollY: 0, headingScrollY: 0 });
+  const updateActivityGeometry = React.useCallback((patch: Partial<typeof activityGeometry.current>, headingY?: number) => {
+    const previous = activityGeometry.current.taskId === stackTask?.id
+      ? activityGeometry.current : { taskId: stackTask?.id, scrollY: 0, headingScrollY: 0 };
+    const next = { ...previous, ...patch };
+    if (headingY !== undefined) {
+      next.headingY = headingY;
+      next.headingScrollY = next.scrollY;
+    }
+    activityGeometry.current = next;
+    // Keep tracking after List recycles the heading above the viewport. The
+    // entry disappears again before returning to the description/properties.
+    const visible = next.headingY !== undefined && next.viewportBottom !== undefined
+      && next.headingY + next.headingScrollY - next.scrollY < next.viewportBottom - 64;
+    setActivityEntry(current => current.taskId === stackTask?.id && current.visible === visible
+      ? current : { taskId: stackTask?.id, visible });
+  }, [stackTask?.id]);
+  const handleActivityViewportLayout = React.useCallback(({ y, height }: { y: number; height: number }) => {
+    updateActivityGeometry({ viewportBottom: y + height });
+  }, [updateActivityGeometry]);
+  const handleActivityHeadingLayout = React.useCallback(({ y }: { y: number }) => {
+    updateActivityGeometry({}, y);
+  }, [updateActivityGeometry]);
+  const [titleScroll, setTitleScroll] = React.useState<{ taskId?: string; compact: boolean }>({ compact: false });
+  const compactTitle = titleScroll.taskId === stackTask?.id && titleScroll.compact;
+  const titleScrollModifier = useScrollGeometryChange(({ contentOffsetY }) => {
+    updateActivityGeometry({ scrollY: contentOffsetY });
+    setTitleScroll(previous => {
+      const wasCompact = previous.taskId === stackTask?.id && previous.compact;
+      // Separate thresholds prevent the changing header height from flickering
+      // between layouts. Restore the full title when returning to the top.
+      const compact = wasCompact ? contentOffsetY > 8 : contentOffsetY > 96;
+      if (previous.taskId === stackTask?.id && compact === previous.compact) return previous;
+      return { taskId: stackTask?.id, compact };
+    });
+  });
   // This level's sheet is presented once the stack has reached (or passed) it.
   const presented = isPresented && taskStack.length > depth;
   const router = useRouter();
@@ -677,6 +713,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // The description is likewise tap-to-edit: rendered markdown when read-only, raw markdown
   // in the same body font while editing.
   const [editingDesc, setEditingDesc] = React.useState(false);
+  const [detailsExpanded, setDetailsExpanded] = React.useState(false);
   const blurFieldRef = React.useRef<(() => void) | null>(null);
   const handleFieldFocus = React.useCallback((blur: () => void) => {
     blurFieldRef.current = blur;
@@ -789,19 +826,222 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // sheet) so both present identically.
   const sheetGroupModifiers = [
     frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
-    padding({ top: 28, leading: 8, trailing: 8 }),
+    // Children already provide native list margins or their own horizontal padding.
+    padding({ top: 28 }),
     presentationDetents(commentFocus?.taskId === task?.id ? ['large'] : ['medium', 'large']),
     presentationDragIndicator('visible'),
     interactiveDismissDisabled(updateTask.isPending),
   ];
 
-  // The full, interactive content for the top-of-stack task. It lives in the root sheet
-  // until a subtask is drilled into, then moves onto the stacked child sheet so the
-  // current task always sits on the topmost sheet (its header stays with that task).
+  const taskProperties = task ? (<>
+    {fullPage ? <Section>
+      <HStack spacing={8}>
+        <Image systemName="checkmark.circle" size={ICON_SIZE} color={ICON_BLUE} modifiers={[frame({ width: ICON_COL })]} />
+        <Text>Status</Text>
+        <Spacer />
+        <StatusPill status={task.status} onStatusChange={status => handleUpdateField({ status })} readOnly={readOnly} />
+      </HStack>
+    </Section> : null}
+    <Section>
+      <MenuRow
+        readOnly={readOnly || updateTask.isPending}
+        icon="folder"
+        label="Project"
+        value={
+          task.projectId
+            ? (allProjects.find((p) => p.id === task.projectId)?.name ?? 'None')
+            : 'None'
+        }
+        selection={task.projectId ?? INBOX_PROJECT_ID}
+        options={[
+          { value: INBOX_PROJECT_ID, label: 'None' },
+          ...projects.map((p) => ({ value: p.id, label: p.name })),
+        ]}
+        onSelect={(value) => {
+          const projectId = value === INBOX_PROJECT_ID ? null : value;
+          if (projectId !== task.projectId) {
+            handleUpdateField({ projectId, milestoneId: null });
+          }
+        }}
+      />
+
+      {/* Who is DOING this, which `userId` never said — that's whoever
+          typed it in, and it can't be changed. Only offered on a project
+          task: an Inbox task is private, so you are the only possible
+          assignee and a picker would be noise. */}
+      {task.projectId ? (
+        <MenuRow
+          readOnly={readOnly || updateTask.isPending}
+          icon="person"
+          label="Assignee"
+          value={
+            task.assignee?.name ?? assignees.find((a) => a.id === task.assigneeId)?.name ?? (task.assigneeId ? 'Assigned' : 'Anyone')
+          }
+          selection={task.assigneeId ?? UNASSIGNED}
+          options={[
+            { value: UNASSIGNED, label: 'Anyone' },
+            ...assignees.map((a) => ({ value: a.id, label: a.name })),
+          ]}
+          onSelect={(value) => {
+            const assigneeId = value === UNASSIGNED ? null : value;
+            if (assigneeId !== task.assigneeId) handleUpdateField({ assigneeId });
+          }}
+        />
+      ) : null}
+
+      <PriorityRow
+        priority={task.priority}
+        readOnly={readOnly}
+        onCommit={(priority) => handleUpdateField({ priority })}
+      />
+      {formatCapturedDueDate(task) ? <Text>{formatCapturedDueDate(task)!.label}</Text> : null}
+      {/* Due date — single row: Add when empty, picker + clear when set */}
+      {task.dueDate ? (
+        <HStack spacing={8} modifiers={[disabled(readOnly || updateTask.isPending)]}>
+          <Image
+            systemName="calendar"
+            size={ICON_SIZE}
+            color={ICON_BLUE}
+            modifiers={[frame({ width: ICON_COL })]}
+          />
+          <Text>Due</Text>
+          <Spacer />
+          <DatePicker
+            selection={displayTaskDueDate(task)!}
+            displayedComponents={['date']}
+            onDateChange={(d) => handleUpdateField({ dueDate: d })}
+            modifiers={[datePickerStyle('compact'), labelsHidden()]}
+          />
+          <Image
+            systemName="xmark.circle.fill"
+            size={18}
+            color="#9CA3AF"
+            onPress={() => handleUpdateField({ dueDate: null })}
+          />
+        </HStack>
+      ) : (
+        <HStack spacing={8} modifiers={[disabled(readOnly || updateTask.isPending)]}>
+          <Image
+            systemName="calendar"
+            size={ICON_SIZE}
+            color={ICON_BLUE}
+            modifiers={[frame({ width: ICON_COL })]}
+          />
+          <Text>Due Date</Text>
+          <Spacer />
+          <Button
+            label="Add"
+            onPress={() => handleUpdateField({ dueDate: new Date() })}
+            modifiers={[buttonStyle('borderless')]}
+          />
+        </HStack>
+      )}
+
+      {!fullPage ? <Button onPress={() => setDetailsExpanded(open => !open)} modifiers={[buttonStyle('plain')]}>
+        <HStack spacing={8} modifiers={[frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>
+          <VStack alignment="leading" spacing={2}>
+            <Text>{detailsExpanded ? 'Fewer details' : 'More details'}</Text>
+            {!detailsExpanded ? <Text modifiers={[font({ size: 12 }), foregroundStyle(MENU_VALUE_GRAY), fixedSize({ horizontal: false, vertical: true })]}>Milestone, goal, parent, repeat, reminder</Text> : null}
+          </VStack>
+          <Spacer />
+          <Image systemName={detailsExpanded ? 'chevron.up' : 'chevron.down'} size={13} color={MENU_VALUE_GRAY} />
+        </HStack>
+      </Button> : null}
+    </Section>
+    {fullPage || detailsExpanded ? <>
+      <Section>
+        {task.projectId ? (
+          <MenuRow
+            readOnly={readOnly || updateTask.isPending}
+            icon="flag"
+            label="Milestone"
+            value={
+              task.milestoneId
+                ? (milestones.find((m) => m.id === task.milestoneId)?.name ?? 'None')
+                : 'None'
+            }
+            selection={task.milestoneId ?? MILESTONE_NONE}
+            options={[
+              { value: MILESTONE_NONE, label: 'None' },
+              ...milestones.map((m) => ({ value: m.id, label: m.name })),
+            ]}
+            onSelect={(value) => {
+              const milestoneId = value === MILESTONE_NONE ? null : value;
+              if (milestoneId !== task.milestoneId) {
+                handleUpdateField({ milestoneId });
+              }
+            }}
+          />
+        ) : null}
+
+        <MenuRow
+          icon="target"
+          label="Goal"
+          value={goals.value}
+          selection={goals.selection}
+          options={goals.options}
+          onSelect={goals.toggle}
+          readOnly={goals.disabled || updateTask.isPending}
+        />
+
+        {/* Parent task — native Menu (lists valid parents; None detaches) */}
+        <MenuRow
+          readOnly={readOnly || updateTask.isPending}
+          icon="arrow.up.left"
+          label="Parent"
+          value={allTasks.find((t) => t.id === task.parentTaskId)?.title ?? 'None'}
+          selection={task.parentTaskId ?? PARENT_NONE}
+          options={parentOptions}
+          onSelect={(value) => handleParentChange(value === PARENT_NONE ? null : value)}
+        />
+        {task.dueDate ? (
+          <MenuRow
+            readOnly={readOnly || updateTask.isPending}
+            icon="repeat"
+            label="Repeat"
+            value={
+              REPEAT_OPTIONS.find((r) => r.value === task.recurringFrequency)?.label ??
+              'Never'
+            }
+            selection={task.recurringFrequency ?? REPEAT_NONE}
+            options={[
+              { value: REPEAT_NONE, label: 'Never' },
+              ...REPEAT_OPTIONS.map((r) => ({ value: r.value, label: r.label })),
+            ]}
+            onSelect={(value) => {
+              const rf =
+                value === REPEAT_NONE
+                  ? null
+                  : (value as 'daily' | 'weekly' | 'monthly' | 'yearly');
+              if (rf !== task.recurringFrequency) {
+                handleUpdateField({ recurringFrequency: rf });
+              }
+            }}
+          />
+        ) : null}
+
+        <TaskReminderRows task={task} readOnly={readOnly} onUpdate={handleUpdateField} />
+      </Section>
+    {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
+
+    </> : null}
+
+  </>) : null;
+
+  // Share task controls across presentations. iPad shows the current stack entry in
+  // one page; iPhone keeps one native sheet per level.
+  const canShowCommentEntry = !!task && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id;
+  const showCommentEntry = canShowCommentEntry && activityEntry.taskId === task?.id && activityEntry.visible;
   const fullContent = (
     <VStack spacing={12}>
-      {/* Equal action footprints keep the status centered. */}
-      <HStack spacing={8} modifiers={[padding({ horizontal: 6 })]}>
+      {/* iPhone keeps its sheet header; iPad has explicit page navigation. */}
+      <HStack spacing={8} modifiers={[padding({ horizontal: fullPage ? 16 : 14, top: fullPage ? 8 : 0 })]}>
+        {fullPage ? <>
+          <Button onPress={closeSheet} modifiers={[...circleGlass, accessibilityLabel('Close task'), disabled(isEditingText || !!composeMode || updateTask.isPending)]}>
+            <Image systemName="xmark" size={18} modifiers={[frame({ width: 44, height: 44 })]} />
+          </Button>
+          {depth > 0 ? <Button label="Back to parent task" systemImage="chevron.left" onPress={() => popToDepth(depth)} modifiers={[buttonStyle('borderless'), disabled(isEditingText || !!composeMode || updateTask.isPending)]} /> : null}
+        </> : null}
         {task ? (
           <ShareLink item={taskShareUrl({ taskId: task.id })} subject={task.title} message={task.title}
             modifiers={[...circleGlass, accessibilityLabel('Share task'), hidden(isEditingText), disabled(isEditingText || updateTask.isPending || !canShareTask({ taskId: task.id }))]}>
@@ -810,7 +1050,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           </ShareLink>
         ) : null}
         <Spacer />
-        {task ? (
+        {task && !fullPage ? (
           <StatusPill
             status={task.status}
             onStatusChange={(status) => handleUpdateField({ status })}
@@ -818,6 +1058,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           />
         ) : null}
         <Spacer />
+        {fullPage && !hasSidebar ? <Button label={showProperties ? 'Hide properties' : 'Properties'} onPress={() => setShowProperties(value => !value)} modifiers={[buttonStyle('borderless')]} /> : null}
+        {fullPage && task ? <Menu label={<Image systemName="ellipsis" size={20} modifiers={[frame({ width: 44, height: 44 })]} />} modifiers={[...circleGlass, accessibilityLabel('Task actions')]}>
+          <Button label="Report task" onPress={() => openContentReport('task', task.id)} />
+          {!readOnly ? <Button label="Delete task" role="destructive" onPress={handleDeleteTask} modifiers={[disabled(isEditingText || !!composeMode || updateTask.isPending)]} /> : null}
+        </Menu> : null}
         {isEditingText ? (
           // Blue interactive glass gives text editing a clear save
           // affordance. See circleBlue above for why it's glass, not a flat fill.
@@ -836,6 +1081,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
         )}
       </HStack>
 
+      <HStack alignment="top" spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+      <VStack spacing={12} modifiers={[
+        frame({ maxWidth: Infinity, maxHeight: Infinity }),
+        animation(Animation.easeInOut({ duration: 0.28 }), compactTitle),
+      ]}>
       {task ? (
         editingTitle ? (
           <EditableField
@@ -866,7 +1116,9 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           <Text
             key={`${task.title}|${task.projectId ?? ''}|${numberLabel ?? ''}`}
             modifiers={[
-              font({ size: 22, weight: 'semibold' }),
+              font({ size: compactTitle ? 17 : 22, weight: 'semibold' }),
+              // Keep the modifier chain stable so the title can animate in place.
+              compactTitle ? lineLimit(2) : lineLimit(),
               multilineTextAlignment('leading'),
               frame({ maxWidth: Infinity, alignment: 'leading' }),
               padding({ leading: 16, trailing: 16, top: 8, bottom: -8 }),
@@ -904,17 +1156,20 @@ function TaskSheetLevel({ depth }: { depth: number }) {
         </Text>
       ) : null}
 
-      {/* List + bottom-floating bars share a ZStack so the in-sheet composer and undo
-          bar float over the List's insetGrouped background — glass needs opaque content
-          behind it to read transparent (a VStack sibling exposes the bare sheet → opaque).
-          Mirrors the inline-composer pattern in app/project/[id].tsx. */}
+      {/* Keep the composer and undo bar over the scrolling content. The list uses
+          the sheet's own background so there is no solid color seam below the title. */}
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
         {task ? (commentFocus?.taskId === task.id ? (
           <FocusedCommentView key={commentFocus.commentId} taskId={task.id} commentId={commentFocus.commentId}
               scheme={colorScheme === 'dark' ? 'dark' : 'light'} onDetails={clearCommentFocus}
               onReply={readOnly ? undefined : addComment} />
         ) : (
-          <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively')]}>
+          <List modifiers={[
+            listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), scrollContentBackground('hidden'),
+            ...(titleScrollModifier ? [titleScrollModifier] : []),
+            // eslint-disable-next-line react-hooks/refs -- Registers a native event handler; it reads measurements only when the event fires.
+            onGeometryChange(handleActivityViewportLayout),
+          ]}>
             {/* Description lives in the scrollable list (not pinned) so a long note
                     scrolls away instead of hogging the top of the sheet. Tap-to-edit: the
                     rendered markdown shows read-only; tapping swaps in a body-text field
@@ -970,202 +1225,76 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               readOnly={readOnly}
             />
 
-            {/* Placement — where the task lives (project / milestone / parent) */}
-            <Section>
-              <MenuRow
-                icon="folder"
-                label="Project"
-                value={
-                  task.projectId
-                    ? (allProjects.find((p) => p.id === task.projectId)?.name ?? 'None')
-                    : 'None'
-                }
-                selection={task.projectId ?? INBOX_PROJECT_ID}
-                options={[
-                  { value: INBOX_PROJECT_ID, label: 'None' },
-                  ...projects.map((p) => ({ value: p.id, label: p.name })),
-                ]}
-                onSelect={(value) => {
-                  const projectId = value === INBOX_PROJECT_ID ? null : value;
-                  if (projectId !== task.projectId) {
-                    handleUpdateField({ projectId, milestoneId: null });
-                  }
-                }}
-              />
+            {!fullPage ? taskProperties : null}
+            {fullPage && !hasSidebar && showProperties ? taskProperties : null}
 
-              {/* Who is DOING this, which `userId` never said — that's whoever
-                  typed it in, and it can't be changed. Only offered on a project
-                  task: an Inbox task is private, so you are the only possible
-                  assignee and a picker would be noise. */}
-              {task.projectId ? (
-                <MenuRow
-                  icon="person"
-                  label="Assignee"
-                  value={
-                    task.assignee?.name ?? assignees.find((a) => a.id === task.assigneeId)?.name ?? (task.assigneeId ? 'Assigned' : 'Anyone')
-                  }
-                  selection={task.assigneeId ?? UNASSIGNED}
-                  options={[
-                    { value: UNASSIGNED, label: 'Anyone' },
-                    ...assignees.map((a) => ({ value: a.id, label: a.name })),
-                  ]}
-                  onSelect={(value) => {
-                    const assigneeId = value === UNASSIGNED ? null : value;
-                    if (assigneeId !== task.assigneeId) handleUpdateField({ assigneeId });
-                  }}
-                />
-              ) : null}
+            <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly}
+              onHeadingLayout={handleActivityHeadingLayout} />
 
-              {task.projectId ? (
-                <MenuRow
-                  icon="flag"
-                  label="Milestone"
-                  value={
-                    task.milestoneId
-                      ? (milestones.find((m) => m.id === task.milestoneId)?.name ?? 'None')
-                      : 'None'
-                  }
-                  selection={task.milestoneId ?? MILESTONE_NONE}
-                  options={[
-                    { value: MILESTONE_NONE, label: 'None' },
-                    ...milestones.map((m) => ({ value: m.id, label: m.name })),
-                  ]}
-                  onSelect={(value) => {
-                    const milestoneId = value === MILESTONE_NONE ? null : value;
-                    if (milestoneId !== task.milestoneId) {
-                      handleUpdateField({ milestoneId });
-                    }
-                  }}
-                />
-              ) : null}
-
-              <MenuRow
-                icon="target"
-                label="Goal"
-                value={goals.value}
-                selection={goals.selection}
-                options={goals.options}
-                onSelect={goals.toggle}
-                readOnly={goals.disabled}
-              />
-
-              {/* Parent task — native Menu (lists valid parents; None detaches) */}
-              <MenuRow
-                icon="arrow.up.left"
-                label="Parent"
-                value={allTasks.find((t) => t.id === task.parentTaskId)?.title ?? 'None'}
-                selection={task.parentTaskId ?? PARENT_NONE}
-                options={parentOptions}
-                onSelect={(value) => handleParentChange(value === PARENT_NONE ? null : value)}
-              />
-              <PriorityRow
-                priority={task.priority}
-                readOnly={readOnly}
-                onCommit={(priority) => handleUpdateField({ priority })}
-              />
-            </Section>
-
-            {/* Scheduling — when/how the task is due */}
-            <Section>
-              {formatCapturedDueDate(task) ? <Text>{formatCapturedDueDate(task)!.label}</Text> : null}
-              {/* Due date — single row: Add when empty, picker + clear when set */}
-              {task.dueDate ? (
-                <HStack spacing={8}>
-                  <Image
-                    systemName="calendar"
-                    size={ICON_SIZE}
-                    color={ICON_BLUE}
-                    modifiers={[frame({ width: ICON_COL })]}
-                  />
-                  <Text>Due</Text>
-                  <Spacer />
-                  <DatePicker
-                    selection={displayTaskDueDate(task)!}
-                    displayedComponents={['date']}
-                    onDateChange={(d) => handleUpdateField({ dueDate: d })}
-                    modifiers={[datePickerStyle('compact'), labelsHidden()]}
-                  />
-                  <Image
-                    systemName="xmark.circle.fill"
-                    size={18}
-                    color="#9CA3AF"
-                    onPress={() => handleUpdateField({ dueDate: null })}
-                  />
-                </HStack>
-              ) : (
-                <HStack spacing={8}>
-                  <Image
-                    systemName="calendar"
-                    size={ICON_SIZE}
-                    color={ICON_BLUE}
-                    modifiers={[frame({ width: ICON_COL })]}
-                  />
-                  <Text>Due Date</Text>
-                  <Spacer />
-                  <Button
-                    label="Add"
-                    onPress={() => handleUpdateField({ dueDate: new Date() })}
-                    modifiers={[buttonStyle('borderless')]}
-                  />
-                </HStack>
-              )}
-
-              {task.dueDate ? (
-                <MenuRow
-                  icon="repeat"
-                  label="Repeat"
-                  value={
-                    REPEAT_OPTIONS.find((r) => r.value === task.recurringFrequency)?.label ??
-                    'Never'
-                  }
-                  selection={task.recurringFrequency ?? REPEAT_NONE}
-                  options={[
-                    { value: REPEAT_NONE, label: 'Never' },
-                    ...REPEAT_OPTIONS.map((r) => ({ value: r.value, label: r.label })),
-                  ]}
-                  onSelect={(value) => {
-                    const rf =
-                      value === REPEAT_NONE
-                        ? null
-                        : (value as 'daily' | 'weekly' | 'monthly' | 'yearly');
-                    if (rf !== task.recurringFrequency) {
-                      handleUpdateField({ recurringFrequency: rf });
-                    }
-                  }}
-                />
-              ) : null}
-
-              <TaskReminderRows task={task} readOnly={readOnly} onUpdate={handleUpdateField} />
-            </Section>
-
-            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
-
-            <CommentsSection taskId={task.id} readOnly={readOnly} onAdd={addComment} />
-            <ActivitySection taskId={task.id} />
-
-            <Section>
-              <Button label="Report task" onPress={() => openContentReport('task', task.id)} />
-            </Section>
-            {/* Destructive delete — its own card at the end, centered red text */}
-            <Section>
-              <HStack
-                modifiers={[contentShape(shapes.rectangle()), onTapGesture(handleDeleteTask)]}>
-                <Spacer />
-                <Text modifiers={[foregroundStyle(DESTRUCTIVE_RED)]}>Delete Task</Text>
-                <Spacer />
+            {/* iPad exposes these actions in the toolbar menu. */}
+            {!fullPage ? <Section>
+              <HStack spacing={12} modifiers={[
+                // Leave room for each button's corners inside the grouped section's mask.
+                listRowInsets({ top: 8, bottom: 8, leading: 4, trailing: 4 }),
+                listRowBackground('transparent'), listRowSeparator('hidden'),
+              ]}>
+                <Button onPress={() => openContentReport('task', task.id)} modifiers={[buttonStyle('plain')]}>
+                  <Text modifiers={[
+                    foregroundStyle(ICON_BLUE), padding({ horizontal: 12 }), frame({ minHeight: 44, maxWidth: Infinity }),
+                    background(colorScheme === 'dark' ? '#2C2C2E' : '#F2F2F7', shapes.roundedRectangle({ cornerRadius: 12 })),
+                    contentShape(shapes.rectangle()),
+                  ]}>Report task</Text>
+                </Button>
+                {!readOnly ? <Button onPress={handleDeleteTask} role="destructive" modifiers={[buttonStyle('plain')]}>
+                  <Text modifiers={[
+                    foregroundStyle(DESTRUCTIVE_RED), padding({ horizontal: 12 }), frame({ minHeight: 44, maxWidth: Infinity }),
+                    background(colorScheme === 'dark' ? '#2C2C2E' : '#F2F2F7', shapes.roundedRectangle({ cornerRadius: 12 })),
+                    contentShape(shapes.rectangle()),
+                  ]}>Delete Task</Text>
+                </Button> : null}
               </HStack>
-            </Section>
+            </Section> : null}
+            {canShowCommentEntry ? <Spacer modifiers={[
+              frame({ height: 64 }), listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
+              listRowBackground('transparent'), listRowSeparator('hidden'),
+            ]} /> : null}
           </List>
         )) : null}
 
-        <NativeUndoBar />
+        {/* The glass entry floats over the list; the final spacer lets the last
+            row scroll clear of it without creating a fixed opaque footer. */}
+        <VStack spacing={8}>
+          <NativeUndoBar />
 
-        {task && composeMode ? (
-          <Composer key={composeMode} replyToId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined} mode={composeMode} task={task} onClose={closeComposer} />
-        ) : null}
+          {showCommentEntry ? (
+            <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16 })]}>
+              <HStack spacing={10} modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 16 }), contentShape(shapes.rectangle()), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' })]}>
+                <Image systemName="bubble.left" size={18} color={MENU_VALUE_GRAY} />
+                <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Write a comment…</Text>
+                <Spacer />
+              </HStack>
+            </Button>
+          ) : null}
+          {task && composeMode ? (
+            <Composer key={composeMode} replyToId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined} mode={composeMode} task={task} onClose={closeComposer} />
+          ) : null}
+        </VStack>
       </ZStack>
+      </VStack>
+      {hasSidebar ? <>
+        <Divider />
+        <VStack alignment="leading" spacing={8} modifiers={[frame({ width: Math.min(360, Math.max(300, pageWidth * 0.32)), maxHeight: Infinity })]}>
+          <Text modifiers={[font({ size: 17, weight: 'semibold' }), padding({ horizontal: 20, top: 12 })]}>Properties</Text>
+          <List modifiers={[listStyle('insetGrouped'), scrollContentBackground('hidden'), scrollDismissesKeyboard('interactively')]}>
+            {taskProperties}
+          </List>
+        </VStack>
+      </> : null}
+      </HStack>
     </VStack>
   );
+
+  if (fullPage) return fullContent;
 
   // Each level renders its own task's full content, then nests the next level inside so
   // SwiftUI stacks it as a real sheet on top (native scale-back / peek). A level with no
@@ -1200,15 +1329,35 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   );
 }
 
-/**
- * The global, drill-down task sheet. Mounted once at the signed-in app root and driven
- * by `sheetStore`. A single `Host` hosts a recursive stack of `TaskSheetLevel` sheets —
- * one per `taskStack` entry — so opening a subtask stacks a new native sheet on top of
- * its parent rather than swapping content in place.
- */
+/** iPad uses one full-screen presentation; drilling into subtasks stays within it. */
+function IPadTaskPage() {
+  const { colorScheme } = useColorScheme();
+  const { width } = useWindowDimensions();
+  const [pageWidth, setPageWidth] = React.useState(width);
+  const isPresented = useSheetStore(state => state.isPresented);
+  const taskStack = useSheetStore(state => state.taskStack);
+  const closeSheet = useSheetStore(state => state.closeSheet);
+  const onDismissed = useSheetStore(state => state.onDismissed);
+  const depth = Math.max(0, taskStack.length - 1);
+  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  return (
+    <Modal visible={isPresented} presentationStyle="fullScreen" animationType="slide"
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
+      onRequestClose={closeSheet} onDismiss={onDismissed}>
+      <View style={{ flex: 1, backgroundColor: scheme === 'dark' ? '#000000' : '#FFFFFF' }} onLayout={event => setPageWidth(event.nativeEvent.layout.width)}>
+        <Host style={{ flex: 1 }} colorScheme={scheme}>
+          <TaskSheetLevel key={taskStack[depth]?.id ?? 'empty'} depth={depth} fullPage pageWidth={pageWidth} />
+        </Host>
+      </View>
+    </Modal>
+  );
+}
+
+/** Shared task entry point: a full page on iPad, stacked native sheets on iPhone. */
 export function GlobalTaskSheet() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  if (Platform.OS === 'ios' && Platform.isPad) return <IPadTaskPage />;
   return (
     <Host style={{ position: 'absolute' }} pointerEvents="none" colorScheme={scheme}>
       <TaskSheetLevel depth={0} />

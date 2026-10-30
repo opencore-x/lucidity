@@ -47,3 +47,30 @@ The compact-attribution checks cover the main task sheet in both appearances and
 The inline-time refinement also checks timestamps against the author icon's vertical position. Menu details are now smaller native section text, with Share and Report remaining full-size actions; the same three attribution checks pass in the main sheet's light/dark appearances and the focused view.
 
 The Trash deletion fixture seeds one synthetic task dated 25 October 2026. `testTrashPermanentDeletion` uses the development client (`com.lucidity.app.dev`) and checks the scheduled deletion label, confirmation, cancellation and successful removal in both appearances. Run it with `-only-testing:TaskSheetUITests/TaskSheetUITests/testTrashPermanentDeletion`. The API adapter deletes only in-memory fixture content; the PostgreSQL integration suite separately verifies authorization, subtree cleanup, identity reservations and retention boundaries.
+
+On 30 October, the task sheet changed to one chronological timeline with All/Comments filters, connected markers, activity overflow menus and a fixed Write a comment action. Secondary properties and recurrence controls now expand through More details. `testUnifiedActivity` checks filtering, the activity menu and keyboard opening; `testCompactDetailsAndTimeline` checks disclosure, reopening and both themes; `testGoalLinks` still verifies linking and unlinking through the expanded controls. All three passed on a dedicated iPhone 17 Pro simulator with iOS 26.5 and synthetic data. The preview initially lost its localhost connection; the final disclosure run used `127.0.0.1` and waited for expansion before scrolling. Types without Expo’s generated route declaration, lint (four existing warnings), seven activity/comment-link tests, the full iOS bundle and Android preview bundle passed. Android native rendering, large text and physical-phone acceptance were not exercised in this pass.
+
+Starting Expo generated a route declaration that exposes an existing `(code)`/`never` error in `app/(tabs)/_layout.tsx:105`. The task-sheet type check passes in the clean-checkout configuration without that generated file; no navigation source was changed.
+
+The iPad task page uses a full-screen presentation with independently scrolling task content and properties. `testIPadTaskPage` passed on 30 October 2026 on a dedicated iPad mini (A17 Pro), iOS 26.5, in portrait and landscape and both themes. It covers sidebar placement, status edits, subtask/back navigation, Close/reopen, native sharing, overflow actions, read-only controls and the comment keyboard. Screenshots use `XCUIScreen.main.screenshot()` because app-only captures cropped the landscape modal. The iPhone 17 Pro disclosure/timeline regression and `testReadOnlyTaskProperties` also passed; controlled drags replaced a fast swipe that skipped More details. Inspection confirmed both iPad orientations and the iPhone sheet. Narrow multitasking windows fall back to a Properties toggle; window resizing, large text and physical devices were not exercised.
+
+The iOS preview bundle, seven activity/comment-link tests and focused lint passed (four existing warnings). Mobile types pass with the ignored Expo-generated route declarations excluded through a temporary verification config; the normal check still reports the pre-existing `(code)`/`never` error described above. No native rebuild was needed for the full-screen presentation.
+
+The GitHub-inspired conversation pass on 30 October adds bordered comment headers
+and bodies, event-specific badges, a continuous rail and compact actor/action/date
+text. Small multi-field updates show their changes directly. Description cards use
+the same border treatment. iPad has an Add a comment entry after the conversation;
+it opens the existing native editor, while iPhone retains its fixed shortcut.
+Separate activity events are not grouped, and relationship changes still lack
+resolved names/links.
+
+`testConversationCards` passed on the dedicated iPhone 17 Pro and iPad mini (A17
+Pro), iOS 26.5, in light/dark appearances; iPad screenshots cover portrait and
+landscape. It checks activity/comment menus and opens the comment keyboard. Native
+inspection caught a rail gap and inherited duplicate accessibility labels, both
+fixed before the final runs. The phone test now dismisses menus with an explicit
+tap inside the sheet rather than an ambiguous application-center tap that could
+close the sheet. Seven activity/comment-link tests, focused lint (four existing
+warnings), and mobile types with the generated Expo route declaration excluded
+passed. The normal route-type limitation above still applies. Android styling,
+large text, and physical-device visual acceptance were not exercised in this pass.
