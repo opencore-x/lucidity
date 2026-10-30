@@ -379,6 +379,7 @@ export function FocusCard({
   variant?: CardStyle;
   preview?: boolean;
 }) {
+  const tile = useDeckCardLayout();
   const studio = useVariant('focus', override);
   const write = useStudioMutation();
   const colors = useCardColors();
@@ -472,7 +473,14 @@ export function FocusCard({
             </StudioText>
             <ArrowUpRight size={15} color={colors.muted} />
           </Pressable>
-          <Text style={[styles.time, { color: colors.foreground, marginVertical: 4 }]}>{time}</Text>
+          <Text
+            style={[
+              styles.time,
+              { color: colors.foreground, marginVertical: 4 },
+              tile && { fontSize: 48 },
+            ]}>
+            {time}
+          </Text>
           {!active && (
             <View
               style={[
@@ -582,6 +590,7 @@ export function WeeklyCard({
   variant?: CardStyle;
   preview?: boolean;
 }) {
+  const tile = useDeckCardLayout();
   const studio = useVariant('weekly-review', override);
   const query = useWeeklyReview(0, 0, !preview);
   const week = preview ? sampleWeek : query.data;
@@ -619,13 +628,13 @@ export function WeeklyCard({
       ) : studio.variant === 'glance' ? (
         <>
           <View style={[ui.row, { alignItems: 'center', gap: 16 }]}>
-            <StudioText size={80} style={{ letterSpacing: -3 }}>
+            <StudioText size={tile ? 64 : 80} style={{ letterSpacing: -3 }}>
               {new Intl.NumberFormat(undefined, {
                 notation: 'compact',
                 maximumFractionDigits: 1,
               }).format(week.total)}
             </StudioText>
-            <StudioText size={23} bold>
+            <StudioText size={tile ? 20 : 23} bold>
               things{'\n'}finished
             </StudioText>
           </View>
