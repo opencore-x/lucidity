@@ -1,5 +1,13 @@
 # Release automation handoff, 25 October 2026
 
+Current branch/CI policy: read [development and release workflow](development-workflow.md)
+before using the historical commands below. Features target `dev`; `main`
+promotion and supported mobile releases require a current prerelease receipt.
+Use `pnpm --filter @lucidity/mobile release:beta` or
+`pnpm --filter @lucidity/mobile android:release:internal` for guarded EAS
+submission, and the `update:beta`/`update:production` wrappers for OTA. Raw EAS
+workflow commands below are historical setup details, not approval bypasses.
+
 The Play tester CLI now passes live acceptance; npm trusted-publisher setup remains. The original CLI and npm workflow are merged. The 25 October credential-store and account-selection fixes are verified below. I want future tester additions and npm releases to work from the terminal without repeating browser operations. This checkpoint records that work, not a request to publish a new package.
 
 [PR #476](https://github.com/opencore-x/lucidity/pull/476) added the Playwright tester CLI in `b4367890`, merged as `1ff7ff87`. [PR #477](https://github.com/opencore-x/lucidity/pull/477) added npm trusted publishing in `c8ca5a4f`, merged as `b446058d`. Both preserve commit history. Do not recreate these changes.

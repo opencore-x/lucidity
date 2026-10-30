@@ -8,6 +8,10 @@
 
 See the [changelog](CHANGELOG.md) for release history and changes awaiting release.
 
+Internal development uses `dev` for feature integration and `main` for verified
+release batches. See the [development and release workflow](docs/development-workflow.md)
+before opening PRs, merging or publishing.
+
 **Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.3.0** are available
 for a small supervised trial. New Android testers will use Google Play internal
 testing once its first release is enabled; APK sharing is no longer the pilot route. Start with the [teammate setup guide](docs/company-pilot.md)

@@ -8,7 +8,12 @@ DigitalOcean explicitly sets `JEV_CAPTURE_ALLOW_REMOTE_DATABASE=true`. Smart Cap
 
 `compose.yaml` binds port 3001 to loopback, runs as an unprivileged user with a read-only filesystem, caps memory at 512 MiB and rotates logs. It runs the existing API entry point, including Smart Capture, retention, recurrence, reminders and account deletion. Preserve the production feature settings rather than enabling disabled workers during a hosting change. The raw `api.env` file preserves signing-key escapes and other secrets exactly; keep it mode 0600 outside Git.
 
-The [API deployment workflow](../../.github/workflows/api-deploy.yml) builds and tests relevant `main` changes, uploads a verified archive, runs migrations on the Droplet and deploys it. Required GitHub secrets/variables and manual commands are in [API deployment](../../docs/api-deployment.md). The workflow has no billing workaround; the previously reported hosted-runner billing block and separate Mac mini runner task remain outside this change.
+The [prerelease workflow](../../.github/workflows/prerelease.yml) builds and tests
+API release candidates before main promotion. The [API deployment workflow](../../.github/workflows/api-deploy.yml)
+requires a passing receipt for current main's exact tree, reuses that run's archive,
+then runs migrations and deploys it. Feature PRs to dev do not package or deploy.
+Required GitHub settings and commands are in [API deployment](../../docs/api-deployment.md).
+The workflow has no billing workaround; a blocked runner cannot authorize release.
 
 For a manual build, run `build-release.sh /absolute/output-directory` in a clean Linux amd64 checkout outside the serving host, using the repository's pinned pnpm version and `TEST_DATABASE_URL` pointing at a disposable local `_test` database. The archive contains the API and its workspace dependencies, compiled output, Linux dependencies, source revision and file checksums. Upload and verify the archive checksum before extracting it under `/opt/apps/lucidity-api/releases/<full-revision>`. Never copy macOS native dependency binaries into a Linux release.
 

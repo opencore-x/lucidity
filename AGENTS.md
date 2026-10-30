@@ -1,5 +1,22 @@
 # Lucidity session handoff
 
+## Development and release workflow
+
+Read [docs/development-workflow.md](docs/development-workflow.md) before PRs,
+merges, CI changes or releases. Feature branches start from `origin/dev` and PRs
+explicitly target `dev`. `main` accepts reviewed release batches or hotfixes after
+the exact candidate passes **Prerelease approval**. Use
+`node scripts/prerelease/promote.mjs PR_NUMBER` for main promotions; do not bypass
+it with a raw merge. Preserve focused commit history and never squash. A new
+source, version/config change or changed main base requires new verification.
+
+Use the guarded mobile release/OTA scripts and the API deployment workflow.
+Missing, failed, cancelled or skipped required checks cannot authorize release.
+GitHub billing failures are infrastructure blockers, not passes. Branch
+protection is still plan-dependent; report that limitation instead of claiming
+the GitHub UI prevents merges. Keep task #549 open, recording measured CI
+optimization and verification results for future agents.
+
 Read [docs/mobile-task-handoff.md](docs/mobile-task-handoff.md) when starting or
 resuming work on mobile release tasks, developer-account blockers, notes, the
 Deck, or iOS widgets. It records the user's task decisions and verified status
