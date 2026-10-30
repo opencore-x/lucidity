@@ -801,7 +801,12 @@ const LucidBubble = React.memo(function LucidBubble({
           </UIText>
         ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
-        {msg.artifacts?.length ? <RNHostView matchContents><ArtifactCards artifacts={msg.artifacts} dark={dark} /></RNHostView> : null}
+        {msg.artifacts?.length ? (
+          // Keep attachment taps out of the transcript's reveal-composer gesture.
+          <VStack modifiers={[onTapGesture(() => {})]}>
+            <RNHostView matchContents><ArtifactCards artifacts={msg.artifacts} dark={dark} /></RNHostView>
+          </VStack>
+        ) : null}
         {!isActiveTurn(msg) ? (
           <ToolLine tools={msg.tools ?? []} working={false} elapsed={elapsed} />
         ) : null}

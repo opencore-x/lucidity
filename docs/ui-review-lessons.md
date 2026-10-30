@@ -358,3 +358,7 @@ The 29 October recall integration review found that component fixtures missed th
 ## Test independent provider arrival times
 
 The 30 October usage-sheet review found that a shared loading state ended as soon as any provider returned data. Equal-delay mocks concealed the partial reveal. Drive Fast AI, Claude and Codex with different delays, including one beyond the fallback deadline. Check that early results stay hidden until the remaining requests settle or six seconds pass, then confirm late results fill in without hiding visible readings. Keep cached readings available during background refresh.
+
+## Test attachment taps with a writable composer
+
+The 30 October attachment review found that the transcript's SwiftUI tap gesture also revealed and focused the composer when a React Native attachment opened. A read-only preview hid that conflict. Use a writable transcript, scroll until the composer hides, and delay the file action. Verify both that Open starts and that the composer stays hidden, including repeat taps during loading and menu actions. A gesture fix that merely blocks Open can falsely pass the visibility check. Confirm ordinary text taps still reveal the composer, and fully relaunch after changing native gesture wrappers.
