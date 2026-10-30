@@ -831,8 +831,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
   const { task, allTasks, canEdit, busy, onUpdate, onEditingChange } = props;
   const colors = useMaterialColors();
   const [editor, setEditor] = React.useState<EditorMode | null>(null);
-  const [commentsOnly, setCommentsOnly] = React.useState(false);
-  const timeline = taskTimeline(props.comments, commentsOnly ? [] : props.activity.events);
+  const timeline = taskTimeline(props.comments, props.activity.events);
   const [detailsExpanded, setDetailsExpanded] = React.useState(false);
   const [picker, setPicker] = React.useState<'due' | null>(
     null
@@ -1269,15 +1268,13 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
           <Column modifiers={[fillMaxWidth()]}>
             <Row verticalAlignment="center" modifiers={[fillMaxWidth(), testID('task-activity')]}>
               <Text style={{ fontWeight: '600' }} modifiers={[weight(1)]}>Activity</Text>
-              <TextButton onClick={() => setCommentsOnly(false)}><Text style={{ fontWeight: commentsOnly ? '400' : '700' }}>All</Text></TextButton>
-              <TextButton onClick={() => setCommentsOnly(true)}><Text style={{ fontWeight: commentsOnly ? '700' : '400' }}>Comments</Text></TextButton>
             </Row>
             {props.commentsLoading ? <Text>Loading comments…</Text> : null}
             {props.commentsError ? <TextButton onClick={props.onRetryComments}><Text>Couldn’t load comments. Retry</Text></TextButton> : null}
-            {!commentsOnly && props.activity.loading ? <Text>{props.activity.offline ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
-            {!commentsOnly && props.activity.error ? <TextButton onClick={props.activity.onRetry}><Text>Couldn’t load changes. Retry</Text></TextButton> : null}
-            {!commentsOnly && props.activity.hasMore ? <TextButton enabled={!props.activity.loadingMore} onClick={props.activity.onLoadMore}><Text>{props.activity.loadingMore ? 'Loading earlier changes…' : 'Load earlier changes'}</Text></TextButton> : null}
-            {!props.commentsLoading && !props.commentsError && (commentsOnly || (!props.activity.loading && !props.activity.error)) && !timeline.length ? <Text>{commentsOnly ? 'No comments yet.' : 'No activity yet.'}</Text> : null}
+            {props.activity.loading ? <Text>{props.activity.offline ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+            {props.activity.error ? <TextButton onClick={props.activity.onRetry}><Text>Couldn’t load changes. Retry</Text></TextButton> : null}
+            {props.activity.hasMore ? <TextButton enabled={!props.activity.loadingMore} onClick={props.activity.onLoadMore}><Text>{props.activity.loadingMore ? 'Loading earlier changes…' : 'Load earlier changes'}</Text></TextButton> : null}
+            {!props.commentsLoading && !props.commentsError && (!props.activity.loading && !props.activity.error) && !timeline.length ? <Text>No activity yet.</Text> : null}
           {timeline.map((entry, index) => <TaskTimelineRow key={entry.id} last={index === timeline.length - 1} comment={entry.kind === 'comment'}>
             {entry.kind === 'comment' ? <CommentBody comment={entry.comment} dark={props.dark} onOpenAuthor={props.onOpenAuthor} busy={busy}
               onDelete={canEdit && entry.comment.userId === props.currentUserId ? () => props.onDeleteComment(entry.comment.id) : undefined} />

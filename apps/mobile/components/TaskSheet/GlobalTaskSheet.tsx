@@ -27,7 +27,6 @@ import {
   Section,
   DatePicker,
   Menu,
-  Picker,
   ShareLink,
 } from '@expo/ui/swift-ui';
 import {
@@ -66,9 +65,6 @@ import {
   useScrollGeometryChange,
   animation,
   Animation,
-  pickerStyle,
-  tag,
-  controlSize,
   onGeometryChange,
 } from '@/lib/ui/modifiers';
 import { useRouter, type Href } from 'expo-router';
@@ -500,29 +496,22 @@ function TaskTimeline({ taskId, readOnly, onHeadingLayout }: {
   const me = useMe();
   const { deleteComment } = useUndoableDeleteComment();
   const router = useRouter();
-  const [commentsOnly, setCommentsOnly] = React.useState(false);
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
-  const list = taskTimeline(comments.data ?? [], commentsOnly ? [] : activity.data?.pages.flatMap(page => page.events) ?? []);
+  const list = taskTimeline(comments.data ?? [], activity.data?.pages.flatMap(page => page.events) ?? []);
   return <Section>
     <VStack alignment="leading" spacing={10} modifiers={[
       listRowBackground('transparent'), listRowSeparator('hidden'),
       ...(onHeadingLayout ? [onGeometryChange(onHeadingLayout)] : []),
     ]}>
       <Text modifiers={[font({ size: 17, weight: 'semibold' })]}>Activity</Text>
-      <Picker label="Activity filter" selection={commentsOnly ? 'comments' : 'all'}
-        onSelectionChange={value => setCommentsOnly(value === 'comments')}
-        modifiers={[pickerStyle('segmented'), controlSize('large')]}>
-        <Text modifiers={[tag('all')]}>All</Text>
-        <Text modifiers={[tag('comments')]}>Comments</Text>
-      </Picker>
     </VStack>
     {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
     {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
-    {!commentsOnly && activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
-    {!commentsOnly && activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
-    {!commentsOnly && activity.hasNextPage ? <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
+    {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+    {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
+    {activity.hasNextPage ? <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
       onPress={() => void activity.fetchNextPage()} modifiers={[disabled(activity.isFetching)]} /> : null}
-    {comments.isSuccess && (commentsOnly || activity.isSuccess) && !list.length ? <Text>{commentsOnly ? 'No comments yet.' : 'No activity yet.'}</Text> : null}
+    {comments.isSuccess && activity.isSuccess && !list.length ? <Text>No activity yet.</Text> : null}
     {list.map((entry, index) => <TaskTimelineRow key={entry.id} last={index === list.length - 1} comment={entry.kind === 'comment'} event={entry.kind === 'event' ? entry.event : undefined}>
       {entry.kind === 'comment' ? <CommentRow comment={entry.comment}
         displayName={commentAuthorName(entry.comment, userName)} avatarUrl={entry.comment.authorAvatarUrl ?? null}
