@@ -37,8 +37,6 @@ export interface PrTarget {
 
 /** Props both platforms take. Split out so the two menus cannot drift apart in what they accept. */
 export interface SessionActionsProps {
-  /** faint disc behind the glass so text stops bleeding through (see FAB_SCRIM) */
-  scrim: string;
   /** Hostname the daemon advertises on presence — titles the workspace section. */
   machine?: string | null;
   /** `https://github.com/owner/repo`, when the repo's `origin` is a github.com remote. */

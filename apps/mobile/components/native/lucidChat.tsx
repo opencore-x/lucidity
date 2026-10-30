@@ -45,7 +45,6 @@ import {
   frame,
   padding,
   foregroundStyle,
-  background,
   font,
   buttonStyle,
   glassEffect,
@@ -76,7 +75,6 @@ import {
   MUTED,
   FAB_ICON_SIZE,
   FAB_DIAMETER,
-  FAB_SCRIM,
   turnOutcome,
   useThinkingWord,
   useElapsedSeconds,
@@ -149,13 +147,10 @@ const BOTTOM_RESERVE_GAP = 12;
 /** Gap between the fab column and the composer in the floating bottom stack. Named because the
  *  transcript's end reserve has to add it back when summing the two measured halves. */
 const BOTTOM_STACK_SPACING = 12;
-/** The circular liquid-glass platter every chat FAB sits on. A factory, not a shared array —
- *  each `Image` gets its own modifier list. Pass `scrim` (see FAB_SCRIM) to back the glass with a
- *  faint disc so text scrolling beneath doesn't garble through it. */
-export const fabGlass = (diameter: number = FAB_DIAMETER, scrim?: string) => [
+/** Native glass supplies the chat FAB surface without a second backing fill. */
+export const fabGlass = (diameter: number = FAB_DIAMETER) => [
   frame({ width: diameter, height: diameter }),
   glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
-  ...(scrim ? [background(scrim, shapes.circle())] : []),
 ];
 
 /** The 1pt sentinel pinned below the transcript's bottom padding — the id a re-enabled
@@ -879,7 +874,7 @@ function EmptyNoteView({ note, fg }: { note: EmptyNote; fg: string }) {
 
 /** Silence spoken replies. During a voice session the button stays in place,
  * muted between replies; otherwise it appears only while speech is playing. */
-function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen: boolean }) {
+function SilenceFab({ voiceOpen }: { voiceOpen: boolean }) {
   const speaking = useAloudSpeaking();
   // Outside a session the composer carries its own controls, so this only earns its space while
   // something is actually speaking. Inside one it stays put for the whole session — a button that
@@ -892,7 +887,7 @@ function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen
         systemName="speaker.slash.fill"
         size={FAB_ICON_SIZE}
         color={speaking ? ACCENT : MUTED}
-        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
+        modifiers={fabGlass(FAB_DIAMETER)}
       />
     </Button>
   );
@@ -912,11 +907,9 @@ function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen
  * reserving room for a control that has nothing to offer.
  */
 function JumpToNewestFab({
-  scheme,
   endInView,
   onPress,
 }: {
-  scheme: 'dark' | 'light';
   endInView: boolean;
   onPress: () => void;
 }) {
@@ -927,7 +920,7 @@ function JumpToNewestFab({
         systemName="arrow.down"
         size={FAB_ICON_SIZE}
         color={ACCENT}
-        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
+        modifiers={fabGlass(FAB_DIAMETER)}
       />
     </Button>
   );
@@ -1519,12 +1512,12 @@ export function ChatSurface({
                   disabled(fabHidden),
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
-                <SilenceFab scheme={scheme} voiceOpen={!!voice?.open} />
+                <SilenceFab voiceOpen={!!voice?.open} />
                 {/* Chat only. The board is top-anchored and has no "newest" to jump to, and this
                     is where that gate belongs — it used to live on the ScrollView's modifier list,
                     which is exactly the thing that must not change shape (see the note there). */}
                 {transcriptOverride ? null : (
-                  <JumpToNewestFab scheme={scheme} endInView={endInView} onPress={scrollToBottom} />
+                  <JumpToNewestFab endInView={endInView} onPress={scrollToBottom} />
                 )}
               </VStack>
               <Spacer />
@@ -1537,12 +1530,6 @@ export function ChatSurface({
                   disabled(fabHidden),
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
-                {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
-                  glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
-                  earlier `scaleEffect`/`opacity` fade keyed on the at-the-end signal also dimmed them
-                  while scrolled up, but that signal only ever fed the hidden arrow and stuck `false`
-                  (so they read as permanently faded), and `scaleEffect` on a Menu label misaligned
-                  its tap region, dropping taps through to the composer behind. */}
                 {fab}
               </VStack>
             </HStack>

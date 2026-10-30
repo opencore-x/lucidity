@@ -22,7 +22,7 @@ test('worktree labels keep their full name while the overview title evolves', ()
   } };
   const selected: string[] = [];
   const groups = workspaceMenuGroups({ repoId: 'lucidity', repoLabel: 'Lucidity', workers: [worker],
-    selectedWorker: 'one', repos: [], attention: [], scrim: '', onWorker: id => selected.push(id),
+    selectedWorker: 'one', repos: [], attention: [], onWorker: id => selected.push(id),
     onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
   const item = groups[1]!.items.find(row => row.id === 'one')!;
   assert.equal(item.title, 'Worktree 12');
@@ -45,7 +45,7 @@ test('menu labels preserve full names and leave AI summaries in the overview', (
     const worker: WorkerLane = { ...lane('one', 'lucidity'), title,
       overview: topic === undefined ? undefined : { title: topic, summary: '', topics: [], updatedAt: '2026-10-30T00:00:00Z' } };
     const groups = workspaceMenuGroups({ repoId: 'lucidity', repoLabel: 'Lucidity', workers: [worker],
-      selectedWorker: 'one', repos: [], attention: [], scrim: '',
+      selectedWorker: 'one', repos: [], attention: [],
       onWorker() {}, onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
     assert.equal(groups[1]!.items[1]!.title, expected);
     assert.equal(worker.overview?.title, topic);
@@ -62,7 +62,6 @@ test('the shared menu puts Main first, scopes worktrees to the repo, and keeps r
       { id: 'jaquar', label: 'jaquar' },
       { id: 'lucidity', label: 'lucidity' },
     ],
-    scrim: '',
     attention: [],
     onMain: () => calls.push('main'),
     onWorker: (id) => calls.push(id),
@@ -88,7 +87,7 @@ test('the shared menu puts Main first, scopes worktrees to the repo, and keeps r
 test('archived worktrees are not listed in the menu', () => {
   const props: WorkspaceMenuProps = {
     repoId: 'jaquar', repoLabel: 'jaquar', selectedWorker: null, workers: [{ ...lane('paris', 'jaquar'), archived: true }],
-    repos: [], scrim: '', attention: [],
+    repos: [], attention: [],
     onMain: () => {}, onWorker: () => {}, onNewWorker: () => {}, onRepo: () => {}, onChooseRepo: () => {},
   };
   const groups = workspaceMenuGroups(props);

@@ -4,7 +4,6 @@ import {
   frame,
   padding,
   glassEffect,
-  background,
   shapes,
   contentShape,
   buttonStyle,
@@ -21,7 +20,6 @@ import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
 import {
   ACCENT,
-  FAB_SCRIM,
   streamingTurnOf,
   promptFor,
   canSteerQueued,
@@ -59,7 +57,6 @@ export function QueueStrip({
       modifiers={[
         frame({ maxWidth: Infinity }),
         glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 18 }),
-        background(FAB_SCRIM[scheme], shapes.roundedRectangle({ cornerRadius: 18 })),
         // Match the composer's outer inset and leave a clear gap between the two surfaces.
         padding({ horizontal: 8, bottom: 6 }),
       ]}>

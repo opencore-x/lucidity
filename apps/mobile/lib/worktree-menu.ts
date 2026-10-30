@@ -9,7 +9,6 @@ export interface WorkspaceMenuProps {
   workers: WorkerLane[];
   repos: { id: string; label: string }[];
   attention: string[];
-  scrim: string;
   onMain: () => void;
   onWorker: (id: string) => void;
   onNewWorker: () => void;

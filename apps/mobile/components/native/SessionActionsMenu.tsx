@@ -39,7 +39,6 @@ export {
  * switcher): something here wants you.
  */
 export function SessionActionsMenu({
-  scrim,
   machine,
   githubBase,
   githubMarkUri,
@@ -62,7 +61,7 @@ export function SessionActionsMenu({
           systemName="ellipsis"
           size={FAB_ICON_SIZE}
           color={prOpen ? YELLOW : ACCENT}
-          modifiers={fabGlass(FAB_DIAMETER, scrim)}
+          modifiers={fabGlass(FAB_DIAMETER)}
         />
       }>
       {/* Jump to the repo on GitHub, because navigating there in the GitHub app is painfully slow.
