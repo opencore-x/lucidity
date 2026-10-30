@@ -15,7 +15,7 @@ const workers = {
   delhi: lane('delhi', 'jaquar'),
   chicago: lane('chicago', 'lucidity'),
 };
-test('worktree labels keep their identity alongside an evolving overview title', () => {
+test('worktree labels keep their full name while the overview title evolves', () => {
   const worker = { ...lane('one', 'lucidity'), title: 'Worktree 12', overview: {
     title: 'Worktree experience', summary: 'Now shaping conversation summaries.', updatedAt: '2026-10-28T12:00:00Z',
     topics: [{ title: 'Overview', summary: 'Discussing the sheet.', decisions: [] }],
@@ -25,20 +25,21 @@ test('worktree labels keep their identity alongside an evolving overview title',
     selectedWorker: 'one', repos: [], attention: [], scrim: '', onWorker: id => selected.push(id),
     onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
   const item = groups[1]!.items.find(row => row.id === 'one')!;
-  assert.equal(item.title, 'wt 12 · Worktree…');
+  assert.equal(item.title, 'Worktree 12');
   assert.equal(item.selected, true);
   item.action();
   assert.deepEqual(selected, ['one']);
 });
-test('menu labels stay compact without changing saved overview titles', () => {
+test('menu labels preserve full names and leave AI summaries in the overview', () => {
   const titles = [
-    ['Worktree 25', 'Keyboard fixes', 'wt 25 · Keyboard fixes'],
-    ['Worktree 33', undefined, 'wt 33'],
-    ['Worktree 25', 'LUCIDITY Code Chat Keyboard and preparation-screen fixes', 'wt 25 · LUCIDITY Code…'],
-    ['Worktree 25', '  Keyboard\n  fixes  ', 'wt 25 · Keyboard fixes'],
-    ['Worktree 25', '   ', 'wt 25'],
+    ['Worktree 25', 'Keyboard fixes', 'Worktree 25'],
+    ['Worktree 33', undefined, 'Worktree 33'],
+    ['Worktree 25', 'LUCIDITY Code Chat Keyboard and preparation-screen fixes', 'Worktree 25'],
+    ['Worktree 25', '  Keyboard\n  fixes  ', 'Worktree 25'],
+    ['Worktree 25', '   ', 'Worktree 25'],
     ['Auth cleanup', undefined, 'Auth cleanup'],
-    ['Worktree 25', '🔧'.repeat(30), `wt 25 · ${'🔧'.repeat(15)}…`],
+    ['Worktree 25', '🔧'.repeat(30), 'Worktree 25'],
+    ['Worktree with a longer custom name', 'Keyboard fixes', 'Worktree with a longer custom name'],
   ] as const;
   for (const [title, topic, expected] of titles) {
     const worker: WorkerLane = { ...lane('one', 'lucidity'), title,
