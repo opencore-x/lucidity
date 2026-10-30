@@ -27,6 +27,7 @@ import {
   disabled,
   accessibilityLabel,
   lineLimit,
+  onTapGesture,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -255,6 +256,10 @@ export function TaskComposer({
     <ComposerCard
       opaque={surface}
       modifiers={[
+        contentShape(shapes.rectangle()),
+        onTapGesture(() => {
+          if (!busyRef.current && !submittingRef.current) void fieldRef.current?.focus();
+        }),
         padding({ leading: 8, trailing: 8, bottom: 6 + (keyboardUp ? 0 : bottomInset) }),
       ]}>
       {replyContext ? <HStack spacing={12}>

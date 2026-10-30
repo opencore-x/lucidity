@@ -15,13 +15,19 @@ import { MemoryPanel } from '../../components/code/MemoryPanel';
 import { ConversationOverviewSheet } from '../../components/code/ConversationOverviewSheet';
 import { getOverviewHeaderOptions } from '../../components/code/overviewHeader';
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
+import { WorkspaceMenu } from '../../components/native/WorkspaceMenu';
+import { SessionActionsMenu } from '../../components/native/SessionActionsMenu';
 import { ChatSurface, HeaderTitle } from '../../components/native/lucidChat';
 import { useColorScheme } from '../../hooks/useColorScheme';
+import { useComputerDraftStore } from '../../stores/computerDraftStore';
 import { NAV_THEME } from '../../lib/theme';
 import type { ConversationOverview, ConversationSource, MemoryRecord } from '@lucidity/shared';
 import type { AskMessage } from '../../hooks/useLucidAsk';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
+// Keep fixture drafts in memory, separate from every signed-in account.
+useComputerDraftStore.setState({ account: 'queue-preview', hydrated: true, drafts: {},
+  put: (key, draft) => useComputerDraftStore.setState(s => ({ drafts: { ...s.drafts, [key]: draft } })) });
 const origin = new URL(NativeModules.SourceCode.getConstants().scriptURL).origin;
 const fonts = Object.fromEntries(['400Regular', '500Medium', '600SemiBold', '700Bold', '800ExtraBold'].map(weight =>
   [`DMSans_${weight}`, `${origin}/__preview/font/${weight}`]));
@@ -52,7 +58,7 @@ function Menu({ navigation }: any) {
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
     <Button title="Recall source" onPress={() => navigation.navigate('recall')} />
     <Button title="Memory controls" onPress={() => navigation.navigate('memory')} />
-    {['Overview', 'Empty', 'Loading', 'Creating', 'Updating', 'Refresh completes', 'Failed', 'Offline', 'Missing source', 'Changed source', 'Legacy'].map(state =>
+    {['Queue', 'Overview', 'Empty', 'Loading', 'Creating', 'Updating', 'Refresh completes', 'Failed', 'Offline', 'Missing source', 'Changed source', 'Legacy'].map(state =>
       <Button key={state} title={state} onPress={() => navigation.navigate('chat', { state })} />)}
   </View>;
 }
@@ -80,10 +86,26 @@ function MemoryPreview() {
 function Chat({ navigation, route }: any) {
   const { colorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const [selectedWorker, setSelectedWorker] = React.useState<string | null>('preview-worker');
+  const [action, setAction] = React.useState('');
+  const workspaceLabel = selectedWorker ? 'Worktree 12' : 'Main';
   const [open, setOpen] = React.useState(false);
   const [retried, setRetried] = React.useState(false);
   const [refreshed, setRefreshed] = React.useState(false);
   const state = route.params.state;
+  const [queue, setQueue] = React.useState<AskMessage[]>(state === 'Queue' ? [
+    { id: 'running', role: 'lucid', text: 'Working on the current request.', state: 'streaming' },
+    { id: 'queued-one-user', role: 'user', text: 'Check the full worktree name and the summary button.' },
+    { id: 'queued-one', role: 'lucid', text: '', state: 'queued' },
+    { id: 'queued-two-user', role: 'user', text: 'Add dividers between the queued issues.' },
+    { id: 'queued-two', role: 'lucid', text: '', state: 'queued' },
+    { id: 'queued-held-user', role: 'user', text: 'Continue after reviewing the interrupted turn.' },
+    { id: 'queued-held', role: 'lucid', text: '', state: 'queued', blockedBy: 'interrupted' },
+  ] : []);
+  const removeQueued = async (id: string) => {
+    await new Promise(resolve => setTimeout(resolve, 400));
+    setQueue(items => items.filter(item => item.id !== id && item.id !== `${id}-user`));
+  };
   React.useEffect(() => {
     if (!open || state !== 'Refresh completes') return;
     const timer = setTimeout(() => setRefreshed(true), 10_000);
@@ -93,14 +115,25 @@ function Chat({ navigation, route }: any) {
   const currentOverview = ['Empty', 'Loading', 'Creating'].includes(state) ? undefined
     : updating ? longOverview : refreshed ? { ...overview, summary: 'The latest turn is now included in the summary.', updatedAt: new Date().toISOString() } : overview;
   React.useLayoutEffect(() => {
-    navigation.setOptions({ headerTitle: () => <HeaderTitle title="Lucidity" subtitle="Worktree 12" scheme={colorScheme} />,
+    navigation.setOptions({ headerTitle: () => <HeaderTitle title="Lucidity" subtitle={workspaceLabel} scheme={colorScheme} />,
       ...getOverviewHeaderOptions(() => { Keyboard.dismiss(); setOpen(true); }) });
-  }, [navigation, colorScheme]);
+  }, [navigation, colorScheme, workspaceLabel]);
   return <View style={{ flex: 1 }}>
-    <ChatSwitchTransition scheme={colorScheme}>{onReady => <ChatSurface onReady={onReady} messages={messages} sending={false} emptyHint="Start a conversation" draftKey="overview-preview"
+    <ChatSwitchTransition scheme={colorScheme}>{onReady => <ChatSurface onReady={onReady} messages={[...messages, ...queue, ...(action ? [{ id: 'action', role: 'notice' as const, text: action, state: 'done' as const }] : [])]} sending={state === 'Queue'} emptyHint="Start a conversation" draftKey="overview-preview"
       dark={colorScheme === 'dark'} scheme={colorScheme} composerRole="code" onSubmit={() => {}}
-      topInset={insets.top + 44} placeholder="Ask Lucid" />}</ChatSwitchTransition>
-    <ConversationOverviewSheet visible={open} onClose={() => setOpen(false)} label="Worktree 12" repoLabel="opencore/lucidity"
+      topInset={insets.top + 44} placeholder="Ask Lucid"
+      onDropQueued={state === 'Queue' ? removeQueued : undefined}
+      onSteerQueued={state === 'Queue' ? async id => { await removeQueued(id); setAction(`Sent ${id} to current turn`); } : undefined}
+      fab={<>
+        <WorkspaceMenu repoId="preview" repoLabel="Lucidity" selectedWorker={selectedWorker}
+          workers={[{ workerId: 'preview-worker', repoId: 'preview', computerId: 'fixture', title: 'Worktree 12',
+            brief: '', status: 'review', messages: [], overview }]}
+          repos={[]} attention={[]} onMain={() => setSelectedWorker(null)} onWorker={setSelectedWorker}
+          onNewWorker={() => setAction('New worktree selected')} onRepo={() => {}} onChooseRepo={() => setAction('Choose repo selected')} />
+        <SessionActionsMenu githubMarkUri={null} prMarkUri={null} onShare={() => setAction('Share selected')}
+          onSettings={() => setAction('Repo settings selected')} />
+      </>} />}</ChatSwitchTransition>
+    <ConversationOverviewSheet visible={open} onClose={() => setOpen(false)} label={workspaceLabel} repoLabel="opencore/lucidity"
       overview={state === 'Legacy' ? { ...overview, sourceVersion: undefined,
         topics: overview.topics.map(({ id: _id, sources: _sources, decisionSources: _decisions, ...topic }) => topic) } : currentOverview}
       onOpenSources={sources => { setOpen(false); navigation.navigate('sources', { sources, state }); }}

@@ -1,3 +1,4 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import { Image, RNHostView } from '@expo/ui/swift-ui';
 import { frame, opacity, resizable } from '@/lib/ui/modifiers';
 import { useGitHubMarkUri } from '@/components/native/GitHubMark';
@@ -8,6 +9,7 @@ import { useGitHubCard } from '@/hooks/useGitHubCard';
 
 export function GitHubCard() {
   const card = useGitHubCard();
+  const tile = useDeckCardLayout();
   const { colorScheme } = useColorScheme();
   const markUri = useGitHubMarkUri(colorScheme, 'inline');
   return (
@@ -26,7 +28,7 @@ export function GitHubCard() {
       spacing={8}
       trailing={card.query.data?.snapshot ? `@${card.query.data.snapshot.login}` : undefined}
       action={card.action}>
-      <RNHostView matchContents>
+      <RNHostView matchContents={!tile}>
         <GitHubContributionContent key={card.query.scope} card={card} />
       </RNHostView>
     </CardShell>

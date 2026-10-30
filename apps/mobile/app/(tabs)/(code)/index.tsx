@@ -33,7 +33,6 @@ import {
   shareConversation,
   promptFor,
   shortRepo,
-  FAB_SCRIM,
   type EmptyNote,
 } from '@/components/native/lucidChat';
 import {
@@ -570,7 +569,6 @@ export default function CodeScreen() {
                     onNewWorker={newWorker}
                     repos={openRepos.map((id) => ({ id, label: shortRepo(id) }))}
                     attention={attentionList}
-                    scrim={FAB_SCRIM[scheme]}
                     onRepo={switchRepo}
                     onChooseRepo={() => {
                       leaveConversation();
@@ -579,7 +577,6 @@ export default function CodeScreen() {
                   />
                   <SessionActionsMenu
                     closeLabel={workerId ? 'Archive' : 'Close'}
-                    scrim={FAB_SCRIM[scheme]}
                     machine={machine}
                     githubBase={activeRow?.htmlUrl}
                     githubMarkUri={githubMarkUri}

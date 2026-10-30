@@ -17,6 +17,8 @@ the glass material even though its touch response still worked. Use a transparen
 Liquid Glass is available and retain a solid fallback for older builds. Review the resting
 surface as well as its interaction; a native effect does not guarantee a native appearance.
 
+The 30 October FAB review found the same layering in `fabGlass` and `QueueStrip`: `FAB_SCRIM` added a 50% white or 60% black disc behind native glass. Remove that extra fill from the worktree/actions, speaker and jump controls and the queue panel. The [overview fixture](../apps/mobile/scripts/worktree-overview-preview/README.md) now includes the production workspace and session menus. Keep the workspace glass on the outer fixed-size scroll wrapper, since putting it on the menu label clips its light-mode shadow into a square. Check Android's trigger child too: applying a 56-point surface to the menu's outer wrapper leaves only the inner glyph inside its Pressable. Put the circle on the label so the visible surface and touch target match.
+
 ## Verify modified Return with a hardware keyboard
 
 SwiftUI's multiline field can invoke `onSubmit` for Shift+Return as well as Return. Native
@@ -352,3 +354,19 @@ inherit an Undo action from an earlier archive receipt. The isolated
 
 
 The 29 October recall integration review found that component fixtures missed the Android icon on the Settings entry and the new routes in Fast AI's navigation catalog. Run `check-android` and the route-catalog tests when adding screens or entry points, alongside native component checks. A source viewer requiring account, computer and revision parameters belongs in `NOT_PLACES` with that reason; it cannot be opened as a generic destination.
+
+## Test independent provider arrival times
+
+The 30 October usage-sheet review found that a shared loading state ended as soon as any provider returned data. Equal-delay mocks concealed the partial reveal. Drive Fast AI, Claude and Codex with different delays, including one beyond the fallback deadline. Check that early results stay hidden until the remaining requests settle or six seconds pass, then confirm late results fill in without hiding visible readings. Keep cached readings available during background refresh.
+
+## Test attachment taps with a writable composer
+
+The 30 October attachment review found that the transcript's SwiftUI tap gesture also revealed and focused the composer when a React Native attachment opened. A read-only preview hid that conflict. Use a writable transcript, scroll until the composer hides, and delay the file action. Verify both that Open starts and that the composer stays hidden, including repeat taps during loading and menu actions. A gesture fix that merely blocks Open can falsely pass the visibility check. Confirm ordinary text taps still reveal the composer, and fully relaunch after changing native gesture wrappers.
+
+## Keep keyboard positioning native with a SwiftUI composer
+
+The 30 October Messages review found a composer floating above a partially dismissed keyboard. Its SwiftUI field lived inside an RN absolute footer and KeyboardAvoidingView. Put the composer directly in the bottom-aligned SwiftUI layout so native keyboard avoidance owns its position; bridge the transcript separately. Include blank composer padding in the field's focus target while keeping Send, reply and voice controls independent. Verify intermediate software-keyboard frames, draft retention and navigation clearance. A swipe starting on a message can open its long-press menu and dismiss the keyboard, which does not verify interactive scroll dismissal.
+
+## Size dashboard cards from their container
+
+The 30 October shelf review found that GitHub's graph derived its width from the window, which is too wide when several cards share that window. Pass the tile's geometry to card content and check dense graphs alongside editable cards. Keep tile keys flat and stable when changing row counts so rotation does not discard an open editor. Check live system text-size changes as well as a fresh launch: React Native action labels can retain stale measurements, so recreate the label, rather than its stateful card, when the font scale changes.

@@ -28,7 +28,7 @@ interface Preset {
 
 // 112 is ours, not upstream's: a sheet-sized orb tuned between the 64pt preset and the
 // untouched base profile, so the dots stay fine instead of scaling up with the canvas.
-const PRESETS: Record<ModeKey, Record<OrbSize, Preset>> = {
+const PRESETS: Record<ModeKey, Record<Exclude<OrbSize, 160>, Preset>> = {
   orbits: {
     112: { speed: 1.885, count: 1, size: 1 },
     64: { speed: 1.885, count: 1, size: 1 },
@@ -76,7 +76,7 @@ export function resolvePreset(state: OrbState, size: OrbSize): Resolved {
   if (hit) return hit;
 
   const mode = STATE_TO_MODE[state];
-  const preset = PRESETS[mode][size];
+  const preset = PRESETS[mode][size === 160 ? 112 : size];
   let opts: ModeOpts = { ...BASE_PROFILES[mode] };
   if (preset.count !== 1) opts = scaleCounts(opts, preset.count);
   if (preset.size !== 1) opts = scaleRadii(opts, preset.size);

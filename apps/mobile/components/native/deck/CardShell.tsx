@@ -1,3 +1,4 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import * as React from 'react';
 import { VStack, HStack, Text, Image, Spacer, Button, ProgressView } from '@expo/ui/swift-ui';
 // SF Symbols need a system font weight; the brand font helper resolves text families instead.
@@ -44,15 +45,20 @@ export function CardShell({
   children: React.ReactNode;
 }) {
   const colors = useCardColors();
+  const tile = useDeckCardLayout();
   const info = useCardInfo();
   const busy = !!(action.pending || action.busy);
   const actionLabel = busy ? (action.pendingLabel ?? 'Opening…') : action.label;
   return (
     <VStack
       alignment="leading"
-      spacing={spacing}
+      spacing={tile ? Math.min(spacing, 12) : spacing}
       modifiers={[
-        padding({ top: CARD_PADDING, horizontal: CARD_PADDING, bottom: CARD_BOTTOM_PADDING }),
+        padding({
+          top: tile ? 16 : CARD_PADDING,
+          horizontal: tile ? 16 : CARD_PADDING,
+          bottom: tile ? 16 : CARD_BOTTOM_PADDING,
+        }),
         frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
         background(
           colors.background,
@@ -97,13 +103,13 @@ export function CardShell({
           <HStack
             spacing={12}
             modifiers={[
-              padding({ horizontal: 20, vertical: 12 }),
+              padding({ horizontal: tile ? 12 : 20, vertical: 12 }),
               frame({ minHeight: 48 }),
               background(colors.foreground, shapes.capsule()),
             ]}>
             <Text
               modifiers={[
-                font({ size: 15, weight: 'semibold' }),
+                font({ size: tile ? 13 : 15, weight: 'semibold' }),
                 foregroundStyle(colors.background),
                 lineLimit(1),
                 minimumScaleFactor(0.8),

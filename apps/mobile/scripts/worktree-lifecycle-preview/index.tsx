@@ -65,7 +65,7 @@ function Preview() {
     <StatusBanner state="healthy" activityLabel={worktreeActivity(current?.lifecycle)} machine="Preview Mac" topInset={70 + controlsHeight} onReconnect={() => {}} colorScheme={colorScheme} />
     <View style={{ position: 'absolute', bottom: 175, right: 22 }}>
       <Host matchContents colorScheme={colorScheme}><WorkspaceMenu repoId="preview" repoLabel="Lucidity" selectedWorker={null}
-        workers={visible} repos={[]} attention={[]} scrim="#33333330" onMain={() => {}} onWorker={() => {}} onNewWorker={() => {}}
+        workers={visible} repos={[]} attention={[]} onMain={() => {}} onWorker={() => {}} onNewWorker={() => {}}
         onRepo={() => {}} onChooseRepo={() => {}} /></Host>
     </View>
     <Toast />

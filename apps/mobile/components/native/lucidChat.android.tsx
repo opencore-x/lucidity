@@ -40,7 +40,7 @@ import {
   type LucidComposerHandle,
   type ComposerVoice,
 } from '@/components/native/LucidComposer';
-import { frame, glassEffect, background, shapes } from '@/lib/ui/modifiers';
+import { frame, glassEffect } from '@/lib/ui/modifiers';
 import type { ModelRole } from '@/stores/daemonConfigStore';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
@@ -108,7 +108,7 @@ export * from './lucidChatShared';
  *
  * **There is no glass.** Fabs, the queue strip and the composer are opaque Material tonal
  * surfaces with elevation. Opacity is doing real work on the fabs: they float over a scrolling
- * transcript, and it is what stops text garbling through them — the job `FAB_SCRIM` does on iOS.
+ * transcript, and it is what stops text garbling through them.
  */
 
 const ADDED_GREEN = '#30D158'; // diffstat +N — reads on both schemes, unlike the darker #34C759
@@ -157,10 +157,9 @@ const BOTTOM_STACK_SPACING = 12;
  *  an `@expo/ui` `Image` of their own, which reaches the shim on Android, and the shim reads
  *  `glassEffect` as a raised tonal surface. So the array stays exactly what iOS builds and the
  *  route keeps rendering what it renders today. `FabCircle` below is what the twin's own fabs use. */
-export const fabGlass = (diameter: number = FAB_DIAMETER, scrim?: string) => [
+export const fabGlass = (diameter: number = FAB_DIAMETER) => [
   frame({ width: diameter, height: diameter }),
   glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
-  ...(scrim ? [background(scrim, shapes.circle())] : []),
 ];
 
 /**
@@ -753,7 +752,7 @@ const LucidBubble = React.memo(function LucidBubble({
       speakText={msg.text || undefined}
       scheme={scheme}
       onTap={onTap}>
-      <View style={styles.leadingColumn}>
+      <View style={[styles.leadingColumn, styles.replyPadding]}>
         {working
           ? msg.approvals?.map((approval) => (
               <ApprovalCard key={approval.id} approval={approval} dark={dark} />
@@ -828,9 +827,7 @@ function EmptyNoteView({ note, scheme }: { note: EmptyNote; scheme: 'dark' | 'li
   );
 }
 
-/** The Material tonal circle every fab in this file sits on. Opaque by design: it floats over a
- *  scrolling transcript, and opacity is what stops text garbling through it — the job `FAB_SCRIM`
- *  does behind the glass on iOS, which is why that constant goes unread here. */
+/** Material tonal surface for the floating chat controls. */
 function FabCircle({
   icon,
   color,
@@ -1707,7 +1704,8 @@ const styles = StyleSheet.create({
   inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   thumbRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
 
-  userBubble: { paddingHorizontal: 15, paddingVertical: 9, borderRadius: 20 },
+  userBubble: { paddingHorizontal: 15, paddingVertical: 12, borderRadius: 20 },
+  replyPadding: { paddingVertical: 3 },
   userText: { fontSize: 16 },
   notice: {
     alignSelf: 'stretch',

@@ -27,7 +27,7 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
       showsIndicators={false}
       modifiers={[
         scrollDisabled(),
-        frame({ width: FAB_DIAMETER, height: FAB_DIAMETER }),
+        ...fabGlass(FAB_DIAMETER),
       ]}
     >
       <Menu
@@ -37,7 +37,7 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
             size={FAB_ICON_SIZE}
             color={attention ? YELLOW : ACCENT}
             modifiers={[
-              ...fabGlass(FAB_DIAMETER, props.scrim),
+              frame({ width: FAB_DIAMETER, height: FAB_DIAMETER }),
               accessibilityLabel('Switch worktree or repository'),
             ]}
           />
