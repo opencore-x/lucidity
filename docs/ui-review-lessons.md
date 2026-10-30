@@ -362,3 +362,7 @@ The 30 October usage-sheet review found that a shared loading state ended as soo
 ## Test attachment taps with a writable composer
 
 The 30 October attachment review found that the transcript's SwiftUI tap gesture also revealed and focused the composer when a React Native attachment opened. A read-only preview hid that conflict. Use a writable transcript, scroll until the composer hides, and delay the file action. Verify both that Open starts and that the composer stays hidden, including repeat taps during loading and menu actions. A gesture fix that merely blocks Open can falsely pass the visibility check. Confirm ordinary text taps still reveal the composer, and fully relaunch after changing native gesture wrappers.
+
+## Keep keyboard positioning native with a SwiftUI composer
+
+The 30 October Messages review found a composer floating above a partially dismissed keyboard. Its SwiftUI field lived inside an RN absolute footer and KeyboardAvoidingView. Put the composer directly in the bottom-aligned SwiftUI layout so native keyboard avoidance owns its position; bridge the transcript separately. Include blank composer padding in the field's focus target while keeping Send, reply and voice controls independent. Verify intermediate software-keyboard frames, draft retention and navigation clearance. A swipe starting on a message can open its long-press menu and dismiss the keyboard, which does not verify interactive scroll dismissal.

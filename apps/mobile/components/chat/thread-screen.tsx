@@ -4,7 +4,6 @@ import {
   Text,
   FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
   Pressable,
@@ -17,7 +16,8 @@ import { ApiError } from '@/api/client';
 import { LucidMessageStatus } from '@/components/chat/LucidMessageStatus';
 import { hasActiveLucid } from '@/lib/lucidInvocationView';
 import { useMessagingSafety } from '@/hooks/useMessagingSafety';
-import { Host } from '@expo/ui/swift-ui';
+import { Host, RNHostView, ZStack, VStack, Text as UIText } from '@expo/ui/swift-ui';
+import { frame, padding, onGeometryChange, onTapGesture, foregroundStyle } from '@/lib/ui/modifiers';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -41,6 +41,19 @@ import type { MessageWithAuthor } from '@lucidity/shared';
 
 const BLUE = '#0A84FF';
 const MUTED = '#8E8E93';
+
+/** Native keyboard avoidance keeps the composer attached during interactive dismissal. */
+function ThreadKeyboardSurface({ children, footer, scheme }: {
+  children: React.ReactElement; footer: React.ReactElement; scheme: 'light' | 'dark';
+}) {
+  if (Platform.OS !== 'ios') return <View style={layout.flex1}>{children}{footer}</View>;
+  return <Host style={layout.flex1} colorScheme={scheme} ignoreSafeArea="container">
+    <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+      <RNHostView>{children}</RNHostView>
+      {footer}
+    </ZStack>
+  </Host>;
+}
 
 /**
  * A message with the client-only `pending` flag the optimistic path adds. Not part of
@@ -275,16 +288,36 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
     [myUserId, scheme, focusedId, otherId, otherHandle, router, safety.data?.canMessage],
   );
 
+  const composer = <TaskComposer persistent mentionLucid placeholder="Message"
+    replyContext={replyTo ? { label: `Replying to ${replyTo.authorName}: ${replyTo.content}`, onCancel: () => setReplyTo(null) } : undefined}
+    onSubmit={onSubmit} onChangeText={onChangeText} />;
+  const accessMessage = safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Tap their name above, then Privacy settings to unblock.' : 'Messaging is unavailable. You may need to reconnect.';
+  // Keep the composer in SwiftUI so interactive keyboard movement never waits for an RN layout.
+  // Measure the full footer, including reply context, to reserve room in the transcript.
+  const footer = Platform.OS === 'ios' ? (
+    <VStack modifiers={[
+      frame({ maxWidth: Infinity }),
+      padding({ bottom: keyboardUp ? 0 : bottomClearance }),
+      onGeometryChange(({ height }) => setComposerHeight(current => Math.abs(current - height) > 1 ? height : current)),
+    ]}>
+      {safety.data?.canMessage ? composer : <UIText modifiers={[
+        foregroundStyle(MUTED), padding({ all: 16 }), onTapGesture(() => { void safety.refetch(); }),
+      ]}>{accessMessage}</UIText>}
+    </VStack>
+  ) : (
+    <View style={{ paddingBottom: keyboardUp ? 0 : bottomClearance }}>
+      {safety.data?.canMessage ? <Host matchContents={{ vertical: true }} colorScheme={scheme}>{composer}</Host>
+        : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void safety.refetch(); }}>{accessMessage}</Text>}
+    </View>
+  );
+
   return (
     <>
       <Stack.Screen
         options={{ title: headerLabel, headerLargeTitle: false, headerTitle, headerTitleAlign: 'center' }}
       />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        // The transparent header overlays this full-window screen, so its origin
-        // already matches keyboard coordinates. A header offset adds a blank gap.
-        style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
+      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
+      <ThreadKeyboardSurface scheme={scheme} footer={footer}>
         <View style={layout.flex1}>
           {messagesError && <Text accessibilityRole="alert" style={{ color: COLORS[scheme].foreground, padding: 16 }} onPress={() => { void refetchMessages(); }}>
             Could not load messages. Tap to retry.
@@ -352,34 +385,9 @@ export default function ThreadScreen({ bottomInset }: { bottomInset?: number } =
               }
             />
           )}
-
-          {/* Float the iOS glass over the transcript. Measure the entire footer, including
-              reply context and the safe area, so the newest bubble clears a growing draft.
-              The parent owns keyboard avoidance; the SwiftUI host must not apply it twice. */}
-          <View
-            onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
-            style={[
-              floatingComposer && { position: 'absolute', bottom: 0, left: 0, right: 0 },
-              { paddingBottom: keyboardUp ? 0 : bottomClearance },
-            ]}>
-            {safety.data?.canMessage ? <Host
-              matchContents={{ vertical: true }}
-              ignoreSafeArea="keyboard"
-              colorScheme={scheme}>
-              <TaskComposer
-                persistent
-                mentionLucid
-                placeholder="Message"
-                replyContext={replyTo ? { label: `Replying to ${replyTo.authorName}: ${replyTo.content}`, onCancel: () => setReplyTo(null) } : undefined}
-                onSubmit={onSubmit}
-                onChangeText={onChangeText}
-              />
-            </Host> : <Text style={{ color: MUTED, padding: 16 }} onPress={() => { void safety.refetch(); }}>
-              {safety.error ? 'Could not check messaging access. Tap to retry.' : !safety.data ? 'Checking messaging access…' : safety.data.blockedByMe ? 'You blocked this person. Tap their name above, then Privacy settings to unblock.' : 'Messaging is unavailable. You may need to reconnect.'}
-            </Text>}
-          </View>
         </View>
-      </KeyboardAvoidingView>
+      </ThreadKeyboardSurface>
+      </View>
     </>
   );
 }
