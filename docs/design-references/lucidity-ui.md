@@ -196,3 +196,20 @@ and limits are in [the implementation receipt](../evaluations/recall-implementat
 | Created memory, 2.0 text/light | [Native capture](../assets/ui/2026-10-29/android-memory-created-large-light.png) |
 | Overview and source action, 2.0 text/dark | [Native capture](../assets/ui/2026-10-29/android-overview-large-dark.png) |
 | Overview and source action, 2.0 text/light | [Native capture](../assets/ui/2026-10-29/android-overview-large-light.png) |
+
+## Code keyboard and preparation, 30 October 2026
+
+Dedicated iPhone 17 Pro simulator, iOS 26.5, compatible development client with
+production chat/empty-state/composer components and synthetic services. The bottom
+navigation placeholder uses production geometry. Normal and accessibility-large
+keyboard checks submitted short/long drafts in both themes for Main and worktrees.
+Loading Main, worktree creation and setup also submitted at normal text, with Retry
+verified after failure. Scrolling dismissed the keyboard; a transcript tap restored
+the composer and retained its draft for sending. These checks do not establish
+physical-device behavior, live worktree setup, or provider delivery.
+
+| Surface | Capture |
+| --- | --- |
+| Creating worktree, logo and tip, dark | [Native capture](../assets/ui/2026-10-30/code-creating-dark.png) |
+| Send above prediction strip, normal text, dark | [Native capture](../assets/ui/2026-10-30/code-send-keyboard-dark.png) |
+| Long draft, accessibility-large, light | [Native capture](../assets/ui/2026-10-30/code-send-keyboard-large-light.png) |

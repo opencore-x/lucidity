@@ -322,22 +322,17 @@ export default function CodeScreen() {
     };
   }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, worktrees.refreshWorkers]);
   const emptyNote: EmptyNote | undefined = worker ? (
-    preparing || worker.setupState === 'setup_failed' || worker.setup === 'failed' ||
+    worker.setupState === 'setup_failed' || worker.setup === 'failed' ||
     (worker.detail && (worker.status === 'failed' || worker.status === 'blocked')) ? {
       title: worker.title,
-      body: worker.setupState === 'creating' ? 'Preparing your worktree. You can write your first message now.'
-        : worker.setup === 'running' ? 'Running this repository\'s setup command. Your first message waits until it finishes.'
-        : worker.setup === 'failed' ? `The setup command did not finish.\n\n${worker.detail ?? ''}`.trim()
+      body: worker.setup === 'failed' ? `The setup command did not finish.\n\n${worker.detail ?? ''}`.trim()
         : worker.detail ?? 'The worktree could not be prepared. Retry setup to continue.',
       ...(worker.setupState === 'setup_failed' ? { action: { label: 'Retry setup', onPress: () => worktrees.retrySetup(worker.workerId) } }
         : worker.setup === 'failed' ? { action: { label: 'Run setup again', onPress: () => void worktrees.runSetup(worker.workerId) } } : {}),
-  } : undefined) : mainError || inPlace === 'denied' || (!mainReady && daemonConnected) ? {
+  } : undefined) : mainError || inPlace === 'denied' ? {
     title: 'Main',
     body:
-      mainError ??
-      (inPlace === 'denied'
-        ? 'This computer allows work in isolated worktrees. Create one from the workspace menu.'
-        : 'Loading your conversation from the computer…'),
+      mainError ?? 'This computer allows work in isolated worktrees. Create one from the workspace menu.',
   } : undefined;
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[]) => {

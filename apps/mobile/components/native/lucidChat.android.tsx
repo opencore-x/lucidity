@@ -1076,6 +1076,7 @@ export function ChatSurface({
 
   // Lift the bottom stack just enough to clear the keyboard.
   const [lift, setLift] = React.useState(0);
+  const [keyboardUp, setKeyboardUp] = React.useState(() => Keyboard.isVisible());
   const stackRef = React.useRef<View>(null);
 
   /**
@@ -1103,9 +1104,11 @@ export function ChatSurface({
     // Android has no `will` events, so this is `did` on both edges. The iOS file uses `will`
     // because they lead the animation and SwiftUI is easing the composer up in step.
     const show = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardUp(true);
       measureLift(e.endCoordinates.screenY);
     });
     const hide = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardUp(false);
       setLift(0);
     });
     return () => {
@@ -1119,7 +1122,9 @@ export function ChatSurface({
   // frame to measure at all, and re-measuring as the composer grows costs nothing: the stack's
   // bottom edge is pinned, so the answer is the same one.
   const onStackLayout = React.useCallback(() => {
-    if (!Keyboard.isVisible()) return;
+    const visible = Keyboard.isVisible();
+    setKeyboardUp(visible);
+    if (!visible) return;
     const metrics = Keyboard.metrics();
     if (metrics) measureLift(metrics.screenY);
   }, [measureLift]);
@@ -1474,7 +1479,7 @@ export function ChatSurface({
         </Pressable>
       </ScrollView>
 
-      {messages.length === 0 && !transcriptOverride && emptyTip ? (
+      {messages.length === 0 && !transcriptOverride && emptyTip && !keyboardUp ? (
         <CodeEmptyState tip={emptyTip} scheme={scheme} topInset={topInset} gutter={gutter}
           bottomInset={bottomReserve + lift + 12} />
       ) : null}
