@@ -6,6 +6,7 @@ import { apiClient } from '@/api/client';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import type { UsageSection } from '@/lib/aiUsage';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
+import { useUsageLoading } from './useUsageLoading';
 
 function useProviderUsage(provider: 'claude' | 'codex', account: string | null | undefined, open: boolean): UsageSection | null {
   const cache = useQueryClient();
@@ -71,9 +72,10 @@ export function useAiUsage(open: boolean) {
       stale: fast.isError || fast.isFetching, notice: fast.isError ? 'Couldn’t refresh' : fast.isFetching ? 'Refreshing' : undefined },
     ...[claude, codex].filter((s): s is UsageSection => !!s),
   ];
+  const loading = useUsageLoading(open, sections, userId);
   const cache = useQueryClient();
   return { sections, now, refreshing: sections.some(s => s.loading),
-    loading: sections.some(s => s.loading) && !sections.some(s => s.data),
+    loading,
     refresh: () => { void cache.invalidateQueries({ queryKey: ['ai-usage', userId] }); },
   };
 }

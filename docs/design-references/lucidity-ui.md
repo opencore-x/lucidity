@@ -222,3 +222,13 @@ Existing iPad Pro 13-inch (M5), iOS 26.5, installed development client, default 
 | --- | --- |
 | Circular glass FABs, light | [Native capture](../assets/ui/2026-10-30/code-fab-glass-light.png) |
 | Full worktree label, light | [Native capture](../assets/ui/2026-10-30/code-worktree-menu-light.png) |
+
+## Usage loading, 30 October 2026
+
+Existing iPad Pro 13-inch (M5), iOS 26.5 development client, default text size, production usage sheets/hook with synthetic readings. Inspected the 160-point orb in both appearances. Staggered readings remained hidden until completion; a delayed provider exposed partial results after six seconds and filled in later. Shared tests, TypeScript, focused lint and Android Hermes bundling passed. iPhone, larger text, physical devices and native Android rendering remain unverified for this change. See the [fixture checks](../../apps/mobile/scripts/usage-preview/README.md#loading-timing-checks-30-october-2026).
+
+| Surface | Inspected capture |
+| --- | --- |
+| Larger orb, dark | [Native capture](../assets/ui/2026-10-30/usage-orb-dark.png) |
+| Larger orb, light | [Native capture](../assets/ui/2026-10-30/usage-orb-light.png) |
+| Partial results after fallback, light | [Native capture](../assets/ui/2026-10-30/usage-fallback-light.png) |

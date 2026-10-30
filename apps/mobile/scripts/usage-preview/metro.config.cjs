@@ -26,7 +26,7 @@ config.server.enhanceMiddleware = (middleware, server) => {
   };
 };
 const rewrite = config.server.rewriteRequestUrl;
-config.server.port = 8123;
+config.server.port = process.env.LUCIDITY_PORT ? Number(process.env.LUCIDITY_PORT) + 1 : 8123;
 config.server.rewriteRequestUrl = (url) => {
   const result = rewrite(url);
   if (

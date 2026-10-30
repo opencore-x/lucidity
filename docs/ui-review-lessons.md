@@ -354,3 +354,7 @@ inherit an Undo action from an earlier archive receipt. The isolated
 
 
 The 29 October recall integration review found that component fixtures missed the Android icon on the Settings entry and the new routes in Fast AI's navigation catalog. Run `check-android` and the route-catalog tests when adding screens or entry points, alongside native component checks. A source viewer requiring account, computer and revision parameters belongs in `NOT_PLACES` with that reason; it cannot be opened as a generic destination.
+
+## Test independent provider arrival times
+
+The 30 October usage-sheet review found that a shared loading state ended as soon as any provider returned data. Equal-delay mocks concealed the partial reveal. Drive Fast AI, Claude and Codex with different delays, including one beyond the fallback deadline. Check that early results stay hidden until the remaining requests settle or six seconds pass, then confirm late results fill in without hiding visible readings. Keep cached readings available during background refresh.

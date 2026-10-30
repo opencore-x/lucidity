@@ -14,10 +14,10 @@ export type OrbState = 'working' | 'searching' | 'solving' | 'listening' | 'comp
 /**
  * Tuned size preset in logical points. Upstream ships two, 64 (chat-avatar
  * scale) and 20 (inline-text scale). 112 is our addition for a sheet or an
- * empty state. Each carries its own dot count, dot
- * size and speed tuning; they are separate designs, not a scale factor.
+ * empty state. 160 shares the 112 tuning on a larger canvas. Each tuning
+ * carries its own dot count, dot size and speed.
  */
-export type OrbSize = 112 | 64 | 20;
+export type OrbSize = 160 | 112 | 64 | 20;
 
 /**
  * `auto` follows the OS color scheme (`useColorScheme`); `dark`/`light`
@@ -29,7 +29,7 @@ export type OrbTheme = 'auto' | 'dark' | 'light';
 export interface ThinkingOrbProps {
   /** Which animation to show. @default 'working' */
   state?: OrbState;
-  /** Tuned size preset: 112, 64 or 20 pt. @default 64 */
+  /** Tuned size preset: 160, 112, 64 or 20 pt. @default 64 */
   size?: OrbSize;
   /** Theme mode; `auto` follows the OS color scheme. @default 'auto' */
   theme?: OrbTheme;
