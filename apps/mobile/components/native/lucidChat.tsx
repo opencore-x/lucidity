@@ -115,10 +115,6 @@ export * from './lucidChatShared';
 const ADDED_GREEN = '#30D158'; // diffstat +N — reads on both schemes, unlike the darker #34C759
 const REMOVED_RED = '#FF453A'; // diffstat -N
 const WARN = '#FF9F0A'; // amber — a cut-off/errored reply (never the loud red we used to flash)
-// Understated glass bubble for the user's own messages — a translucent charcoal
-// (light-gray in light mode) that lets the ambient field bleed through, instead of
-// a loud saturated-blue fill that reads as a default-iMessage clone.
-const BUBBLE = { light: '#EAEAEC', dark: '#2A2A2E' } as const;
 const BUBBLE_FG = { light: '#1C1C1E', dark: '#FFFFFF' } as const;
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
@@ -543,7 +539,6 @@ const UserBubble = React.memo(function UserBubble({
               foregroundStyle(BUBBLE_FG[scheme]),
               font({ size: 16 }),
               padding({ horizontal: 15, vertical: 9 }),
-              background(BUBBLE[scheme], shapes.roundedRectangle({ cornerRadius: 20 })),
               glassEffect({
                 glass: { variant: 'regular' },
                 shape: 'roundedRectangle',
