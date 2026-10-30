@@ -77,7 +77,7 @@ export default function DashboardScreen() {
 
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const largeScreen = useIsLargeScreen();
   const insets = useSafeAreaInsets();
   const pages = useVisibleDeckPages();
@@ -206,6 +206,7 @@ export default function DashboardScreen() {
             </StudioPanel>
           )}
           <Text
+            key={"Tasks grouped by-" + fontScale}
             style={[
               styles.heading,
               {
@@ -222,6 +223,7 @@ export default function DashboardScreen() {
           <JumpRow scheme={scheme} inset={H_INSET} />
 
           <Text
+            key={"Capture-" + fontScale}
             style={[
               styles.heading,
               {

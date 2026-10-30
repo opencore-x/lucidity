@@ -2,6 +2,7 @@ import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import * as React from 'react';
 import {
   ActivityIndicator,
+  useWindowDimensions,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -51,6 +52,7 @@ export function StudioButton({
 }) {
   const colors = useCardColors();
   const reduceMotion = useReducedMotion();
+  const { fontScale } = useWindowDimensions();
   const tile = useDeckCardLayout();
   const scale = useSharedValue(1);
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -82,6 +84,7 @@ export function StudioButton({
       )}
       {label && (
         <Text
+          key={fontScale}
           maxFontSizeMultiplier={maxFontSizeMultiplier}
           style={{
             fontFamily: FONTS.semibold,
