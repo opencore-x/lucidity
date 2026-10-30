@@ -1,5 +1,15 @@
 import * as React from 'react';
-import { VStack, HStack, Button, Image, Text, ProgressView, Spacer } from '@expo/ui/swift-ui';
+import {
+  VStack,
+  HStack,
+  Button,
+  Image,
+  Text,
+  ProgressView,
+  Spacer,
+  Menu,
+  Divider,
+} from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -15,16 +25,11 @@ import {
   accessibilityIdentifier,
   accessibilityHint,
   accessibilityValue,
+  rotationEffect,
 } from '@/lib/ui/modifiers';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
-import {
-  ACCENT,
-  streamingTurnOf,
-  promptFor,
-  canSteerQueued,
-  useQueuedActions,
-} from './lucidChatShared';
+import { streamingTurnOf, promptFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
 
 /** Pending messages only. The current run already has its place in the transcript. */
 export function QueueStrip({
@@ -84,98 +89,101 @@ export function QueueStrip({
       </Button>
       {open ? (
         <VStack spacing={2} modifiers={[padding({ leading: 14, trailing: 6, bottom: 4 })]}>
-          {queued.map((message) => {
+          {queued.map((message, index) => {
             const textOnly = canSteerQueued(messages, message.id);
             const canSend = !!running && !running.observed && textOnly && pending === null;
             return (
-              <HStack key={message.id} spacing={0} modifiers={[frame({ maxWidth: Infinity })]}>
-                <VStack
-                  alignment="leading"
-                  spacing={3}
-                  modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-                  <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
-                    {promptFor(messages, message.id)}
-                  </Text>
-                  {message.blockedBy ? <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Held for review of the interrupted turn</Text> : null}
-                  {message.state === 'sending' ? (
-                    <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Sending…</Text>
+              <VStack key={message.id} spacing={4}>
+                {index > 0 ? <Divider /> : null}
+                <HStack spacing={0} modifiers={[frame({ maxWidth: Infinity, minHeight: 44 })]}>
+                  <VStack
+                    alignment="leading"
+                    spacing={3}
+                    modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                    <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
+                      {promptFor(messages, message.id)}
+                    </Text>
+                    {message.blockedBy ? (
+                      <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>
+                        Held for review of the interrupted turn
+                      </Text>
+                    ) : null}
+                    {message.state === 'sending' ? (
+                      <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Sending…</Text>
+                    ) : null}
+                  </VStack>
+                  {onEdit || onDrop || onSteer ? (
+                    <Menu
+                      modifiers={[
+                        buttonStyle('plain'),
+                        accessibilityIdentifier(`queue-actions-${message.id}`),
+                        accessibilityLabel('Queued message actions'),
+                      ]}
+                      label={
+                        <HStack
+                          modifiers={[
+                            frame({ width: 44, height: 44 }),
+                            contentShape(shapes.rectangle()),
+                          ]}>
+                          {pending?.id === message.id || message.state === 'sending' ? (
+                            <ProgressView />
+                          ) : (
+                            <Image
+                              systemName="ellipsis"
+                              size={18}
+                              color={muted}
+                              modifiers={[rotationEffect(90)]}
+                            />
+                          )}
+                        </HStack>
+                      }>
+                      {onEdit ? (
+                        <Button
+                          label="Edit"
+                          systemImage="pencil"
+                          onPress={() => void run('edit', message.id)}
+                          modifiers={[
+                            disabled(pending !== null || message.state !== 'queued'),
+                            accessibilityIdentifier(`queue-edit-${message.id}`),
+                          ]}
+                        />
+                      ) : null}
+                      {onSteer ? (
+                        <Button
+                          label="Send to current turn"
+                          systemImage="arrow.up"
+                          onPress={() => void run('send', message.id)}
+                          modifiers={[
+                            disabled(!canSend),
+                            accessibilityIdentifier(`queue-send-${message.id}`),
+                            accessibilityHint(
+                              message.blockedBy
+                                ? 'Review the interrupted turn before continuing'
+                                : message.state === 'sending'
+                                  ? 'Waiting for the computer to receive this message'
+                                  : textOnly
+                                    ? 'Send this message into the current response now'
+                                    : 'Messages with photos wait for their own turn'
+                            ),
+                          ]}
+                        />
+                      ) : null}
+                      {onDrop ? (
+                        <Button
+                          label="Delete"
+                          systemImage="trash"
+                          role="destructive"
+                          onPress={() => void run('remove', message.id)}
+                          modifiers={[
+                            disabled(pending !== null || message.state !== 'queued'),
+                            accessibilityIdentifier(`queue-remove-${message.id}`),
+                          ]}
+                        />
+                      ) : null}
+                    </Menu>
                   ) : null}
-                </VStack>
-                {onEdit ? (
-                  <Button
-                    onPress={() => void run('edit', message.id)}
-                    modifiers={[
-                      buttonStyle('plain'),
-                      disabled(pending !== null || message.state !== 'queued'),
-                      accessibilityIdentifier(`queue-edit-${message.id}`),
-                      accessibilityLabel('Edit queued message'),
-                    ]}>
-                    <HStack
-                      modifiers={[
-                        frame({ width: 44, height: 44 }),
-                        contentShape(shapes.rectangle()),
-                      ]}>
-                      {pending?.id === message.id && pending.action === 'edit' ? (
-                        <ProgressView />
-                      ) : (
-                        <Image systemName="pencil" size={18} color={muted} />
-                      )}
-                    </HStack>
-                  </Button>
-                ) : null}
-                {onDrop ? (
-                  <Button
-                    onPress={() => void run('remove', message.id)}
-                    modifiers={[
-                      buttonStyle('plain'),
-                      disabled(pending !== null || message.state !== 'queued'),
-                      accessibilityIdentifier(`queue-remove-${message.id}`),
-                      accessibilityLabel('Delete queued message'),
-                    ]}>
-                    <HStack
-                      modifiers={[
-                        frame({ width: 44, height: 44 }),
-                        contentShape(shapes.rectangle()),
-                      ]}>
-                      {pending?.id === message.id && pending.action === 'remove' ? (
-                        <ProgressView />
-                      ) : (
-                        <Image systemName="trash" size={18} color={muted} />
-                      )}
-                    </HStack>
-                  </Button>
-                ) : null}
-                {onSteer ? (
-                  <Button
-                    onPress={() => void run('send', message.id)}
-                    modifiers={[
-                      buttonStyle('plain'),
-                      disabled(!canSend),
-                      accessibilityIdentifier(`queue-send-${message.id}`),
-                      accessibilityLabel('Send to current turn'),
-                      accessibilityHint(
-                        message.blockedBy ? 'Review the interrupted turn before continuing' : message.state === 'sending'
-                          ? 'Waiting for the computer to receive this message'
-                          : textOnly
-                            ? 'Send this message into the current response now'
-                            : 'Messages with photos wait for their own turn'
-                      ),
-                    ]}>
-                    <HStack
-                      modifiers={[
-                        frame({ width: 44, height: 44 }),
-                        contentShape(shapes.rectangle()),
-                      ]}>
-                      {(pending?.id === message.id && pending.action === 'send') ||
-                      message.state === 'sending' ? (
-                        <ProgressView />
-                      ) : (
-                        <Image systemName="arrow.up" size={18} color={canSend ? ACCENT : muted} />
-                      )}
-                    </HStack>
-                  </Button>
-                ) : null}
-              </HStack>
+                </HStack>
+              </VStack>
             );
           })}
         </VStack>

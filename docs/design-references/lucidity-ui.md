@@ -232,3 +232,13 @@ Existing iPad Pro 13-inch (M5), iOS 26.5 development client, default text size, 
 | Larger orb, dark | [Native capture](../assets/ui/2026-10-30/usage-orb-dark.png) |
 | Larger orb, light | [Native capture](../assets/ui/2026-10-30/usage-orb-light.png) |
 | Partial results after fallback, light | [Native capture](../assets/ui/2026-10-30/usage-fallback-light.png) |
+
+## Queue overflow actions, 30 October 2026
+
+Existing iPad Pro 13-inch (M5), iOS 26.5 development client, default text size, synthetic queue and draft account. Production menu triggers measured 44 × 44 points; Edit, Send and Delete worked, and held-message Send stayed disabled. Inspected light/dark menu icons, vertical dots and row separators. Native glass has no added background fill. Android Hermes bundling passed; native Android, iPhone and larger-text acceptance remain unverified. Details are in the [fixture check](../../apps/mobile/scripts/worktree-overview-preview/README.md#queue-menu-check-30-october-2026).
+
+| Surface | Inspected capture |
+| --- | --- |
+| Queue dividers and vertical dots, light | [Native capture](../assets/ui/2026-10-30/queue-light.png) |
+| Icon-and-text queue menu, light | [Native capture](../assets/ui/2026-10-30/queue-menu-light.png) |
+| Icon-and-text queue menu, dark | [Native capture](../assets/ui/2026-10-30/queue-menu-dark.png) |
