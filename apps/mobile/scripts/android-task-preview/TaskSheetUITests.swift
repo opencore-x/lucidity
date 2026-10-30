@@ -184,8 +184,8 @@ final class TaskSheetUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 90), app.debugDescription)
     app.buttons["Open task"].tap()
     let composer = app.buttons["Write a comment…"]
-    XCTAssertTrue(composer.waitForExistence(timeout: 15), app.debugDescription)
-    XCTAssertTrue(composer.isHittable)
+    XCTAssertTrue(app.buttons["Share task"].waitForExistence(timeout: 15), app.debugDescription)
+    XCTAssertFalse(composer.exists)
     let all = app.segmentedControls.buttons["All"]
     for _ in 0..<14 { if all.exists && all.isHittable { break }; app.swipeUp() }
     XCTAssertTrue(all.isHittable, app.debugDescription)
@@ -216,7 +216,8 @@ final class TaskSheetUITests: XCTestCase {
       let themeButton = app.buttons["Use \(theme) theme"]
       if themeButton.exists { themeButton.tap() }
       app.buttons["Open task"].tap()
-      XCTAssertTrue(app.buttons["Write a comment…"].waitForExistence(timeout: 15))
+      XCTAssertTrue(app.buttons["Share task"].waitForExistence(timeout: 15))
+      XCTAssertFalse(app.buttons["Write a comment…"].exists)
       capture(app, "task-compact-opening-\(theme)")
       let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More details")).firstMatch
       // Short drags keep the disclosure in view instead of flinging past it.

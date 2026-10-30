@@ -69,6 +69,7 @@ import {
   pickerStyle,
   tag,
   controlSize,
+  onGeometryChange,
 } from '@/lib/ui/modifiers';
 import { useRouter, type Href } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -488,7 +489,11 @@ function CommentRow({
   );
 }
 
-function TaskTimeline({ taskId, readOnly }: { taskId: string; readOnly: boolean }) {
+function TaskTimeline({ taskId, readOnly, onHeadingLayout }: {
+  taskId: string;
+  readOnly: boolean;
+  onHeadingLayout?: (layout: { y: number }) => void;
+}) {
   const { user } = useUser();
   const comments = useComments(taskId);
   const activity = useTaskActivity(taskId);
@@ -499,7 +504,10 @@ function TaskTimeline({ taskId, readOnly }: { taskId: string; readOnly: boolean 
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
   const list = taskTimeline(comments.data ?? [], commentsOnly ? [] : activity.data?.pages.flatMap(page => page.events) ?? []);
   return <Section>
-    <VStack alignment="leading" spacing={10} modifiers={[listRowBackground('transparent'), listRowSeparator('hidden')]}>
+    <VStack alignment="leading" spacing={10} modifiers={[
+      listRowBackground('transparent'), listRowSeparator('hidden'),
+      ...(onHeadingLayout ? [onGeometryChange(onHeadingLayout)] : []),
+    ]}>
       <Text modifiers={[font({ size: 17, weight: 'semibold' })]}>Activity</Text>
       <Picker label="Activity filter" selection={commentsOnly ? 'comments' : 'all'}
         onSelectionChange={value => setCommentsOnly(value === 'comments')}
@@ -618,9 +626,36 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   // task this level shows, but it can go stale (e.g. the #number the server assigns on
   // create lands in the ['tasks'] cache, not here).
   const stackTask = depth < taskStack.length ? taskStack[depth] : null;
+  const [activityEntry, setActivityEntry] = React.useState<{ taskId?: string; visible: boolean }>({ visible: false });
+  const activityGeometry = React.useRef<{
+    taskId?: string; scrollY: number; viewportBottom?: number; headingY?: number; headingScrollY: number;
+  }>({ scrollY: 0, headingScrollY: 0 });
+  const updateActivityGeometry = React.useCallback((patch: Partial<typeof activityGeometry.current>, headingY?: number) => {
+    const previous = activityGeometry.current.taskId === stackTask?.id
+      ? activityGeometry.current : { taskId: stackTask?.id, scrollY: 0, headingScrollY: 0 };
+    const next = { ...previous, ...patch };
+    if (headingY !== undefined) {
+      next.headingY = headingY;
+      next.headingScrollY = next.scrollY;
+    }
+    activityGeometry.current = next;
+    // Keep tracking after List recycles the heading above the viewport. The
+    // entry disappears again before returning to the description/properties.
+    const visible = next.headingY !== undefined && next.viewportBottom !== undefined
+      && next.headingY + next.headingScrollY - next.scrollY < next.viewportBottom - 64;
+    setActivityEntry(current => current.taskId === stackTask?.id && current.visible === visible
+      ? current : { taskId: stackTask?.id, visible });
+  }, [stackTask?.id]);
+  const handleActivityViewportLayout = React.useCallback(({ y, height }: { y: number; height: number }) => {
+    updateActivityGeometry({ viewportBottom: y + height });
+  }, [updateActivityGeometry]);
+  const handleActivityHeadingLayout = React.useCallback(({ y }: { y: number }) => {
+    updateActivityGeometry({}, y);
+  }, [updateActivityGeometry]);
   const [titleScroll, setTitleScroll] = React.useState<{ taskId?: string; compact: boolean }>({ compact: false });
   const compactTitle = titleScroll.taskId === stackTask?.id && titleScroll.compact;
   const titleScrollModifier = useScrollGeometryChange(({ contentOffsetY }) => {
+    if (!fullPage) updateActivityGeometry({ scrollY: contentOffsetY });
     setTitleScroll(previous => {
       const wasCompact = previous.taskId === stackTask?.id && previous.compact;
       // Separate thresholds prevent the changing header height from flickering
@@ -1013,7 +1048,8 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
 
   // Share task controls across presentations. iPad shows the current stack entry in
   // one page; iPhone keeps one native sheet per level.
-  const showCommentEntry = !!task && !fullPage && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id;
+  const canShowCommentEntry = !!task && !fullPage && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id;
+  const showCommentEntry = canShowCommentEntry && activityEntry.taskId === task?.id && activityEntry.visible;
   const fullContent = (
     <VStack spacing={12}>
       {/* iPhone keeps its sheet header; iPad has explicit page navigation. */}
@@ -1146,7 +1182,12 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
               scheme={colorScheme === 'dark' ? 'dark' : 'light'} onDetails={clearCommentFocus}
               onReply={readOnly ? undefined : addComment} />
         ) : (
-          <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), scrollContentBackground('hidden'), ...(titleScrollModifier ? [titleScrollModifier] : [])]}>
+          <List modifiers={[
+            listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), scrollContentBackground('hidden'),
+            ...(titleScrollModifier ? [titleScrollModifier] : []),
+            // eslint-disable-next-line react-hooks/refs -- Registers a native event handler; it reads measurements only when the event fires.
+            ...(!fullPage ? [onGeometryChange(handleActivityViewportLayout)] : []),
+          ]}>
             {/* Description lives in the scrollable list (not pinned) so a long note
                     scrolls away instead of hogging the top of the sheet. Tap-to-edit: the
                     rendered markdown shows read-only; tapping swaps in a body-text field
@@ -1205,7 +1246,8 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
             {!fullPage ? taskProperties : null}
             {fullPage && !hasSidebar && showProperties ? taskProperties : null}
 
-            <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly} />
+            <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly}
+              onHeadingLayout={fullPage ? undefined : handleActivityHeadingLayout} />
             {fullPage && !readOnly && !composeMode ? <Section>
               <Button onPress={addComment} modifiers={[buttonStyle('plain'), accessibilityLabel('Write a comment…'), listRowBackground('transparent'), listRowSeparator('hidden')]}>
                 <VStack alignment="leading" spacing={12} modifiers={[
@@ -1233,7 +1275,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
                 <Spacer />
               </HStack>
             </Section> : null}
-            {showCommentEntry ? <Spacer modifiers={[
+            {canShowCommentEntry ? <Spacer modifiers={[
               frame({ height: 64 }), listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
               listRowBackground('transparent'), listRowSeparator('hidden'),
             ]} /> : null}
