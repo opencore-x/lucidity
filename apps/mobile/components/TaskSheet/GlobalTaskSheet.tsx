@@ -636,7 +636,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   const [titleScroll, setTitleScroll] = React.useState<{ taskId?: string; compact: boolean }>({ compact: false });
   const compactTitle = titleScroll.taskId === stackTask?.id && titleScroll.compact;
   const titleScrollModifier = useScrollGeometryChange(({ contentOffsetY }) => {
-    if (!fullPage) updateActivityGeometry({ scrollY: contentOffsetY });
+    updateActivityGeometry({ scrollY: contentOffsetY });
     setTitleScroll(previous => {
       const wasCompact = previous.taskId === stackTask?.id && previous.compact;
       // Separate thresholds prevent the changing header height from flickering
@@ -1030,7 +1030,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
 
   // Share task controls across presentations. iPad shows the current stack entry in
   // one page; iPhone keeps one native sheet per level.
-  const canShowCommentEntry = !!task && !fullPage && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id;
+  const canShowCommentEntry = !!task && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id;
   const showCommentEntry = canShowCommentEntry && activityEntry.taskId === task?.id && activityEntry.visible;
   const fullContent = (
     <VStack spacing={12}>
@@ -1168,7 +1168,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
             listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), scrollContentBackground('hidden'),
             ...(titleScrollModifier ? [titleScrollModifier] : []),
             // eslint-disable-next-line react-hooks/refs -- Registers a native event handler; it reads measurements only when the event fires.
-            ...(!fullPage ? [onGeometryChange(handleActivityViewportLayout)] : []),
+            onGeometryChange(handleActivityViewportLayout),
           ]}>
             {/* Description lives in the scrollable list (not pinned) so a long note
                     scrolls away instead of hogging the top of the sheet. Tap-to-edit: the
@@ -1229,21 +1229,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
             {fullPage && !hasSidebar && showProperties ? taskProperties : null}
 
             <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly}
-              onHeadingLayout={fullPage ? undefined : handleActivityHeadingLayout} />
-            {fullPage && !readOnly && !composeMode ? <Section>
-              <Button onPress={addComment} modifiers={[buttonStyle('plain'), accessibilityLabel('Write a comment…'), listRowBackground('transparent'), listRowSeparator('hidden')]}>
-                <VStack alignment="leading" spacing={12} modifiers={[
-                  frame({ minHeight: 100, maxWidth: Infinity, alignment: 'topLeading' }), padding({ all: 14 }),
-                  background(colorScheme === 'dark' ? '#1C1C1E' : '#FFFFFF'),
-                  clipShape('roundedRectangle', 11), padding({ all: 1 }),
-                  background(colorScheme === 'dark' ? '#48484A' : '#D1D1D6', shapes.roundedRectangle({ cornerRadius: 12 })),
-                  contentShape(shapes.rectangle()),
-                ]}>
-                  <Text modifiers={[font({ size: 15, weight: 'semibold' })]}>Add a comment</Text>
-                  <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Write a comment…</Text>
-                </VStack>
-              </Button>
-            </Section> : null}
+              onHeadingLayout={handleActivityHeadingLayout} />
 
             {/* iPad exposes these actions in the toolbar menu. */}
             {!fullPage ? <Section>
