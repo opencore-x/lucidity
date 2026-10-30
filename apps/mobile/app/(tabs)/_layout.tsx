@@ -102,7 +102,7 @@ export default function TabLayout() {
   // once. Code defaults off, so without it a developer never learns the switch exists.
   if (!hasOnboarded) return <Redirect href="/welcome" />;
 
-  if (codingTarget && !segments.includes('(code)')) return <Redirect href="/(tabs)/(code)" />;
+  if (codingTarget && !segments.some(segment => segment === '(code)')) return <Redirect href="/(tabs)/(code)" />;
 
   return <TabShell />;
 }
