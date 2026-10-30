@@ -20,7 +20,8 @@ import {
 import { ChatSwitchTransition } from '../../components/code/ChatSwitchTransition';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
-import { BAR_RESERVED } from '../../components/tabbar/barGeometry';
+import { BAR_RESERVED, BAR_SAFE_AREA_OVERLAP, TAB_BAR_BOTTOM_PADDING } from '../../components/tabbar/barGeometry';
+import { PILL_HEIGHT } from '../../components/tabbar/theme';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
 const origin = 'http://127.0.0.1:4381';
@@ -129,6 +130,13 @@ function Chat({ navigation, route }: any) {
           />
         )}
       </ChatSwitchTransition>
+      <View accessible accessibilityLabel="Preview bottom navigation" pointerEvents="none"
+        style={{ position: 'absolute', left: 16, right: 16,
+          bottom: Math.max(0, insets.bottom + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP),
+          height: PILL_HEIGHT, borderRadius: PILL_HEIGHT / 2, backgroundColor: '#555',
+          alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ color: '#fff' }}>Preview bottom navigation</Text>
+      </View>
     </View>
   );
 }
