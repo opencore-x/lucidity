@@ -2,6 +2,33 @@ import XCTest
 
 @MainActor
 final class CodeKeyboardUITests: XCTestCase {
+  func testEmptyTipsFollowKeyboard() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:4381"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Worktree"].waitForExistence(timeout: 90))
+    for appearance in ["dark", "light"] {
+      for state in ["Main", "Worktree"] {
+        app.buttons[state].tap()
+        let tip = app.staticTexts[state == "Main" ? "Try a worktree for independent work" : "Ask Lucid to review your changes"]
+        XCTAssertTrue(tip.waitForExistence(timeout: 10))
+        let field = app.textFields.firstMatch
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
+        capture(app, "\(state)-\(appearance)-tip-hidden")
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: app.frame.width / 2, dy: 260))
+          .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: app.frame.width / 2, dy: 500)))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(tip.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+      }
+      app.buttons["Appearance"].tap()
+    }
+  }
+
   func testPreparingAndFailedStates() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
@@ -81,6 +108,8 @@ final class CodeKeyboardUITests: XCTestCase {
     field.typeText(text)
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["Try a worktree for independent work"].exists)
+    XCTAssertFalse(app.staticTexts["Ask Lucid to review your changes"].exists)
     let send = app.buttons["Send message"]
     XCTAssertTrue(send.waitForExistence(timeout: 5), app.debugDescription)
     self.capture(app, capture)
