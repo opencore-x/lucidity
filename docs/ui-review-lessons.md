@@ -2,6 +2,12 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Review iPad presentation and rotation independently
+
+The 30 October task review showed that a medium sheet leaves little room for task content on iPad. Task details now use a full-screen presentation with a separately scrolling properties sidebar in portrait and landscape; the iPhone keeps its expandable sheet. Check the smallest supported tablet width, explicit Close and parent navigation, native menus, read-only controls and keyboard avoidance. A successful phone check does not establish the tablet layout.
+
+For rotation checks, capture `XCUIScreen.main.screenshot()`. In this review, `app.screenshot()` cropped the landscape full-screen modal even though its accessibility frames and the whole-screen capture were correct. Inspect the image before treating a passing geometry assertion as visual acceptance. Use short controlled drags when finding a lazily rendered disclosure; a fast swipe can skip it entirely.
+
 ## Reset revealed text when steering splits a reply
 
 The 30 October phone report showed earlier progress duplicated below a mid-run instruction until the real reply arrived. The transcript correctly split the text, but the continuation retained its bubble identity and animation state. The reveal loop only advanced when the new target was longer, leaving the old text visible while streaming. The shared `useRevealedText` hook now hides an invalid prefix during render and restarts from the new content on the next frame. Its regression uses the production steering split, fails with the old hook, and covers empty, shorter and equal-length replacements plus interrupted and saved replies. Both platform renderers use the hook; this check does not establish native or physical-device acceptance.

@@ -9,9 +9,11 @@ import { displayTaskDueDate } from '@lucidity/shared';
 import { TaskRecurrenceSection, TaskReminderRows } from './TaskRecurrenceSection';
 import { TaskOptionRow as MenuRow } from './TaskOptionRow';
 import * as React from 'react';
+import { Modal, Platform, View, useWindowDimensions } from 'react-native';
 import { Asset } from 'expo-asset';
 import {
   Host,
+  Divider,
   BottomSheet,
   Group,
   VStack,
@@ -57,6 +59,7 @@ import {
   font,
   textFieldStyle,
   scrollDismissesKeyboard,
+  scrollContentBackground,
 } from '@/lib/ui/modifiers';
 import { useRouter, type Href } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -173,11 +176,17 @@ const PRIORITY_OPTIONS = [
 /** Menu selection sentinel for "nobody", since MenuRow speaks in strings. */
 const UNASSIGNED = '__unassigned__';
 
+function SidebarOptionRow(props: React.ComponentProps<typeof MenuRow>) {
+  return <MenuRow {...props} layout="stacked" />;
+}
+
 function PriorityRow({
   priority,
   readOnly,
   onCommit,
+  layout = 'inline',
 }: {
+  layout?: 'inline' | 'stacked';
   priority: number;
   readOnly: boolean;
   onCommit: (priority: number) => void;
@@ -190,6 +199,7 @@ function PriorityRow({
     <MenuRow
       icon="exclamationmark.circle"
       label="Priority"
+      layout={layout}
       value={selected?.label ?? custom.label}
       selection={selection}
       options={selected ? PRIORITY_OPTIONS : [custom, ...PRIORITY_OPTIONS]}
@@ -558,7 +568,12 @@ const PARENT_NONE = '__noparent__';
  * no task at this depth, so exactly `taskStack.length` levels render (plus one pre-
  * mounted look-ahead so the next drill animates in).
  */
-function TaskSheetLevel({ depth }: { depth: number }) {
+function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: number; fullPage?: boolean; pageWidth?: number }) {
+  // Both iPad orientations keep the sidebar. Narrow multitasking windows expose
+  // the same properties through an explicit toggle instead of squeezing the text.
+  const [showProperties, setShowProperties] = React.useState(false);
+  const hasSidebar = fullPage && pageWidth >= 700;
+  const PropertyRow = fullPage ? SidebarOptionRow : MenuRow;
   const { colorScheme } = useColorScheme();
   const lucidMarkUri = useBundledImageUri(
     colorScheme === 'dark'
@@ -766,13 +781,212 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     interactiveDismissDisabled(updateTask.isPending),
   ];
 
-  // The full, interactive content for the top-of-stack task. It lives in the root sheet
-  // until a subtask is drilled into, then moves onto the stacked child sheet so the
-  // current task always sits on the topmost sheet (its header stays with that task).
+  const taskProperties = task ? (<>
+    {fullPage ? <Section>
+      <VStack alignment="leading" spacing={8}>
+        <Text modifiers={[font({ size: 13 }), foregroundStyle(MENU_VALUE_GRAY)]}>Status</Text>
+        <StatusPill status={task.status} onStatusChange={status => handleUpdateField({ status })} readOnly={readOnly} />
+      </VStack>
+    </Section> : null}
+    <Section>
+      <PropertyRow
+        readOnly={readOnly || updateTask.isPending}
+        icon="folder"
+        label="Project"
+        value={
+          task.projectId
+            ? (allProjects.find((p) => p.id === task.projectId)?.name ?? 'None')
+            : 'None'
+        }
+        selection={task.projectId ?? INBOX_PROJECT_ID}
+        options={[
+          { value: INBOX_PROJECT_ID, label: 'None' },
+          ...projects.map((p) => ({ value: p.id, label: p.name })),
+        ]}
+        onSelect={(value) => {
+          const projectId = value === INBOX_PROJECT_ID ? null : value;
+          if (projectId !== task.projectId) {
+            handleUpdateField({ projectId, milestoneId: null });
+          }
+        }}
+      />
+
+      {/* Who is DOING this, which `userId` never said — that's whoever
+          typed it in, and it can't be changed. Only offered on a project
+          task: an Inbox task is private, so you are the only possible
+          assignee and a picker would be noise. */}
+      {task.projectId ? (
+        <PropertyRow
+          readOnly={readOnly || updateTask.isPending}
+          icon="person"
+          label="Assignee"
+          value={
+            task.assignee?.name ?? assignees.find((a) => a.id === task.assigneeId)?.name ?? (task.assigneeId ? 'Assigned' : 'Anyone')
+          }
+          selection={task.assigneeId ?? UNASSIGNED}
+          options={[
+            { value: UNASSIGNED, label: 'Anyone' },
+            ...assignees.map((a) => ({ value: a.id, label: a.name })),
+          ]}
+          onSelect={(value) => {
+            const assigneeId = value === UNASSIGNED ? null : value;
+            if (assigneeId !== task.assigneeId) handleUpdateField({ assigneeId });
+          }}
+        />
+      ) : null}
+
+      <PriorityRow
+        layout={fullPage ? 'stacked' : 'inline'}
+        priority={task.priority}
+        readOnly={readOnly}
+        onCommit={(priority) => handleUpdateField({ priority })}
+      />
+      {formatCapturedDueDate(task) ? <Text>{formatCapturedDueDate(task)!.label}</Text> : null}
+      {/* Due date — single row: Add when empty, picker + clear when set */}
+      {task.dueDate ? (
+        <HStack spacing={8} modifiers={[disabled(readOnly || updateTask.isPending)]}>
+          <Image
+            systemName="calendar"
+            size={ICON_SIZE}
+            color={ICON_BLUE}
+            modifiers={[frame({ width: ICON_COL })]}
+          />
+          <Text>Due</Text>
+          <Spacer />
+          <DatePicker
+            selection={displayTaskDueDate(task)!}
+            displayedComponents={['date']}
+            onDateChange={(d) => handleUpdateField({ dueDate: d })}
+            modifiers={[datePickerStyle('compact'), labelsHidden()]}
+          />
+          <Image
+            systemName="xmark.circle.fill"
+            size={18}
+            color="#9CA3AF"
+            onPress={() => handleUpdateField({ dueDate: null })}
+          />
+        </HStack>
+      ) : (
+        <HStack spacing={8} modifiers={[disabled(readOnly || updateTask.isPending)]}>
+          <Image
+            systemName="calendar"
+            size={ICON_SIZE}
+            color={ICON_BLUE}
+            modifiers={[frame({ width: ICON_COL })]}
+          />
+          <Text>Due Date</Text>
+          <Spacer />
+          <Button
+            label="Add"
+            onPress={() => handleUpdateField({ dueDate: new Date() })}
+            modifiers={[buttonStyle('borderless')]}
+          />
+        </HStack>
+      )}
+
+      {!fullPage ? <Button onPress={() => setDetailsExpanded(open => !open)} modifiers={[buttonStyle('plain')]}>
+        <HStack spacing={8} modifiers={[frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>
+          <VStack alignment="leading" spacing={2}>
+            <Text>{detailsExpanded ? 'Fewer details' : 'More details'}</Text>
+            {!detailsExpanded ? <Text modifiers={[font({ size: 12 }), foregroundStyle(MENU_VALUE_GRAY), fixedSize({ horizontal: false, vertical: true })]}>Milestone, goal, parent, repeat, reminder</Text> : null}
+          </VStack>
+          <Spacer />
+          <Image systemName={detailsExpanded ? 'chevron.up' : 'chevron.down'} size={13} color={MENU_VALUE_GRAY} />
+        </HStack>
+      </Button> : null}
+    </Section>
+    {fullPage || detailsExpanded ? <>
+      <Section>
+        {task.projectId ? (
+          <PropertyRow
+            readOnly={readOnly || updateTask.isPending}
+            icon="flag"
+            label="Milestone"
+            value={
+              task.milestoneId
+                ? (milestones.find((m) => m.id === task.milestoneId)?.name ?? 'None')
+                : 'None'
+            }
+            selection={task.milestoneId ?? MILESTONE_NONE}
+            options={[
+              { value: MILESTONE_NONE, label: 'None' },
+              ...milestones.map((m) => ({ value: m.id, label: m.name })),
+            ]}
+            onSelect={(value) => {
+              const milestoneId = value === MILESTONE_NONE ? null : value;
+              if (milestoneId !== task.milestoneId) {
+                handleUpdateField({ milestoneId });
+              }
+            }}
+          />
+        ) : null}
+
+        <PropertyRow
+          icon="target"
+          label="Goal"
+          value={goals.value}
+          selection={goals.selection}
+          options={goals.options}
+          onSelect={goals.toggle}
+          readOnly={goals.disabled || updateTask.isPending}
+        />
+
+        {/* Parent task — native Menu (lists valid parents; None detaches) */}
+        <PropertyRow
+          readOnly={readOnly || updateTask.isPending}
+          icon="arrow.up.left"
+          label="Parent"
+          value={allTasks.find((t) => t.id === task.parentTaskId)?.title ?? 'None'}
+          selection={task.parentTaskId ?? PARENT_NONE}
+          options={parentOptions}
+          onSelect={(value) => handleParentChange(value === PARENT_NONE ? null : value)}
+        />
+        {task.dueDate ? (
+          <PropertyRow
+            readOnly={readOnly || updateTask.isPending}
+            icon="repeat"
+            label="Repeat"
+            value={
+              REPEAT_OPTIONS.find((r) => r.value === task.recurringFrequency)?.label ??
+              'Never'
+            }
+            selection={task.recurringFrequency ?? REPEAT_NONE}
+            options={[
+              { value: REPEAT_NONE, label: 'Never' },
+              ...REPEAT_OPTIONS.map((r) => ({ value: r.value, label: r.label })),
+            ]}
+            onSelect={(value) => {
+              const rf =
+                value === REPEAT_NONE
+                  ? null
+                  : (value as 'daily' | 'weekly' | 'monthly' | 'yearly');
+              if (rf !== task.recurringFrequency) {
+                handleUpdateField({ recurringFrequency: rf });
+              }
+            }}
+          />
+        ) : null}
+
+        <TaskReminderRows task={task} readOnly={readOnly} onUpdate={handleUpdateField} />
+      </Section>
+    {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
+
+    </> : null}
+
+  </>) : null;
+
+  // Share task controls across presentations. iPad shows the current stack entry in
+  // one page; iPhone keeps one native sheet per level.
   const fullContent = (
     <VStack spacing={12}>
-      {/* Equal action footprints keep the status centered. */}
-      <HStack spacing={8} modifiers={[padding({ horizontal: 6 })]}>
+      {/* iPhone keeps its sheet header; iPad has explicit page navigation. */}
+      <HStack spacing={8} modifiers={[padding({ horizontal: fullPage ? 16 : 6, top: fullPage ? 8 : 0 })]}>
+        {fullPage ? <>
+          <Button onPress={closeSheet} modifiers={[...circleGlass, accessibilityLabel('Close task'), disabled(isEditingText || !!composeMode || updateTask.isPending)]}>
+            <Image systemName="xmark" size={18} modifiers={[frame({ width: 44, height: 44 })]} />
+          </Button>
+          {depth > 0 ? <Button label="Back to parent task" systemImage="chevron.left" onPress={() => popToDepth(depth)} modifiers={[buttonStyle('borderless'), disabled(isEditingText || !!composeMode || updateTask.isPending)]} /> : null}
+        </> : null}
         {task ? (
           <ShareLink item={taskShareUrl({ taskId: task.id })} subject={task.title} message={task.title}
             modifiers={[...circleGlass, accessibilityLabel('Share task'), hidden(isEditingText), disabled(isEditingText || updateTask.isPending || !canShareTask({ taskId: task.id }))]}>
@@ -781,7 +995,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           </ShareLink>
         ) : null}
         <Spacer />
-        {task ? (
+        {task && !fullPage ? (
           <StatusPill
             status={task.status}
             onStatusChange={(status) => handleUpdateField({ status })}
@@ -789,6 +1003,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           />
         ) : null}
         <Spacer />
+        {fullPage && !hasSidebar ? <Button label={showProperties ? 'Hide properties' : 'Properties'} onPress={() => setShowProperties(value => !value)} modifiers={[buttonStyle('borderless')]} /> : null}
+        {fullPage && task ? <Menu label={<Image systemName="ellipsis" size={20} modifiers={[frame({ width: 44, height: 44 })]} />} modifiers={[...circleGlass, accessibilityLabel('Task actions')]}>
+          <Button label="Report task" onPress={() => openContentReport('task', task.id)} />
+          {!readOnly ? <Button label="Delete task" role="destructive" onPress={handleDeleteTask} modifiers={[disabled(isEditingText || !!composeMode || updateTask.isPending)]} /> : null}
+        </Menu> : null}
         {isEditingText ? (
           // Blue interactive glass gives text editing a clear save
           // affordance. See circleBlue above for why it's glass, not a flat fill.
@@ -807,6 +1026,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
         )}
       </HStack>
 
+      <HStack alignment="top" spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+      <VStack spacing={12} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
       {task ? (
         editingTitle ? (
           <EditableField
@@ -885,7 +1106,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               scheme={colorScheme === 'dark' ? 'dark' : 'light'} onDetails={clearCommentFocus}
               onReply={readOnly ? undefined : addComment} />
         ) : (
-          <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively')]}>
+          <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), ...(fullPage ? [scrollContentBackground('hidden')] : [])]}>
             {/* Description lives in the scrollable list (not pinned) so a long note
                     scrolls away instead of hogging the top of the sheet. Tap-to-edit: the
                     rendered markdown shows read-only; tapping swaps in a body-text field
@@ -941,199 +1162,23 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               readOnly={readOnly}
             />
 
-            <Section>
-              <MenuRow
-                icon="folder"
-                label="Project"
-                value={
-                  task.projectId
-                    ? (allProjects.find((p) => p.id === task.projectId)?.name ?? 'None')
-                    : 'None'
-                }
-                selection={task.projectId ?? INBOX_PROJECT_ID}
-                options={[
-                  { value: INBOX_PROJECT_ID, label: 'None' },
-                  ...projects.map((p) => ({ value: p.id, label: p.name })),
-                ]}
-                onSelect={(value) => {
-                  const projectId = value === INBOX_PROJECT_ID ? null : value;
-                  if (projectId !== task.projectId) {
-                    handleUpdateField({ projectId, milestoneId: null });
-                  }
-                }}
-              />
-
-              {/* Who is DOING this, which `userId` never said — that's whoever
-                  typed it in, and it can't be changed. Only offered on a project
-                  task: an Inbox task is private, so you are the only possible
-                  assignee and a picker would be noise. */}
-              {task.projectId ? (
-                <MenuRow
-                  icon="person"
-                  label="Assignee"
-                  value={
-                    task.assignee?.name ?? assignees.find((a) => a.id === task.assigneeId)?.name ?? (task.assigneeId ? 'Assigned' : 'Anyone')
-                  }
-                  selection={task.assigneeId ?? UNASSIGNED}
-                  options={[
-                    { value: UNASSIGNED, label: 'Anyone' },
-                    ...assignees.map((a) => ({ value: a.id, label: a.name })),
-                  ]}
-                  onSelect={(value) => {
-                    const assigneeId = value === UNASSIGNED ? null : value;
-                    if (assigneeId !== task.assigneeId) handleUpdateField({ assigneeId });
-                  }}
-                />
-              ) : null}
-
-              <PriorityRow
-                priority={task.priority}
-                readOnly={readOnly}
-                onCommit={(priority) => handleUpdateField({ priority })}
-              />
-              {formatCapturedDueDate(task) ? <Text>{formatCapturedDueDate(task)!.label}</Text> : null}
-              {/* Due date — single row: Add when empty, picker + clear when set */}
-              {task.dueDate ? (
-                <HStack spacing={8}>
-                  <Image
-                    systemName="calendar"
-                    size={ICON_SIZE}
-                    color={ICON_BLUE}
-                    modifiers={[frame({ width: ICON_COL })]}
-                  />
-                  <Text>Due</Text>
-                  <Spacer />
-                  <DatePicker
-                    selection={displayTaskDueDate(task)!}
-                    displayedComponents={['date']}
-                    onDateChange={(d) => handleUpdateField({ dueDate: d })}
-                    modifiers={[datePickerStyle('compact'), labelsHidden()]}
-                  />
-                  <Image
-                    systemName="xmark.circle.fill"
-                    size={18}
-                    color="#9CA3AF"
-                    onPress={() => handleUpdateField({ dueDate: null })}
-                  />
-                </HStack>
-              ) : (
-                <HStack spacing={8}>
-                  <Image
-                    systemName="calendar"
-                    size={ICON_SIZE}
-                    color={ICON_BLUE}
-                    modifiers={[frame({ width: ICON_COL })]}
-                  />
-                  <Text>Due Date</Text>
-                  <Spacer />
-                  <Button
-                    label="Add"
-                    onPress={() => handleUpdateField({ dueDate: new Date() })}
-                    modifiers={[buttonStyle('borderless')]}
-                  />
-                </HStack>
-              )}
-
-              <Button onPress={() => setDetailsExpanded(open => !open)} modifiers={[buttonStyle('plain')]}>
-                <HStack spacing={8} modifiers={[frame({ minHeight: 44, maxWidth: Infinity }), contentShape(shapes.rectangle())]}>
-                  <VStack alignment="leading" spacing={2}>
-                    <Text>{detailsExpanded ? 'Fewer details' : 'More details'}</Text>
-                    {!detailsExpanded ? <Text modifiers={[font({ size: 12 }), foregroundStyle(MENU_VALUE_GRAY), fixedSize({ horizontal: false, vertical: true })]}>Milestone, goal, parent, repeat, reminder</Text> : null}
-                  </VStack>
-                  <Spacer />
-                  <Image systemName={detailsExpanded ? 'chevron.up' : 'chevron.down'} size={13} color={MENU_VALUE_GRAY} />
-                </HStack>
-              </Button>
-            </Section>
-            {detailsExpanded ? <>
-              <Section>
-                {task.projectId ? (
-                  <MenuRow
-                    icon="flag"
-                    label="Milestone"
-                    value={
-                      task.milestoneId
-                        ? (milestones.find((m) => m.id === task.milestoneId)?.name ?? 'None')
-                        : 'None'
-                    }
-                    selection={task.milestoneId ?? MILESTONE_NONE}
-                    options={[
-                      { value: MILESTONE_NONE, label: 'None' },
-                      ...milestones.map((m) => ({ value: m.id, label: m.name })),
-                    ]}
-                    onSelect={(value) => {
-                      const milestoneId = value === MILESTONE_NONE ? null : value;
-                      if (milestoneId !== task.milestoneId) {
-                        handleUpdateField({ milestoneId });
-                      }
-                    }}
-                  />
-                ) : null}
-
-                <MenuRow
-                  icon="target"
-                  label="Goal"
-                  value={goals.value}
-                  selection={goals.selection}
-                  options={goals.options}
-                  onSelect={goals.toggle}
-                  readOnly={goals.disabled}
-                />
-
-                {/* Parent task — native Menu (lists valid parents; None detaches) */}
-                <MenuRow
-                  icon="arrow.up.left"
-                  label="Parent"
-                  value={allTasks.find((t) => t.id === task.parentTaskId)?.title ?? 'None'}
-                  selection={task.parentTaskId ?? PARENT_NONE}
-                  options={parentOptions}
-                  onSelect={(value) => handleParentChange(value === PARENT_NONE ? null : value)}
-                />
-                {task.dueDate ? (
-                  <MenuRow
-                    icon="repeat"
-                    label="Repeat"
-                    value={
-                      REPEAT_OPTIONS.find((r) => r.value === task.recurringFrequency)?.label ??
-                      'Never'
-                    }
-                    selection={task.recurringFrequency ?? REPEAT_NONE}
-                    options={[
-                      { value: REPEAT_NONE, label: 'Never' },
-                      ...REPEAT_OPTIONS.map((r) => ({ value: r.value, label: r.label })),
-                    ]}
-                    onSelect={(value) => {
-                      const rf =
-                        value === REPEAT_NONE
-                          ? null
-                          : (value as 'daily' | 'weekly' | 'monthly' | 'yearly');
-                      if (rf !== task.recurringFrequency) {
-                        handleUpdateField({ recurringFrequency: rf });
-                      }
-                    }}
-                  />
-                ) : null}
-
-                <TaskReminderRows task={task} readOnly={readOnly} onUpdate={handleUpdateField} />
-              </Section>
-            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
-
-            </> : null}
+            {!fullPage ? taskProperties : null}
+            {fullPage && !hasSidebar && showProperties ? taskProperties : null}
 
             <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly} />
 
-            <Section>
+            {!fullPage ? <Section>
               <Button label="Report task" onPress={() => openContentReport('task', task.id)} />
-            </Section>
-            {/* Destructive delete — its own card at the end, centered red text */}
-            <Section>
+            </Section> : null}
+            {/* iPad exposes these actions in the toolbar menu. */}
+            {!fullPage && !readOnly ? <Section>
               <HStack
                 modifiers={[contentShape(shapes.rectangle()), onTapGesture(handleDeleteTask)]}>
                 <Spacer />
                 <Text modifiers={[foregroundStyle(DESTRUCTIVE_RED)]}>Delete Task</Text>
                 <Spacer />
               </HStack>
-            </Section>
+            </Section> : null}
           </List>
         )) : null}
 
@@ -1152,8 +1197,21 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           </HStack>
         </Button>
       ) : null}
+      </VStack>
+      {hasSidebar ? <>
+        <Divider />
+        <VStack alignment="leading" spacing={8} modifiers={[frame({ width: Math.min(360, Math.max(300, pageWidth * 0.32)), maxHeight: Infinity })]}>
+          <Text modifiers={[font({ size: 17, weight: 'semibold' }), padding({ horizontal: 20, top: 12 })]}>Properties</Text>
+          <List modifiers={[listStyle('plain'), scrollContentBackground('hidden'), scrollDismissesKeyboard('interactively')]}>
+            {taskProperties}
+          </List>
+        </VStack>
+      </> : null}
+      </HStack>
     </VStack>
   );
+
+  if (fullPage) return fullContent;
 
   // Each level renders its own task's full content, then nests the next level inside so
   // SwiftUI stacks it as a real sheet on top (native scale-back / peek). A level with no
@@ -1188,15 +1246,35 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   );
 }
 
-/**
- * The global, drill-down task sheet. Mounted once at the signed-in app root and driven
- * by `sheetStore`. A single `Host` hosts a recursive stack of `TaskSheetLevel` sheets —
- * one per `taskStack` entry — so opening a subtask stacks a new native sheet on top of
- * its parent rather than swapping content in place.
- */
+/** iPad uses one full-screen presentation; drilling into subtasks stays within it. */
+function IPadTaskPage() {
+  const { colorScheme } = useColorScheme();
+  const { width } = useWindowDimensions();
+  const [pageWidth, setPageWidth] = React.useState(width);
+  const isPresented = useSheetStore(state => state.isPresented);
+  const taskStack = useSheetStore(state => state.taskStack);
+  const closeSheet = useSheetStore(state => state.closeSheet);
+  const onDismissed = useSheetStore(state => state.onDismissed);
+  const depth = Math.max(0, taskStack.length - 1);
+  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  return (
+    <Modal visible={isPresented} presentationStyle="fullScreen" animationType="slide"
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
+      onRequestClose={closeSheet} onDismiss={onDismissed}>
+      <View style={{ flex: 1, backgroundColor: scheme === 'dark' ? '#000000' : '#FFFFFF' }} onLayout={event => setPageWidth(event.nativeEvent.layout.width)}>
+        <Host style={{ flex: 1 }} colorScheme={scheme}>
+          <TaskSheetLevel key={taskStack[depth]?.id ?? 'empty'} depth={depth} fullPage pageWidth={pageWidth} />
+        </Host>
+      </View>
+    </Modal>
+  );
+}
+
+/** Shared task entry point: a full page on iPad, stacked native sheets on iPhone. */
 export function GlobalTaskSheet() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  if (Platform.OS === 'ios' && Platform.isPad) return <IPadTaskPage />;
   return (
     <Host style={{ position: 'absolute' }} pointerEvents="none" colorScheme={scheme}>
       <TaskSheetLevel depth={0} />

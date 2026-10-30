@@ -4,6 +4,114 @@ import XCTest
 final class TaskSheetUITests: XCTestCase {
   override func setUpWithError() throws { continueAfterFailure = false }
 
+  func testIPadTaskPage() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires the iPad task-page presentation")
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 90), app.debugDescription)
+    for theme in ["light", "dark"] {
+      let themeButton = app.buttons["Use \(theme) theme"]
+      if themeButton.exists { themeButton.tap() }
+      app.buttons["Open task"].tap()
+      let close = app.buttons["Close task"]
+      XCTAssertTrue(close.waitForExistence(timeout: 15), app.debugDescription)
+      for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+        XCUIDevice.shared.orientation = orientation
+        let properties = app.staticTexts["Properties"]
+        XCTAssertTrue(properties.waitForExistence(timeout: 10), app.debugDescription)
+        let project = app.buttons["Project: Lucidity"]
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        XCTAssertTrue(project.isHittable)
+        // A full page fills the window in both orientations; no sheet inset.
+        XCTAssertLessThan(close.frame.minX, 40)
+        XCTAssertLessThan(close.frame.minY, 80)
+        XCTAssertGreaterThan(properties.frame.midX, app.frame.width * 0.55)
+        XCTAssertTrue(app.buttons["Write a comment…"].isHittable)
+        let landscape = orientation == .landscapeLeft
+        let oriented = NSPredicate { _, _ in (app.frame.width > app.frame.height) == landscape }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: oriented, object: nil)], timeout: 10), .completed)
+        captureDevice("ipad-task-\(theme)-\(orientation == .portrait ? "portrait" : "landscape")")
+      }
+      app.buttons["Status: In Progress"].tap()
+      app.buttons["Blocked"].tap()
+      XCTAssertTrue(app.buttons["Status: Blocked"].waitForExistence(timeout: 5))
+      app.buttons["Status: Blocked"].tap()
+      app.buttons["In Progress"].tap()
+      let child = app.staticTexts["Refine spacing and hierarchy"]
+      XCTAssertTrue(child.isHittable, app.debugDescription)
+      child.tap()
+      XCTAssertTrue(app.buttons["Back to parent task"].waitForExistence(timeout: 10))
+      app.buttons["Back to parent task"].tap()
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Polish the task sheet")).firstMatch.waitForExistence(timeout: 10))
+      XCTAssertFalse(app.buttons["Back to parent task"].exists)
+      app.buttons["Share task"].tap()
+      let copy = app.cells["Copy"]
+      XCTAssertTrue(copy.waitForExistence(timeout: 10), app.debugDescription)
+      copy.tap()
+      app.buttons["Task actions"].tap()
+      XCTAssertTrue(app.buttons["Report task"].waitForExistence(timeout: 5))
+      app.tap()
+      close.tap()
+      XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 10))
+    }
+    XCUIDevice.shared.orientation = .portrait
+    app.buttons["Read-only task"].tap()
+    XCTAssertTrue(app.staticTexts["Status: In Progress"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Project: Lucidity"].isEnabled)
+    XCTAssertFalse(app.buttons["Write a comment…"].exists)
+    app.buttons["Task actions"].tap()
+    XCTAssertTrue(app.buttons["Report task"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Delete task"].exists)
+    app.tap()
+    app.buttons["Close task"].tap()
+    XCTAssertTrue(app.buttons["Editable task"].waitForExistence(timeout: 10))
+    app.buttons["Editable task"].tap()
+    let composer = app.buttons["Write a comment…"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 10))
+    composer.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Send comment"].exists)
+    captureDevice("ipad-task-comment-keyboard")
+  }
+
+  private func captureDevice(_ name: String) {
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
+  func testReadOnlyTaskProperties() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Requires the iPhone details disclosure")
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Read-only task"].waitForExistence(timeout: 90))
+    app.buttons["Read-only task"].tap()
+    XCTAssertTrue(app.staticTexts["Status: In Progress"].waitForExistence(timeout: 15))
+    let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More details")).firstMatch
+    for _ in 0..<16 {
+      if more.exists && more.isHittable { break }
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 0.1,
+        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    }
+    XCTAssertTrue(more.isEnabled)
+    more.tap()
+    XCTAssertTrue(app.buttons["Fewer details"].waitForExistence(timeout: 5))
+    let goal = app.buttons["Goal: None"]
+    for _ in 0..<10 {
+      if goal.exists && goal.isHittable { break }
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 0.1,
+        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    }
+    XCTAssertTrue(goal.exists, app.debugDescription)
+    XCTAssertFalse(goal.isEnabled)
+    XCTAssertFalse(app.buttons["Write a comment…"].exists)
+    capture(app, "iphone-read-only-properties")
+  }
+
   func testUnifiedActivity() {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
     app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
@@ -46,7 +154,12 @@ final class TaskSheetUITests: XCTestCase {
       XCTAssertTrue(app.buttons["Write a comment…"].waitForExistence(timeout: 15))
       capture(app, "task-compact-opening-\(theme)")
       let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "More details")).firstMatch
-      for _ in 0..<8 { if more.exists && more.isHittable { break }; app.swipeUp() }
+      // Short drags keep the disclosure in view instead of flinging past it.
+      for _ in 0..<16 {
+        if more.exists && more.isHittable { break }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 0.1,
+          thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      }
       XCTAssertTrue(more.isHittable, app.debugDescription)
       more.tap()
       XCTAssertTrue(app.buttons["Fewer details"].waitForExistence(timeout: 5), app.debugDescription)
