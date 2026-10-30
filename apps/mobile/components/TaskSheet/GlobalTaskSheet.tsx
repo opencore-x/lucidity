@@ -30,6 +30,7 @@ import {
   ShareLink,
 } from '@expo/ui/swift-ui';
 import {
+  background,
   frame,
   padding,
   presentationDetents,
@@ -402,10 +403,18 @@ function CommentRow({
   const avatarLocalUri = useRemoteImageUri(agent ? null : avatarUrl);
   return (
     <VStack
-      spacing={4}
+      spacing={0}
       alignment="leading"
-      modifiers={[deleteDisabled(!deletable), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-      <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+      modifiers={[
+        deleteDisabled(!deletable), frame({ maxWidth: Infinity, alignment: 'leading' }),
+        background(colorScheme === 'dark' ? '#1C1C1E' : '#FFFFFF'),
+        clipShape('roundedRectangle', 11), padding({ all: 1 }),
+        background(colorScheme === 'dark' ? '#48484A' : '#D1D1D6', shapes.roundedRectangle({ cornerRadius: 12 })),
+      ]}>
+      <HStack spacing={6} modifiers={[
+        frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ leading: 12, trailing: 4 }),
+        background(colorScheme === 'dark' ? '#252528' : '#F2F2F7'),
+      ]}>
         {agent && agentLogoUri ? (
           <Image
             uiImage={agentLogoUri}
@@ -458,12 +467,15 @@ function CommentRow({
           </Section>
         </Menu>
       </HStack>
+      <Divider />
+      <VStack alignment="leading" spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 12 })]}>
       {requester ? <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), lineLimit(),
         fixedSize({ horizontal: false, vertical: true }), padding({ bottom: 8 })]}>{requester}</Text> : null}
       {comment.replyToId ? <Button label="View replied comment" onPress={() => useSheetStore.setState({ commentFocus: { taskId: comment.taskId, commentId: comment.replyToId! } })} modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 })]} /> : null}
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       {comment.mentions?.length ? <MentionCommentBody comment={comment} dark={colorScheme === 'dark'} /> : <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />}
       {comment.lucidInvocation ? <LucidCommentStatus comment={comment} /> : null}
+      </VStack>
     </VStack>
   );
 }
@@ -492,7 +504,7 @@ function TaskTimeline({ taskId, readOnly }: { taskId: string; readOnly: boolean 
     {!commentsOnly && activity.hasNextPage ? <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
       onPress={() => void activity.fetchNextPage()} modifiers={[disabled(activity.isFetching)]} /> : null}
     {comments.isSuccess && (commentsOnly || activity.isSuccess) && !list.length ? <Text>{commentsOnly ? 'No comments yet.' : 'No activity yet.'}</Text> : null}
-    {list.map((entry, index) => <TaskTimelineRow key={entry.id} last={index === list.length - 1} comment={entry.kind === 'comment'}>
+    {list.map((entry, index) => <TaskTimelineRow key={entry.id} last={index === list.length - 1} comment={entry.kind === 'comment'} event={entry.kind === 'event' ? entry.event : undefined}>
       {entry.kind === 'comment' ? <CommentRow comment={entry.comment}
         displayName={commentAuthorName(entry.comment, userName)} avatarUrl={entry.comment.authorAvatarUrl ?? null}
         deletable={!readOnly && entry.comment.userId === me.data?.id}
@@ -1131,7 +1143,11 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
               <VStack
                 alignment="leading"
                 modifiers={[
-                  frame({ maxWidth: Infinity, alignment: 'leading' }),
+                  frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 14 }),
+                  background(colorScheme === 'dark' ? '#1C1C1E' : '#FFFFFF'),
+                  clipShape('roundedRectangle', 11), padding({ all: 1 }),
+                  background(colorScheme === 'dark' ? '#48484A' : '#D1D1D6', shapes.roundedRectangle({ cornerRadius: 12 })),
+                  listRowBackground('transparent'), listRowSeparator('hidden'),
                   contentShape(shapes.rectangle()),
                   onTapGesture(() => {
                     if (!readOnly) setEditingDesc(true);
@@ -1166,6 +1182,20 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
             {fullPage && !hasSidebar && showProperties ? taskProperties : null}
 
             <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly} />
+            {fullPage && !readOnly && !composeMode ? <Section>
+              <Button onPress={addComment} modifiers={[buttonStyle('plain'), accessibilityLabel('Write a comment…'), listRowBackground('transparent'), listRowSeparator('hidden')]}>
+                <VStack alignment="leading" spacing={12} modifiers={[
+                  frame({ minHeight: 100, maxWidth: Infinity, alignment: 'topLeading' }), padding({ all: 14 }),
+                  background(colorScheme === 'dark' ? '#1C1C1E' : '#FFFFFF'),
+                  clipShape('roundedRectangle', 11), padding({ all: 1 }),
+                  background(colorScheme === 'dark' ? '#48484A' : '#D1D1D6', shapes.roundedRectangle({ cornerRadius: 12 })),
+                  contentShape(shapes.rectangle()),
+                ]}>
+                  <Text modifiers={[font({ size: 15, weight: 'semibold' })]}>Add a comment</Text>
+                  <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>Write a comment…</Text>
+                </VStack>
+              </Button>
+            </Section> : null}
 
             {!fullPage ? <Section>
               <Button label="Report task" onPress={() => openContentReport('task', task.id)} />
@@ -1188,7 +1218,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
           <Composer key={composeMode} replyToId={commentFocus?.taskId === task.id ? commentFocus.commentId : undefined} mode={composeMode} task={task} onClose={closeComposer} />
         ) : null}
       </ZStack>
-      {task && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id ? (
+      {task && !fullPage && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id ? (
         <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16, bottom: 8 })]}>
           <HStack spacing={10} modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 16 }), contentShape(shapes.rectangle()), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' })]}>
             <Image systemName="bubble.left" size={18} color={MENU_VALUE_GRAY} />

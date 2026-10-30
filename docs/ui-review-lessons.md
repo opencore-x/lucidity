@@ -358,3 +358,13 @@ inherit an Undo action from an earlier archive receipt. The isolated
 
 
 The 29 October recall integration review found that component fixtures missed the Android icon on the Settings entry and the new routes in Fast AI's navigation catalog. Run `check-android` and the route-catalog tests when adding screens or entry points, alongside native component checks. A source viewer requiring account, computer and revision parameters belongs in `NOT_PLACES` with that reason; it cannot be opened as a generic destination.
+
+## Label the interactive root of a composite SwiftUI button
+
+The 30 October task timeline review found that putting an accessibility label on
+an inline comment button's inner VStack propagated the label to both child texts.
+The resulting button exposed a duplicated label and could not be found by its
+intended name. Put the accessibility label on the Button itself and verify the native
+accessibility tree alongside the screenshot. For timeline badges, keep the rail
+behind the circular icon while retaining a separate 44-point touch target; putting
+line segments outside that target creates visible gaps around the icon.

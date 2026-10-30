@@ -55,3 +55,22 @@ Starting Expo generated a route declaration that exposes an existing `(code)`/`n
 The iPad task page uses a full-screen presentation with independently scrolling task content and properties. `testIPadTaskPage` passed on 30 October 2026 on a dedicated iPad mini (A17 Pro), iOS 26.5, in portrait and landscape and both themes. It covers sidebar placement, status edits, subtask/back navigation, Close/reopen, native sharing, overflow actions, read-only controls and the comment keyboard. Screenshots use `XCUIScreen.main.screenshot()` because app-only captures cropped the landscape modal. The iPhone 17 Pro disclosure/timeline regression and `testReadOnlyTaskProperties` also passed; controlled drags replaced a fast swipe that skipped More details. Inspection confirmed both iPad orientations and the iPhone sheet. Narrow multitasking windows fall back to a Properties toggle; window resizing, large text and physical devices were not exercised.
 
 The iOS preview bundle, seven activity/comment-link tests and focused lint passed (four existing warnings). Mobile types pass with the ignored Expo-generated route declarations excluded through a temporary verification config; the normal check still reports the pre-existing `(code)`/`never` error described above. No native rebuild was needed for the full-screen presentation.
+
+The GitHub-inspired conversation pass on 30 October adds bordered comment headers
+and bodies, event-specific badges, a continuous rail and compact actor/action/date
+text. Small multi-field updates show their changes directly. Description cards use
+the same border treatment. iPad has an Add a comment entry after the conversation;
+it opens the existing native editor, while iPhone retains its fixed shortcut.
+Separate activity events are not grouped, and relationship changes still lack
+resolved names/links.
+
+`testConversationCards` passed on the dedicated iPhone 17 Pro and iPad mini (A17
+Pro), iOS 26.5, in light/dark appearances; iPad screenshots cover portrait and
+landscape. It checks activity/comment menus and opens the comment keyboard. Native
+inspection caught a rail gap and inherited duplicate accessibility labels, both
+fixed before the final runs. The phone test now dismisses menus with an explicit
+tap inside the sheet rather than an ambiguous application-center tap that could
+close the sheet. Seven activity/comment-link tests, focused lint (four existing
+warnings), and mobile types with the generated Expo route declaration excluded
+passed. The normal route-type limitation above still applies. Android styling,
+large text, and physical-device visual acceptance were not exercised in this pass.

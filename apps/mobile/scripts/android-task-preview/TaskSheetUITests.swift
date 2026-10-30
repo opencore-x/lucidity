@@ -28,7 +28,6 @@ final class TaskSheetUITests: XCTestCase {
         XCTAssertLessThan(close.frame.minX, 40)
         XCTAssertLessThan(close.frame.minY, 80)
         XCTAssertGreaterThan(properties.frame.midX, app.frame.width * 0.55)
-        XCTAssertTrue(app.buttons["Write a comment…"].isHittable)
         let landscape = orientation == .landscapeLeft
         let oriented = NSPredicate { _, _ in (app.frame.width > app.frame.height) == landscape }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: oriented, object: nil)], timeout: 10), .completed)
@@ -69,11 +68,71 @@ final class TaskSheetUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Editable task"].waitForExistence(timeout: 10))
     app.buttons["Editable task"].tap()
     let composer = app.buttons["Write a comment…"]
-    XCTAssertTrue(composer.waitForExistence(timeout: 10))
+    scrollTaskTo(app, element: composer)
     composer.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Send comment"].exists)
     captureDevice("ipad-task-comment-keyboard")
+  }
+
+  private func scrollTaskTo(_ app: XCUIApplication, element: XCUIElement) {
+    let x = UIDevice.current.userInterfaceIdiom == .pad ? 0.3 : 0.5
+    for _ in 0..<24 {
+      if element.exists && element.isHittable { return }
+      app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.78)).press(forDuration: 0.1,
+        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.48)))
+    }
+    XCTAssertTrue(element.isHittable, app.debugDescription)
+  }
+
+  func testConversationCards() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 90))
+    for theme in ["light", "dark"] {
+      let themeButton = app.buttons["Use \(theme) theme"]
+      if themeButton.exists { themeButton.tap() }
+      app.buttons["Open task"].tap()
+      XCTAssertTrue(app.buttons["Share task"].waitForExistence(timeout: 15))
+      scrollTaskTo(app, element: app.buttons["All activity, selected"])
+      scrollTaskTo(app, element: app.buttons["Comment actions"].firstMatch)
+      let card = app.buttons["Comment actions"].firstMatch
+      let distance = max(0, card.frame.minY - app.frame.height * 0.32)
+      if distance > 0 {
+        let x = tablet ? 0.3 : 0.5
+        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.82)).press(forDuration: 0.1,
+          thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: max(0.38, 0.82 - distance / app.frame.height))))
+      }
+      captureDevice("conversation-\(tablet ? "ipad" : "iphone")-\(theme)-portrait")
+      if tablet {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.staticTexts["Properties"].waitForExistence(timeout: 10))
+        captureDevice("conversation-ipad-\(theme)-landscape")
+        XCUIDevice.shared.orientation = .portrait
+      }
+      let actions = app.buttons.matching(identifier: "Activity actions").allElementsBoundByIndex.first(where: { $0.isHittable }) ?? app.buttons["Activity actions"].firstMatch
+      scrollTaskTo(app, element: actions)
+      actions.tap()
+      XCTAssertTrue(app.buttons["Report activity"].waitForExistence(timeout: 5))
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+      let comments = app.buttons.matching(identifier: "Comment actions").allElementsBoundByIndex.first(where: { $0.isHittable }) ?? app.buttons["Comment actions"].firstMatch
+      scrollTaskTo(app, element: comments)
+      comments.tap()
+      XCTAssertTrue(app.buttons["Share comment"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.buttons["Report comment"].exists)
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+      if tablet { app.buttons["Close task"].tap() } else { dismissTask(app) }
+    }
+    app.buttons["Open task"].tap()
+    let composer = app.buttons["Write a comment…"]
+    scrollTaskTo(app, element: composer)
+    composer.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Send comment"].exists)
+    captureDevice("conversation-composer")
   }
 
   private func captureDevice(_ name: String) {
