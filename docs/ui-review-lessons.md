@@ -385,3 +385,12 @@ separate footer below the list, so scrolling content could not pass behind it.
 Place floating controls in the scroll container’s overlay and reserve clearance
 at the end of the scrollable content. Keep the overlay backing transparent and
 stack temporary undo controls above the entry so their touch targets do not overlap.
+
+## Allow clearance for custom corners inside grouped lists
+
+The 30 October follow-up showed clipped action buttons and a distorted bottom
+border on the final comment. Transparent row backgrounds do not remove the
+inset-grouped section’s rounded clipping boundary. Give custom button surfaces
+a small inset inside that boundary and leave bottom clearance under the final
+comment; preserve the timeline’s horizontal reading width. Review the first
+and last rows as well as cards in the middle of a section.

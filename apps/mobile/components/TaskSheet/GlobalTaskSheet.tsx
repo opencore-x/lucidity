@@ -1255,7 +1255,8 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
             {/* iPad exposes these actions in the toolbar menu. */}
             {!fullPage ? <Section>
               <HStack spacing={12} modifiers={[
-                listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
+                // Leave room for each button's corners inside the grouped section's mask.
+                listRowInsets({ top: 8, bottom: 8, leading: 4, trailing: 4 }),
                 listRowBackground('transparent'), listRowSeparator('hidden'),
               ]}>
                 <Button onPress={() => openContentReport('task', task.id)} modifiers={[buttonStyle('plain')]}>
