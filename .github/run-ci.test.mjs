@@ -16,10 +16,11 @@ test('mobile feature PRs run focused units without accidentally selecting every 
 });
 test('mixed feature PRs retain API units and promotion retains integration checks', () => {
   const feature = plan(['@lucidity/api', '@lucidity/mobile'], true);
-  assert.match(feature, /turbo run test --filter=@lucidity\/api\n/);
+  assert.match(feature, /turbo run test --filter=@lucidity\/api --concurrency=2\n/);
   assert.match(feature, /@lucidity\/mobile test:unit/);
   const promotion = plan(['@lucidity/api', '@lucidity/mobile'], false, 'postgresql://localhost/test');
   assert.match(promotion, /check-types lint test/);
+  assert.match(promotion, /--concurrency=2\n/);
   assert.match(promotion, /task-api.test.mts/);
   assert.doesNotMatch(promotion, /test:unit/);
 });
