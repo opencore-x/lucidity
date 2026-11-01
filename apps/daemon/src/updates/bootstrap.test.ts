@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, access } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { join, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { create } from 'tar';
@@ -9,6 +10,12 @@ import type { ReleaseCatalog } from '@lucidity/shared';
 import { prepareUpdateBootstrap, assertBootstrapRuntime } from './bootstrap.js';
 import { UpdateBootstrapSchema } from './bootstrapConfig.js';
 import { UpdateJournal } from './journal.js';
+
+// npm's public executable entry, resolved without loading its implementation.
+const npmCandidates = [process.env['TEST_NPM_CLI'], process.env['npm_execpath'], ...(process.env['PATH'] ?? '').split(delimiter)
+  .map((directory) => join(directory, process.platform === 'win32' ? 'node_modules/npm/bin/npm-cli.js' : 'npm'))];
+const npmCli = npmCandidates.filter((path): path is string => !!path && existsSync(path)).map((path) => realpathSync(path)).find((path) => path.endsWith('npm-cli.js'));
+if (!npmCli) throw new Error('Set TEST_NPM_CLI to the installed npm CLI entry to run bootstrap acceptance tests');
 
 async function fixture(run: (data: {
   config: ReturnType<typeof UpdateBootstrapSchema.parse>; catalog: ReleaseCatalog;
@@ -28,7 +35,7 @@ async function fixture(run: (data: {
     await create({ cwd: root, file: archive, gzip: true, portable: true }, ['package']);
     const bytes = await readFile(archive), pair = generateKeyPairSync('ed25519');
     const config = UpdateBootstrapSchema.parse({ schema: 1, directory: join(root, 'managed'),
-      npmCli: process.env['TEST_NPM_CLI'] ?? process.env['npm_execpath'], channel: 'stable', feedUrl: 'https://updates.example.com/stable.json',
+      npmCli, channel: 'stable', feedUrl: 'https://updates.example.com/stable.json',
       keys: { test: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() },
       release: { version: manifest.version, stateEpoch: 1, updateProtocol: 1, nodeMinimum: '22.13.0', platforms: [`${process.platform}-${process.arch}`],
         archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.10.0.tgz',
