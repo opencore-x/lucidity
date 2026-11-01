@@ -1,3 +1,4 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import { StyleSheet, Text } from 'react-native';
 import { FONTS } from '@/lib/fonts';
 import type { StyledCardStatement } from '@/lib/dashboardCards';
@@ -12,9 +13,14 @@ import { useCardColors } from './useCardColors';
 
 export function CardStatement({ children }: { children: string | StyledCardStatement }) {
   const colors = useCardColors();
+  const tile = useDeckCardLayout();
   return (
     <Text
-      style={[styles.statement, { color: colors.foreground }]}
+      style={[
+        styles.statement,
+        { color: colors.foreground },
+        tile && { fontSize: 26, lineHeight: 30 },
+      ]}
       accessibilityLabel={typeof children === 'string' ? children : children.text}
       numberOfLines={CARD_TEXT_LINES}
       adjustsFontSizeToFit
@@ -25,7 +31,13 @@ export function CardStatement({ children }: { children: string | StyledCardState
             if ('symbol' in segment) {
               const symbol = CARD_SYMBOLS[segment.symbol];
               return (
-                <Text key={index} style={[styles.symbol, { color: colors[symbol.color] }]}>
+                <Text
+                  key={index}
+                  style={[
+                    styles.symbol,
+                    { color: colors[symbol.color] },
+                    tile && { fontSize: 23 },
+                  ]}>
                   {symbol.text}
                 </Text>
               );

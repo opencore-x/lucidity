@@ -27,6 +27,7 @@ config.server.rewriteRequestUrl = url => {
 };
 const resolve = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, name, platform) => {
+  if (process.env.LUCIDITY_COMPACT_PREVIEW === '1' && name === '@/lib/responsive') return { type: 'sourceFile', filePath: path.join(__dirname, 'compact-responsive.ts') };
   if (name === 'expo-secure-store') return { type: 'sourceFile', filePath: path.join(__dirname, 'secure-store.ts') };
   if (name.startsWith('@babel/runtime/')) return { type: 'sourceFile', filePath: require.resolve(name, { paths: [path.dirname(require.resolve('react-native/package.json'))] }) };
   if (name === '@react-native/assets-registry/registry') return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };

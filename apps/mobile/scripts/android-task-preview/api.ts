@@ -174,7 +174,7 @@ export let comments: Comment[] = [
     authorName: me.name,
     authorHandle: me.handle,
     authorAvatarUrl: null,
-    createdAt: now,
+    createdAt: new Date(now.getTime() - 2700000),
     updatedAt: now,
   },
   {

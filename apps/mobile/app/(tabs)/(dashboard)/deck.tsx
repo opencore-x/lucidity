@@ -11,12 +11,13 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
-import { useNavigation, useNavigationState } from 'expo-router/react-navigation';
+import { useNavigation, useNavigationState, useHeaderHeight } from 'expo-router/react-navigation';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { useAutomationRefresh } from '@/components/automations/controls';
 import { useAutomationStore } from '@/stores/automationStore';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { DeckShelf } from '@/components/native/deck/DeckShelf';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckPages } from '@/components/native/deck/registry';
 import { JumpRow, CAPTURE_DESTINATIONS, type Destination } from '@/components/native/deck/JumpRow';
@@ -36,17 +37,8 @@ const H_INSET = 16;
 const CONTENT_GAP = 18;
 
 /**
- * Dashboard — the app's landing screen (#320).
- *
- * The shape is: one big 3:4 Deck you swipe through, then a row of squircle shortcuts. Opening
- * the app used to drop you on a list of project folders, which told you nothing; the Deck exists
- * so the thing that actually knows what matters — Lucid — has somewhere to say it on the device
- * you actually open.
- *
- * Plain RN `ScrollView` with per-section `Host`s rather than one big native tree: the Deck is a
- * paged SwiftUI `TabView` and the shortcut row scrolls horizontally, and nesting both inside a
- * vertically-scrolling native container is exactly the arrangement that produces gesture fights.
- * Separate hosts keep each one's gestures its own problem.
+ * Dashboard cards retain the portrait pager on phones. Wide windows use two shelves,
+ * with each card keeping its own native host and the page scrolling vertically as needed.
  */
 export default function DashboardScreen() {
   const { data: myOrgs = [] } = useOrganizations();
@@ -77,7 +69,8 @@ export default function DashboardScreen() {
 
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
+  const headerHeight = useHeaderHeight();
   const largeScreen = useIsLargeScreen();
   const insets = useSafeAreaInsets();
   const pages = useVisibleDeckPages();
@@ -105,7 +98,7 @@ export default function DashboardScreen() {
     }
   }, [refresh, studio.refetch, queryClient]);
 
-  // Center into a readable column on a wide iPad; no-op on a phone (#304).
+  // The compact pager retains its original width and aspect ratio.
   const contentWidth = largeScreen ? Math.min(READABLE_CONTENT_WIDTH, windowWidth) : windowWidth;
   const gutter = Math.max(0, (windowWidth - contentWidth) / 2);
   // The visible card is inset `H_INSET` from each side of the paging surface. The Deck itself
@@ -144,12 +137,28 @@ export default function DashboardScreen() {
   );
 
   // The dashboard is also reachable through its Deck shortcut.
-  const headerLeft = React.useCallback(() => canGoBack
-    ? <HeaderGlassButton systemImage="chevron.left" accessibilityLabel="Back to my day" onPress={() => navigation.goBack()} />
-    : automationsButton(), [canGoBack, navigation, automationsButton]);
-  const headerRight = React.useCallback(() => <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-    {canGoBack && automationsButton()}<UserMenu />
-  </View>, [canGoBack, automationsButton]);
+  const headerLeft = React.useCallback(
+    () =>
+      canGoBack ? (
+        <HeaderGlassButton
+          systemImage="chevron.left"
+          accessibilityLabel="Back to my day"
+          onPress={() => navigation.goBack()}
+        />
+      ) : (
+        automationsButton()
+      ),
+    [canGoBack, navigation, automationsButton]
+  );
+  const headerRight = React.useCallback(
+    () => (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        {canGoBack && automationsButton()}
+        <UserMenu />
+      </View>
+    ),
+    [canGoBack, automationsButton]
+  );
 
   return (
     <>
@@ -176,22 +185,36 @@ export default function DashboardScreen() {
             // the last row became unreachable — permanently under the bar with no scroll left
             // to lift it out, so its tiles simply couldn't be tapped.
             {
-              paddingHorizontal: gutter,
+              paddingHorizontal: largeScreen ? 0 : gutter,
               paddingBottom: insets.bottom + PILL_HEIGHT + TAB_BAR_BOTTOM_PADDING + 16,
             },
           ]}>
           {/* Nothing has anything to say — show the shortcuts alone rather than an empty board. */}
           {pages.length > 0 ? (
-            // Full-width paging surface; the side margin lives inside each page (`inset`) so a
-            // swipe carries the card to the screen edge with the next card peeking, rather than
-            // clipping inside an inset wrapper (#329).
-            <Deck
-              pages={pages}
-              width={contentWidth}
-              height={deckH}
-              inset={H_INSET}
-              scheme={scheme}
-            />
+            largeScreen ? (
+              <DeckShelf
+                pages={pages}
+                width={windowWidth}
+                availableHeight={
+                  windowHeight -
+                  headerHeight -
+                  insets.bottom -
+                  PILL_HEIGHT -
+                  TAB_BAR_BOTTOM_PADDING -
+                  68
+                }
+                fontScale={fontScale}
+                scheme={scheme}
+              />
+            ) : (
+              <Deck
+                pages={pages}
+                width={contentWidth}
+                height={deckH}
+                inset={H_INSET}
+                scheme={scheme}
+              />
+            )
           ) : (
             <StudioPanel style={{ marginHorizontal: H_INSET }}>
               <StudioText size={26} bold>
@@ -206,6 +229,7 @@ export default function DashboardScreen() {
             </StudioPanel>
           )}
           <Text
+            key={'Tasks grouped by-' + fontScale}
             style={[
               styles.heading,
               {
@@ -222,6 +246,7 @@ export default function DashboardScreen() {
           <JumpRow scheme={scheme} inset={H_INSET} />
 
           <Text
+            key={'Capture-' + fontScale}
             style={[
               styles.heading,
               {

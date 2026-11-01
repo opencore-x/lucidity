@@ -9,6 +9,9 @@ const sharp = require('sharp');
 const source = path.resolve(__dirname, '../node_modules/lucide-react-native');
 const destination = path.resolve(__dirname, '../assets/icons/task-sheet');
 const icons = {
+  ArrowUp: 'arrow-up',
+  Pencil: 'pencil',
+  Trash2: 'trash-2',
   Bell: 'bell',
   Calendar: 'calendar',
   Check: 'check',

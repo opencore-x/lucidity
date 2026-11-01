@@ -1,13 +1,33 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { runInThisContext } from 'node:vm';
+import { fileURLToPath, URL } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PowerSyncDatabase } from '@powersync/node';
+import ts from 'typescript';
 import { taskSyncSchema } from './task-schema';
 import { registerTaskRuntime } from './task-runtime';
-import { localTasksApi, localProjectsApi, localMilestonesApi, trashLocalTask, restoreLocalDeletion } from './task-client';
 import { readTaskProfile, writeTaskProfile } from './task-profile';
+
+// Keep the facade, runtime, stores and SQLite real. Only the native network
+// adapter is unavailable in Node; offline operations must never call it.
+const require = createRequire(import.meta.url);
+const filename = fileURLToPath(new URL('./task-client.ts', import.meta.url));
+const output = ts.transpileModule(readFileSync(filename, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const facade = {} as typeof import('./task-client');
+runInThisContext(`(function(require, exports) { ${output}\n})`, { filename })(
+  (name: string) => name === '../../api/client'
+    ? { apiClient: () => { throw new Error('Offline task operations must not use the network.'); } }
+    : require(name),
+  facade,
+);
+const { localTasksApi, localProjectsApi, localMilestonesApi, trashLocalTask, restoreLocalDeletion } = facade;
 
 test('app task facade reads and saves offline context across an account database restart', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'lucidity-task-client-'));

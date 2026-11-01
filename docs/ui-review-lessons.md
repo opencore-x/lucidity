@@ -2,6 +2,12 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Review iPad presentation and rotation independently
+
+The 30 October task review showed that a medium sheet leaves little room for task content on iPad. Task details now use a full-screen presentation with a separately scrolling properties sidebar in portrait and landscape; the iPhone keeps its expandable sheet. Check the smallest supported tablet width, explicit Close and parent navigation, native menus, read-only controls and keyboard avoidance. A successful phone check does not establish the tablet layout.
+
+For rotation checks, capture `XCUIScreen.main.screenshot()`. In this review, `app.screenshot()` cropped the landscape full-screen modal even though its accessibility frames and the whole-screen capture were correct. Inspect the image before treating a passing geometry assertion as visual acceptance. Use short controlled drags when finding a lazily rendered disclosure; a fast swipe can skip it entirely.
+
 ## Reset revealed text when steering splits a reply
 
 The 30 October phone report showed earlier progress duplicated below a mid-run instruction until the real reply arrived. The transcript correctly split the text, but the continuation retained its bubble identity and animation state. The reveal loop only advanced when the new target was longer, leaving the old text visible while streaming. The shared `useRevealedText` hook now hides an invalid prefix during render and restarts from the new content on the next frame. Its regression uses the production steering split, fails with the old hook, and covers empty, shorter and equal-length replacements plus interrupted and saved replies. Both platform renderers use the hook; this check does not establish native or physical-device acceptance.
@@ -16,6 +22,8 @@ The iPad composer had native interactive glass over an opaque dark background. T
 the glass material even though its touch response still worked. Use a transparent backing when
 Liquid Glass is available and retain a solid fallback for older builds. Review the resting
 surface as well as its interaction; a native effect does not guarantee a native appearance.
+
+The 30 October FAB review found the same layering in `fabGlass` and `QueueStrip`: `FAB_SCRIM` added a 50% white or 60% black disc behind native glass. Remove that extra fill from the worktree/actions, speaker and jump controls and the queue panel. The [overview fixture](../apps/mobile/scripts/worktree-overview-preview/README.md) now includes the production workspace and session menus. Keep the workspace glass on the outer fixed-size scroll wrapper, since putting it on the menu label clips its light-mode shadow into a square. Check Android's trigger child too: applying a 56-point surface to the menu's outer wrapper leaves only the inner glyph inside its Pressable. Put the circle on the label so the visible surface and touch target match.
 
 ## Verify modified Return with a hardware keyboard
 
@@ -352,3 +360,55 @@ inherit an Undo action from an earlier archive receipt. The isolated
 
 
 The 29 October recall integration review found that component fixtures missed the Android icon on the Settings entry and the new routes in Fast AI's navigation catalog. Run `check-android` and the route-catalog tests when adding screens or entry points, alongside native component checks. A source viewer requiring account, computer and revision parameters belongs in `NOT_PLACES` with that reason; it cannot be opened as a generic destination.
+
+## Label the interactive root of a composite SwiftUI button
+
+The 30 October task timeline review found that putting an accessibility label on
+an inline comment button's inner VStack propagated the label to both child texts.
+The resulting button exposed a duplicated label and could not be found by its
+intended name. Put the accessibility label on the Button itself and verify the native
+accessibility tree alongside the screenshot. For timeline badges, keep the rail
+behind the circular icon while retaining a separate 44-point touch target; putting
+line segments outside that target creates visible gaps around the icon.
+
+## Count list margins before adding card padding
+
+The 30 October task timeline feedback identified comments and the description as
+too narrow. An inset-grouped List already reserves outer margins; adding 16-point
+row insets and then a padded card shrank the reading area again. Timeline cards
+should use zero horizontal row insets and retain their internal text padding.
+Keep unrelated description styling intact when changing comments: its original
+native row was restored instead of adding another bordered, padded container.
+
+## Float glass controls over the content they should reveal
+
+The 30 October task-sheet feedback found that the glass comment entry sat in a
+separate footer below the list, so scrolling content could not pass behind it.
+Place floating controls in the scroll container’s overlay and reserve clearance
+at the end of the scrollable content. Keep the overlay backing transparent and
+stack temporary undo controls above the entry so their touch targets do not overlap.
+
+## Allow clearance for custom corners inside grouped lists
+
+The 30 October follow-up showed clipped action buttons and a distorted bottom
+border on the final comment. Transparent row backgrounds do not remove the
+inset-grouped section’s rounded clipping boundary. Give custom button surfaces
+a small inset inside that boundary and leave bottom clearance under the final
+comment; preserve the timeline’s horizontal reading width. Review the first
+and last rows as well as cards in the middle of a section.
+
+## Test independent provider arrival times
+
+The 30 October usage-sheet review found that a shared loading state ended as soon as any provider returned data. Equal-delay mocks concealed the partial reveal. Drive Fast AI, Claude and Codex with different delays, including one beyond the fallback deadline. Check that early results stay hidden until the remaining requests settle or six seconds pass, then confirm late results fill in without hiding visible readings. Keep cached readings available during background refresh.
+
+## Test attachment taps with a writable composer
+
+The 30 October attachment review found that the transcript's SwiftUI tap gesture also revealed and focused the composer when a React Native attachment opened. A read-only preview hid that conflict. Use a writable transcript, scroll until the composer hides, and delay the file action. Verify both that Open starts and that the composer stays hidden, including repeat taps during loading and menu actions. A gesture fix that merely blocks Open can falsely pass the visibility check. Confirm ordinary text taps still reveal the composer, and fully relaunch after changing native gesture wrappers.
+
+## Keep keyboard positioning native with a SwiftUI composer
+
+The 30 October Messages review found a composer floating above a partially dismissed keyboard. Its SwiftUI field lived inside an RN absolute footer and KeyboardAvoidingView. Put the composer directly in the bottom-aligned SwiftUI layout so native keyboard avoidance owns its position; bridge the transcript separately. Include blank composer padding in the field's focus target while keeping Send, reply and voice controls independent. Verify intermediate software-keyboard frames, draft retention and navigation clearance. A swipe starting on a message can open its long-press menu and dismiss the keyboard, which does not verify interactive scroll dismissal.
+
+## Size dashboard cards from their container
+
+The 30 October shelf review found that GitHub's graph derived its width from the window, which is too wide when several cards share that window. Pass the tile's geometry to card content and check dense graphs alongside editable cards. Keep tile keys flat and stable when changing row counts so rotation does not discard an open editor. Check live system text-size changes as well as a fresh launch: React Native action labels can retain stale measurements, so recreate the label, rather than its stateful card, when the font scale changes.

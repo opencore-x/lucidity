@@ -14,7 +14,11 @@ export const useComputerAvailability = (feature: string) => {
 };
 async function reading(provider: AiUsage['provider']): Promise<AiUsage> {
   const { mode } = useFixture.getState();
-  await new Promise(resolve => setTimeout(resolve, mode === 'loading' ? 10000 : 1800));
+  const delays = { 'fast-ai': 250, claude: 2500, codex: mode === 'slow-provider' ? 10000 : 4500 };
+  await new Promise(resolve => setTimeout(resolve,
+    mode === 'staggered' || mode === 'slow-provider' || mode === 'failed-provider' ? delays[provider]
+      : mode === 'loading' ? 10000 : 1800));
+  if (mode === 'failed-provider' && provider === 'codex') throw new Error('Fixture provider unavailable');
   if (mode === 'unavailable' || mode === 'offline') throw new Error('Fixture unavailable');
   const window = (id: string, label: string, usedPercent: number, windowMinutes: number) => ({ id, label, usedPercent, windowMinutes, resetsAt: new Date(Date.now() + windowMinutes * 60000).toISOString() });
   return { provider, status: 'available', sampledAt: new Date().toISOString(), windows: [

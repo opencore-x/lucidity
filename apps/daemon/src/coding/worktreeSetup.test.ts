@@ -18,6 +18,7 @@ function fixture() {
   writeFileSync(join(remote, 'README'), 'base');
   git(remote, 'add', '.'); git(remote, 'commit', '-qm', 'initial');
   git(root, 'clone', remote, repo);
+  git(repo, 'config', 'user.name', 'test'); git(repo, 'config', 'user.email', 'test@example.com');
   const store = new RuntimeStore(join(root, 'runtime.sqlite'));
   const repos = () => [{ id: 'repo', path: repo }];
   const registry = new WorkspaceRegistry(store, repos, base);

@@ -9,7 +9,6 @@ export interface WorkspaceMenuProps {
   workers: WorkerLane[];
   repos: { id: string; label: string }[];
   attention: string[];
-  scrim: string;
   onMain: () => void;
   onWorker: (id: string) => void;
   onNewWorker: () => void;
@@ -22,18 +21,6 @@ export interface WorkspaceMenuItem {
   selected?: boolean;
   attention?: boolean;
   action: () => void;
-}
-
-function compactWorktreeLabel(lane: WorkerLane): string {
-  const name = lane.title.replace(/^Worktree\s+(\d+)$/i, 'wt $1');
-  const topic = lane.overview?.title.replace(/\s+/g, ' ').trim();
-  const label = topic ? `${name} · ${topic}` : name;
-  const characters = Array.from(label);
-  if (characters.length <= 24) return label;
-  const clipped = characters.slice(0, 23).join('');
-  const wordEnd = clipped.lastIndexOf(' ');
-  const topicStart = topic ? name.length + 3 : 0;
-  return `${(wordEnd > topicStart ? clipped.slice(0, wordEnd) : clipped).trimEnd()}…`;
 }
 
 /** The question asked before an archived worktree that still holds work is deleted. */
@@ -78,7 +65,7 @@ export function workspaceMenuGroups(
           .filter((lane) => !lane.archived)
           .map((lane) => ({
             id: lane.workerId,
-            title: compactWorktreeLabel(lane),
+            title: lane.title,
             selected: lane.workerId === props.selectedWorker,
             attention: workerNeedsAttention(lane, props.selectedWorker),
             action: () => props.onWorker(lane.workerId),

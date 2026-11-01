@@ -1,6 +1,7 @@
+import { useDeckCardLayout } from '@/components/native/deck/DeckCardLayout';
 import { useState } from 'react';
 import { ContributionGrid } from '@/components/card-studio/contribution-grid';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { GitHubContributionDay } from '@lucidity/shared';
 import { FONTS } from '@/lib/fonts';
 import {
@@ -30,6 +31,20 @@ const HEATMAP_COLORS = {
 };
 
 export function GitHubContributionContent({ card }: { card: ReturnType<typeof useGitHubCard> }) {
+  const tile = useDeckCardLayout();
+  return tile ? (
+    <ScrollView
+      style={{ flex: 1, width: card.contentWidth }}
+      nestedScrollEnabled
+      showsVerticalScrollIndicator={false}>
+      <ContributionContent card={card} />
+    </ScrollView>
+  ) : (
+    <ContributionContent card={card} />
+  );
+}
+
+function ContributionContent({ card }: { card: ReturnType<typeof useGitHubCard> }) {
   const colors = useCardColors();
   const { colorScheme } = useColorScheme();
   const heatmap = HEATMAP_COLORS[colorScheme];

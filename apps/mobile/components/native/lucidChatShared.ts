@@ -33,14 +33,6 @@ export const YELLOW = ATTENTION_YELLOW;
 /** Glyph point size for the floating circles above the composer. */
 export const FAB_ICON_SIZE = 24;
 export const FAB_DIAMETER = 56;
-/** A faint disc drawn *behind* the glass so transcript text stops bleeding through the translucent
- *  platter — the "blocked text" that reads as garble under a clear fab. `background` applied after
- *  `glassEffect` lands at the very back of the fab's layer stack, so each circle still reads as
- *  glass, just less see-through. Tune the alpha on device: lower = clearer glass, higher = less
- *  bleed-through. Unread on Android, where the fab is an opaque tonal circle and has nothing to
- *  see through. */
-export const FAB_SCRIM = { light: '#FFFFFF80', dark: '#00000099' } as const;
-
 /** The side inset the Code transcript keeps between its column and the edges of the surface. */
 export const TRANSCRIPT_INSET = 16;
 

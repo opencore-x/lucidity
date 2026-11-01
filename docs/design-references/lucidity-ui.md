@@ -213,3 +213,32 @@ physical-device behavior, live worktree setup, or provider delivery.
 | Creating worktree, logo and tip, dark | [Native capture](../assets/ui/2026-10-30/code-creating-dark.png) |
 | Send above prediction strip, normal text, dark | [Native capture](../assets/ui/2026-10-30/code-send-keyboard-dark.png) |
 | Long draft, accessibility-large, light | [Native capture](../assets/ui/2026-10-30/code-send-keyboard-large-light.png) |
+
+## Code FABs, 30 October 2026
+
+Existing iPad Pro 13-inch (M5), iOS 26.5, installed development client, default text size, light appearance. Source `45e5d516` plus the glass and FAB-preview changes. The overview fixture uses production chat, menus and summary controls with synthetic data. Both FABs measured 56 × 56 points; the switcher opened with the full Worktree 12 name, and the top-right information action opened the summary sheet. Dark appearance was also inspected before the final scroll-wrapper shadow correction. These final light captures show that correction. Android preview bundling passed, but native checks were blocked by the existing emulator's launcher hangs and script-loading failure. Physical devices and larger text were not checked. The [fixture README](../../apps/mobile/scripts/worktree-overview-preview/README.md) records the glass audit and remaining limits.
+
+| Surface | Inspected capture |
+| --- | --- |
+| Circular glass FABs, light | [Native capture](../assets/ui/2026-10-30/code-fab-glass-light.png) |
+| Full worktree label, light | [Native capture](../assets/ui/2026-10-30/code-worktree-menu-light.png) |
+
+## Usage loading, 30 October 2026
+
+Existing iPad Pro 13-inch (M5), iOS 26.5 development client, default text size, production usage sheets/hook with synthetic readings. Inspected the 160-point orb in both appearances. Staggered readings remained hidden until completion; a delayed provider exposed partial results after six seconds and filled in later. Shared tests, TypeScript, focused lint and Android Hermes bundling passed. iPhone, larger text, physical devices and native Android rendering remain unverified for this change. See the [fixture checks](../../apps/mobile/scripts/usage-preview/README.md#loading-timing-checks-30-october-2026).
+
+| Surface | Inspected capture |
+| --- | --- |
+| Larger orb, dark | [Native capture](../assets/ui/2026-10-30/usage-orb-dark.png) |
+| Larger orb, light | [Native capture](../assets/ui/2026-10-30/usage-orb-light.png) |
+| Partial results after fallback, light | [Native capture](../assets/ui/2026-10-30/usage-fallback-light.png) |
+
+## Queue overflow actions, 30 October 2026
+
+Existing iPad Pro 13-inch (M5), iOS 26.5 development client, default text size, synthetic queue and draft account. Production menu triggers measured 44 × 44 points; Edit, Send and Delete worked, and held-message Send stayed disabled. Inspected light/dark menu icons, vertical dots and row separators. Native glass has no added background fill. Android Hermes bundling passed; native Android, iPhone and larger-text acceptance remain unverified. Details are in the [fixture check](../../apps/mobile/scripts/worktree-overview-preview/README.md#queue-menu-check-30-october-2026).
+
+| Surface | Inspected capture |
+| --- | --- |
+| Queue dividers and vertical dots, light | [Native capture](../assets/ui/2026-10-30/queue-light.png) |
+| Icon-and-text queue menu, light | [Native capture](../assets/ui/2026-10-30/queue-menu-light.png) |
+| Icon-and-text queue menu, dark | [Native capture](../assets/ui/2026-10-30/queue-menu-dark.png) |

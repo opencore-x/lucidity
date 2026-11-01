@@ -31,10 +31,28 @@ def find(label, root):
                  (n.get('text', '').casefold(), n.get('content-desc', '').casefold())), None)
 
 
-def wait(label, present=True, seconds=30):
+def wait(label, present=True, seconds=30, dismiss_system_startup=False):
     deadline = time.monotonic() + seconds
+    dismissed = set()
     while time.monotonic() < deadline:
         root = tree()
+        # Handle each known cold-boot system dialog once. Application errors
+        # remain visible and must fail the preview assertion.
+        handled = False
+        if dismiss_system_startup:
+            for title, action in [("Pixel Launcher isn't responding", 'Close app'),
+                                  ("System UI isn't responding", 'Wait')]:
+                if title in dismissed or find(title, root) is None:
+                    continue
+                button = find(action, root)
+                if button is not None and button.get('package') == 'android':
+                    (out / f'system-startup-{len(dismissed)}.xml').write_bytes(ET.tostring(root))
+                    touch(button)
+                    dismissed.add(title)
+                    handled = True
+                    break
+        if handled:
+            continue
         node = find(label, root)
         if (node is not None) == present:
             return node
@@ -64,7 +82,7 @@ def back():
     run('shell', 'input', 'keyevent', '4')
 
 
-wait('Empty chat preview', seconds=90)
+wait('Empty chat preview', seconds=90, dismiss_system_startup=True)
 for appearance in ['first', 'second']:
     for state in ['Main', 'Worktree']:
         tip = ('Try a worktree for independent work' if state == 'Main'

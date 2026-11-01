@@ -61,7 +61,7 @@ export function UsageSheet() {
               </ScrollView>
               {loading ? (
                 <VStack spacing={20} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), padding({ bottom: 40 })]}>
-                  <RNHostView matchContents><ThinkingOrb state="searching" size={112} theme={colorScheme} paused={reduced || !isPresented} /></RNHostView>
+                  <RNHostView matchContents><ThinkingOrb state="searching" size={160} theme={colorScheme} paused={reduced || !isPresented} /></RNHostView>
                   <Text modifiers={[font({ size: 15 }), foregroundStyle(muted)]}>Checking usage…</Text>
                 </VStack>
               ) : null}

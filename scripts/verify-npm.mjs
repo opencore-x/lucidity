@@ -208,9 +208,19 @@ try {
       for (const name of ['get_task', 'list_tasks', 'get_task_stats', 'write_note', 'read_memory']) {
         assert.ok(tools.some((tool) => tool.name === name), `MCP tool missing: ${name}`);
       }
-      const result = await client.callTool({ name: 'remember', arguments: { fact: 'Release verification uses an isolated vault.' } });
-      assert.notEqual(result.isError, true);
-      assert.match(readFileSync(join(consumer, 'MEMORY.md'), 'utf8'), /isolated vault/);
+      const result = await client.callTool({ name: 'write_note', arguments: {
+        path: 'release-verification.md', content: 'Release verification uses an isolated vault.', mode: 'overwrite',
+      } });
+      assert.notEqual(result.isError, true, JSON.stringify(result));
+      assert.match(readFileSync(join(consumer, 'release-verification.md'), 'utf8'), /isolated vault/);
+      // Private memory now requires a paired recall connection; a vault alone
+      // must never fall back to the retired flat-file memory store.
+      const memory = await client.callTool({ name: 'remember', arguments: {
+        key: 'release-verification', fact: 'Release verification uses an isolated vault.',
+      } });
+      assert.equal(memory.isError, true);
+      assert.match(JSON.stringify(memory), /Private recall is not enabled for this connection/);
+      assert.equal(existsSync(join(consumer, 'MEMORY.md')), false);
       console.log(`MCP entry verified: ${args.map((arg) => arg.replace(installed, '<package>')).join(' ')} (${tools.length} tools)`);
     } catch (error) {
       throw new Error(`Packaged MCP verification failed. ${stderr}`, { cause: error });

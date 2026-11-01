@@ -7,13 +7,16 @@ if (!Array.isArray(packages) || !packages.length || packages.some((pkg) => !know
   throw new Error('CI_PACKAGES must contain known workspace names.');
 }
 const filters = packages.map((pkg) => `--filter=${pkg}`);
+// Each test task also starts worker processes. Turbo's default ten concurrent
+// tasks starves stdio startup and crash-recovery tests on hosted runners.
+const concurrency = '--concurrency=2';
 const feature = process.env.CI_FEATURE === 'true';
 const commands = feature ? [
-  ['exec', 'turbo', 'run', 'check-types', 'lint', ...filters],
+  ['exec', 'turbo', 'run', 'check-types', 'lint', ...filters, concurrency],
   // The mobile integration suite is separate; API database tests skip when no
   // TEST_DATABASE_URL is supplied. Keep their pure unit tests on feature PRs.
-  ['exec', 'turbo', 'run', 'test', ...filters.filter((f) => f !== '--filter=@lucidity/mobile')],
-] : [['exec', 'turbo', 'run', 'check-types', 'lint', 'test', ...filters]];
+  ['exec', 'turbo', 'run', 'test', ...filters.filter((f) => f !== '--filter=@lucidity/mobile'), concurrency],
+] : [['exec', 'turbo', 'run', 'check-types', 'lint', 'test', ...filters, concurrency]];
 if (feature && packages.length === 1 && packages[0] === '@lucidity/mobile') commands.pop();
 if (feature && packages.includes('@lucidity/mobile')) commands.push(['--filter', '@lucidity/mobile', 'test:unit']);
 if (packages.includes('@lucidity/runtime')) commands.unshift(['--filter', '@lucidity/runtime', 'check-runtime-pins']);

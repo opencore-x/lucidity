@@ -36,7 +36,7 @@ export function UsageSheet() {
           </View>
           {loading ? (
             <View style={styles.loading} accessibilityLiveRegion="polite">
-              <ThinkingOrb state="searching" size={112} theme={colorScheme} paused={reduced || !isPresented} />
+              <ThinkingOrb state="searching" size={160} theme={colorScheme} paused={reduced || !isPresented} />
               <Text style={{ color: muted, fontFamily: FONTS.regular, fontSize: 15 }}>Checking usage…</Text>
             </View>
           ) : (

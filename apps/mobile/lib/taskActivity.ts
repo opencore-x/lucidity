@@ -16,14 +16,19 @@ export function taskTimeline(comments: Comment[], events: TaskEvent[]): TaskTime
   return [...entries.values()].sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id));
 }
 
-export function activityActorLabel(event: TaskEvent): string {
-  if (event.actorKind === 'system') return 'Lucidity';
-  if (event.actorKind === 'unknown') return 'Unknown actor';
-  const person = event.actorHandle ? `@${event.actorHandle}` : event.actorName || 'Former member';
-  if (event.actorKind !== 'agent') return person;
+export function activityActorParts(event: TaskEvent): { name: string; attribution: string } {
+  if (event.actorKind === 'system') return { name: 'Lucidity', attribution: '' };
+  if (event.actorKind === 'unknown') return { name: 'Unknown actor', attribution: '' };
+  const name = event.actorHandle ? `@${event.actorHandle}` : event.actorName || 'Former member';
+  if (event.actorKind !== 'agent') return { name, attribution: '' };
   const agent = event.agentModel || (event.agentProvider === 'codex' ? 'Codex'
     : event.agentProvider === 'claude' ? 'Claude' : 'AI');
-  return `${person} via ${agent}${event.agentClient ? ` (${event.agentClient})` : ''}`;
+  return { name, attribution: ` via ${agent}${event.agentClient ? ` (${event.agentClient})` : ''}` };
+}
+
+export function activityActorLabel(event: TaskEvent): string {
+  const { name, attribution } = activityActorParts(event);
+  return name + attribution;
 }
 
 const fieldNames: Record<TaskActivityChange['field'], string> = {

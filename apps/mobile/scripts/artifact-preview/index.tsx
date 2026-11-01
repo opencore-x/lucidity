@@ -33,7 +33,11 @@ function Menu() {
     <Button title={sample ? 'Sample file actions enabled' : 'Use sample file actions'} onPress={() => { enableSampleFileActions(); setSample(true); }} />
     <Button title="Loading stability" onPress={() => navigationRef.navigate('stability')} />
     <Button title="Appearance" onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')} />
-    {['Compact attachments', 'Screenshot', 'PDF', 'Waiting', 'Long filename'].map(mode => <Button key={mode} title={mode} onPress={() => navigationRef.navigate('chat', { mode })} />)}
+    {['Attachment taps', 'Compact attachments', 'Screenshot', 'PDF', 'Waiting', 'Long filename'].map(mode => <Button key={mode} title={mode} onPress={() => {
+      if (mode === 'Attachment taps') { enableSampleFileActions(8000); setSample(true); }
+      else if (sample) enableSampleFileActions();
+      navigationRef.navigate('chat', { mode });
+    }} />)}
   </View>;
 }
 function Chat({ route }: any) {
@@ -46,10 +50,14 @@ function Chat({ route }: any) {
     { ...files['Project.png'], name: 'chat-status-waiting-dark.png', caption: 'Your message stays prominent. Lucid’s waiting status, explanation and Cancel action sit below the bubble. Native iPhone preview with sample data.' },
     { ...files['Review.pdf'], caption: 'Design review, including the waiting state, reply attribution and keyboard spacing.' },
   ] : [artifact];
-  return <ChatSurface messages={[
+  return <ChatSurface messages={mode === 'Attachment taps' ? Array.from({ length: 40 }, (_, i) => ({
+    id: `history-${i}`, role: 'lucid' as const, state: 'done' as const,
+    text: `Preview message ${i + 1}. Tap ordinary text to resume typing.`,
+    ...(i % 3 === 0 ? { artifacts } : {}),
+  })) : [
     { id: 'u-1', role: 'user', text: 'Show me the result.' },
     { id: 'l-2', role: 'lucid', text: 'Here are the previews. Tap an attachment to open it.', artifacts, state: 'done' },
-  ]} emptyHint="" sending={false} dark={colorScheme === 'dark'} scheme={colorScheme} readOnly />;
+  ]} emptyHint="" sending={false} dark={colorScheme === 'dark'} scheme={colorScheme} readOnly={mode !== 'Attachment taps'} onSubmit={() => {}} placeholder="Attachment tap composer" />;
 }
 function Preview() {
   const { colorScheme } = useColorScheme();
