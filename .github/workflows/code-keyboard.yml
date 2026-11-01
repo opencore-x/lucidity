@@ -34,7 +34,8 @@ jobs:
       - run: pnpm --filter @lucidity/shared --filter @lucidity/db build
       - run: node scripts/prerelease/prepare-native.mjs ios
       - run: pnpm --filter @lucidity/mobile exec expo prebuild --platform ios --no-install
-      - run: pod install --project-directory=apps/mobile/ios
+      - run: pod install
+        working-directory: apps/mobile/ios
       - name: Install the UI-test project generator in the runner Ruby environment
         run: gem install --user-install xcodeproj -v 1.27.0 --no-document
       - name: Build a fresh development client for this candidate
