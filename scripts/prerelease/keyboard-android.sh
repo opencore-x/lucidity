@@ -4,7 +4,15 @@ set -euo pipefail
 mkdir -p .context/code-keyboard/android
 node apps/mobile/scripts/code-empty-preview/metro.config.cjs > .context/code-keyboard/android/metro.log 2>&1 &
 metro_pid=$!
-trap 'kill "$metro_pid" 2>/dev/null || true' EXIT
+serial=''
+cleanup() {
+  if [[ -n "$serial" ]]; then
+    adb -s "$serial" logcat -d > .context/code-keyboard/android/logcat.log 2>&1 || true
+    adb -s "$serial" exec-out screencap -p > .context/code-keyboard/android/final.png || true
+  fi
+  kill "$metro_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
 for attempt in {1..60}; do
   if curl --fail --silent http://localhost:4381/status; then break; fi
   [[ "$attempt" != 60 ]] || exit 1

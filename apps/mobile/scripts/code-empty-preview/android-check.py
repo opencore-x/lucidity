@@ -31,10 +31,19 @@ def find(label, root):
                  (n.get('text', '').casefold(), n.get('content-desc', '').casefold())), None)
 
 
-def wait(label, present=True, seconds=30):
+def wait(label, present=True, seconds=30, dismiss_launcher=False):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         root = tree()
+        # A cold emulator can show a launcher ANR over the launched client.
+        # Dismiss only this system dialog; application crashes must still fail.
+        if dismiss_launcher and find("Pixel Launcher isn't responding", root) is not None:
+            close = find('Close app', root)
+            if close is not None and close.get('package') == 'android':
+                (out / 'launcher-anr.xml').write_bytes(ET.tostring(root))
+                touch(close)
+                dismiss_launcher = False
+                continue
         node = find(label, root)
         if (node is not None) == present:
             return node
@@ -64,7 +73,7 @@ def back():
     run('shell', 'input', 'keyevent', '4')
 
 
-wait('Empty chat preview', seconds=90)
+wait('Empty chat preview', seconds=90, dismiss_launcher=True)
 for appearance in ['first', 'second']:
     for state in ['Main', 'Worktree']:
         tip = ('Try a worktree for independent work' if state == 'Main'
