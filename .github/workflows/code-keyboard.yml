@@ -88,7 +88,7 @@ jobs:
       - run: pnpm --filter @lucidity/mobile exec expo prebuild --platform android --no-install
       - name: Build a fresh development client for this candidate
         working-directory: apps/mobile/android
-        run: ./gradlew :app:assembleDebug -PreactNativeArchitectures=x86_64 --no-daemon --max-workers=2
+        run: ./gradlew :app:assembleDebug -PreactNativeArchitectures=x86_64 -PreactNativeDevServerPort=4381 --no-daemon --max-workers=2
       - name: Release compiler caches before creating the emulator
         run: |
           # Keep the APK and node_modules: the test still needs Metro's JS dependencies.

@@ -18,11 +18,16 @@ for attempt in {1..60}; do
   [[ "$attempt" != 60 ]] || exit 1
   sleep 2
 done
+# Compile the preview before the cold emulator's startup assertion begins.
+curl --fail --silent --show-error --max-time 180 \
+  'http://localhost:4381/.expo/.virtual-metro-entry.bundle?platform=android&dev=true&minify=false' \
+  --output /dev/null
 serial=$(adb devices | awk '/^emulator-.*device$/ {print $1; exit}')
 [[ "$serial" == emulator-* ]] || exit 1
 adb -s "$serial" install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 adb -s "$serial" reverse tcp:4381 tcp:4381
 adb -s "$serial" shell settings put secure show_ime_with_hard_keyboard 1
-adb -s "$serial" shell am start -a android.intent.action.VIEW \
-  -d 'lucidity-dev://expo-development-client/?url=http%3A%2F%2Flocalhost%3A4381' com.lucidity.app.dev
+# The plain debug build uses the Gradle-configured Metro port, not Expo's
+# development-client URL handling (expo-dev-client is not installed).
+adb -s "$serial" shell am start -W -n com.lucidity.app.dev/.MainActivity
 python3 apps/mobile/scripts/code-empty-preview/android-check.py "$serial" .context/code-keyboard/android
