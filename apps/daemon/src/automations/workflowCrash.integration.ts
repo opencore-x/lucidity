@@ -12,6 +12,8 @@ const steps = ['Collect context', 'Generate briefing', 'Save briefing', 'Publish
 const effect = (key: string) => ['Deliver notification', 'Update memory'].includes(key);
 const run: AutomationRun = { id: 'run', jobId: 'builtin:briefing', jobName: 'Briefing', stage: 'builtin', trigger: 'scheduled', status: 'running', startedAt: '2026-10-06T10:00:00.000Z', summary: '', directions: [], feedback: [], workflow: { version: 1, attempts: 1, steps: [], possibleAdditionalCost: false } };
 
+// This subprocess-heavy suite has a separate file-level budget in test:crash.
+// Each child still has a 10-second timeout.
 // Kill at each journal transition, immediately before COMMIT or immediately after it.
 // Side effects have their own file so the next process can prove whether they repeated.
 for (const key of steps) for (const status of ['running', 'completed']) for (const boundary of ['before', 'after'])
