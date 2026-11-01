@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile... --filter @lucidity/db...
       - run: pnpm --filter @lucidity/shared --filter @lucidity/db build
       - run: node scripts/prerelease/prepare-native.mjs ios
       - run: pnpm --filter @lucidity/mobile exec expo prebuild --platform ios --no-install
@@ -79,7 +79,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile... --filter @lucidity/db...
       - run: pnpm --filter @lucidity/shared --filter @lucidity/db build
       - run: node scripts/prerelease/prepare-native.mjs android
       - run: pnpm --filter @lucidity/mobile exec expo prebuild --platform android --no-install
