@@ -79,6 +79,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile... --filter @lucidity/db...
       - run: pnpm --filter @lucidity/shared --filter @lucidity/db build
       - run: node scripts/prerelease/prepare-native.mjs android
