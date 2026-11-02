@@ -81,6 +81,9 @@ export interface DaemonConfig {
   scheduledWork?: boolean;
   chatProvider?: 'claude' | 'codex';
   codeProvider?: 'claude' | 'codex';
+  /** Whether background jobs may use the other provider when theirs is signed out or out of
+   *  allowance. Default: false, because their text and billing move with them. */
+  backgroundFallback?: boolean;
   /** Lucidity API key, `luc_…`. */
   apiKey: string;
   /** API base URL. Default: `http://localhost:3001`. */
@@ -161,6 +164,7 @@ const EXAMPLE = `{
   "weeklyReviewDay": "sun",       // optional; sun..sat or 0-6
   "weeklyReviewTime": "18:00",    // optional; HH:MM
   "allowInPlace": true,           // optional; may the phone code in a live checkout, not a worktree?
+  "backgroundFallback": false,    // optional; may background jobs use the other AI provider if theirs is unavailable?
   "capabilities": {               // optional; Lucid's chat tools — all OFF by default
     "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
     "memory": false,              //   let Lucid update its own long-term memory
@@ -385,6 +389,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     briefingTime,
     chatProvider,
     codeProvider,
+    backgroundFallback: obj['backgroundFallback'] === true,
     chatModel,
     chatEffort,
     codeModel,
@@ -416,6 +421,7 @@ const EDITABLE_KEYS = [
   'sttModel',
   'chatProvider',
   'codeProvider',
+  'backgroundFallback',
   'chatModel',
   'chatEffort',
   'codeModel',
@@ -442,6 +448,7 @@ export function configView(config: DaemonConfig): DaemonConfigView {
     sttModel: config.sttModel ?? DEFAULT_SPEECH_MODEL,
     chatProvider: config.chatProvider ?? 'claude',
     codeProvider: config.codeProvider ?? 'claude',
+    backgroundFallback: config.backgroundFallback === true,
     chatModel: config.chatModel,
     chatEffort: config.chatEffort,
     codeModel: config.codeModel,
@@ -643,6 +650,8 @@ export function applyPatchInMemory(
     config.chatProvider = patch.chatProvider;
   if (patch.codeProvider !== undefined)
     config.codeProvider = patch.codeProvider;
+  if (patch.backgroundFallback !== undefined)
+    config.backgroundFallback = patch.backgroundFallback;
   if (patch.chatModel !== undefined) config.chatModel = patch.chatModel;
   if (patch.chatEffort !== undefined) config.chatEffort = patch.chatEffort;
   if (patch.codeModel !== undefined) config.codeModel = patch.codeModel;
