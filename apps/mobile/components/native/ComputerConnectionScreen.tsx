@@ -259,12 +259,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
               <Spacer />
             </HStack>
             {primary ? (
-              <ActionRow
-                label={primary.label}
-                systemImage={primary.opensChat ? 'bubble.left.and.bubble.right' : undefined}
-                accent={accent}
-                onPress={primary.onPress}
-              />
+              <ActionRow label={primary.label} accent={accent} onPress={primary.onPress} />
             ) : null}
             <DisclosureGroup
               isExpanded={showDetails || phoneOffline}
@@ -414,13 +409,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
           ) : null}
 
           <Section>
-            <NavRow
-              systemImage="bubble.left.and.bubble.right"
-              label="Conversations & drafts"
-              accent={accent}
-              chevron={chevron}
-              onPress={() => router.push('/ask-lucid')}
-            />
             <NavRow
               systemImage="clock.arrow.circlepath"
               label="Automations"

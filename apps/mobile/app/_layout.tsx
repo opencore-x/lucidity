@@ -31,6 +31,7 @@ import { GlobalTaskSheet } from '@/components/TaskSheet/GlobalTaskSheet';
 import { GlobalProjectSheet } from '@/components/ProjectSheet/GlobalProjectSheet';
 import { GlobalRequestSheet } from '@/components/RequestSheet/GlobalRequestSheet';
 import { GlobalModelSheet } from '@/components/native/GlobalModelSheet';
+import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { UsageSheet } from '@/components/usage/UsageSheet';
 import { HandlePromptSheet } from '@/components/handle-prompt/HandlePromptSheet';
 import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
@@ -159,7 +160,6 @@ function Routes() {
           <Stack.Screen name="ai-features" options={{ title: 'AI features', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="account/delete" options={{ title: 'Delete account', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="connect-computer" options={{ title: 'Connect a computer' }} />
-          <Stack.Screen name="ask-lucid" options={{ title: 'Ask Lucid' }} />
           <Stack.Screen name="welcome" options={{ headerShown: false }} />
           <Stack.Screen name="lucid/[id]" options={{ title: 'Private reply', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="repository-routing/[id]" options={{ title: 'Repository', headerBackButtonDisplayMode: 'minimal' }} />
@@ -275,6 +275,7 @@ function Routes() {
       {isSignedIn && <GlobalProjectSheet />}
       {isSignedIn && <GlobalRequestSheet />}
       {isSignedIn && <GlobalModelSheet />}
+      {isSignedIn && <TranscriptSheet />}
       {isSignedIn && <HandlePromptSheet />}
       {isSignedIn && <UsageSheet />}
       {/* Above every screen, pushed ones included, so it stays up while an instruction
