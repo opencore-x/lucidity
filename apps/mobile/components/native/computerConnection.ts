@@ -132,7 +132,7 @@ export function useComputerConnection() {
     ? { label: 'Continue without a computer', onPress: enterApp, opensChat: false }
     : availability.canSend
       ? { label: 'Open chat', onPress: () => router.push('/ask-lucid'), opensChat: true }
-      : { label: 'Back to Lucidity', onPress: close, opensChat: false };
+      : null;
 
   const refreshProvider = async (provider: ComputerProvider) => {
     if (checking) return;

@@ -221,7 +221,13 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         <List modifiers={[listStyle('insetGrouped'), padding({ horizontal: gutter })]}>
           <Section
-            footer={<Text>{summary}</Text>}
+            footer={
+              <Text>
+                {phoneOffline
+                  ? `${summary} Check your phone’s network connection, then try again.`
+                  : summary}
+              </Text>
+            }
             modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}>
             <HStack spacing={14} modifiers={[padding({ vertical: 4 })]}>
               <Image
@@ -252,12 +258,40 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
               </VStack>
               <Spacer />
             </HStack>
-            <ActionRow
-              label={primary.label}
-              systemImage={primary.opensChat ? 'bubble.left.and.bubble.right' : undefined}
-              accent={accent}
-              onPress={primary.onPress}
-            />
+            {primary ? (
+              <ActionRow
+                label={primary.label}
+                systemImage={primary.opensChat ? 'bubble.left.and.bubble.right' : undefined}
+                accent={accent}
+                onPress={primary.onPress}
+              />
+            ) : null}
+            <DisclosureGroup
+              isExpanded={showDetails || phoneOffline}
+              onIsExpandedChange={setShowDetails}>
+              <DisclosureGroup.Label>
+                <HStack spacing={12}>
+                  <Image
+                    systemName="antenna.radiowaves.left.and.right"
+                    size={17}
+                    color={accent}
+                    modifiers={[frame({ width: 26, alignment: 'center' })]}
+                  />
+                  <Text>Connection</Text>
+                  <Spacer />
+                  <Text modifiers={[foregroundStyle(phoneColor), lineLimit(1)]}>{phoneStatus}</Text>
+                </HStack>
+              </DisclosureGroup.Label>
+              <ValueRow label="Account services" value={accountServices} />
+              <ValueRow label="AI connection" value={aiConnection} />
+              {lastSeen ? <ValueRow label="Computer last seen" value={lastSeen} /> : null}
+              <ActionRow
+                label={retrying ? 'Checking…' : 'Retry connection'}
+                accent={accent}
+                busy={retrying}
+                onPress={() => void retryConnection()}
+              />
+            </DisclosureGroup>
           </Section>
 
           {presence?.runtime ? (
@@ -378,40 +412,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
               />
             </Section>
           ) : null}
-
-          <Section
-            footer={
-              phoneOffline ? (
-                <Text>Check your phone’s network connection, then try again.</Text>
-              ) : undefined
-            }>
-            <DisclosureGroup
-              isExpanded={showDetails || phoneOffline}
-              onIsExpandedChange={setShowDetails}>
-              <DisclosureGroup.Label>
-                <HStack spacing={12}>
-                  <Image
-                    systemName="antenna.radiowaves.left.and.right"
-                    size={17}
-                    color={accent}
-                    modifiers={[frame({ width: 26, alignment: 'center' })]}
-                  />
-                  <Text>Connection</Text>
-                  <Spacer />
-                  <Text modifiers={[foregroundStyle(phoneColor), lineLimit(1)]}>{phoneStatus}</Text>
-                </HStack>
-              </DisclosureGroup.Label>
-              <ValueRow label="Account services" value={accountServices} />
-              <ValueRow label="AI connection" value={aiConnection} />
-              {lastSeen ? <ValueRow label="Computer last seen" value={lastSeen} /> : null}
-              <ActionRow
-                label={retrying ? 'Checking…' : 'Retry connection'}
-                accent={accent}
-                busy={retrying}
-                onPress={() => void retryConnection()}
-              />
-            </DisclosureGroup>
-          </Section>
 
           <Section>
             <NavRow
