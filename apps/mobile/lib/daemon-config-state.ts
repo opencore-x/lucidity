@@ -26,6 +26,7 @@ export interface DaemonConfigState {
   setModel: (role: ModelRole, model: string, option?: AgentModelOption) => void;
   setProvider: (role: ModelRole, provider: 'claude' | 'codex') => void;
   setEffort: (role: ModelRole, effort: Effort) => void;
+  setBackgroundFallback: (enabled: boolean) => void;
 }
 
 /** Confirm one edit at a time. A stale read or previous account's reply cannot
@@ -116,6 +117,9 @@ export function daemonConfigState(deps: {
           [MODEL_KEY[role]]: model,
           [EFFORT_KEY[role]]: effortForModel(option, roleEffort(config, role)),
         });
+      },
+      setBackgroundFallback(enabled) {
+        if (get().config?.backgroundFallback !== enabled) update({ backgroundFallback: enabled });
       },
       setEffort(role, effort) {
         const config = get().config;

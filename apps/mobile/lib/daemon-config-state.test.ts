@@ -126,3 +126,12 @@ test('account changes invalidate writes, and provider changes reset model and ef
   assert.equal(f.store.getState().config, null);
   assert.equal(f.store.getState().saving, false);
 });
+
+test('the background fallback setting saves on its own and skips an unchanged value', () => {
+  const { store, writes } = fixture();
+  store.getState().setBackgroundFallback(true);
+  assert.deepEqual(writes[0]!.patch, { backgroundFallback: true });
+  writes[0]!.success({ ...config, backgroundFallback: true });
+  store.getState().setBackgroundFallback(true);
+  assert.equal(writes.length, 1);
+});

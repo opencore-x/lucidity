@@ -12,6 +12,7 @@ import {
   VStack,
   Spacer,
   Picker,
+  Toggle,
   ProgressView,
   DisclosureGroup,
 } from '@expo/ui/swift-ui';
@@ -24,6 +25,7 @@ import {
   font,
   foregroundStyle,
   frame,
+  labelsHidden,
   lineLimit,
   listSectionMargins,
   listStyle,
@@ -41,6 +43,8 @@ import { getSharedRoomClient } from '@/lib/roomClient';
 import { HeaderGlassButton } from './HeaderGlassButton';
 import { useComputerSpeech } from './ComputerSpeechSettings';
 import {
+  FALLBACK_FOOTER,
+  FALLBACK_LABEL,
   MODELS_FOOTER,
   PROVIDERS,
   READ_ONLY_DETAIL,
@@ -51,6 +55,7 @@ import {
   openSetupGuide,
   providerLabel,
   providerSummary,
+  roleValue,
   useComputerConnection,
 } from './computerConnection';
 
@@ -188,6 +193,10 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
     retryConnection,
     providerRoles,
     providersFooter,
+    usedFor,
+    switchedJobs,
+    backgroundFallback,
+    setBackgroundFallback,
     phoneStatus,
     accountServices,
     aiConnection,
@@ -196,6 +205,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
   const speech = useComputerSpeech();
   const [showSetup, setShowSetup] = React.useState(false);
   const [showDetails, setShowDetails] = React.useState(false);
+  const [showUsedFor, setShowUsedFor] = React.useState(false);
 
   const statusColor = connected ? green : connectionAttention ? orange : MUTED;
   const phoneColor = phoneOnline ? green : phoneOffline ? orange : MUTED;
@@ -351,6 +361,55 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
                   </HStack>
                 );
               })}
+            </Section>
+          ) : null}
+
+          {presence?.runtime && usedFor ? (
+            <Section footer={<Text>{FALLBACK_FOOTER}</Text>}>
+              <DisclosureGroup
+                isExpanded={showUsedFor || switchedJobs > 0}
+                onIsExpandedChange={setShowUsedFor}>
+                <DisclosureGroup.Label>
+                  <HStack spacing={12}>
+                    <Image
+                      systemName="list.bullet"
+                      size={17}
+                      color={accent}
+                      modifiers={[frame({ width: 26, alignment: 'center' })]}
+                    />
+                    <Text>What uses which AI</Text>
+                    <Spacer />
+                    {switchedJobs > 0 ? (
+                      <Text modifiers={[foregroundStyle(orange), lineLimit(1)]}>
+                        {`${switchedJobs} switched`}
+                      </Text>
+                    ) : null}
+                  </HStack>
+                </DisclosureGroup.Label>
+                {usedFor.map((role) => (
+                  <ValueRow
+                    key={role.id}
+                    label={role.label}
+                    value={roleValue(role)}
+                    color={role.fallback ? orange : MUTED}
+                  />
+                ))}
+              </DisclosureGroup>
+              <HStack spacing={12}>
+                <Image
+                  systemName="arrow.left.arrow.right"
+                  size={17}
+                  color={accent}
+                  modifiers={[frame({ width: 26, alignment: 'center' })]}
+                />
+                <Text>{FALLBACK_LABEL}</Text>
+                <Spacer />
+                <Toggle
+                  isOn={backgroundFallback}
+                  onIsOnChange={setBackgroundFallback}
+                  modifiers={[labelsHidden(), disabled(!configAvailability.canSend)]}
+                />
+              </HStack>
             </Section>
           ) : null}
 
