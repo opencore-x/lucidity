@@ -168,53 +168,117 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
         }}
       />
 
-      <View style={{ ...card, padding: 20, gap: 18 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-          <View
-            style={{
-              width: 56,
-              height: 56,
-              borderRadius: 18,
-              backgroundColor: s.cardRaised,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}>
-            <Laptop size={28} color={s.foreground} strokeWidth={1.5} />
+      <View style={{ ...card, overflow: 'hidden' }}>
+        <View style={{ padding: 20, gap: 18 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+            <View
+              style={{
+                width: 56,
+                height: 56,
+                borderRadius: 18,
+                backgroundColor: s.cardRaised,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}>
+              <Laptop size={28} color={s.foreground} strokeWidth={1.5} />
+            </View>
+            <View style={{ flex: 1, gap: 9 }}>
+              <Text selectable style={{ color: s.foreground, fontSize: 22, fontWeight: '600' }}>
+                {title}
+              </Text>
+              {!neverPaired ? (
+                pill(connectionLabel, connected, connectionAttention)
+              ) : (
+                <Text style={mutedText}>A computer is optional</Text>
+              )}
+            </View>
           </View>
-          <View style={{ flex: 1, gap: 9 }}>
-            <Text selectable style={{ color: s.foreground, fontSize: 22, fontWeight: '600' }}>
-              {title}
-            </Text>
-            {!neverPaired ? (
-              pill(connectionLabel, connected, connectionAttention)
-            ) : (
-              <Text style={mutedText}>A computer is optional</Text>
-            )}
-          </View>
+          <Text selectable style={{ ...mutedText, fontSize: 15, lineHeight: 22 }}>
+            {summary}
+          </Text>
+          {primary ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={primary.onPress}
+              android_ripple={{ color: '#8E8E9355' }}
+              style={{
+                backgroundColor: s.accent,
+                borderRadius: 100,
+                minHeight: 48,
+                padding: 13,
+                flexDirection: 'row',
+                justifyContent: 'center',
+                alignItems: 'center',
+                gap: 8,
+                overflow: 'hidden',
+              }}>
+              <Text style={{ color: s.background, fontSize: 16, fontWeight: '600' }}>
+                {primary.label}
+              </Text>
+              {primary.opensChat ? <ArrowUpRight size={18} color={s.background} /> : null}
+            </Pressable>
+          ) : null}
         </View>
-        <Text selectable style={{ ...mutedText, fontSize: 15, lineHeight: 22 }}>
-          {summary}
-        </Text>
+        {separator}
         <Pressable
           accessibilityRole="button"
-          onPress={primary.onPress}
-          android_ripple={{ color: '#8E8E9355' }}
+          accessibilityState={{ expanded: showDetails }}
+          onPress={() => setShowDetails(!showDetails)}
+          android_ripple={{ color: '#8E8E9333' }}
           style={{
-            backgroundColor: s.accent,
-            borderRadius: 100,
-            minHeight: 48,
-            padding: 13,
+            minHeight: 64,
+            padding: 16,
             flexDirection: 'row',
-            justifyContent: 'center',
             alignItems: 'center',
-            gap: 8,
-            overflow: 'hidden',
+            gap: 12,
           }}>
-          <Text style={{ color: s.background, fontSize: 16, fontWeight: '600' }}>
-            {primary.label}
-          </Text>
-          {primary.opensChat ? <ArrowUpRight size={18} color={s.background} /> : null}
+          <Smartphone size={20} color={s.muted} />
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={{ color: s.foreground, fontSize: 16 }}>Connection details</Text>
+            <Text
+              style={{
+                ...mutedText,
+                color: phoneOnline ? c.good : phoneOffline ? c.warning : s.muted,
+              }}>
+              {phoneStatus}
+            </Text>
+          </View>
+          {showDetails ? (
+            <ChevronDown size={18} color={s.muted} />
+          ) : (
+            <ChevronRight size={18} color={s.muted} />
+          )}
         </Pressable>
+        {showDetails || phoneOffline ? (
+          <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 10 }}>
+            <Text selectable style={mutedText}>
+              Account services · {accountServices}
+            </Text>
+            <Text selectable style={mutedText}>
+              AI connection · {aiConnection}
+            </Text>
+            {lastSeen ? (
+              <Text selectable style={mutedText}>
+                Computer last seen {lastSeen}
+              </Text>
+            ) : null}
+            {phoneOffline ? (
+              <Text style={mutedText}>Check your phone’s network connection, then try again.</Text>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: retrying, busy: retrying }}
+              disabled={retrying}
+              onPress={() => {
+                void retryConnection();
+              }}
+              style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: s.accent, fontSize: 15, fontWeight: '600' }}>
+                {retrying ? 'Checking…' : 'Retry connection'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
 
       {presence?.runtime ? (
@@ -325,68 +389,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
           )}
         </View>
       ) : null}
-
-      <View style={card}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showDetails }}
-          onPress={() => setShowDetails(!showDetails)}
-          android_ripple={{ color: '#8E8E9333' }}
-          style={{
-            minHeight: 64,
-            padding: 16,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-          }}>
-          <Smartphone size={20} color={s.muted} />
-          <View style={{ flex: 1, gap: 3 }}>
-            <Text style={{ color: s.foreground, fontSize: 16 }}>Connection details</Text>
-            <Text
-              style={{
-                ...mutedText,
-                color: phoneOnline ? c.good : phoneOffline ? c.warning : s.muted,
-              }}>
-              {phoneStatus}
-            </Text>
-          </View>
-          {showDetails ? (
-            <ChevronDown size={18} color={s.muted} />
-          ) : (
-            <ChevronRight size={18} color={s.muted} />
-          )}
-        </Pressable>
-        {showDetails || phoneOffline ? (
-          <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 10 }}>
-            <Text selectable style={mutedText}>
-              Account services · {accountServices}
-            </Text>
-            <Text selectable style={mutedText}>
-              AI connection · {aiConnection}
-            </Text>
-            {lastSeen ? (
-              <Text selectable style={mutedText}>
-                Computer last seen {lastSeen}
-              </Text>
-            ) : null}
-            {phoneOffline ? (
-              <Text style={mutedText}>Check your phone’s network connection, then try again.</Text>
-            ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: retrying, busy: retrying }}
-              disabled={retrying}
-              onPress={() => {
-                void retryConnection();
-              }}
-              style={{ minHeight: 44, justifyContent: 'center' }}>
-              <Text style={{ color: s.accent, fontSize: 15, fontWeight: '600' }}>
-                {retrying ? 'Checking…' : 'Retry connection'}
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
 
       <View style={card}>
         {row('Conversations & drafts', <History size={20} color={s.muted} />, () =>
