@@ -415,6 +415,7 @@ test('saved subscription logins omit token sources; API and ambiguous auth still
     'Claude Max',
     'Claude Team',
     'Claude Enterprise',
+    'Claude Ultra',
   ])
     requireClaudeSubscription({ apiProvider: 'firstParty', subscriptionType });
   requireClaudeSubscription({
@@ -424,6 +425,8 @@ test('saved subscription logins omit token sources; API and ambiguous auth still
   for (const account of [
     { apiProvider: 'firstParty' as const },
     { apiProvider: 'firstParty' as const, subscriptionType: 'Claude API' },
+    { apiProvider: 'firstParty' as const, subscriptionType: 'Claude' },
+    { apiProvider: 'bedrock' as const, subscriptionType: 'Claude Ultra' },
     { apiProvider: 'firstParty' as const, tokenSource: 'anthropic-profile' },
     {
       apiProvider: 'firstParty' as const,
