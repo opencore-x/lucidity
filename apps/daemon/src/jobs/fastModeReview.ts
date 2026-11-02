@@ -113,7 +113,8 @@ export async function runFastModeReview(deps: {
       formatCommandEvents(events),
       `Open issues filed before: ${JSON.stringify(openIssues.map(({ key, title }) => ({ key, title })))}`,
     ].join('\n\n'),
-    model: MODEL,
+    // Scoped to Claude: on another provider the job uses that provider's configured model.
+    modelPreferences: { provider: 'claude', model: MODEL, effort: 'auto' },
     timeoutMs: TIMEOUT_MS,
     // Read-only, in plan mode: the review names changes, it never makes them.
     ...(deps.repoRoot ? { cwd: deps.repoRoot, permissionMode: 'plan', readTools: ['Read', 'Glob', 'Grep'] } : { noTools: true }),
