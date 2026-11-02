@@ -27,13 +27,15 @@ const isFigmaFile = (value: string) => {
 };
 export const AutomationScheduleSchema = z.object({
   frequency: z
-    .enum(['manual', 'daily', 'weekdays', 'weekly', 'interval'])
+    .enum(['manual', 'daily', 'weekdays', 'weekly', 'monthly', 'interval'])
     .default('weekly'),
   time: z
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
     .default('10:00'),
   dayOfWeek: z.number().int().min(0).max(6).default(0),
+  // Stops at 28 so a monthly job runs every month instead of skipping the short ones.
+  dayOfMonth: z.number().int().min(1).max(28).optional(),
   everyHours: z
     .number()
     .int()

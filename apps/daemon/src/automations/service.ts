@@ -23,7 +23,9 @@ export function nextOccurrence(
   const expression =
     schedule.frequency === 'interval'
       ? `0 */${schedule.everyHours} * * *`
-      : `${minute} ${hour} * * ${schedule.frequency === 'weekly' ? schedule.dayOfWeek : schedule.frequency === 'weekdays' ? '1-5' : '*'}`;
+      : schedule.frequency === 'monthly'
+        ? `${minute} ${hour} ${schedule.dayOfMonth ?? 1} * *`
+        : `${minute} ${hour} * * ${schedule.frequency === 'weekly' ? schedule.dayOfWeek : schedule.frequency === 'weekdays' ? '1-5' : '*'}`;
   const cron = new Cron(expression, {
     timezone: schedule.timezone,
     paused: true,

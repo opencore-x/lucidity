@@ -538,3 +538,16 @@ test('update pause rejects manual mutations but lets cancellation drain the acti
   assert.equal(f.store.run(runId!).status, 'cancelled');
   await assert.rejects(f.service.command({ action: 'cancel', runId }), /paused/);
 });
+
+test('a monthly schedule runs on its day, and on the first by default', () => {
+  const schedule = { frequency: 'monthly', time: '10:00', dayOfWeek: 0, everyHours: 4, timezone: 'Asia/Kolkata' } as const;
+  assert.equal(
+    nextOccurrence({ ...schedule, dayOfMonth: 20 }, new Date('2026-11-02T00:00:00Z')),
+    '2026-11-20T04:30:00.000Z',
+  );
+  assert.equal(
+    nextOccurrence({ ...schedule, dayOfMonth: 20 }, new Date('2026-11-20T05:00:00Z')),
+    '2026-12-20T04:30:00.000Z',
+  );
+  assert.equal(nextOccurrence(schedule, new Date('2026-11-02T00:00:00Z')), '2026-12-01T04:30:00.000Z');
+});

@@ -149,7 +149,7 @@ export function ScheduleFields({
   return (
     <View style={{ gap: 12 }}>
       <View style={row}>
-        {(['manual', 'daily', 'weekdays', 'weekly', 'interval'] as const).map((frequency) => (
+        {(['manual', 'daily', 'weekdays', 'weekly', 'monthly', 'interval'] as const).map((frequency) => (
           <Action
             key={frequency}
             label={
@@ -158,6 +158,7 @@ export function ScheduleFields({
                 daily: 'Daily',
                 weekdays: 'Weekdays',
                 weekly: 'Weekly',
+                monthly: 'Monthly',
                 interval: 'Every few hours',
               }[frequency]
             }
@@ -179,6 +180,14 @@ export function ScheduleFields({
             />
           ))}
         </View>
+      )}
+      {value.frequency === 'monthly' && (
+        <Field
+          label="Day of the month · 1 to 28"
+          value={String(value.dayOfMonth ?? 1)}
+          keyboardType="number-pad"
+          onChangeText={(text) => onChange({ ...value, dayOfMonth: Number(text) })}
+        />
       )}
       {value.frequency !== 'manual' &&
         (value.frequency === 'interval' ? (

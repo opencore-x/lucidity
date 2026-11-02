@@ -27,9 +27,14 @@ export const runRoute = (id: string) => `/automation-run/${encodeURIComponent(id
 export const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const INTERVAL_HOURS = [1, 2, 3, 4, 6, 8, 12] as const;
 
+export function ordinal(day: number) {
+  const suffix = day % 10 === 1 && day !== 11 ? 'st' : day % 10 === 2 && day !== 12 ? 'nd' : day % 10 === 3 && day !== 13 ? 'rd' : 'th';
+  return `${day}${suffix}`;
+}
+
 export function scheduleLabel(schedule: AutomationSchedule) {
   if (schedule.frequency === 'manual') return 'Run manually';
-  return `${schedule.frequency === 'weekly' ? `Every ${days[schedule.dayOfWeek]} at ${schedule.time}` : schedule.frequency === 'weekdays' ? `Weekdays at ${schedule.time}` : schedule.frequency === 'daily' ? `Daily at ${schedule.time}` : `Every ${schedule.everyHours} hours`} · ${schedule.timezone}`;
+  return `${schedule.frequency === 'weekly' ? `Every ${days[schedule.dayOfWeek]} at ${schedule.time}` : schedule.frequency === 'monthly' ? `Monthly on the ${ordinal(schedule.dayOfMonth ?? 1)} at ${schedule.time}` : schedule.frequency === 'weekdays' ? `Weekdays at ${schedule.time}` : schedule.frequency === 'daily' ? `Daily at ${schedule.time}` : `Every ${schedule.everyHours} hours`} · ${schedule.timezone}`;
 }
 
 export function useAutomationRefresh(runId?: string) {
@@ -89,7 +94,9 @@ export function shortSchedule(schedule: AutomationSchedule) {
           ? `Weekdays at ${time}`
           : schedule.frequency === 'weekly'
             ? `${days[schedule.dayOfWeek]}s at ${time}`
-            : `Every ${schedule.everyHours} h`;
+            : schedule.frequency === 'monthly'
+              ? `${ordinal(schedule.dayOfMonth ?? 1)} of each month at ${time}`
+              : `Every ${schedule.everyHours} h`;
   if (schedule.frequency === 'manual' || sameZoneAsPhone(schedule.timezone)) return base;
   return `${base} · ${schedule.timezone.split('/').pop()?.replaceAll('_', ' ')}`;
 }
