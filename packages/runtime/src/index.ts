@@ -84,6 +84,8 @@ export { CODEX_RUNTIME_VERSION } from './executor/codexRpc.js';
 export { ProviderRouter, encodeSession, decodeSession } from './executor/providerRouter.js';
 export type { AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
 export { HealthAwareExecutor, providerFailure } from './executor/health.js';
+export { ProviderFallback } from './executor/fallback.js';
+export type { ProviderMove } from './executor/fallback.js';
 export { ExecutionOwnership, OwnedExecutor } from './executor/ownership.js';
 
 // Bounded decisions, independent of subscription-backed chat/coding executors.
