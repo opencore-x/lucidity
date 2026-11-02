@@ -28,6 +28,7 @@ import { useCardColors } from '@/components/native/deck/useCardColors';
 import { notesBackend } from '@/lib/notes';
 import { tasksApi } from '@/api/tasks';
 import { useSheetStore } from '@/stores/sheetStore';
+import { useTranscriptSheetStore } from '@/stores/transcriptSheetStore';
 import { FONTS } from '@/lib/fonts';
 import { monthTimeframe, goalDurationLabel } from '@/lib/goals';
 import { goalDiscussion } from '@/lib/goalDiscussion';
@@ -540,7 +541,7 @@ function ExistingGoalScreen({ id, initialSection }: { id: string; initialSection
                 onPress={() => {
                   const discussion = goalDiscussion(detail.goal, check, detail.links);
                   lucid.ask(discussion.prompt, { context: discussion.context });
-                  router.push('/ask-lucid');
+                  useTranscriptSheetStore.getState().show();
                 }}
               />
             </StudioPanel>

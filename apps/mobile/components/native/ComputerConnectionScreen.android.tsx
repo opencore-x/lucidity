@@ -215,7 +215,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
               <Text style={{ color: s.background, fontSize: 16, fontWeight: '600' }}>
                 {primary.label}
               </Text>
-              {primary.opensChat ? <ArrowUpRight size={18} color={s.background} /> : null}
             </Pressable>
           ) : null}
         </View>
@@ -391,10 +390,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
       ) : null}
 
       <View style={card}>
-        {row('Conversations & drafts', <History size={20} color={s.muted} />, () =>
-          router.push('/ask-lucid')
-        )}
-        {separator}
         {row('Automations', <History size={20} color={s.muted} />, () =>
           router.push('/automations' as Href)
         )}

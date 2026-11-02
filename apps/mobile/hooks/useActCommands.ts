@@ -69,6 +69,7 @@ import {
 } from '@/lib/quickAdd';
 import { toSpeakable } from '@/lib/voice/speakable';
 import { useSheetStore } from '@/stores/sheetStore';
+import { useTranscriptSheetStore } from '@/stores/transcriptSheetStore';
 import type { FastHandoff } from '@/lib/fastHandoff';
 import { commandReminderChange } from '@/lib/commandReminder';
 
@@ -567,6 +568,10 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
             const me = queryClient.getQueryData<Me>(['me']) ?? (await meApi.get());
             if (!me.handle) throw new Error('Pick a handle in Settings first, and your profile will be there.');
             router.navigate(`/profile/${me.handle}` as Href);
+            return {};
+          }
+          if (step.destination === 'ask_lucid') {
+            useTranscriptSheetStore.getState().show();
             return {};
           }
           router.navigate(PLACE_ROUTES[step.destination] as Href);

@@ -129,10 +129,8 @@ export function useComputerConnection() {
     router.replace('/(tabs)/(dashboard)');
   };
   const primary = neverPaired
-    ? { label: 'Continue without a computer', onPress: enterApp, opensChat: false }
-    : availability.canSend
-      ? { label: 'Open chat', onPress: () => router.push('/ask-lucid'), opensChat: true }
-      : null;
+    ? { label: 'Continue without a computer', onPress: enterApp }
+    : null;
 
   const refreshProvider = async (provider: ComputerProvider) => {
     if (checking) return;
