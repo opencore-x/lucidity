@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Alert, Linking } from 'react-native';
 import { useRouter } from 'expo-router';
-import type { ComputerProvider, ProviderHealth } from '@lucidity/shared';
+import type { ComputerProvider, ProviderHealth, ProviderRole } from '@lucidity/shared';
 import { apiFetch } from '@/api/client';
 import { useApiNetworkStore } from '@/stores/apiNetworkStore';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
@@ -52,13 +52,24 @@ export function providerSummary(health: ProviderHealth) {
   };
 }
 
+export function roleValue(role: ProviderRole) {
+  if (!role.provider) return 'Set per automation';
+  const label = providerLabel(role.provider);
+  if (!role.fallback) return label;
+  const from = providerLabel(role.fallback.from);
+  return `${label}, ${from} ${role.fallback.reason === 'login' ? 'signed out' : 'out of quota'}`;
+}
+
 export const SETUP_INTRO =
   'Install Lucidity on your computer, connect this account, and sign in to Claude or Codex. Choose which workspaces it can access.';
 export const SETUP_COMMAND = 'npm install -g @opencorelabs/lucidity\nlucidity --help';
 export const SETUP_REQUIREMENTS =
   'Requires Node.js 22 or newer. Keep Lucidity running on your computer for AI work.';
 export const MODELS_FOOTER =
-  'Existing conversations keep their provider. Providers and billing never switch automatically.';
+  'Existing conversations keep their provider. Chat and coding never switch provider automatically.';
+export const FALLBACK_LABEL = 'Switch if one is unavailable';
+export const FALLBACK_FOOTER =
+  'When on, background jobs like Journal and the daily briefing use the other provider if theirs is signed out or out of quota. Their text, including your journal, goes to that provider and uses its subscription.';
 export const READ_ONLY_DETAIL = 'Another device currently controls AI requests.';
 export const STALE_PROVIDERS = 'Last reported by your computer. Reconnect to refresh.';
 
@@ -162,6 +173,12 @@ export function useComputerConnection() {
     }
   };
 
+  const usedFor = config?.providerRoles ?? null;
+  const switchedJobs = usedFor?.filter((role) => role.fallback).length ?? 0;
+  const backgroundFallback = config?.backgroundFallback === true;
+  const setBackgroundFallback = (enabled: boolean) =>
+    useDaemonConfigStore.getState().setBackgroundFallback(enabled);
+
   const defaults = presence?.runtime?.defaults;
   const chatProvider = config?.chatProvider ?? defaults?.chat;
   const codeProvider = config?.codeProvider ?? defaults?.code;
@@ -215,6 +232,10 @@ export function useComputerConnection() {
     retryConnection,
     providerRoles,
     providersFooter,
+    usedFor,
+    switchedJobs,
+    backgroundFallback,
+    setBackgroundFallback,
     phoneStatus,
     accountServices,
     aiConnection,

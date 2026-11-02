@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { Stack, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -10,6 +10,7 @@ import {
   Code2,
   History,
   Laptop,
+  List,
   MessageCircle,
   Plus,
   RefreshCw,
@@ -26,6 +27,8 @@ import { READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { SURFACES } from '@/lib/androidTheme';
 import { ComputerSpeechSettings } from './ComputerSpeechSettings';
 import {
+  FALLBACK_FOOTER,
+  FALLBACK_LABEL,
   MODELS_FOOTER,
   PROVIDERS,
   READ_ONLY_DETAIL,
@@ -36,6 +39,7 @@ import {
   openSetupGuide,
   providerLabel,
   providerSummary,
+  roleValue,
   useComputerConnection,
 } from './computerConnection';
 
@@ -76,6 +80,10 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
     retryConnection,
     providerRoles,
     providersFooter,
+    usedFor,
+    switchedJobs,
+    backgroundFallback,
+    setBackgroundFallback,
     phoneStatus,
     accountServices,
     aiConnection,
@@ -83,6 +91,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
   } = useComputerConnection();
   const [showSetup, setShowSetup] = React.useState(false);
   const [showDetails, setShowDetails] = React.useState(false);
+  const [showUsedFor, setShowUsedFor] = React.useState(false);
 
   const card = {
     backgroundColor: s.card,
@@ -362,6 +371,82 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
           <Text style={{ ...mutedText, paddingHorizontal: 4, fontSize: 12, lineHeight: 18 }}>
             {providersFooter}
           </Text>
+          {usedFor ? (
+            <>
+              <View style={card}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: showUsedFor || switchedJobs > 0 }}
+                  onPress={() => setShowUsedFor(!showUsedFor)}
+                  android_ripple={{ color: '#8E8E9333' }}
+                  style={{
+                    minHeight: 56,
+                    padding: 16,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                  }}>
+                  <List size={20} color={s.foreground} />
+                  <Text style={{ flex: 1, color: s.foreground, fontSize: 16 }}>
+                    What uses which AI
+                  </Text>
+                  {switchedJobs > 0 ? (
+                    <Text style={{ ...mutedText, color: c.warning }}>{switchedJobs} switched</Text>
+                  ) : null}
+                  {showUsedFor || switchedJobs > 0 ? (
+                    <ChevronDown size={18} color={s.muted} />
+                  ) : (
+                    <ChevronRight size={18} color={s.muted} />
+                  )}
+                </Pressable>
+                {showUsedFor || switchedJobs > 0 ? (
+                  <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 10 }}>
+                    {usedFor.map((role) => (
+                      <View
+                        key={role.id}
+                        style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                        <Text style={{ color: s.foreground, fontSize: 15 }}>{role.label}</Text>
+                        <Text
+                          selectable
+                          style={{
+                            ...mutedText,
+                            flexShrink: 1,
+                            textAlign: 'right',
+                            color: role.fallback ? c.warning : s.muted,
+                          }}>
+                          {roleValue(role)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+                {separator}
+                <View
+                  style={{
+                    minHeight: 56,
+                    paddingHorizontal: 16,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                  }}>
+                  <Text style={{ flex: 1, color: s.foreground, fontSize: 16 }}>
+                    {FALLBACK_LABEL}
+                  </Text>
+                  <Switch
+                    accessibilityLabel={FALLBACK_LABEL}
+                    value={backgroundFallback}
+                    disabled={!configAvailability.canSend}
+                    onValueChange={setBackgroundFallback}
+                    trackColor={{ true: s.accent, false: s.outline }}
+                    thumbColor={backgroundFallback ? s.card : s.background}
+                  />
+                </View>
+              </View>
+              <Text style={{ ...mutedText, paddingHorizontal: 4, fontSize: 12, lineHeight: 18 }}>
+                {FALLBACK_FOOTER}
+              </Text>
+            </>
+          ) : null}
           <View style={card}>
             {row('Chat model & effort', <MessageCircle size={20} color={s.foreground} />, () =>
               useModelSheetStore.getState().open('chat')

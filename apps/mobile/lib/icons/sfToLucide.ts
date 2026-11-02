@@ -109,6 +109,7 @@ const MAP: Record<string, LucideIcon> = {
   envelope: Lucide.Mail,
   at: Lucide.AtSign,
   'list.bullet': Lucide.List,
+  'arrow.left.arrow.right': Lucide.ArrowLeftRight,
   'text.alignleft': Lucide.AlignLeft,
   'square.stack': Lucide.Layers,
   'tray.full': Lucide.Inbox,
