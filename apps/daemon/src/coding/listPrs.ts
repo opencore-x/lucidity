@@ -11,7 +11,7 @@ const exec = promisify(execFile);
 /** The daemon runs under launchd, whose PATH is minimal and typically excludes Homebrew — so
  *  `git` (from /usr/bin) resolves but `gh` (from /opt/homebrew/bin or /usr/local/bin) may not.
  *  Prepend the usual Homebrew bins so the CLI is found whether the Mac is Apple Silicon or Intel. */
-const GH_PATH = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':');
+export const GH_PATH = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':');
 
 interface GhPr {
   number: number;

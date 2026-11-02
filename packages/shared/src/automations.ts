@@ -96,8 +96,13 @@ export const AutomationSourceSchema = z.enum([
   'journal',
   'notes',
   'repository',
+  'github',
   'web',
 ]);
+/** Both read from one repository: its files, or the open issues on its GitHub remote. */
+export function usesRepository(sources: readonly z.infer<typeof AutomationSourceSchema>[]) {
+  return sources.includes('repository') || sources.includes('github');
+}
 export const AgentAutomationInputSchema = z
   .object({
     workflow: z.literal('agent'),
@@ -106,7 +111,7 @@ export const AgentAutomationInputSchema = z
       .default('custom'),
     name: z.string().trim().min(1).max(100),
     brief: z.string().trim().min(1).max(8000),
-    sources: z.array(AutomationSourceSchema).max(5).default([]),
+    sources: z.array(AutomationSourceSchema).max(6).default([]),
     repoId: id.optional(),
     provider: z.enum(['claude', 'codex']).default('codex'),
     model: z.string().min(1).max(150).default('default'),
@@ -118,7 +123,7 @@ export const AgentAutomationInputSchema = z
     schedule: AutomationScheduleSchema,
   })
   .strict()
-  .refine((input) => !input.sources.includes('repository') || !!input.repoId, {
+  .refine((input) => !usesRepository(input.sources) || !!input.repoId, {
     message: 'Choose a repository to use as a source',
     path: ['repoId'],
   });

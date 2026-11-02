@@ -7,6 +7,7 @@ import {
   AUTOMATION_SOURCE_LABELS,
   type AutomationInput,
   type AutomationSource,
+  usesRepository,
 } from '@lucidity/shared';
 import { getSharedRoomClient, type RepoRow } from '@/lib/roomClient';
 import { useAutomationStore } from '@/stores/automationStore';
@@ -289,7 +290,7 @@ export default function AutomationCreateScreen() {
                 </Copy>
               </>
             )}
-            {(designer || (value.workflow === 'agent' && value.sources.includes('repository'))) && (
+            {(designer || (value.workflow === 'agent' && usesRepository(value.sources))) && (
               <>
                 <Copy>Project {designer ? '· optional' : ''}</Copy>
                 <View style={row}>

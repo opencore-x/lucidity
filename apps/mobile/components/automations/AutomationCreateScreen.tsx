@@ -29,6 +29,7 @@ import {
   type AutomationInput,
   type AutomationSource,
   type AutomationTemplateId,
+  usesRepository,
 } from '@lucidity/shared';
 import { getSharedRoomClient, type RepoRow } from '@/lib/roomClient';
 import { useAutomationStore } from '@/stores/automationStore';
@@ -169,7 +170,7 @@ export default function AutomationCreateScreen() {
 
   const designer = value.workflow === 'ui-designer';
   const needsProject =
-    designer || (value.workflow === 'agent' && value.sources.includes('repository'));
+    designer || (value.workflow === 'agent' && usesRepository(value.sources));
   const notesMissing =
     value.workflow === 'agent' &&
     !!state.snapshot?.supportedSources &&

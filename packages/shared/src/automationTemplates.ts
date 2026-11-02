@@ -47,6 +47,7 @@ export const AUTOMATION_SOURCE_LABELS: Record<AutomationSource, string> = {
   journal: 'Journal',
   notes: 'Notes',
   repository: 'Project files',
+  github: 'GitHub issues',
   web: 'Web research',
 };
 export function isSystemAutomation(id: string) {
