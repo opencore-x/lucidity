@@ -170,9 +170,10 @@ export function requireClaudeSubscription(account: AccountInfo): void {
     'CLAUDE_CODE_OAUTH_TOKEN',
     'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
   ].includes(account.tokenSource ?? '');
-  const subscription = /^Claude (Pro|Max|Teams?|Enterprise)$/i.test(
-    account.subscriptionType ?? '',
-  );
+  // The CLI builds the label from the plan name on the account, so a new plan needs no SDK
+  // release. "Claude API" is its fallback for an account with no subscription.
+  const label = account.subscriptionType ?? '';
+  const subscription = /^Claude \S/i.test(label) && !/^Claude API$/i.test(label);
   if (
     account.apiProvider !== 'firstParty' ||
     (!oauthSource && !subscription) ||
