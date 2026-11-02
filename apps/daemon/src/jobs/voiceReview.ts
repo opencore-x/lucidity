@@ -76,8 +76,8 @@ export async function runVoiceReview(deps: {
       heard: t.captureContext!.heard,
       hasDueDate: Boolean(t.dueDate),
     }))),
-    model: MODEL,
-    effort: EFFORT,
+    // Scoped to Claude: on another provider the job uses that provider's configured model.
+    modelPreferences: { provider: 'claude', model: MODEL, effort: EFFORT },
   });
   const reviews = parseReviews(result.text, new Set(open.map((t) => t.id)));
   if (!reviews) {

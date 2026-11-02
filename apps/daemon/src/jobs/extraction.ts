@@ -10,6 +10,7 @@ import {
   EXTRACTOR_VERSION,
   LINK_AUTO_ACCEPT_CONFIDENCE,
 } from '@lucidity/shared';
+import type { WorkspaceModelPreferences } from '@lucidity/shared';
 import { privateJournalBackend } from '@lucidity/notes';
 import { uuidv7 } from 'uuidv7';
 import type {
@@ -59,7 +60,7 @@ const DEFAULT_BATCH = 25;
  * it; revisit with a week of real journal behind it.
  */
 const EXTRACTION_MODEL = 'sonnet';
-const EXTRACTION_EFFORT = 'medium';
+const EXTRACTION_EFFORT = 'medium' as const;
 
 /** Catalogue sizes. Enough to link what someone actually talks about, bounded so a long
  *  task list can't push the transcript out of the model's attention. */
@@ -83,7 +84,7 @@ export interface ExtractionOptions {
   /** Override the extraction model — for weighing quality against cost. */
   model?: string;
   /** Override the reasoning effort. */
-  effort?: string;
+  effort?: WorkspaceModelPreferences['effort'];
 }
 
 export async function runExtraction(
@@ -160,8 +161,8 @@ export async function runExtraction(
       const result = await executor.run({
         systemPrompt,
         userPrompt,
-        model,
-        effort,
+        // Scoped to Claude: on another provider the job uses that provider's configured model.
+        modelPreferences: { provider: 'claude', model, effort },
       });
       costUsd += result.costUsd ?? 0;
 

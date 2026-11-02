@@ -35,6 +35,32 @@ test('switching defaults never sends an old provider session or model to the new
   assert.equal(decodeSession(fresh.sessionId!).provider, 'codex');
 });
 
+test('a job scoped to a Claude model runs on the configured provider without that model', async () => {
+  const calls: Record<string, ExecutorRunInput[]> = { claude: [], codex: [] };
+  const fake = (name: string): AgentExecutor => ({
+    name,
+    async run(input) {
+      calls[name]!.push(input);
+      return { text: name, sessionId: 'native-id' };
+    },
+  });
+  let provider: 'claude' | 'codex' = 'codex';
+  const router = new ProviderRouter(
+    { claude: fake('claude'), codex: fake('codex') },
+    () => ({ provider, model: provider === 'codex' ? 'gpt-6-astra' : 'opus' }),
+  );
+  const job = {
+    userPrompt: 'review',
+    modelPreferences: { provider: 'claude', model: 'sonnet', effort: 'low' },
+  } as const;
+  await router.run(job);
+  assert.equal(calls.codex![0]!.model, 'gpt-6-astra');
+  provider = 'claude';
+  await router.run(job);
+  assert.equal(calls.claude![0]!.model, 'sonnet');
+  assert.equal(calls.claude![0]!.effort, 'low');
+});
+
 test('a requested provider starts a new session there, but never overrides a resumed one', async () => {
   const calls: Record<string, ExecutorRunInput[]> = { claude: [], codex: [] };
   const fake = (name: string): AgentExecutor => ({
