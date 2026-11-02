@@ -295,7 +295,7 @@ export {
   VoiceDiagAckResponseSchema,
   ProviderHandoffSchema,
 } from './schemas/harness.js';
-export type { ProviderHandoff } from './schemas/harness.js';
+export type { ProviderHandoff, ProviderRole } from './schemas/harness.js';
 
 // Types
 export type {

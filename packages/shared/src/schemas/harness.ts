@@ -327,6 +327,22 @@ export const DaemonCapabilitiesPatchSchema = z
   .object({ tasks: z.boolean(), memory: z.boolean(), automations: z.boolean() })
   .partial();
 
+// One thing the computer uses AI for. `provider` is null where each automation picks its own.
+export const ProviderRoleSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  provider: z.enum(['claude', 'codex']).nullable(),
+  // Set when the last run left its usual provider, which is `from`.
+  fallback: z
+    .object({
+      from: z.enum(['claude', 'codex']),
+      reason: z.enum(['login', 'allowance']),
+      at: z.string(),
+    })
+    .optional(),
+});
+export type ProviderRole = z.infer<typeof ProviderRoleSchema>;
+
 // The daemon's config as shown to the phone — every displayable field, with secrets
 // (`apiKey`, `oauthToken`) redacted to a presence boolean. Read-only fields (paths,
 // repo allowlist, apiUrl) are included so the screen can surface the whole config.
@@ -339,6 +355,9 @@ export const DaemonConfigViewSchema = z.object({
   // for depth. See the daemon's config for how each pair is routed.
   chatProvider: z.enum(['claude', 'codex']).optional(),
   codeProvider: z.enum(['claude', 'codex']).optional(),
+  // Both absent on a daemon that predates them, which also hides the phone's controls.
+  backgroundFallback: z.boolean().optional(),
+  providerRoles: z.array(ProviderRoleSchema).optional(),
   chatModel: z.string(),
   chatEffort: z.enum(EFFORT_LEVELS),
   codeModel: z.string(),
@@ -382,6 +401,7 @@ export const DaemonConfigPatchSchema = z
     sttModel: SpeechModelIdSchema,
     chatProvider: z.enum(['claude', 'codex']),
     codeProvider: z.enum(['claude', 'codex']),
+    backgroundFallback: z.boolean(),
     chatModel: z.string().min(1),
     chatEffort: z.enum(EFFORT_LEVELS),
     codeModel: z.string().min(1),

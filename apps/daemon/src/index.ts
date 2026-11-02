@@ -3,7 +3,7 @@ import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
 import { createHash as videoAccountHash } from 'node:crypto';
-import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
+import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, ProviderFallback, type AgentExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
 import { createPrivateRecall } from './recall/factory.js';
@@ -55,6 +55,7 @@ import { runGoalTracking } from './jobs/goals.js';
 import { createGoalNotes } from './goals/notes.js';
 import { runWeeklyReview } from './jobs/weeklyReview.js';
 import { runExtraction } from './jobs/extraction.js';
+import { providerRoles, type MovedJobs } from './providerRoles.js';
 import { fileState, runVoiceReview } from './jobs/voiceReview.js';
 import { fileState as fastModeReviewState, runFastModeReview } from './jobs/fastModeReview.js';
 import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
@@ -219,6 +220,23 @@ async function main(): Promise<void> {
     model: /haiku/i.test(config.codeModel ?? '') ? 'default' : config.codeModel,
     effort: 'high',
   }));
+  const movedJobs: MovedJobs = new Map();
+  const fallback = new ProviderFallback({
+    executor,
+    enabled: () => config.backgroundFallback === true,
+    provider: () => config.codeProvider ?? 'claude',
+    health: (provider) => providers[provider].health(),
+    onRun: (job, move) => {
+      if (move) movedJobs.set(job, { ...move, at: new Date().toISOString() });
+      else movedJobs.delete(job);
+    },
+  });
+  /** The default executor for one background job, which may change provider if allowed. */
+  const jobExecutor = (job: string, signal?: AbortSignal): AgentExecutor => {
+    const bounded: AgentExecutor = Object.create(executor);
+    bounded.run = (input) => fallback.run(job, { ...input, ...(signal ? { signal } : {}) });
+    return bounded;
+  };
   const queue = new LaneQueue();
 
   // Chat/ask tool dial (GitHub #98): when the user opts a capability in, wire the
@@ -334,8 +352,7 @@ async function main(): Promise<void> {
       if (job.kind === 'deck-designer')
         return designer.execute(job, run, signal);
       // Built-ins retain their existing delivery and JSONL history alongside the reviewable run.
-      const bounded: typeof executor = Object.create(executor);
-      bounded.run = (input) => executor.run({ ...input, signal });
+      const bounded = jobExecutor(job.id.replace('builtin:', ''), signal);
       let result: import('./jobs/runner.js').JobResult | undefined;
       await runJob(job.id.replace('builtin:', ''), queue, async () => {
         if (job.id === 'builtin:briefing')
@@ -347,7 +364,7 @@ async function main(): Promise<void> {
           // Goals composes this run's signal with each draft's cancellation signal.
           result = await runGoalTracking({
             api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
-            executor,
+            executor: jobExecutor('goals'),
             notes: createGoalNotes(config.notesPath),
             signal,
           });
@@ -501,6 +518,7 @@ async function main(): Promise<void> {
   );
   const speechConfigView = () => ({
     ...configView(config),
+    providerRoles: providerRoles(config, movedJobs),
     speech: speech.view(),
   });
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
