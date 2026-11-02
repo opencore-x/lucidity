@@ -29,7 +29,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AutomationSchedule } from '@lucidity/shared';
-import { INTERVAL_HOURS, days, type Tone } from './automationShared';
+import { INTERVAL_HOURS, days, ordinal, type Tone } from './automationShared';
 
 /** The SwiftUI building blocks of the iOS automation screens. Android draws its own in controls.tsx. */
 
@@ -170,11 +170,13 @@ export function ActionRow({
   );
 }
 
+const DAYS_OF_MONTH = Array.from({ length: 28 }, (_, index) => index + 1);
 const FREQUENCIES: [AutomationSchedule['frequency'], string][] = [
   ['manual', 'Manual'],
   ['daily', 'Daily'],
   ['weekdays', 'Weekdays'],
   ['weekly', 'Weekly'],
+  ['monthly', 'Monthly'],
   ['interval', 'Every few hours'],
 ];
 
@@ -217,6 +219,19 @@ export function ScheduleRows({
           {days.map((day, index) => (
             <Text key={day} modifiers={[tag(index)]}>
               {day}
+            </Text>
+          ))}
+        </Picker>
+      ) : null}
+      {value.frequency === 'monthly' ? (
+        <Picker
+          label="Day"
+          selection={value.dayOfMonth ?? 1}
+          onSelectionChange={(dayOfMonth: number) => onChange({ ...value, dayOfMonth })}
+          modifiers={[pickerStyle('menu'), off]}>
+          {DAYS_OF_MONTH.map((day) => (
+            <Text key={day} modifiers={[tag(day)]}>
+              {ordinal(day)}
             </Text>
           ))}
         </Picker>
