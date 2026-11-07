@@ -4,6 +4,7 @@ import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
 import type { WebSocket as NodeWebSocket } from 'ws';
 import { RoomRegistry, type Role, type RoomStats } from './registry.js';
+import { observerMaySend } from './observerRequests.js';
 import {
   ComputerHelloSchema,
   CodingActivitySnapshotSchema,
@@ -395,19 +396,7 @@ export function createRoomHandler(
           } catch {
             return;
           }
-          if (
-            ![
-              'pull',
-              'getConfig',
-              'getAutomations',
-              'models',
-              'usage',
-              'commands',
-              'repos',
-              'prs',
-              'journal',
-            ].includes(request.kind ?? '')
-          ) {
+          if (!observerMaySend(request)) {
             if (request.id)
               ws.send(
                 JSON.stringify({

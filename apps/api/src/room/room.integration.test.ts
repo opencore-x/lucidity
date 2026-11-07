@@ -469,9 +469,22 @@ test('a second client observes an active turn but cannot execute or resolve appr
   await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-automations'));
   observer.send(JSON.stringify({ id: 'read-commands', kind: 'commands', provider: 'codex' }));
   await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-commands'));
+  for (const action of ['list', 'history', 'settings', 'model-settings', 'overview-source']) {
+    const id = `read-workspace-${action}`;
+    observer.send(JSON.stringify({ id, kind: 'workspaces', command: { action, repoId: 'fixture' } }));
+    await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === id));
+  }
+  for (const action of ['create', 'import', 'continue-run', 'archive', 'clear-history', 'overview']) {
+    const id = `change-workspace-${action}`;
+    observer.send(JSON.stringify({ id, kind: 'workspaces', command: { action, repoId: 'fixture' } }));
+    await waitFor(() => inbox.some((frame) => frame.requestId === id));
+    assert.ok(!daemon.inbox.some((frame) => JSON.parse(frame).id === id));
+  }
+  controller.ws.send('controller-still-owns-workspace');
+  await waitFor(() => daemon.inbox.includes('controller-still-owns-workspace'));
   observer.send(JSON.stringify({ id: 'change-automations', kind: 'automation', command: { action: 'run', jobId: 'job' } }));
   await waitFor(() => inbox.some((frame) => frame.requestId === 'change-automations'));
-  assert.ok(!daemon.inbox.some((frame) => JSON.parse(frame).id === 'change-automations'));
+  assert.ok(!daemon.inbox.some((frame) => frame.includes('change-automations')));
   observer.close();
   controller.ws.close();
   daemon.ws.close();
