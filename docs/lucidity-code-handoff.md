@@ -26,7 +26,10 @@ Branch `ankitsejwal/conductor.build-rust-build` was fast-forwarded to
 - **#552 restored:** workbench dependencies, renderer and sandboxed Electron shell.
   The independent local provider host was not imported. The shell intentionally
   has no workspaces until the authenticated daemon adapter is connected.
-- Next **#553** browser sign-in and control transfer, **#554** conversation/UI
+- **#553 implemented:** system-browser approval, encrypted main-process credentials,
+  the relay observer/controller flow, and a self-revocation endpoint that survives
+  pairing-record cleanup. No provider credentials enter the renderer.
+- Next **#554** conversation/UI
   integration, **#555** daemon file/Git/terminal operations, **#556** explicit
   legacy-workspace import, **#557** provider and packaged platform acceptance.
 
@@ -42,12 +45,20 @@ the scoped bridge available and Node unavailable in the page. Inspected capture:
 `.context/lucidity-code/restored-shell.png`. This verifies the disconnected
 shell; editing and remote actions still require integration acceptance.
 
+Fresh #553 evidence: five desktop authentication/connection tests, 19 relay socket
+tests and seven pairing tests against a disposable local PostgreSQL 18 database
+passed. Desktop/API type checking and the desktop production build passed.
+Inspected `.context/lucidity-code/sign-in.png` from the isolated Electron profile.
+The OS encryption boundary is injected in automated tests; real Keychain/Windows
+credential acceptance remains #557. The local database and preview were stopped.
+
 The connection implementation is `packages/shared/src/roomClient.ts`, exported
 as `@lucidity/shared/room-client`. Electron supplies the authenticated socket
 factory from its main process. It correlates responses, rejects outstanding
 requests on disconnect, deduplicates sequenced output, and reconnects as an
-observer. Authentication and managed-release compatibility still need desktop
-integration. No desktop is registered as a replacement daemon.
+observer. Managed-release compatibility still needs desktop integration. No
+desktop is registered as a replacement daemon. The API self-revocation endpoint
+has not been deployed; do not claim production desktop sign-in acceptance.
 
 ## Data and validation boundaries
 

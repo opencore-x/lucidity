@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { WebSocketServer } from 'ws';
+import { DesktopConnection } from './connection.js';
+import type { HostEvent } from './protocol.js';
+
+test('desktop main signs in through the browser and joins only as a UI client', { timeout: 10000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'lucidity-desktop-connection-'));
+  const account = { id: randomUUID(), name: 'Fixture', email: 'fixture@example.com' };
+  const events: HostEvent[] = [], urls: string[] = [], handshakes: { role: string | null; auth: string; takeover: boolean }[] = [];
+  const frames: Record<string, unknown>[] = [];
+  const server = createServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url?.endsWith('/begin')) response.end(JSON.stringify({ id: randomUUID(), code: 'A'.repeat(24), expiresAt: new Date(Date.now() + 60_000).toISOString() }));
+    else if (request.url?.endsWith('/poll')) response.end(JSON.stringify({ status: 'approved' }));
+    else if (request.url === '/api/users/me') response.end(JSON.stringify(account));
+    else response.end(JSON.stringify({ ok: true }));
+    request.resume();
+  });
+  const wss = new WebSocketServer({ server });
+  wss.on('connection', (socket, request) => {
+    const url = new URL(request.url!, 'http://fixture');
+    handshakes.push({ role: url.searchParams.get('role'), auth: request.headers.authorization ?? '', takeover: url.searchParams.get('takeover') === '1' });
+    socket.on('message', (raw) => frames.push(JSON.parse(raw.toString())));
+    socket.send(JSON.stringify({ type: 'presence', daemonConnected: true, readOnly: url.searchParams.get('takeover') !== '1',
+      computer: { id: 'existing-computer', name: 'Paired Mac', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') assert.fail('Expected a TCP port');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const connection = new DesktopConnection({ directory, apiUrl: origin, webUrl: origin, name: 'Fixture desktop',
+    // OS encryption is injected here. auth.test.ts separately exercises encrypted
+    // persistence; this fixture tests HTTP, socket credentials and main's lifecycle.
+    encryption: { available: async () => true, encrypt: async (value) => Buffer.from(value).reverse(), decrypt: async (value) => Buffer.from(value).reverse().toString() },
+    openBrowser: async (url) => { urls.push(url); }, emit: (event) => events.push(event),
+  });
+  const until = async (condition: () => boolean) => {
+    for (let i = 0; i < 200; i++) {
+      if (condition()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail('Connection did not become ready');
+  };
+  try {
+    await connection.start();
+    assert.equal(connection.view.auth, 'signed-out');
+    await connection.signIn();
+    assert.equal(new URL(urls[0]!).pathname, '/connect-computer');
+    await connection.auth.checkApproval();
+    await until(() => Boolean(connection.view.presence));
+    assert.equal(connection.view.account?.id, account.id);
+    assert.equal(connection.view.presence?.computer?.id, 'existing-computer');
+    assert.equal(connection.view.presence?.readOnly, true);
+    connection.takeControl();
+    await until(() => connection.view.presence?.readOnly === false);
+    assert.deepEqual(handshakes.map(({ role, takeover }) => ({ role, takeover })), [
+      { role: 'phone', takeover: false }, { role: 'phone', takeover: true },
+    ]);
+    assert.ok(handshakes.every((entry) => entry.auth.startsWith('Bearer luc_pc_')));
+    assert.equal(JSON.stringify(events).includes(handshakes[0]!.auth.slice(7)), false);
+    assert.equal(frames.some((frame) => frame.type === 'computer_hello'), false);
+    await connection.signOut();
+    assert.equal(connection.view.auth, 'signed-out');
+    assert.equal(connection.client, undefined);
+    assert.equal(frames.some((frame) => frame.kind === 'cancel'), false, 'sign out does not stop daemon work');
+  } finally {
+    connection.close();
+    for (const socket of wss.clients) socket.terminate();
+    wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

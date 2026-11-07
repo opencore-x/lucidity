@@ -54,6 +54,7 @@ import {
 import { CodeEditor, DiffEditor, type SelectionContext } from './CodeEditor';
 import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
+import { ConnectionBar } from './ConnectionBar';
 
 const statusLabel: Record<Workspace['status'], string> = {
   idle: 'Idle',
@@ -585,6 +586,7 @@ export function App() {
           </IconButton>
         </div>
       </header>
+      <ConnectionBar />
       {error && (
         <div className="error-banner" role="alert">
           <span>{error}</span>
@@ -604,7 +606,7 @@ export function App() {
                 <strong>
                   {ws ? ws.repoPath.split(/[\\/]/).pop() : 'Your workspace'}
                 </strong>
-                <span>On this computer</span>
+                <span>On your paired computer</span>
               </div>
               <IconButton
                 label="Open repository"
@@ -767,7 +769,7 @@ export function App() {
             )}
             <footer className="sidebar-footer">
               <span className="local-dot" />
-              <span>Local workspace</span>
+              <span>Paired computer</span>
               <div className="spacer" />
               <IconButton
                 label="Workspace settings"
@@ -794,7 +796,7 @@ export function App() {
               <div className="eyebrow">
                 {ws?.isolated ? 'Task workspace' : 'Repository'}
               </div>
-              <h1>{ws?.name || 'Open a repository'}</h1>
+              <h1>{ws?.name || 'Choose a workspace'}</h1>
             </div>
             <div className="spacer" />
             {ws && (
@@ -825,11 +827,11 @@ export function App() {
           {!ws ? (
             <div className="welcome">
               <div className="welcome-mark">∿</div>
-              <h2>Open your project.</h2>
+              <h2>Pick up where you left off.</h2>
               <p>
-                Open a repository to edit, run your project,
+                Sign in to open a workspace on your paired computer,
                 <br />
-                and work with an agent alongside your code.
+                with the same files and conversation as your phone.
               </p>
               <button
                 className="primary-button"
@@ -840,7 +842,7 @@ export function App() {
                 Open repository
               </button>
               <div className="welcome-footnote">
-                Files and commands stay on this computer.
+                Files and commands stay on your paired computer.
               </div>
             </div>
           ) : (

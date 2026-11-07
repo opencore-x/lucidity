@@ -227,6 +227,32 @@ test('client rejects an interrupted mutation and never retries it', { timeout: 1
   assert.equal(daemon.inbox.filter((frame) => JSON.parse(frame).id === id).length, 1);
 });
 
+test('desktop credentials preserve pairing, stay account scoped and revoke only that desktop', async (t) => {
+  const user = 'desktop-pairing-owner', key = `luc_pc_${'a'.repeat(64)}`;
+  const daemon = connect('daemon', user);
+  await daemon.open;
+  const health = { auth: 'unknown', allowance: 'unknown' };
+  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: 'paired-mac', name: 'Paired Mac',
+    runtime: { protocol: 1, features: ['code', 'workspaces'], permissions: ['coding'],
+      providers: { claude: health, codex: health }, defaults: { chat: 'claude', code: 'claude' } } }));
+  await waitFor(() => savedComputers.get(user)?.id === 'paired-mac');
+  const mobile = connect('phone', user, { id: 'mobile' }); await mobile.open;
+  const desktop = connect('phone', user, { id: 'desktop', observe: true }, key); await desktop.open;
+  const other = connect('phone', 'desktop-other-account', { id: 'other' }); await other.open;
+  t.after(() => { daemon.ws.close(); mobile.ws.close(); desktop.ws.close(); other.ws.close(); });
+  await waitFor(() => desktop.inbox.some((raw) => JSON.parse(raw).computer?.id === 'paired-mac'));
+  assert.equal(savedComputers.get(user)?.id, 'paired-mac');
+  const id = uuidv7();
+  other.ws.send(JSON.stringify({ id, kind: 'code', repoId: 'repo', prompt: 'Must not reach another account' }));
+  await waitFor(() => other.inbox.some((raw) => JSON.parse(raw).requestId === id));
+  assert.ok(!daemon.inbox.some((raw) => raw.includes(id)));
+  disconnectCredential(createHash('sha256').update(key).digest('hex'));
+  assert.equal(await desktop.closed, 4401);
+  assert.equal(daemon.ws.readyState, WebSocket.OPEN);
+  assert.equal(mobile.ws.readyState, WebSocket.OPEN);
+  assert.equal(savedComputers.get(user)?.id, 'paired-mac');
+});
+
 test('idle daemon heartbeats do not read or write computer presence', async (t) => {
   const userId = 'idle-computer';
   let reads = 0, writes = 0;

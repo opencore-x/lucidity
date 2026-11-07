@@ -7,11 +7,14 @@ import {
   nativeImage,
   net,
   protocol,
+  safeStorage,
   shell,
 } from 'electron';
 import { appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { hostname } from 'node:os';
+import { DesktopConnection } from './connection.js';
 import type { HostEvent, Snapshot } from './protocol.js';
 
 app.setName('Lucidity Code');
@@ -35,6 +38,7 @@ const APP_URL = 'lucidity-code://app/index.html';
 const DIST = path.resolve(__dirname, '../dist');
 const icon = path.join(__dirname, '../assets/icon.png');
 let window: BrowserWindow | undefined;
+let connection: DesktopConnection;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -89,8 +93,6 @@ function broadcast(event: HostEvent) {
   if (window && !window.isDestroyed())
     window.webContents.send('code:event', event);
 }
-// The renderer has no local execution host. The remote connection is installed
-// here by the desktop sign-in integration; a disconnected shell has no workspaces.
 async function callHost(method: string, _input?: unknown): Promise<unknown> {
   if (method === 'snapshot') return { version: 1, workspaces: [], approvals: [] } satisfies Snapshot;
   throw new Error('Connect to your paired computer to open a workspace.');
@@ -207,6 +209,10 @@ app.whenReady().then(async () => {
         else closeRequested = false;
         return;
       }
+      if (method === 'connection') return connection.view;
+      if (method === 'signIn') return connection.signIn();
+      if (method === 'signOut') return connection.signOut();
+      if (method === 'takeControl') return connection.takeControl();
       if (method === 'chooseRepository') return openRepository();
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
@@ -255,6 +261,23 @@ app.whenReady().then(async () => {
   if (process.platform === 'darwin')
     app.dock?.setIcon(nativeImage.createFromPath(icon));
   try {
+    connection = new DesktopConnection({
+      directory: app.getPath('userData'),
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || 'https://lucidity.my',
+      name: `Lucidity Code on ${hostname()}`.slice(0, 120),
+      encryption: {
+        available: () => safeStorage.isAsyncEncryptionAvailable(),
+        encrypt: (value) => safeStorage.encryptStringAsync(value),
+        decrypt: async (value) => {
+          const result = await safeStorage.decryptStringAsync(value);
+          return result.result;
+        },
+      },
+      openBrowser: openExternal,
+      emit: broadcast,
+    });
+    await connection.start();
     await createWindow();
   } catch (error) {
     dialog.showErrorBox('Lucidity Code could not start', String(error));
@@ -265,6 +288,7 @@ app.on('window-all-closed', () => app.quit());
 function finishClose() {
   clearTimeout(closeTimer);
   quitting = true;
+  connection?.close();
   app.quit();
 }
 function requestClose() {

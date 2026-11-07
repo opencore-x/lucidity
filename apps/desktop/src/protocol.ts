@@ -1,4 +1,13 @@
 /** The renderer never receives filesystem or process handles. */
+import type { ComputerPresence } from '@lucidity/shared';
+export interface ConnectionView {
+  auth: 'signed-out' | 'waiting' | 'signed-in';
+  account?: { id: string; name: string; email: string };
+  approvalCode?: string;
+  connected: boolean;
+  presence: ComputerPresence | null;
+  message?: string;
+}
 export type Provider = 'claude' | 'codex';
 export type ApprovalMode = 'auto' | 'default';
 export type TurnStatus =
@@ -81,6 +90,10 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests {
+  connection: { input: void; output: ConnectionView };
+  signIn: { input: void; output: ConnectionView };
+  signOut: { input: void; output: ConnectionView };
+  takeControl: { input: void; output: ConnectionView };
   commit: {
     input: { workspaceId: string; message: string; files: string[] };
     output: { message: string; head: string };
@@ -186,6 +199,7 @@ export interface Requests {
 }
 export type RequestMethod = keyof Requests;
 export type HostEvent =
+  | { type: 'connection'; connection: ConnectionView }
   | { type: 'prepareClose' }
   | { type: 'snapshot'; snapshot: Snapshot }
   | {
