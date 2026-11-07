@@ -1,30 +1,93 @@
 # Lucidity Code
 
-Electron, React and Monaco workbench restored from `feat/lucidity-code` at
-`f19f3fda`. The editor, split views, recovered drafts, Git views and terminal UI
-are preserved. Its independent provider host is being replaced by the paired
-Lucidity daemon. See [the continuity checkpoint](../../docs/lucidity-code-handoff.md)
-and Lucidity parent task #550 for the current integration state.
+Lucidity Code is the Electron/React/Monaco workbench restored from
+`feat/lucidity-code` at `f19f3fda`, connected to the same paired computer as the
+mobile app. Sign-in is mandatory. Every desktop starts as an observer; **Use on
+this device** transfers control through the existing relay rules.
+
+The paired daemon owns worktrees, provider sessions, approvals, queues, files
+and terminal processes. Closing a client leaves that work running. Reconnecting
+loads saved history and output without replaying prompts. Editor buffers and
+unsent chat drafts stay in the desktop profile; save files before changing devices.
+
+## Development
 
 ```sh
-corepack pnpm install
+corepack pnpm install --frozen-lockfile
+corepack pnpm --filter @lucidity/shared build
 corepack pnpm --filter @lucidity/desktop check-types
+corepack pnpm --filter @lucidity/desktop test
 corepack pnpm --filter @lucidity/desktop build
 corepack pnpm --filter @lucidity/desktop start
 ```
 
-The renderer and Monaco workers are bundled locally. The sandboxed preload
-exposes scoped IPC; the renderer has no Node or provider credentials. Closing
-the window flushes editor and chat drafts before exiting. Desktop currently
-opens disconnected while authentication and daemon operations are integrated.
+Set `LUCIDITY_CODE_DATA` to an isolated directory under `.context/` for testing.
+`LUCIDITY_CODE_TEST_HIDE=1` hides its window. Unpackaged builds may use
+`LUCIDITY_CODE_API` and `LUCIDITY_CODE_WEB` with a loopback fixture. Packaged apps
+always use the production endpoints. Never test migration against a live profile
+or register a second daemon against the user's production account.
 
-For isolated UI checks, set `LUCIDITY_CODE_DATA` to a new directory under
-`.context/` and `LUCIDITY_CODE_TEST_HIDE=1`. Preserve the normal application
-profile and all existing worktrees. Do not use a live repository for acceptance
-tests. A historical local-host profile requires the explicit import flow;
-copying or deleting its metadata is not a supported migration.
+The sandboxed renderer has no Node, provider credentials or direct filesystem
+access. Main encrypts browser-approved credentials with OS storage. Scoped daemon
+operations enforce the repository allowlist, controller ownership and file-version
+checks. Closing the window flushes local drafts before exiting.
 
-Monaco remains pinned to 0.55.1 with the original word-highlighter cancellation
-workaround in `vite.config.ts`. A VS Code extension host and full project LSP
-are outside the restored implementation. macOS and Windows packaging and
-real-provider continuity require fresh acceptance before distribution.
+## Recovering the old desktop profile
+
+After signing in and taking control, **Import old desktop workspaces** reads the
+older profile on the paired computer. Import is explicit and repeatable. The
+original profile, dirty files, branches and worktree paths remain intact.
+
+A recorded provider session resumes at its original working directory. Retention
+is unverified until the provider accepts it; failure never silently starts a fresh
+session. **Transcript continuation** explicitly starts new provider memory with
+saved conversation context. Old queued prompts become notes, not executable work.
+The optional draft copy keeps original drafts and newer destination edits.
+Imported worktrees remain in place even when archived or removed from Lucidity.
+
+## Local artifacts and acceptance
+
+From a clean, committed checkout:
+
+```sh
+corepack pnpm --filter @lucidity/desktop package darwin arm64
+corepack pnpm --filter @lucidity/desktop package win32 x64
+node apps/desktop/scripts/smoke.mjs /absolute/path/to/app/binary .context/desktop-acceptance
+corepack pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+```
+
+macOS packaging requires a Mac; Windows artifacts may be assembled on a Mac, but
+that does not verify Windows execution. Each output under `apps/desktop/release/`
+contains a build identity, Git tree/commit, Electron version and file checksums.
+The Mac bundle uses a local ad-hoc signature. These artifacts are not publicly
+signed/notarized installers. Packaging never publishes or replaces an installed app.
+The `Desktop package acceptance` workflow checks native macOS and Windows runners.
+
+The opt-in provider test uses a temporary Git repository and local sockets:
+
+```sh
+LUCIDITY_LIVE_DESKTOP=1 LUCIDITY_LIVE_PROVIDER=codex corepack pnpm --filter @lucidity/daemon exec tsx --test --test-force-exit src/room/desktop-live.integration.ts
+```
+
+It exercises mobile protocol → desktop protocol → mobile protocol with real
+provider memory, an intervening daemon/provider restart and three executions for
+three requests. It uses the signed-in provider account; it is not a physical-device
+or hosted-relay test. Set the provider to `claude` to check that adapter separately.
+
+## Release requirements
+
+Deploy the API's desktop credential revocation and update-channel support through
+the normal reviewed release process. Install the daemon with `workspace-io` and
+`desktop-import` support. Managed hosts also require a signed catalog entry for
+the exact packaged desktop build ID; unpublished builds fail closed. No arbitrary
+version, URL or update command comes from the desktop.
+
+Before adding `macos`/`windows` client entries, upgrade existing supervisors using
+a catalog they understand. Older supervisors reject these new platform values;
+do not strand them by replacing their only readable feed before that upgrade.
+Code signing/notarization, supported catalog publication and production deployment
+remain separate release work. See [the checkpoint](../../docs/lucidity-code-handoff.md)
+and Lucidity tasks #550/#557 for verified evidence and remaining acceptance.
+
+Monaco is pinned to 0.55.1 with the existing cancellation workaround. A VS Code
+extension host and full project LSP are outside this implementation.

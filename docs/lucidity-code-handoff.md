@@ -34,8 +34,19 @@ Branch `ankitsejwal/conductor.build-rust-build` was fast-forwarded to
   and interrupted-turn review. Desktop close/reconnect never starts or cancels a run.
 - **#555 implemented:** scoped daemon editor/Git tools and terminal cursor reads,
   plus worktree lifetime and managed-update guards while terminals are active.
-- Next **#556** explicit
-  legacy-workspace import, **#557** provider and packaged platform acceptance.
+- **#556 complete:** explicit import from fixed legacy desktop profiles, original
+  worktree paths retained, idempotence/conflict checks, explicit session-memory
+  choices, and copy-only recovery of unsaved local drafts.
+- **#557 implemented / acceptance remaining:** signed-catalog desktop compatibility,
+  immutable packaged build IDs, macOS/Windows packaging, native CI matrix and an
+  opt-in real-provider continuity test. Windows native execution and Claude's
+  organization policy remain acceptance limits until verified separately.
+
+The user authorized merging the completed feature into **dev** on 8 November.
+They also clarified that sign-in must be mandatory. `SignInGate` mounts the
+workbench only for an authenticated account and returns to sign-in on sign-out.
+This was inspected in Electron with all three transitions; local drafts survive.
+The source branch name must remain unchanged.
 
 Fresh evidence for #551: API/shared build passed, 20 relay/policy socket tests,
 daemon type check and 79 daemon socket/dispatch/queue tests. The daemon fixture
@@ -81,7 +92,7 @@ The connection implementation is `packages/shared/src/roomClient.ts`, exported
 as `@lucidity/shared/room-client`. Electron supplies the authenticated socket
 factory from its main process. It correlates responses, rejects outstanding
 requests on disconnect, deduplicates sequenced output, and reconnects as an
-observer. Managed-release compatibility still needs desktop integration. No
+observer. Managed-release compatibility now uses a separate desktop connection to the update supervisor and the exact packaged build identity. No
 desktop is registered as a replacement daemon. The API self-revocation endpoint
 has not been deployed; do not claim production desktop sign-in acceptance.
 
@@ -103,3 +114,41 @@ Use the repository's pinned `corepack pnpm` (10.28.1), not global pnpm 11. The
 workspace initially lacked built shared/runtime dependencies; build dependency
 packages before interpreting import errors as regressions. Validation logs and
 screenshots for this session are under `.context/`.
+
+## November acceptance and final review
+
+Fresh #556 evidence: 26 importer/registry checks, 58 dispatch checks, observer
+policy and 14 desktop checks passed before compatibility additions. An actual
+Electron renderer import copied recoverable IndexedDB drafts, preserved both
+versions of conflicts and kept every original record. No real profile was imported.
+
+Fresh #557 evidence: 16 desktop tests, eight compatibility-policy tests, seven
+update-relay tests, shared/desktop builds and API/daemon/desktop type checks passed.
+A local Mac bundle passed sandbox/IPC/signed-out-profile acceptance; the real
+macOS safeStorage API encrypted and decrypted synthetic credentials. A Windows
+x64 bundle was assembled from the checksum-verified Electron archive. This is
+not Windows execution evidence. The native CI workflow retains screenshots and
+artifact manifests when it runs.
+
+The opt-in real Codex check passed on 8 November: three requests produced three
+executions in one native session across mobile protocol → desktop protocol →
+mobile protocol, both UI clients disconnecting, and a daemon/provider restart.
+Claude was attempted separately and returned: “Your organization has disabled
+Claude subscription access for Claude Code”. No fallback or account change was
+made. Native/provider smoke commands are documented in `apps/desktop/README.md`.
+
+Broader local checks passed: workspace type/lint tasks; runtime 267, shared 170,
+API 146 unit/socket tests (database suites need their separate fixture), mobile
+632 unit tests, MCP 31, decisions 63, notes 12, CI/promotion policy 15, daemon
+574 plus 28 crash tests before the final two focused review regressions. The
+seven database-backed pairing tests had already passed against the disposable
+PostgreSQL fixture. The clean npm archive installation also loaded its actual
+native terminal, provider binaries and MCP entry points. Logs are under `.context/`.
+
+Review fixes cover wildcard filenames in Git, retained terminals during updates,
+terminal-exit cleanup races, active turns hidden behind more than ten queued
+messages, PR base branch names, import modal layout and mandatory sign-in.
+Commits remain focused, including separate source/dependency imports. No public
+release, API deployment, signed-catalog publication, installed daemon replacement
+or live desktop-profile migration has occurred. Managed-host production use needs
+those normal release steps; do not call a dev merge a production rollout.
