@@ -1,0 +1,61 @@
+# Lucidity Code continuity
+
+Updated 8 November 2026. Live task status belongs to Lucidity parent **#550**.
+
+## Contract
+
+The owner approved keeping execution on the paired computer. Mobile, macOS and
+Windows connect to the same daemon, workspaces, queues and provider sessions.
+Changing devices does not move a checkout or start another provider engine.
+Closing a client must not cancel work. Reconnection retrieves output and history;
+it must never automatically resend a prompt or another mutation.
+
+Preserve the existing Electron/React/Monaco workbench from
+`feat/lucidity-code` at `f19f3fda3b738ca6a74069963f9f182e80976f34`.
+That unmerged branch contains the actual coding application. The older desktop
+code on dev was a web-auth spike. The old workbench's independent local host and
+session store must be replaced by the existing daemon connection.
+
+## Current checkpoint
+
+Branch `ankitsejwal/conductor.build-rust-build` was fast-forwarded to
+`origin/dev` at `8936938a`. Keep its name; feature PRs target dev.
+
+- **#551 complete:** observer workspace reads, reusable room client, canonical
+  session selection at daemon dispatch. Commits `688834ad`, `8f310dc0`, `d4732fc6`.
+- **#552 in progress:** restore the workbench source and current build dependencies.
+- Then **#553** browser sign-in and control transfer, **#554** conversation/UI
+  integration, **#555** daemon file/Git/terminal operations, **#556** explicit
+  legacy-workspace import, **#557** provider and packaged platform acceptance.
+
+Fresh evidence for #551: API/shared build passed, 20 relay/policy socket tests,
+daemon type check and 79 daemon socket/dispatch/queue tests. The daemon fixture
+starts on one UI client, finishes after both disconnect, and continues from the
+same saved provider session on the second. Its inference handler is scripted;
+this is not real-provider or packaged desktop acceptance.
+
+The connection implementation is `packages/shared/src/roomClient.ts`, exported
+as `@lucidity/shared/room-client`. Electron supplies the authenticated socket
+factory from its main process. It correlates responses, rejects outstanding
+requests on disconnect, deduplicates sequenced output, and reconnects as an
+observer. Authentication and managed-release compatibility still need desktop
+integration. No desktop is registered as a replacement daemon.
+
+## Data and validation boundaries
+
+Do not restart the installed daemon or test on live user workspaces. Use isolated
+profiles, repositories, runtime databases and sockets. Preserve any existing
+`Lucidity Code/host/workspaces.json`, its worktrees, Chromium draft database, and
+the historical preview at `/private/tmp/lucidity-code-ui-data`. Import must be
+explicit and idempotent; never erase the source data or silently create a fresh
+conversation when a provider session cannot be resumed.
+
+The old branch's 691-test and packaged-provider results are historical evidence,
+not verification of this migration. Windows execution and packaging remain
+unverified. Production deployment, publishing and installed-daemon replacement
+have not happened.
+
+Use the repository's pinned `corepack pnpm` (10.28.1), not global pnpm 11. The
+workspace initially lacked built shared/runtime dependencies; build dependency
+packages before interpreting import errors as regressions. Validation logs and
+screenshots for this session are under `.context/`.

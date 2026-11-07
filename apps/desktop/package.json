@@ -2,17 +2,31 @@
   "name": "@lucidity/desktop",
   "private": true,
   "version": "0.0.0",
-  "description": "Lucidity desktop shell (Electron) — renders the web SPA build + native layer.",
+  "description": "Lucidity desktop shell (Electron) \u2014 renders the web SPA build + native layer.",
   "main": "dist-main/main.js",
   "scripts": {
     "build:main": "esbuild src/main.ts src/preload.ts --bundle --platform=node --format=cjs --outdir=dist-main --external:electron",
     "start": "pnpm build:main && electron .",
-    "dev": "pnpm build:main && electron ."
+    "dev": "pnpm build:main && electron .",
+    "check-types": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/node": "^26.0.1",
     "electron": "^42.5.0",
     "esbuild": "^0.28.1",
-    "sirv": "^3.0.2"
+    "sirv": "^3.0.2",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.6.0",
+    "tsx": "^4.21.0",
+    "typescript": "5.9.2",
+    "vite": "^7.3.1",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "lucide-react": "^0.468.0",
+    "monaco-editor": "0.55.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0"
   }
 }
