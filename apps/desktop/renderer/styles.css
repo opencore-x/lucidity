@@ -1657,3 +1657,13 @@ kbd {
 .legacy-candidate span, .legacy-candidate code { font-size: 12px; overflow-wrap: anywhere; }
 .modal .import-choice { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; margin: 14px 0; }
 .import-choice input { width: auto !important; margin-top: 3px; flex-shrink: 0; }
+
+.sign-in-screen { height: 100vh; display: grid; place-items: center; padding: 40px; background: var(--bg); -webkit-app-region: drag; }
+.sign-in-card { width: min(480px, 100%); -webkit-app-region: no-drag; }
+.sign-in-brand { display: flex; align-items: center; gap: 12px; color: var(--accent); font-size: 18px; font-weight: 550; margin-bottom: 46px; }
+.sign-in-card h1 { font-size: 31px; line-height: 1.25; letter-spacing: -.6px; font-weight: 500; margin: 0 0 15px; }
+.sign-in-card > p { color: var(--muted); font-size: 14px; line-height: 1.7; margin: 0 0 28px; }
+.sign-in-card .connection-bar { flex-wrap: wrap; padding: 20px; border: 1px solid var(--line); border-radius: 10px; gap: 15px; background: #ffffff03; }
+.sign-in-card .connection-description { flex-basis: calc(100% - 40px); gap: 7px; line-height: 1.5; }
+.sign-in-card .connection-bar button { min-height: 36px; }
+.sign-in-card .connection-bar > .primary-button { width: 100%; justify-content: center; }

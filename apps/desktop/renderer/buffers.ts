@@ -83,6 +83,7 @@ export async function copyWorkspaceDrafts(sourceId: string, workspaceId: string)
 }
 export async function initializeBuffers(onFailure: (message: string) => void) {
   failure = onFailure;
+  if (database) return;
   database = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('lucidity-code-drafts', 1);
     request.onupgradeneeded = () =>

@@ -43,9 +43,12 @@ try {
   const result = await evaluate(`(async () => ({ origin: location.origin, require: typeof window.require,
     bridge: typeof window.lucidityCode?.request, connection: await window.lucidityCode.request('connection'),
     unknownMethodRejected: await window.lucidityCode.request('execute-arbitrary-command').then(()=>false,()=>true),
+    editorVisible: Boolean(document.querySelector('.workspace-sidebar, .composer')),
+    signInGate: Boolean(document.querySelector('.sign-in-screen')),
     workspaces: (await window.lucidityCode.request('snapshot')).workspaces.length }))()`);
   assert.equal(result.origin, 'lucidity-code://app'); assert.equal(result.require, 'undefined');
   assert.equal(result.bridge, 'function'); assert.equal(result.connection.auth, 'signed-out');
+  assert.equal(result.signInGate, true); assert.equal(result.editorVisible, false);
   assert.equal(result.unknownMethodRejected, true); assert.equal(result.workspaces, 0);
   const capture = await call('Page.captureScreenshot', { format: 'png' });
   await fs.writeFile(path.join(output, 'packaged.png'), Buffer.from(capture.data, 'base64'));
