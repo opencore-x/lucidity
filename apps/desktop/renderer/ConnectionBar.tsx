@@ -37,7 +37,7 @@ export function ConnectionBar() {
     {view.auth === 'signed-out' && <button className="primary-button" disabled={busy} onClick={() => void act('signIn')}><LogIn size={14} /> Sign in</button>}
     {view.auth === 'waiting' && <><button className="quiet-button" disabled={busy} onClick={() => void act('signIn')}>Open browser</button><button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Cancel</button></>}
     {view.auth === 'signed-in' && <>
-      {view.connected && view.presence?.daemonConnected && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use on this device</button>}
+      {view.connected && view.workReady !== false && view.presence?.daemonConnected && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use on this device</button>}
       <button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Sign out</button>
     </>}
   </div>;

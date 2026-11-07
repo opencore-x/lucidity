@@ -5,6 +5,7 @@ export interface ConnectionView {
   account?: { id: string; name: string; email: string };
   approvalCode?: string;
   connected: boolean;
+  workReady?: boolean;
   presence: ComputerPresence | null;
   message?: string;
 }

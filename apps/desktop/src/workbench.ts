@@ -31,6 +31,7 @@ export class RemoteWorkbench {
   private epoch = 0;
   private revision = 0;
   private online = false;
+  private ready = false;
   private activeId?: string;
   private entries = new Map<string, Conversation>();
   private runOwners = new Map<string, Conversation>();
@@ -47,7 +48,7 @@ export class RemoteWorkbench {
   constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void) {
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
     this.poll = setInterval(() => {
-      if (this.online && this.activeId) this.background(this.history(this.entry(this.activeId)));
+      if (this.online && this.ready && this.activeId) this.background(this.history(this.entry(this.activeId)));
     }, 10_000);
     this.poll.unref?.();
   }
@@ -67,7 +68,7 @@ export class RemoteWorkbench {
         toolsAvailable: this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable,
-        canSend: control && entry.workspace.writable && entry.loaded && !entry.loading && !view.reviewRequestId,
+        canSend: this.ready && control && entry.workspace.writable && entry.loaded && !entry.loading && !view.reviewRequestId,
         historyLoading: !!entry.loading };
     });
     return { version: 1, revision: this.revision, activeId: this.activeId, workspaces, approvals };
@@ -85,10 +86,12 @@ export class RemoteWorkbench {
       for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The signed-in account or paired computer changed.'));
     }
     const online = !!identity && view.connected && !!view.presence?.daemonConnected;
-    const cameOnline = online && !this.online;
+    const ready = online && view.workReady !== false;
+    const cameOnline = ready && !this.ready;
+    this.ready = ready;
     this.online = online;
     this.publish();
-    if (cameOnline || (online && !this.entries.size && !this.listing)) this.background(this.refresh());
+    if (cameOnline || (ready && !this.entries.size && !this.listing)) this.background(this.refresh());
   }
   private publish(): void {
     this.revision++;
@@ -136,6 +139,7 @@ export class RemoteWorkbench {
     if (entry && !entry.workspace.writable) throw new Error('This workspace is unavailable for changes. Create a task workspace or enable Main checkout coding on your computer.');
   }
   async refresh(): Promise<void> {
+    if (!this.ready) return;
     if (this.listing) return this.listing;
     const operation = this.loadList(); this.listing = operation;
     try { await operation; } finally { if (this.listing === operation) this.listing = undefined; }
@@ -191,6 +195,7 @@ export class RemoteWorkbench {
     this.publish();
   }
   private async history(entry: Conversation, older = false): Promise<void> {
+    if (!this.ready) return;
     if (entry.loading) { await entry.loading; if (!older) return; }
     if (older && !entry.workspace.nextBefore) return;
     const operation = this.loadHistory(entry, older); entry.loading = operation; this.publish();
