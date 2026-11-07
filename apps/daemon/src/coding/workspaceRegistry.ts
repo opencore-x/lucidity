@@ -13,6 +13,7 @@ import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup
 import { inspectRun, continuationRequest } from './runReview.js';
 import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
+import { existingDesktopWorkspace } from '../editor/legacyProfile.js';
 import type { RecallDocument } from '@lucidity/shared';
 
 /** "Worktree 3": the next number this repository has not used. */
@@ -33,9 +34,10 @@ export function nextPortBlock(taken: Array<number | undefined>): number {
   while (used.has(port)) port += PORT_BLOCK;
   return port;
 }
-type SavedWorker = WorkerWorkspace & { path?: string; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
+type ImportContext = { provider: 'claude' | 'codex'; transcript: string };
+type SavedWorker = WorkerWorkspace & { path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedOperation = WorktreeOperation & { force?: boolean };
-type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages?: WorkspaceSnapshot['legacyMessages']; resume?: string };
+type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages?: WorkspaceSnapshot['legacyMessages']; resume?: string; importContext?: ImportContext };
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
@@ -164,7 +166,8 @@ export class WorkspaceRegistry {
     return repo;
   }
   private public(worker: SavedWorker): WorkerWorkspace {
-    const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____, ...row } = worker;
+    const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____,
+      externalDesktop: _external, importContext: _context, ...row } = worker;
     return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
       overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
@@ -295,7 +298,7 @@ export class WorkspaceRegistry {
       if (this.store.unfinished(worker.conversationId))
         throw new Error('Stop this worker and its queued messages before archiving it.');
       // The session checkout is shared with the classic single session, so its folder stays.
-      if (!worker.sessionCheckout) {
+      if (!worker.sessionCheckout && !worker.externalDesktop) {
         const root = this.repo(repoId).root;
         const settings = this.settings(repoId);
         const path = sessionWorktreePath(repoId, this.baseDir, workerId);
@@ -323,7 +326,7 @@ export class WorkspaceRegistry {
       if (worker.repoId !== repoId) throw new Error('This worker is not registered in this repository.');
       if (worker.state !== 'archived') throw new Error('Archive this worktree before deleting it.');
       // The session checkout's branch and folder belong to the classic single session, so they stay.
-      if (!worker.sessionCheckout) {
+      if (!worker.sessionCheckout && !worker.externalDesktop) {
         const branch = worker.branch ?? sessionBranch(repoId, workerId);
         if (!force) {
           const unmerged = await unmergedArchivedWork(root, workerId, branch,
@@ -381,6 +384,73 @@ export class WorkspaceRegistry {
     return request.provider && sessionProvider(resume) !== request.provider ? undefined : resume;
   }
 
+  /** Only an explicit transcript import authorizes this one-time new-session
+   * context. A recorded session that fails to resume never takes this fallback. */
+  continuationFields(request: CodeTurnRequest) {
+    const resume = this.resume(request);
+    const conversation = conversationKey({ ...request, kind: 'code' });
+    const saved = request.workerId ? this.store.get<SavedWorker>('workers', request.workerId)
+      : this.store.get<SavedCheckout>('checkout-conversations', conversation);
+    const context = saved?.importContext;
+    const after = request.workerId ? undefined : (saved as SavedCheckout | undefined)?.clearedThrough;
+    if (!resume && !request.handoff && context && !this.store.latestSession(conversation, after)) return {
+      resume: undefined, provider: request.provider ?? context.provider,
+      handoff: { from: context.provider, transcript: context.transcript },
+    };
+    return { resume };
+  }
+
+  /** Internal entry point for the verified, fixed-profile importer. No network
+   * command can supply a path to this method. Existing source files stay put. */
+  async adoptDesktop(input: {
+    sourceKey: string; sourceVersion: string; sourceId: string; repoId: string; workerId?: string;
+    path: string; branch: string; title: string; baseRef?: string; baseSha?: string;
+    resume?: string; context?: ImportContext; messages: NonNullable<WorkspaceSnapshot['legacyMessages']>; runCommand: string;
+  }) {
+    const repo = this.repo(input.repoId);
+    return this.lanes.run(repo.root, async () => {
+      const receipt = this.store.get<{ version: string; repoId: string; workerId?: string }>('desktop-imports', input.sourceKey);
+      if (receipt) {
+        if (receipt.version !== input.sourceVersion || receipt.repoId !== input.repoId)
+          throw new Error('This source changed after it was imported. The existing import and original profile were kept.');
+        if (receipt.workerId && !this.store.get('workers', receipt.workerId)) throw new Error('This import was removed. The original profile was kept; it will not be silently recreated.');
+        return receipt;
+      }
+      const location = await existingDesktopWorkspace(repo.root, input.path, input.branch);
+      const root = await realpath(repo.root);
+      const canonical = await realpath(location);
+      if (!!input.workerId === (canonical === root)) throw new Error('The saved workspace type no longer matches its checkout.');
+      if (this.store.list<SavedWorker>('workers').some((worker) => worker.path && existsSync(worker.path) && realpathSync(worker.path) === canonical))
+        throw new Error('This folder already belongs to a registered workspace. Open that workspace instead.');
+      const conversation = conversationKey({ kind: 'code', repoId: input.repoId, workerId: input.workerId, mode: 'in-place' });
+      if (this.store.unfinished(conversation)) throw new Error('Finish the current conversation before importing history into it.');
+      const result = { version: input.sourceVersion, repoId: input.repoId, workerId: input.workerId };
+      this.store.transaction(() => {
+        if (input.workerId) {
+          if (this.store.get('workers', input.workerId) || this.store.get('deleted-workers', input.workerId)) throw new Error('This import conflicts with an existing workspace identity.');
+          const now = new Date().toISOString();
+          this.store.set('workers', input.workerId, { workerId: input.workerId, repoId: input.repoId, title: input.title,
+            brief: '', workspaceId: input.workerId, conversationId: conversation, state: 'ready',
+            path: location, branch: input.branch, baseRef: input.baseRef, baseSha: input.baseSha,
+            resume: input.resume, importContext: input.context, externalDesktop: true, legacy: true,
+            legacyMessages: input.messages, createdAt: now, updatedAt: now } satisfies SavedWorker);
+        } else {
+          const previous = this.store.get<SavedCheckout>('checkout-conversations', conversation) ?? { revision: '0' };
+          const hasSession = !!(this.store.latestSession(conversation, previous.clearedThrough) ?? previous.resume);
+          const messages = new Map((previous.legacyMessages ?? []).map((message) => [message.id, message]));
+          for (const message of input.messages) if (!messages.has(message.id)) messages.set(message.id, message);
+          this.store.set('checkout-conversations', conversation, { ...previous, legacyMessages: [...messages.values()],
+            ...(!hasSession ? { resume: input.resume, importContext: input.context } : {}) } satisfies SavedCheckout);
+        }
+        const scope = JSON.stringify({ repoId: input.repoId, ...(input.workerId ? { workerId: input.workerId } : { checkout: true }) });
+        const settingsKey = JSON.stringify([scope, canonical]);
+        if (!this.store.get('editor-run-commands', settingsKey)) this.store.set('editor-run-commands', settingsKey, input.runCommand);
+        this.store.set('desktop-imports', input.sourceKey, result);
+      });
+      this.changed(); return result;
+    });
+  }
+
   /** The same conversation key is used for execution and the phone's model picker. */
   private modelKey(context: { repoId: string; workerId?: string; mode?: string }, provider: string): string {
     return JSON.stringify([conversationKey({ ...context, kind: 'code' }), provider]);
@@ -417,6 +487,12 @@ export class WorkspaceRegistry {
       const previous = this.store.get<SavedWorker>('workers', workerId);
       if (previous && previous.repoId !== repoId) throw new Error('This worker belongs to another repository.');
       if (previous?.state === 'archived') throw new Error('Restore this worker before continuing.');
+      if (previous?.externalDesktop) {
+        if (!previous.path) throw new Error('The imported workspace folder is missing.');
+        await existingDesktopWorkspace(repo.root, previous.path, previous.branch ?? '');
+        if (previous.state !== 'ready') this.save({ ...previous, state: 'ready', error: undefined });
+        return this.public({ ...previous, state: 'ready', error: undefined });
+      }
       if (previous?.state === 'ready') {
         if (previous.setupDeferred && !options.deferSetup) {
           previous.setupDeferred = false;
@@ -495,6 +571,12 @@ export class WorkspaceRegistry {
       await this.create(request.repoId, request.workerId, undefined, request.prompt, options);
       await this.setups.get(request.workerId);
       const worker = this.store.get<SavedWorker>('workers', request.workerId)!;
+      if (worker.externalDesktop) {
+        const location = await existingDesktopWorkspace(repo.root, worker.path!, worker.branch!);
+        const workspace: Workspace = { path: location, branch: worker.branch!, mode: 'worktree' };
+        this.store.set('workspaces', worker.conversationId, { ...workspace, repoId: request.repoId });
+        return workspace;
+      }
       if (worker.sessionCheckout) gitWorkerId = undefined;
       if (!worker.path || !existsSync(worker.path)) {
         this.save({ ...worker, state: 'setup_failed', error: 'Workspace files are missing. Restore or retry setup to recover the branch.' });
@@ -551,6 +633,7 @@ export class WorkspaceRegistry {
     return {
       workers: [], checkout: { repoId: command.repoId, conversationId, revision: checkout.revision,
         resume: this.store.latestSession(conversationId, checkout.clearedThrough) ?? checkout.resume },
+      continuationProvider: checkout.importContext?.provider,
       legacyMessages: command.before ? [] : checkout.legacyMessages,
       runs: this.historyRuns(page),
       ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}),
@@ -621,6 +704,7 @@ export class WorkspaceRegistry {
         const frames = page.flatMap((r) => r.state.frames);
         const resume = [...frames].reverse().find((f) => typeof f.sessionId === 'string')?.sessionId;
         return { workers: [{ ...this.public(worker), ...(typeof resume === 'string' ? { resume } : {}) }],
+          continuationProvider: worker.importContext?.provider,
           legacyMessages: command.before ? [] : worker.legacyMessages,
           runs: this.historyRuns(page),
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
@@ -651,8 +735,8 @@ export class WorkspaceRegistry {
     const review = this.store.get<RunReview>('run-reviews', request.recoveryOf);
     const worker = request.workerId ? this.store.get<SavedWorker>('workers', request.workerId) : undefined;
     const path = !request.workerId && request.mode === 'in-place' ? this.repo(request.repoId).root :
-      sessionWorktreePath(request.repoId, this.baseDir, worker?.sessionCheckout ? undefined : request.workerId);
-    if (!review?.workspace || !existsSync(review.workspace) || !existsSync(path) || realpathSync(path) !== realpathSync(review.workspace))
+      worker?.externalDesktop ? worker.path : sessionWorktreePath(request.repoId, this.baseDir, worker?.sessionCheckout ? undefined : request.workerId);
+    if (!review?.workspace || !path || !existsSync(review.workspace) || !existsSync(path) || realpathSync(path) !== realpathSync(review.workspace))
       throw new Error('The configured workspace changed since this turn. Restore the reviewed workspace before continuing.');
   }
 }
