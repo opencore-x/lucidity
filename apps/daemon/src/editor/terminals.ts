@@ -4,12 +4,14 @@ import { chmod, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { IPty, IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty';
 import type { TerminalOutput } from '@lucidity/shared';
+import type { WorkAdmission } from '../updates/admission.js';
 
 type Spawn = (shell: string, args: string[], options: IPtyForkOptions | IWindowsPtyForkOptions) => IPty;
 type Kind = 'shell' | 'run';
 interface Entry {
   process: IPty; generation: string; cwd: string; output: string;
   cursor: number; running: boolean; exitCode?: number;
+  leave(): void;
 }
 const MAX_SESSIONS = 16, MAX_OUTPUT = 200_000, READ_CHUNK = 64_000;
 
@@ -31,8 +33,13 @@ export class WorkspaceTerminals {
   private entries = new Map<string, Entry>();
   private spawn?: Spawn;
   private closed = false;
-  constructor(private readonly options: { spawn?: Spawn; shell?: string } = {}) { this.spawn = options.spawn; }
+  constructor(private readonly options: { spawn?: Spawn; shell?: string; admission?: WorkAdmission } = {}) { this.spawn = options.spawn; }
   private key(id: string, kind: Kind): string { return JSON.stringify([id, kind]); }
+  hasRunning(id: string): boolean { return ['shell', 'run'].some((kind) => this.entries.get(this.key(id, kind as Kind))?.running); }
+  assertWorkspace(id: string, cwd: string, kind: Kind): void {
+    const entry = this.entries.get(this.key(id, kind));
+    if (entry && entry.cwd !== cwd) throw new Error('The workspace moved after this terminal started. Exit its shell on the paired computer before continuing.');
+  }
   read(id: string, kind: Kind, generation?: string, cursor?: number): TerminalOutput {
     const entry = this.entries.get(this.key(id, kind));
     if (!entry) return { output: '', running: false, generation: '', cursor: 0, reset: true, truncated: false };
@@ -56,6 +63,9 @@ export class WorkspaceTerminals {
     if (this.closed) throw new Error('The computer is shutting down.');
     const key = this.key(id, kind);
     if (this.entries.get(key)?.running) throw new Error('This terminal is already running.');
+    const leave = this.options.admission?.enter() ?? (() => {});
+    let retained = false;
+    try {
     if (!this.spawn) {
       try { await prepareTerminalHelper(); this.spawn = (await import('node-pty')).spawn; }
       catch { throw new Error('Terminal support is unavailable. Reinstall Lucidity on the paired computer to restore its native terminal component.'); }
@@ -74,15 +84,18 @@ export class WorkspaceTerminals {
     const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
     delete env.ELECTRON_RUN_AS_NODE;
     const process_ = this.spawn(shell, args, { cwd, cols, rows, env: { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor' }, name: 'xterm-256color' });
-    const entry: Entry = { process: process_, generation: randomUUID(), cwd, output: '', cursor: 0, running: true };
+    const entry: Entry = { process: process_, generation: randomUUID(), cwd, output: '', cursor: 0, running: true, leave };
+    retained = true;
     this.entries.set(key, entry);
     if (command) this.append(entry, `$ ${command}\r\n\r\n`);
     process_.onData((data) => { if (this.entries.get(key) === entry) this.append(entry, data); });
     process_.onExit(({ exitCode }) => {
+      entry.leave();
       if (this.entries.get(key) !== entry) return;
       entry.running = false; entry.exitCode = exitCode;
       this.append(entry, `\r\n[${kind === 'run' ? 'Run' : 'Shell'} exited: ${exitCode}]\r\n`);
     });
+    } finally { if (!retained) leave(); }
   }
   write(id: string, kind: Kind, generation: string, data: string): void {
     const entry = this.entries.get(this.key(id, kind));
@@ -103,7 +116,10 @@ export class WorkspaceTerminals {
   stopRun(id: string): void { const entry = this.entries.get(this.key(id, 'run')); if (entry?.running) entry.process.kill(); }
   close(): void {
     this.closed = true;
-    for (const entry of this.entries.values()) if (entry.running) entry.process.kill();
+    for (const entry of this.entries.values()) {
+      try { if (entry.running) entry.process.kill(); }
+      finally { entry.leave(); }
+    }
     this.entries.clear();
   }
 }

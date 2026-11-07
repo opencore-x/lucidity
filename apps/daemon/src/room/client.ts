@@ -272,6 +272,7 @@ export async function dispatchRequest(
   if (!deps.admission) return execute();
   try {
     const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check'].includes(req.kind)
+      || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun'].includes(req.command.operation.action))
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
     else await deps.admission.run(execute);
@@ -783,6 +784,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.recallService) throw new Error('Update Lucidity on your computer to read recalled sources.');
       send({ requestId: req.id, kind: 'recall', result: await recallCommand(deps.recallService, req.command) });
     } else if (req.kind === 'workspace-io') {
+      if (req.senderKind !== 'human') throw new Error('Desktop workspace controls require a human client.');
       if (!deps.workspaceIO) throw new Error('Update Lucidity on your paired computer to use desktop workspace tools.');
       send({ requestId: req.id, kind: 'workspace-io', result: await deps.workspaceIO(req.command) });
     } else if (req.kind === 'workspaces') {

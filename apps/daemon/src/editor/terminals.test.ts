@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as pty from 'node-pty';
 import { prepareTerminalHelper, WorkspaceTerminals } from './terminals.js';
+import { WorkAdmission } from '../updates/admission.js';
 
 test('terminal cursor recovers bounded output without spawning or replaying input', async () => {
   const processes: { writes: string[]; data?: (data: string) => void; exit?: (event: { exitCode: number }) => void; killed: boolean }[] = [];
@@ -61,4 +62,23 @@ test('real host PTY remains available when a view detaches and reports its exit'
     assert.equal(terminals.read('fixture', 'shell').running, false);
     assert.equal(terminals.read('fixture', 'shell').exitCode, 0);
   } finally { terminals.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('managed updates wait for terminal exit and cannot start another shell while paused', async () => {
+  const admission = new WorkAdmission(); admission.resume();
+  let exit: ((event: { exitCode: number }) => void) | undefined;
+  const terminals = new WorkspaceTerminals({ admission, spawn: () => ({
+    onData: () => {}, onExit: (callback: typeof exit) => { exit = callback; },
+    write: () => exit?.({ exitCode: 0 }), resize: () => {}, kill: () => exit?.({ exitCode: 0 }),
+  } as unknown as pty.IPty) });
+  try {
+    const opened = await terminals.open('one', '/fixture', 80, 24, 'shell');
+    assert.equal(admission.activeCount, 1);
+    let done = false; const paused = admission.pause().then(() => { done = true; });
+    await Promise.resolve(); assert.equal(done, false);
+    await assert.rejects(terminals.open('two', '/fixture', 80, 24, 'shell'), /paused/);
+    assert.equal(terminals.read('one', 'shell').running, true);
+    terminals.write('one', 'shell', opened.generation, 'exit\r');
+    await paused; assert.equal(admission.activeCount, 0);
+  } finally { terminals.close(); }
 });

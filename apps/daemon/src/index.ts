@@ -6,6 +6,7 @@ import { createHash as videoAccountHash } from 'node:crypto';
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, ProviderFallback, type AgentExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
+import { WorkspaceEditor } from './editor/service.js';
 import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
@@ -312,6 +313,8 @@ async function main(): Promise<void> {
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
       chatExecutor.run({ ...input, signal: roomController.signal }))));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
+  const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
+    store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
@@ -523,6 +526,7 @@ async function main(): Promise<void> {
   });
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
+    workspaceIO: (command) => editor.command(command),
     memoryContext: () => recall.memoryContext(),
     recallService: recall,
     recall: query => recallContext(recall, query),
@@ -697,6 +701,7 @@ async function main(): Promise<void> {
     clearInterval(mergedSweep);
     clearInterval(lifecycleSweep);
     roomClient.stop();
+    editor.close();
     roomController.abort();
     cleaningUp = (async () => {
       await Promise.all([

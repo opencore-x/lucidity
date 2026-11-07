@@ -44,6 +44,7 @@ export class WorkspaceRegistry {
   private listeners = new Set<() => void>();
   private processing = false;
   private archiving = new Set<string>();
+  private editorGuards = new Set<(repoId: string, workerId: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
     private readonly overviews?: WorkspaceOverviews) {
     // An archive hook may have run before the crash. Never replay an uncertain mutation.
@@ -73,6 +74,27 @@ export class WorkspaceRegistry {
     return this.store.list<SavedWorker>('workers').filter(w => this.repos().some(r => r.id === w.repoId))
       .map(w => ({ workerId: w.workerId, repoId: w.repoId, path: w.path }));
   }
+  /** Read only the registered checkout; an editor request never creates one. */
+  editorWorkspace(scope: { repoId: string; workerId?: string; checkout?: boolean }, allowPending = false) {
+    const repo = this.repo(scope.repoId);
+    const worker = scope.workerId ? this.store.get<SavedWorker>('workers', scope.workerId) : undefined;
+    if (scope.workerId && (!worker || worker.repoId !== repo.id || worker.state !== 'ready' || !worker.path ||
+      worker.setup || this.setups.has(worker.workerId) || (!allowPending && this.pending(worker.workerId)) || this.archiving.has(worker.workerId)))
+      throw new Error('This worktree is not ready for editing. Restore it or finish its setup first.');
+    if (!scope.workerId && !scope.checkout) throw new Error('Select Main checkout or a registered worktree.');
+    const conversation = conversationKey({ kind: 'code', repoId: scope.repoId, workerId: scope.workerId, mode: scope.checkout ? 'in-place' : 'worktree' });
+    return { path: realpathSync(worker?.path ?? repo.root), branch: worker?.branch ?? '',
+      status: this.store.unfinished(conversation) ? 'running' as const : 'idle' as const };
+  }
+  /** File/Git mutations cannot race worktree archive, restore, or deletion. */
+  withEditorWorkspace<T>(scope: { repoId: string; workerId?: string; checkout?: boolean }, action: () => Promise<T>, allowPending = false): Promise<T> {
+    const repo = this.repo(scope.repoId);
+    return this.lanes.run(repo.root, async () => { this.editorWorkspace(scope, allowPending); return action(); });
+  }
+  guardEditorLifetime(guard: (repoId: string, workerId: string) => boolean): () => void {
+    this.editorGuards.add(guard); return () => { this.editorGuards.delete(guard); };
+  }
+  private editorActive(worker: SavedWorker): boolean { return [...this.editorGuards].some((guard) => guard(worker.repoId, worker.workerId)); }
   private saveOperation(operation: SavedOperation): void {
     this.store.set('worktree-operations', operation.id, { ...operation, updatedAt: new Date().toISOString() });
     this.changed();
@@ -114,7 +136,7 @@ export class WorkspaceRegistry {
       for (const operation of this.store.list<SavedOperation>('worktree-operations')) {
         if (operation.state !== 'waiting') continue;
         const worker = this.store.get<SavedWorker>('workers', operation.workerId);
-        if (worker && (this.archiving.has(worker.workerId) || worker.state === 'creating' || this.setups.has(worker.workerId) || this.store.unfinished(worker.conversationId))) continue;
+        if (worker && (this.archiving.has(worker.workerId) || worker.state === 'creating' || this.setups.has(worker.workerId) || this.store.unfinished(worker.conversationId) || this.editorActive(worker))) continue;
         this.saveOperation({ ...operation, state: 'running',
           message: operation.action === 'delete' ? 'Deleting worktree…' : 'Archiving worktree…' });
         try {
@@ -267,7 +289,9 @@ export class WorkspaceRegistry {
     if (this.archiving.has(workerId)) throw new Error('This worktree is already being archived.');
     this.archiving.add(workerId);
     try {
+      await this.lanes.run(this.repo(repoId).root, async () => {
       if (worker.state === 'creating' || this.setups.has(workerId)) throw new Error('Wait for workspace setup to finish before archiving.');
+      if (this.editorActive(worker)) throw new Error('Exit this worktree’s terminal and stop its Run command before archiving.');
       if (this.store.unfinished(worker.conversationId))
         throw new Error('Stop this worker and its queued messages before archiving it.');
       // The session checkout is shared with the classic single session, so its folder stays.
@@ -284,6 +308,7 @@ export class WorkspaceRegistry {
           workerId, { deleteBranch: settings.deleteBranchOnArchive });
       }
       this.save({ ...worker, state: 'archived' });
+      });
     } finally { this.archiving.delete(workerId); }
   }
   /** Remove an archived worktree for good: its local branch, its snapshot and its record. Answers

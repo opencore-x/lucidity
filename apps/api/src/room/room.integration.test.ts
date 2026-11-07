@@ -593,6 +593,17 @@ test('a second client observes an active turn but cannot execute or resolve appr
     await waitFor(() => inbox.some((frame) => frame.requestId === id));
     assert.ok(!daemon.inbox.some((frame) => JSON.parse(frame).id === id));
   }
+  for (const action of ['read', 'terminalRead']) {
+    const id = `editor-${action}`;
+    observer.send(JSON.stringify({ id, kind: 'workspace-io', command: { repoId: 'fixture', checkout: true, operation: { action, path: 'file.txt' } } }));
+    await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === id));
+  }
+  for (const action of ['save', 'terminalOpen', 'terminalWrite', 'run', 'commit']) {
+    const id = `editor-${action}`;
+    observer.send(JSON.stringify({ id, kind: 'workspace-io', command: { repoId: 'fixture', checkout: true, operation: { action } } }));
+    await waitFor(() => inbox.some((frame) => frame.requestId === id));
+    assert.ok(!daemon.inbox.some((frame) => { try { return JSON.parse(frame).id === id; } catch { return false; } }));
+  }
   controller.ws.send('controller-still-owns-workspace');
   await waitFor(() => daemon.inbox.includes('controller-still-owns-workspace'));
   observer.send(JSON.stringify({ id: 'change-automations', kind: 'automation', command: { action: 'run', jobId: 'job' } }));
