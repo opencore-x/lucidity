@@ -15,7 +15,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hostname } from 'node:os';
 import { DesktopConnection } from './connection.js';
-import type { HostEvent, Snapshot } from './protocol.js';
+import { RemoteWorkbench } from './workbench.js';
+import type { HostEvent } from './protocol.js';
 
 app.setName('Lucidity Code');
 if (process.env.LUCIDITY_CODE_DATA)
@@ -39,6 +40,7 @@ const DIST = path.resolve(__dirname, '../dist');
 const icon = path.join(__dirname, '../assets/icon.png');
 let window: BrowserWindow | undefined;
 let connection: DesktopConnection;
+let workbench: RemoteWorkbench;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -70,6 +72,9 @@ const rendererMethods = new Set([
   'search',
   'snapshot',
   'activate',
+  'olderHistory',
+  'inspectRun',
+  'continueRun',
   'newTask',
   'files',
   'read',
@@ -80,7 +85,6 @@ const rendererMethods = new Set([
   'send',
   'stop',
   'approve',
-  'resumeQueue',
   'dropQueued',
   'terminalOpen',
   'terminalWrite',
@@ -93,9 +97,8 @@ function broadcast(event: HostEvent) {
   if (window && !window.isDestroyed())
     window.webContents.send('code:event', event);
 }
-async function callHost(method: string, _input?: unknown): Promise<unknown> {
-  if (method === 'snapshot') return { version: 1, workspaces: [], approvals: [] } satisfies Snapshot;
-  throw new Error('Connect to your paired computer to open a workspace.');
+async function callHost(method: string, input?: unknown): Promise<unknown> {
+  return workbench.call(method, input);
 }
 async function openRepository() {
   return callHost('chooseRepository');
@@ -228,7 +231,7 @@ app.whenReady().then(async () => {
         label: 'File',
         submenu: [
           {
-            label: 'Open Repository…',
+            label: 'Refresh Paired Workspaces',
             accelerator: 'CmdOrCtrl+O',
             click: () =>
               void openRepository()
@@ -275,8 +278,9 @@ app.whenReady().then(async () => {
         },
       },
       openBrowser: openExternal,
-      emit: broadcast,
+      emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
+    workbench = new RemoteWorkbench(connection, broadcast);
     await connection.start();
     await createWindow();
   } catch (error) {
@@ -288,6 +292,7 @@ app.on('window-all-closed', () => app.quit());
 function finishClose() {
   clearTimeout(closeTimer);
   quitting = true;
+  workbench?.close();
   connection?.close();
   app.quit();
 }

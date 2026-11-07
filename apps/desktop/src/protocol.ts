@@ -1,5 +1,5 @@
 /** The renderer never receives filesystem or process handles. */
-import type { ComputerPresence } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, RunReview } from '@lucidity/shared';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string };
@@ -54,6 +54,7 @@ export interface Workspace {
   writable?: boolean;
   nextBefore?: string;
   historyLoading?: boolean;
+  canSend?: boolean;
   reviewRequestId?: string;
 }
 export interface Approval {
@@ -113,7 +114,7 @@ export interface Requests {
   };
   providerModels: {
     input: { workspaceId: string; provider: Provider };
-    output: { id: string; label: string; isDefault?: boolean }[];
+    output: AgentModelOption[];
   };
   confirmClose: { input: { saved: boolean }; output: void };
   createFile: {
@@ -142,6 +143,9 @@ export interface Requests {
   snapshot: { input: void; output: Snapshot };
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };
+  olderHistory: { input: { workspaceId: string }; output: Snapshot };
+  inspectRun: { input: { workspaceId: string }; output: RunReview };
+  continueRun: { input: { workspaceId: string; requestId: string; reviewId: string; instruction: string }; output: Snapshot };
   newTask: { input: { workspaceId: string; name: string }; output: Snapshot };
   files: { input: { workspaceId: string }; output: FileIndex };
   read: { input: { workspaceId: string; path: string }; output: FileContent };
@@ -158,6 +162,7 @@ export interface Requests {
       permissionMode: ApprovalMode;
       model: string;
       runCommand: string;
+      effort?: string;
     };
     output: Snapshot;
   };
@@ -167,7 +172,6 @@ export interface Requests {
     input: { workspaceId: string; approvalId: string; allow: boolean };
     output: Snapshot;
   };
-  resumeQueue: { input: { workspaceId: string }; output: Snapshot };
   dropQueued: {
     input: { workspaceId: string; promptId: string };
     output: Snapshot;

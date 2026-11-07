@@ -29,8 +29,10 @@ Branch `ankitsejwal/conductor.build-rust-build` was fast-forwarded to
 - **#553 implemented:** system-browser approval, encrypted main-process credentials,
   the relay observer/controller flow, and a self-revocation endpoint that survives
   pairing-record cleanup. No provider credentials enter the renderer.
-- Next **#554** conversation/UI
-  integration, **#555** daemon file/Git/terminal operations, **#556** explicit
+- **#554 implemented:** daemon workspace/history adapter, live conversation projection,
+  acceptance receipts, queued follow-ups, Stop, approvals, explicit provider handoff,
+  and interrupted-turn review. Desktop close/reconnect never starts or cancels a run.
+- Next **#555** daemon file/Git/terminal operations, **#556** explicit
   legacy-workspace import, **#557** provider and packaged platform acceptance.
 
 Fresh evidence for #551: API/shared build passed, 20 relay/policy socket tests,
@@ -51,6 +53,16 @@ passed. Desktop/API type checking and the desktop production build passed.
 Inspected `.context/lucidity-code/sign-in.png` from the isolated Electron profile.
 The OS encryption boundary is injected in automated tests; real Keychain/Windows
 credential acceptance remains #557. The local database and preview were stopped.
+
+Fresh #554 evidence: 12 desktop tests (including real socket transport with a
+scripted daemon), 19 relay integration tests, and 21 workspace registry tests
+passed. Desktop/shared builds and desktop/daemon type checks passed. The isolated
+renderer capture `.context/lucidity-code/conversation.png` uses visual fixture
+data; it is not a live-provider screenshot. The actual main-process adapter is
+`apps/desktop/src/workbench.ts`. Normal continuation omits cached session/provider
+fields so the daemon chooses canonical state at dispatch. Review receipts now
+identify accepted continuations in history. Pending file/Git/PTY calls still
+report unavailable until #555; changing a run command must not pretend to save it.
 
 The connection implementation is `packages/shared/src/roomClient.ts`, exported
 as `@lucidity/shared/room-client`. Electron supplies the authenticated socket

@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import Markdown from 'react-markdown';
+import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
 import type { Changes, FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { Problems, useProblems } from './Problems';
@@ -55,6 +56,7 @@ import { CodeEditor, DiffEditor, type SelectionContext } from './CodeEditor';
 import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
+import { RunReview } from './RunReview';
 
 const statusLabel: Record<Workspace['status'], string> = {
   idle: 'Idle',
@@ -232,7 +234,7 @@ export function App() {
   const [filter, setFilter] = useState('');
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
-  const [modal, setModal] = useState<'task' | 'settings' | null>(null);
+  const [modal, setModal] = useState<'task' | 'settings' | 'review' | null>(null);
   const [busy, setBusy] = useState(false);
   const [fileAction, setFileAction] = useState<FileAction>();
   const [delivery, setDelivery] = useState(false);
@@ -495,7 +497,7 @@ export function App() {
     }
   }
   async function send() {
-    if (!wsId || busy) return;
+    if (!wsId || busy || !ws?.canSend) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const attached = attachments[id];
@@ -609,7 +611,7 @@ export function App() {
                 <span>On your paired computer</span>
               </div>
               <IconButton
-                label="Open repository"
+                label="Refresh paired workspaces"
                 onClick={() => void openRepo()}
               >
                 <FolderOpen size={15} />
@@ -839,7 +841,7 @@ export function App() {
                 disabled={!ready}
               >
                 <FolderOpen size={16} />
-                Open repository
+                Load paired workspaces
               </button>
               <div className="welcome-footnote">
                 Files and commands stay on your paired computer.
@@ -1213,6 +1215,7 @@ export function App() {
                         60;
                     }}
                   >
+                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
                     {!ws.messages.length && (
                       <div className="chat-empty">
                         <span className="eyebrow">In this workspace</span>
@@ -1343,22 +1346,6 @@ export function App() {
                           {ws.queuePaused ? 'Paused queue' : 'Up next'} ·{' '}
                           {ws.queue.length}
                         </span>
-                        {ws.queuePaused && !working && (
-                          <button
-                            className="text-button"
-                            onClick={() =>
-                              void act(async () =>
-                                setSnapshot(
-                                  await api.request('resumeQueue', {
-                                    workspaceId: ws.id,
-                                  }),
-                                ),
-                              )
-                            }
-                          >
-                            Resume
-                          </button>
-                        )}
                       </div>
                       {ws.queue.map((prompt) => (
                         <div key={prompt.id}>
@@ -1382,6 +1369,7 @@ export function App() {
                       ))}
                     </div>
                   )}
+                  {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
                   <div className="composer">
                     <div className="composer-input">
                       {attachment && (
@@ -1447,6 +1435,7 @@ export function App() {
                         {working && (
                           <IconButton
                             label="Stop this workspace"
+                            disabled={!ws.writable}
                             onClick={() =>
                               void act(async () =>
                                 setSnapshot(
@@ -1466,7 +1455,7 @@ export function App() {
                           aria-label={
                             working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || !(ui.drafts[ws.id] || '').trim()}
+                          disabled={busy || !ws.canSend || !(ui.drafts[ws.id] || '').trim()}
                           onClick={() => void send()}
                         >
                           {working ? <Plus size={17} /> : <ArrowUp size={17} />}
@@ -1474,7 +1463,7 @@ export function App() {
                       </div>
                     </div>
                     <div className="composer-footnote">
-                      {working
+                      {!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : working
                         ? 'Follow-ups wait for this turn to finish.'
                         : 'One conversation. The same workspace.'}
                     </div>
@@ -1616,6 +1605,7 @@ export function App() {
           }}
         />
       )}
+      {modal === 'review' && ws && <RunReview workspace={ws} onClose={() => setModal(null)} onContinue={(state) => { setSnapshot(state); setModal(null); }} />}
     </div>
   );
 }
@@ -1658,8 +1648,7 @@ function TaskModal({
         <div className="form-note">
           <GitBranch size={14} />
           <span>
-            Starts from the current commit on{' '}
-            <strong>{workspace.branch}</strong>. Uncommitted changes stay here.
+            Starts from the repository’s configured base branch on your paired computer.
           </span>
         </div>
         {error && (
@@ -1689,7 +1678,7 @@ function SettingsModal({
   onSave: (
     values: Pick<
       Workspace,
-      'provider' | 'permissionMode' | 'model' | 'runCommand'
+      'provider' | 'permissionMode' | 'model' | 'runCommand' | 'effort'
     >,
   ) => Promise<void>;
 }) {
@@ -1698,12 +1687,15 @@ function SettingsModal({
     permissionMode: workspace.permissionMode,
     model: workspace.model,
     runCommand: workspace.runCommand,
+    effort: workspace.effort ?? 'high',
   });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [models, setModels] = useState<{ id: string; label: string }[]>([]);
+  const [models, setModels] = useState<AgentModelOption[]>([]);
   const [checking, setChecking] = useState(false);
   const [connection, setConnection] = useState('');
+  const supportedEfforts = models.find((model) => model.id === values.model)?.efforts;
+  const efforts = supportedEfforts?.length ? EFFORT_LEVELS.filter((effort) => effort === 'auto' || supportedEfforts.includes(effort)) : EFFORT_LEVELS;
   return (
     <Modal title="Workspace settings" onClose={onClose}>
       <form
@@ -1734,24 +1726,14 @@ function SettingsModal({
             </select>
           </label>
           <label>
-            Permissions
-            <select
-              value={values.permissionMode}
-              onChange={(event) =>
-                setValues({
-                  ...values,
-                  permissionMode: event.target
-                    .value as Workspace['permissionMode'],
-                })
-              }
-            >
-              <option value="auto">Auto</option>
-              <option value="default">Ask</option>
+            Effort
+            <select value={values.effort} onChange={(event) => setValues({ ...values, effort: event.target.value })}>
+              {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
             </select>
           </label>
         </div>
         <p className="field-hint">
-          Uses your existing provider subscription login. Auto uses the
+          Uses the provider login on your paired computer. Auto uses the
           provider’s automatic review; requests that still need you appear in
           chat.
         </p>
@@ -1771,6 +1753,8 @@ function SettingsModal({
               .then(
                 (list) => {
                   setModels(list);
+                  const defaultModel = list.find((model) => model.isDefault) ?? list[0];
+                  if (defaultModel) setValues((current) => current.model ? current : { ...current, model: defaultModel.id, effort: defaultModel.defaultEffort ?? 'auto' });
                   setConnection(`Connected · ${list.length} models available`);
                 },
                 (cause) => setError(errorText(cause)),
@@ -1785,6 +1769,7 @@ function SettingsModal({
           Model
           <input
             list="provider-models"
+            required
             placeholder="Provider default"
             value={values.model}
             maxLength={100}
@@ -1828,8 +1813,8 @@ function SettingsModal({
           <button type="button" className="quiet-button" onClick={onClose}>
             Cancel
           </button>
-          <button className="primary-button" disabled={busy}>
-            {busy ? 'Saving…' : 'Save settings'}
+          <button className="primary-button" disabled={busy || !workspace.writable}>
+            {busy ? 'Saving…' : values.provider !== workspace.provider ? 'Save and switch agent' : 'Save settings'}
           </button>
         </footer>
       </form>

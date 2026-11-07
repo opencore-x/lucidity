@@ -5,11 +5,13 @@ export function IconButton({
   children,
   onClick,
   active = false,
+  disabled = false,
 }: {
   label: string;
   children: ReactNode;
   onClick: () => void;
   active?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -17,6 +19,7 @@ export function IconButton({
       title={label}
       aria-label={label}
       onClick={onClick}
+      disabled={disabled}
     >
       {children}
     </button>
