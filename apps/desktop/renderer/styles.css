@@ -188,10 +188,9 @@ kbd {
   min-height: 0;
 }
 .sidebar {
-  width: 235px;
-  min-width: 235px;
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
   background: linear-gradient(155deg, #202526f7, #1c2023 60%);
-  border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -236,7 +235,8 @@ kbd {
   padding: 0 12px;
 }
 .workspace-list {
-  max-height: 29vh;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 0 7px;
 }
@@ -325,8 +325,16 @@ kbd {
   margin-left: auto;
   color: #6e7b82;
 }
+.explorer-sidebar {
+  width: var(--explorer-width);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #1c2023;
+  container-type: inline-size;
+}
 .explorer-heading {
-  border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
@@ -474,8 +482,8 @@ kbd {
   flex-direction: column;
 }
 .workspace-header {
-  height: 77px;
-  min-height: 77px;
+  height: 64px;
+  min-height: 64px;
   padding: 0 23px;
   display: flex;
   gap: 17px;
@@ -488,6 +496,9 @@ kbd {
   color: #87949c;
   letter-spacing: 0.4px;
   margin-bottom: 8px;
+}
+.workspace-header > div:first-child {
+  min-width: 0;
 }
 .workspace-header h1 {
   font-size: 16px;
@@ -540,14 +551,19 @@ kbd {
   align-items: center;
   white-space: nowrap;
 }
-.editor-and-chat {
+.work-area {
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: column;
+}
+.work-area > [hidden] {
+  display: none;
 }
 .editor-column {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: #191c1f;
@@ -710,10 +726,9 @@ kbd {
   margin-top: 14px;
 }
 .chat-panel {
-  width: 340px;
-  min-width: 300px;
-  max-width: 42%;
-  border-left: 1px solid var(--line);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: #1d2124;
@@ -749,7 +764,7 @@ kbd {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 18px 20px;
+  padding: 0 max(24px, calc((100% - 780px) / 2)) 20px;
   scrollbar-width: thin;
   scrollbar-color: #343d42 transparent;
 }
@@ -794,7 +809,7 @@ kbd {
 .message {
   padding: 22px 1px 10px;
   line-height: 1.8;
-  font-size: 12px;
+  font-size: 13px;
   color: #bac7cc;
   overflow-wrap: anywhere;
 }
@@ -885,7 +900,10 @@ kbd {
   border-radius: 6px;
 }
 .composer {
-  padding: 12px 13px 10px;
+  width: 100%;
+  max-width: 828px;
+  align-self: center;
+  padding: 12px 24px 14px;
 }
 .composer-input {
   background: #171c20;
@@ -1276,14 +1294,6 @@ kbd {
   background: transparent;
 }
 @media (max-width: 1200px) {
-  .sidebar {
-    width: 205px;
-    min-width: 205px;
-  }
-  .chat-panel {
-    width: 300px;
-    min-width: 280px;
-  }
   .workspace-header {
     padding: 0 17px;
   }
@@ -1469,16 +1479,6 @@ kbd {
   color: #9dbfa9;
   margin-top: -8px;
 }
-.sidebar {
-  width: var(--sidebar-width);
-  min-width: var(--sidebar-width);
-  border-right: 0;
-}
-.chat-panel {
-  width: var(--chat-width);
-  min-width: 280px;
-  border-left: 0;
-}
 .terminal-panel {
   height: var(--terminal-height);
 }
@@ -1606,10 +1606,7 @@ kbd {
   min-height: 0;
   flex: 1;
 }
-.sidebar {
-  container-type: inline-size;
-}
-@container (max-width:210px) {
+@container (max-width:250px) {
   .explorer-heading {
     gap: 6px;
   }

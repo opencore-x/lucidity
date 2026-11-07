@@ -14,6 +14,12 @@ Use the mobile Code vocabulary in the UI: **Repositories**, **Main**, **Worktree
 and **New worktree**. A chat is a **conversation**. “Workspace” remains an internal
 protocol/storage term, not a separate desktop concept.
 
+Worktrees stay on the left. The center opens the conversation, with file and diff
+tabs alongside it; Files, Changes and Search live in the resizable right sidebar.
+The terminal stays below either central view. `Cmd/Ctrl+B` toggles worktrees,
+`Cmd/Ctrl+Alt+B` toggles files, and `Cmd/Ctrl+Shift+F` opens search on the right.
+Switching tabs preserves the conversation draft and editor state.
+
 ## Development
 
 ```sh
