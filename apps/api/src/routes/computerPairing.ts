@@ -20,6 +20,7 @@ import {
   cancelPairing,
 } from '../lib/computerPairing.js';
 import { disconnectCredential } from '../room/credentialSockets.js';
+import { hashApiKey } from '../lib/apiKeyAuth.js';
 
 async function human(c: Context) {
   if (
@@ -115,6 +116,19 @@ export function createComputerPairingRouter(
     );
     await cancelPairing(input.id, input.secret);
     return c.json({ ok: true });
+  });
+  // A desktop can revoke its own credential without retaining a browser session.
+  // Pairing requests expire and are pruned, so their cancellation proof is not
+  // sufficient for sign-out months later. Never accept a target credential ID.
+  router.post('/disconnect', async (c) => {
+    const key = c.req.header('Authorization')?.match(/^Bearer (luc_pc_[A-Za-z0-9_-]{32,128})$/)?.[1];
+    if (!key) throw unauthorizedError();
+    const hash = hashApiKey(key);
+    const removed = await db.delete(computerCredentials)
+      .where(eq(computerCredentials.keyHash, hash))
+      .returning({ hash: computerCredentials.keyHash });
+    for (const row of removed) disconnectCredential(row.hash);
+    return c.body(null, 204);
   });
   router.post('/inspect', async (c) => {
     await authenticate(c);
