@@ -1,7 +1,7 @@
 import { uuidv7 } from 'uuidv7';
-import { sessionProvider, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema,
+import { sessionProvider, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
-  type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace } from '@lucidity/shared';
+  type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation } from '@lucidity/shared';
 import type { RoomClient, RoomClientEvent, RoomFrame } from '@lucidity/shared/room-client';
 import { conversationView, mergeRun } from './conversation.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
@@ -64,6 +64,7 @@ export class RemoteWorkbench {
       approvals.push(...view.approvals);
       const provider = entry.providerChoice ?? sessionProvider(entry.resume ?? view.resume) ?? entry.workspace.provider;
       return { ...entry.workspace, ...view, provider,
+        toolsAvailable: this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable,
         canSend: control && entry.workspace.writable && entry.loaded && !entry.loading && !view.reviewRequestId,
@@ -121,6 +122,13 @@ export class RemoteWorkbench {
     const response = await this.request({ id: uuidv7(), kind: 'workspaces', command });
     if (response.kind !== 'workspaces') throw new Error('The computer returned an unexpected workspace response.');
     return response.snapshot;
+  }
+  private async io(entry: Conversation, operation: WorkspaceIOOperation): Promise<unknown> {
+    if (!this.connection.view.presence?.runtime?.features.includes('workspace-io'))
+      throw new Error('Update Lucidity on the paired computer to use editor, Git, and terminal tools.');
+    const response = await this.request({ id: uuidv7(), kind: 'workspace-io', command: { ...this.scope(entry), operation } });
+    if (response.kind !== 'workspace-io') throw new Error('The computer returned an unexpected editor response.');
+    return response.result;
   }
   private requireControl(entry?: Conversation): void {
     if (!this.online || this.connection.view.presence?.readOnly !== false)
@@ -205,6 +213,10 @@ export class RemoteWorkbench {
     }
     if (older || !entry.loaded) entry.workspace.nextBefore = saved.nextBefore;
     entry.loaded = true;
+    if (this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
+      const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
+      entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
+    }
     const provider = entry.providerChoice ?? sessionProvider(entry.resume) ?? entry.workspace.provider;
     entry.workspace.provider = provider;
     const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider });
@@ -341,12 +353,15 @@ export class RemoteWorkbench {
       this.requireControl(entry);
       const values = args as unknown as Requests['settings']['input'];
       if (values.permissionMode !== 'auto') throw new Error('The paired computer uses automatic approval review.');
-      if (values.runCommand !== entry.workspace.runCommand) throw new Error('Run commands require the desktop workspace tools on your paired computer.');
       const preferences = WorkspaceModelPreferencesSchema.parse({ provider: values.provider, model: values.model, effort: values.effort });
       await this.command({ action: 'save-model-settings', ...this.scope(entry), provider: preferences.provider, modelPreferences: preferences });
       if (preferences.provider !== (sessionProvider(entry.resume) ?? entry.workspace.provider)) entry.providerChoice = preferences.provider;
       else entry.providerChoice = undefined;
       entry.workspace = { ...entry.workspace, ...preferences };
+      if (values.runCommand !== entry.workspace.runCommand) {
+        await this.io(entry, { action: 'runSettings', command: values.runCommand });
+        entry.workspace.runCommand = values.runCommand;
+      }
     } else if (method === 'inspectRun') {
       this.requireControl(entry);
       const requestId = this.project(entry).reviewRequestId;
@@ -373,7 +388,12 @@ export class RemoteWorkbench {
         : { id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'cancel' });
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
       await this.history(entry);
-    } else throw new Error('This operation requires the desktop workspace tools on your paired computer.');
+    } else {
+      const action = method === 'terminalOpen' && this.connection.view.presence?.readOnly !== false ? 'terminalRead' : method;
+      const command = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { ...args, action } });
+      if (!WORKSPACE_IO_READ_ACTIONS.has(action)) this.requireControl(entry);
+      return this.io(entry, command.operation);
+    }
     this.publish(); return this.snapshot;
   }
 }

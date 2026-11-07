@@ -1,5 +1,5 @@
 /** The renderer never receives filesystem or process handles. */
-import type { AgentModelOption, ComputerPresence, RunReview } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput } from '@lucidity/shared';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string };
@@ -55,6 +55,7 @@ export interface Workspace {
   nextBefore?: string;
   historyLoading?: boolean;
   canSend?: boolean;
+  toolsAvailable?: boolean;
   reviewRequestId?: string;
 }
 export interface Approval {
@@ -183,10 +184,11 @@ export interface Requests {
       rows: number;
       kind?: 'shell' | 'run';
     };
-    output: { output: string; running: boolean; exitCode?: number };
+    output: TerminalOutput;
   };
+  terminalRead: { input: { workspaceId: string; kind: 'shell' | 'run'; generation?: string; cursor?: number }; output: TerminalOutput };
   terminalWrite: {
-    input: { workspaceId: string; data: string; kind?: 'shell' | 'run' };
+    input: { workspaceId: string; data: string; kind?: 'shell' | 'run'; generation: string };
     output: void;
   };
   terminalResize: {
@@ -195,17 +197,18 @@ export interface Requests {
       cols: number;
       rows: number;
       kind?: 'shell' | 'run';
+      generation: string;
     };
     output: void;
   };
   terminalRestart: {
     input: { workspaceId: string; cols: number; rows: number };
-    output: void;
+    output: TerminalOutput;
   };
   stopRun: { input: { workspaceId: string }; output: void };
   run: {
     input: { workspaceId: string };
-    output: { output: string; running: boolean };
+    output: TerminalOutput;
   };
   openExternal: { input: { url: string }; output: void };
 }

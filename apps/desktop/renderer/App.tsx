@@ -341,7 +341,7 @@ export function App() {
     }
   }, [ui]);
   useEffect(() => {
-    if (!wsId) return;
+    if (!wsId || !ws?.toolsAvailable) return;
     let stale = false;
     let polling = false;
     followChat.current = true;
@@ -384,7 +384,7 @@ export function App() {
       stale = true;
       clearInterval(timer);
     };
-  }, [wsId]);
+  }, [wsId, ws?.toolsAvailable]);
   useEffect(() => {
     if (!wsId || !selected || !ready) return;
     void act(() => openBuffer(wsId, selected));
@@ -1169,6 +1169,7 @@ export function App() {
                   <Terminal
                     key={ws.id}
                     workspaceId={ws.id}
+                    writable={!!ws.writable}
                     kind={terminalKind}
                     runVersion={runVersion}
                     onKind={setTerminalKind}
@@ -1789,6 +1790,7 @@ function SettingsModal({
           Run command
           <input
             placeholder="e.g. pnpm dev"
+            disabled={!workspace.toolsAvailable}
             value={values.runCommand}
             maxLength={2000}
             onChange={(event) =>

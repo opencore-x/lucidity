@@ -87,6 +87,7 @@ const rendererMethods = new Set([
   'approve',
   'dropQueued',
   'terminalOpen',
+  'terminalRead',
   'terminalWrite',
   'terminalResize',
   'terminalRestart',

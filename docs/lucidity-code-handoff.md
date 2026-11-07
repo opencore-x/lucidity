@@ -32,7 +32,9 @@ Branch `ankitsejwal/conductor.build-rust-build` was fast-forwarded to
 - **#554 implemented:** daemon workspace/history adapter, live conversation projection,
   acceptance receipts, queued follow-ups, Stop, approvals, explicit provider handoff,
   and interrupted-turn review. Desktop close/reconnect never starts or cancels a run.
-- Next **#555** daemon file/Git/terminal operations, **#556** explicit
+- **#555 implemented:** scoped daemon editor/Git tools and terminal cursor reads,
+  plus worktree lifetime and managed-update guards while terminals are active.
+- Next **#556** explicit
   legacy-workspace import, **#557** provider and packaged platform acceptance.
 
 Fresh evidence for #551: API/shared build passed, 20 relay/policy socket tests,
@@ -62,7 +64,18 @@ data; it is not a live-provider screenshot. The actual main-process adapter is
 `apps/desktop/src/workbench.ts`. Normal continuation omits cached session/provider
 fields so the daemon chooses canonical state at dispatch. Review receipts now
 identify accepted continuations in history. Pending file/Git/PTY calls still
-report unavailable until #555; changing a run command must not pretend to save it.
+were subsequently connected in #555.
+
+Fresh #555 evidence: 14 filesystem/Git tests, three terminal tests (one real PTY
+on this Mac), two editor-service tests, 57 dispatch tests, 21 workspace-registry
+tests, 19 relay tests and 13 desktop tests passed in focused runs. Desktop build
+and daemon/desktop type checks passed. Source imports from the old workbench
+were committed separately from the protocol, native dependency, service and UI.
+Visual fixture `.context/lucidity-code/editor.png` was inspected with Monaco,
+terminal, queue and approvals visible. Local drafts stay in the desktop profile;
+saved files, coding history, executable queues and terminals belong to the host.
+The daemon now needs pinned `node-pty` 1.1.0; its known macOS helper executable
+bit is repaired at first use. Windows PTY/native installation is still #557.
 
 The connection implementation is `packages/shared/src/roomClient.ts`, exported
 as `@lucidity/shared/room-client`. Electron supplies the authenticated socket

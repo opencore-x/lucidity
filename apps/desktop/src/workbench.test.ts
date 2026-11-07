@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
+import { createHash } from 'node:crypto';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
 import type { WorkspaceRun, WorkspaceModelPreferences } from '@lucidity/shared';
 import { RemoteWorkbench } from './workbench.js';
@@ -26,8 +27,11 @@ async function fixture() {
   const requests: RoomFrame[] = [], runs = new Map<string, WorkspaceRun>();
   const preferences = new Map<string, WorkspaceModelPreferences>();
   let computer = 'host-one', holdAcceptance = false;
+  let fileText = 'Shared source', runCommand = '';
+  const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence', readOnly, daemonConnected: true,
+    runtime: { protocol: 1, features: ['workspace-io'], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -68,6 +72,17 @@ async function fixture() {
         } else reply({ type: 'error', message: 'Unsupported fixture command' });
       }
       if (request.kind === 'code' && !holdAcceptance) accept(request);
+      if (request.kind === 'workspace-io') {
+        const op = request.command.operation;
+        if (op.action === 'info') reply({ kind: 'workspace-io', result: { path: '/fixture/repo', runCommand } });
+        else if (op.action === 'read') reply({ kind: 'workspace-io', result: file() });
+        else if (op.action === 'save') {
+          if (op.version !== file().version) reply({ kind: 'workspace-io', result: { ok: false, disk: file() } });
+          else { fileText = op.text; reply({ kind: 'workspace-io', result: { ok: true, file: file() } }); }
+        } else if (op.action === 'runSettings') { runCommand = op.command; reply({ kind: 'workspace-io', result: { runCommand } }); }
+        else if (op.action === 'terminalRead') reply({ kind: 'workspace-io', result: { output: '', running: false, generation: '', cursor: 0, reset: true, truncated: false } });
+        else reply({ type: 'error', message: 'Unsupported fixture editor operation' });
+      }
       if (request.kind === 'pull') for (const frame of runs.get(request.targetId)?.frames ?? []) {
         if (Number(frame.seq) > request.sinceSeq) socket.send(JSON.stringify(frame));
       }
@@ -190,5 +205,29 @@ test('provider switching saves conversation settings and sends an explicit trans
     assert.equal((request.handoff as { from: string }).from, 'claude');
     assert.match((request.handoff as { transcript: string }).transcript, /Saved answer from mobile/);
     assert.equal(f.requests.filter((r) => r.kind === 'code').length, 1);
+  } finally { await f.close(); }
+});
+
+test('editor adapter reads as observer, preserves stale saves, and never opens a shell to observe', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const workspaceId = d.current().id;
+    const original = await d.workbench.call('read', { workspaceId, path: 'file.txt' }) as { text: string; version: string };
+    assert.equal(original.text, 'Shared source');
+    await d.workbench.call('terminalOpen', { workspaceId, kind: 'shell', cols: 80, rows: 24 });
+    assert.equal(f.requests.some((r) => r.kind === 'workspace-io' && (r.command as any).operation.action === 'terminalOpen'), false);
+    await assert.rejects(d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Denied', version: original.version }), /Use on this device/);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const saved = await d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Saved on host', version: original.version }) as { ok: boolean };
+    assert.equal(saved.ok, true);
+    const conflict = await d.workbench.call('save', { workspaceId, path: 'file.txt', text: 'Stale draft', version: original.version }) as { ok: boolean; disk: { text: string } };
+    assert.equal(conflict.ok, false); assert.equal(conflict.disk.text, 'Saved on host');
+    await d.workbench.call('settings', { workspaceId, provider: 'claude', model: 'opus', effort: 'high', permissionMode: 'auto', runCommand: 'pnpm dev' });
+    await d.workbench.call('activate', { workspaceId });
+    assert.equal(d.current().runCommand, 'pnpm dev');
+    const request = f.requests.find((r) => r.kind === 'workspace-io' && (r.command as any).operation.action === 'save')!;
+    assert.equal((request.command as any).repoId, 'repo'); assert.equal((request.command as any).checkout, true);
+    assert.equal((request.command as any).operation.workspaceId, undefined);
   } finally { await f.close(); }
 });
