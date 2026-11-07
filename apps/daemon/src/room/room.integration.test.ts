@@ -1,10 +1,14 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocketServer, WebSocket } from 'ws';
+import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
+import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
+import { uuidv7 } from 'uuidv7';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
@@ -31,6 +35,100 @@ function tmpTurnStore(): TurnLogStore {
 
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+test('two UI clients share daemon history and resume its session after both disconnect', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const root = mkdtempSync(join(tmpdir(), 'lucid-desktop-continuity-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.com');
+  writeFileSync(join(repo, 'README'), 'fixture\n');
+  git('add', '.'); git('commit', '-qm', 'fixture');
+  const logs = new TurnLogStore({ dir: join(root, 'turns') });
+  const workspaces = new WorkspaceRegistry(logs.runtime, () => [{ id: 'repo', path: repo }], join(root, 'workers'));
+  const calls: { id: string; resume?: string }[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let host: WebSocket | undefined;
+  const views = new Set<WebSocket>();
+  // This fixture isolates the daemon's queue/history. Controller authorization
+  // is separately exercised against the actual API relay in its socket suite.
+  wss.on('connection', (socket, req) => {
+    if (new URL(req.url!, 'http://fixture').searchParams.get('role') === 'daemon') {
+      host = socket;
+      socket.on('message', (raw) => { for (const view of views) if (view.readyState === WebSocket.OPEN) view.send(raw.toString()); });
+    } else {
+      views.add(socket);
+      socket.on('close', () => views.delete(socket));
+      socket.on('message', (raw) => host?.send(raw.toString()));
+      socket.send(JSON.stringify({ type: 'presence', daemonConnected: true, readOnly: false }));
+    }
+  });
+  const daemon = startRoomClient({
+    computerId: 'continuity-fixture', config: { ...baseConfig(port), repos: [{ id: 'repo', path: repo }] },
+    harness: fakeHarness, vault: fakeVault, turnLogs: logs, workspaces, logger: () => {},
+    async codeHandler(req, { send }) {
+      calls.push({ id: req.id, resume: req.resume });
+      send({ type: 'delta', requestId: req.id, text: 'Working on the paired computer' });
+      if (calls.length === 1) await gate;
+      send({ type: 'done', requestId: req.id, text: 'Finished', sessionId: 'same-provider-session' });
+    },
+  });
+  const view = (deviceId: string) => new RoomClient({
+    url: `ws://127.0.0.1:${port}/api/room`, deviceId, requestId: uuidv7, retryMs: 10,
+    socket: (url) => new WebSocket(url),
+  });
+  const mobile = view('mobile'), desktop = view('desktop');
+  const received: RoomFrame[] = [];
+  desktop.subscribe((event) => { if (event.type === 'frame') received.push(event.frame); });
+  const until = async (condition: () => boolean) => {
+    for (let i = 0; i < 300; i++) {
+      if (condition()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail('Timed out waiting for continuity');
+  };
+  try {
+    await until(() => Boolean(host));
+    mobile.start(); desktop.start();
+    await until(() => Boolean(mobile.presence && desktop.presence));
+    const first = uuidv7();
+    mobile.send({ id: first, kind: 'code', repoId: 'repo', mode: 'in-place', prompt: 'Start on mobile', stream: true });
+    await until(() => calls.length === 1);
+    const history = await desktop.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } });
+    assert.equal(history.kind, 'workspaces');
+    if (history.kind !== 'workspaces') assert.fail('Expected workspace history');
+    assert.equal(history.snapshot.runs?.[0]?.prompt, 'Start on mobile');
+    assert.equal(history.snapshot.runs?.[0]?.terminated, false);
+    desktop.watchTurn(first, logs.read(first).maxSeq);
+    mobile.close(); desktop.close();
+    release();
+    await until(() => logs.read(first).terminated);
+    assert.equal(calls.length, 1, 'closing both UI clients does not cancel or restart inference');
+    desktop.start();
+    await until(() => Boolean(desktop.presence));
+    const recovered = await desktop.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } });
+    assert.equal(recovered.kind, 'workspaces');
+    if (recovered.kind !== 'workspaces') assert.fail('Expected recovered history');
+    assert.equal(recovered.snapshot.runs?.[0]?.frames.at(-1)?.text, 'Finished');
+    assert.equal(recovered.snapshot.checkout?.resume, 'same-provider-session');
+    const second = uuidv7();
+    desktop.send({ id: second, kind: 'code', repoId: 'repo', mode: 'in-place', prompt: 'Continue on desktop', stream: true });
+    await until(() => logs.read(second).terminated);
+    assert.deepEqual(calls, [{ id: first, resume: undefined }, { id: second, resume: 'same-provider-session' }]);
+    assert.ok(received.some((frame) => frame.requestId === second && frame.type === 'done'));
+  } finally {
+    release(); mobile.close(); desktop.close(); daemon.stop();
+    await daemon.drain();
+    for (const socket of wss.clients) socket.terminate();
+    wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    logs.runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('coding attachments are saved before delivery and replay after reconnect', { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();

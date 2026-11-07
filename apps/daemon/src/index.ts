@@ -568,8 +568,7 @@ async function main(): Promise<void> {
     progressChecks,
     codeHandler:
       config.repos.length || config.repoRoots.length
-        ? (req, ctx) => {
-            const request = { ...req, resume: workspaces.resume(req) };
+        ? (request, ctx) => {
             return runCodeTurn(request, {
               recall: (query, repoId) => recallContext(recall, query, repoId),
               memoryContext: () => recall.memoryContext(),
@@ -580,7 +579,7 @@ async function main(): Promise<void> {
               executor,
               mcp: codingMcp,
               onApproval: (approval) =>
-                controls.request(req.id, approval, ctx.signal, ctx.send, null),
+                controls.request(request.id, approval, ctx.signal, ctx.send, null),
               send: ctx.send,
               signal: ctx.signal,
               model: config.codeModel,

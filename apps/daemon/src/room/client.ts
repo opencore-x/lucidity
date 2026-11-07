@@ -1255,7 +1255,11 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       codeHandler: codeHandler ? (request, context) => {
         const worker = opts.workspaces?.list(request.repoId).find(w => w.workerId === request.workerId);
         codingActivity.begin(request, worker?.title ?? (request.workerId ? `Worktree ${request.workerId.slice(0, 8)}` : 'Main'));
-        return codeHandler(request, context);
+        // Every connected UI continues the daemon's canonical conversation,
+        // including clients that have no cached provider session handle.
+        return codeHandler(opts.workspaces
+          ? { ...request, resume: opts.workspaces.resume(request) }
+          : request, context);
       } : undefined,
         cloneHandler,
       queue: executionLanes,
