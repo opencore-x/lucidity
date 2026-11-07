@@ -635,9 +635,14 @@ export class WorkspaceRegistry {
         resume: this.store.latestSession(conversationId, checkout.clearedThrough) ?? checkout.resume },
       continuationProvider: checkout.importContext?.provider,
       legacyMessages: command.before ? [] : checkout.legacyMessages,
-      runs: this.historyRuns(page),
+      runs: this.historyRuns(this.includeActive(page, conversationId, command.before)),
       ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}),
     };
+  }
+
+  private includeActive(page: ReturnType<RuntimeStore['commands']>, conversation: string, before?: string) {
+    if (before) return page;
+    return this.store.withActiveCommands(conversation, page);
   }
 
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
@@ -706,7 +711,7 @@ export class WorkspaceRegistry {
         return { workers: [{ ...this.public(worker), ...(typeof resume === 'string' ? { resume } : {}) }],
           continuationProvider: worker.importContext?.provider,
           legacyMessages: command.before ? [] : worker.legacyMessages,
-          runs: this.historyRuns(page),
+          runs: this.historyRuns(this.includeActive(page, worker.conversationId, command.before)),
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {
