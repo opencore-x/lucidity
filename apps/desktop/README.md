@@ -1,28 +1,30 @@
-# @lucidity/desktop
+# Lucidity Code
 
-Lucidity desktop shell (Electron). It renders the **same build** the web app and PWA ship (`apps/web/dist`) — not a thin URL wrapper — and will grow the native layer (local notes-vault filesystem, Lucid daemon control, tray/menus) that justifies a desktop app.
+Electron, React and Monaco workbench restored from `feat/lucidity-code` at
+`f19f3fda`. The editor, split views, recovered drafts, Git views and terminal UI
+are preserved. Its independent provider host is being replaced by the paired
+Lucidity daemon. See [the continuity checkpoint](../../docs/lucidity-code-handoff.md)
+and Lucidity parent task #550 for the current integration state.
 
-## Status: auth spike
-
-This is the de-risking spike for the milestone task "Electron desktop shell wrapping the SPA + native layer." It exists to answer one question first: **does Clerk auth work inside Electron?**
-
-Approach: the main process serves `apps/web/dist` over `http://localhost:7777` (a real http origin, not `file://`) and loads it in a `BrowserWindow`, so Clerk behaves exactly as it does on the web.
-
-## Run
-
-```bash
-# 1. build the web SPA the shell renders
-pnpm --filter @lucidity/web build
-# 2. make sure the API is up (the SPA fetches it)
-pnpm dev:api
-# 3. launch the shell
-pnpm dev:desktop
+```sh
+corepack pnpm install
+corepack pnpm --filter @lucidity/desktop check-types
+corepack pnpm --filter @lucidity/desktop build
+corepack pnpm --filter @lucidity/desktop start
 ```
 
-## Known follow-ups (not done in the spike)
+The renderer and Monaco workers are bundled locally. The sandboxed preload
+exposes scoped IPC; the renderer has no Node or provider credentials. Closing
+the window flushes editor and chat drafts before exiting. Desktop currently
+opens disconnected while authentication and daemon operations are integrated.
 
-- Disable the PWA **service worker** in the desktop build (redundant under a local origin; risks stale caching).
-- Point the renderer at the **production API** instead of the build-time `VITE_API_URL`.
-- Native layer: notes-vault FS + file watching, daemon lifecycle, tray/menu/global shortcut, deep links.
-- Packaging + auto-update (electron-builder / electron-updater), code signing + notarization.
-- Harden `setWindowOpenHandler` / CSP for production.
+For isolated UI checks, set `LUCIDITY_CODE_DATA` to a new directory under
+`.context/` and `LUCIDITY_CODE_TEST_HIDE=1`. Preserve the normal application
+profile and all existing worktrees. Do not use a live repository for acceptance
+tests. A historical local-host profile requires the explicit import flow;
+copying or deleting its metadata is not a supported migration.
+
+Monaco remains pinned to 0.55.1 with the original word-highlighter cancellation
+workaround in `vite.config.ts`. A VS Code extension host and full project LSP
+are outside the restored implementation. macOS and Windows packaging and
+real-provider continuity require fresh acceptance before distribution.

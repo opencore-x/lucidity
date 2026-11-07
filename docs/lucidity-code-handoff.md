@@ -23,8 +23,10 @@ Branch `ankitsejwal/conductor.build-rust-build` was fast-forwarded to
 
 - **#551 complete:** observer workspace reads, reusable room client, canonical
   session selection at daemon dispatch. Commits `688834ad`, `8f310dc0`, `d4732fc6`.
-- **#552 in progress:** restore the workbench source and current build dependencies.
-- Then **#553** browser sign-in and control transfer, **#554** conversation/UI
+- **#552 restored:** workbench dependencies, renderer and sandboxed Electron shell.
+  The independent local provider host was not imported. The shell intentionally
+  has no workspaces until the authenticated daemon adapter is connected.
+- Next **#553** browser sign-in and control transfer, **#554** conversation/UI
   integration, **#555** daemon file/Git/terminal operations, **#556** explicit
   legacy-workspace import, **#557** provider and packaged platform acceptance.
 
@@ -33,6 +35,12 @@ daemon type check and 79 daemon socket/dispatch/queue tests. The daemon fixture
 starts on one UI client, finishes after both disconnect, and continues from the
 same saved provider session on the second. Its inference handler is scripted;
 this is not real-provider or packaged desktop acceptance.
+
+Fresh #552 evidence: desktop type check and production build passed. An isolated
+Electron 42.5.0 profile loaded the actual renderer at `lucidity-code://app`, with
+the scoped bridge available and Node unavailable in the page. Inspected capture:
+`.context/lucidity-code/restored-shell.png`. This verifies the disconnected
+shell; editing and remote actions still require integration acceptance.
 
 The connection implementation is `packages/shared/src/roomClient.ts`, exported
 as `@lucidity/shared/room-client`. Electron supplies the authenticated socket

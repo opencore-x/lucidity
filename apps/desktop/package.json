@@ -1,13 +1,14 @@
 {
   "name": "@lucidity/desktop",
   "private": true,
-  "version": "0.0.0",
-  "description": "Lucidity desktop shell (Electron) \u2014 renders the web SPA build + native layer.",
-  "main": "dist-main/main.js",
+  "version": "0.1.0",
+  "description": "Lucidity Code desktop workbench for your paired computer.",
+  "main": "dist-main/main.cjs",
   "scripts": {
-    "build:main": "esbuild src/main.ts src/preload.ts --bundle --platform=node --format=cjs --outdir=dist-main --external:electron",
-    "start": "pnpm build:main && electron .",
-    "dev": "pnpm build:main && electron .",
+    "build:main": "node scripts/build-main.mjs",
+    "build": "node scripts/build-main.mjs && vite build",
+    "start": "electron .",
+    "dev": "pnpm build && electron .",
     "check-types": "tsc --noEmit"
   },
   "devDependencies": {
