@@ -1240,14 +1240,14 @@ export function App() {
                                 ? 'Claude'
                                 : message.role === 'notice'
                                   ? 'Workspace'
-                                  : 'Codex'}
+                                  : message.provider === 'codex' ? 'Codex' : 'Agent'}
                           </span>
-                          <time>
+                          {message.at !== undefined && <time>
                             {new Date(message.at).toLocaleTimeString([], {
                               hour: '2-digit',
                               minute: '2-digit',
                             })}
-                          </time>
+                          </time>}
                         </div>
                         {message.text ? (
                           <Markdown

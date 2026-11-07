@@ -21,7 +21,7 @@ export interface Message {
   role: 'user' | 'assistant' | 'notice';
   text: string;
   provider?: Provider;
-  at: number;
+  at?: number;
 }
 export interface QueuedPrompt {
   id: string;
@@ -47,6 +47,14 @@ export interface Workspace {
   status: TurnStatus;
   activity?: string;
   error?: string;
+  repoId?: string;
+  workerId?: string;
+  mode?: 'in-place' | 'worktree';
+  effort?: string;
+  writable?: boolean;
+  nextBefore?: string;
+  historyLoading?: boolean;
+  reviewRequestId?: string;
 }
 export interface Approval {
   id: string;
