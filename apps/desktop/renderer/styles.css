@@ -1649,10 +1649,11 @@ kbd {
 .connection-bar button { flex-shrink: 0; }
 .run-review-output { max-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
 .terminal-connection { padding: 6px 12px; color: #dfc18a; font-size: 12px; }
-.legacy-import { max-width: 620px; }
+.modal.legacy-import { width: 620px; max-width: calc(100vw - 40px); }
+.legacy-import > p, .legacy-import > .legacy-candidates { margin: 16px 22px; }
 .legacy-candidates { max-height: 250px; overflow: auto; display: grid; gap: 8px; }
 .legacy-candidate { display: grid; gap: 5px; text-align: left; padding: 12px; border: 1px solid #343a3d; border-radius: 8px; background: transparent; color: inherit; }
 .legacy-candidate.selected { border-color: #dfc18a; }
 .legacy-candidate span, .legacy-candidate code { font-size: 12px; overflow-wrap: anywhere; }
-.import-choice { display: flex !important; align-items: flex-start; gap: 10px; margin: 14px 0; }
+.modal .import-choice { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; margin: 14px 0; }
 .import-choice input { width: auto !important; margin-top: 3px; flex-shrink: 0; }
