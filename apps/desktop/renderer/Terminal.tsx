@@ -38,8 +38,8 @@ export function Terminal({
       theme: {
         background: '#171A1D',
         foreground: '#C8CFD2',
-        cursor: '#DFC18A',
-        selectionBackground: '#465155',
+        cursor: '#BDA7FF',
+        selectionBackground: '#7C3AED40',
       },
       scrollback: 5000,
     });

@@ -1,3 +1,4 @@
+import { BrandMark } from './BrandMark';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
@@ -553,7 +554,7 @@ export function App() {
     >
       <header className="titlebar">
         <div className="brand">
-          <span className="brand-symbol">∿</span>
+          <BrandMark />
           <strong>
             Lucidity <span>Code</span>
           </strong>
@@ -1058,7 +1059,7 @@ export function App() {
                     </div>
                   ) : (
                     <div className="editor-empty">
-                      <Code2 size={30} />
+                      <BrandMark size={48} />
                       <h2>Start with the code.</h2>
                       <p>
                         Choose a file, or find one with <kbd>⌘P</kbd>.

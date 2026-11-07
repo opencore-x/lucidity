@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Code2 } from 'lucide-react';
+import { BrandMark } from './BrandMark';
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
 import { flushBuffers } from './buffers';
@@ -30,7 +30,7 @@ export function SignInGate({ children }: { children: ReactNode }) {
   if (connection?.auth === 'signed-in') return children;
   return <main className="sign-in-screen">
     <section className="sign-in-card" aria-label="Lucidity Code sign-in">
-      <div className="sign-in-brand"><Code2 size={27} /><span>Lucidity Code</span></div>
+      <div className="sign-in-brand"><BrandMark size={38} /><span>Lucidity Code</span></div>
       <h1>Your work, wherever you are.</h1>
       <p>Sign in to connect to your paired computer and continue the same coding work you started on your phone.</p>
       {connection ? <ConnectionBar /> : <p role="status">Checking sign-in…</p>}
