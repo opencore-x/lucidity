@@ -56,7 +56,7 @@ export function DeliveryModal({
         setUrl(r.url);
         setResult(
           r.state === 'OPEN'
-            ? 'Pull request open. This workspace remains available for follow-ups.'
+            ? 'Pull request open. You can continue this conversation with follow-ups.'
             : `Pull request state: ${r.state.toLowerCase()}.`,
         );
       }

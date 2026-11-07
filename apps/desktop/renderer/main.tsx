@@ -17,7 +17,7 @@ class ErrorBoundary extends React.Component<
         <h1>Lucidity Code needs to reopen.</h1>
         <p>Your saved files and recovered drafts are retained.</p>
         <pre>{this.state.error}</pre>
-        <button onClick={() => location.reload()}>Reopen workspace</button>
+        <button onClick={() => location.reload()}>Reopen Lucidity Code</button>
       </div>
     ) : (
       this.props.children

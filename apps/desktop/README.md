@@ -10,6 +10,10 @@ and terminal processes. Closing a client leaves that work running. Reconnecting
 loads saved history and output without replaying prompts. Editor buffers and
 unsent chat drafts stay in the desktop profile; save files before changing devices.
 
+Use the mobile Code vocabulary in the UI: **Repositories**, **Main**, **Worktrees**
+and **New worktree**. A chat is a **conversation**. “Workspace” remains an internal
+protocol/storage term, not a separate desktop concept.
+
 ## Development
 
 ```sh
@@ -34,7 +38,7 @@ checks. Closing the window flushes local drafts before exiting.
 
 ## Recovering the old desktop profile
 
-After signing in and taking control, **Import old desktop workspaces** reads the
+After signing in and taking control, **Import old desktop work** reads the
 older profile on the paired computer. Import is explicit and repeatable. The
 original profile, dirty files, branches and worktree paths remain intact.
 

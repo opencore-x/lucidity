@@ -31,7 +31,7 @@ export function ConnectionBar() {
     <Monitor size={15} aria-hidden="true" />
     <div className="connection-description">
       <strong>{title}</strong>
-      <span>{view.account?.email ?? (view.auth === 'waiting' ? `Request ${view.approvalCode}` : 'Sign in to access the same coding workspaces as your phone.')}</span>
+      <span>{view.account?.email ?? (view.auth === 'waiting' ? `Request ${view.approvalCode}` : 'Sign in to access your repositories and conversations.')}</span>
       {message && <span className="connection-error" role="alert">{message}</span>}
     </div>
     {view.auth === 'signed-out' && <button className="primary-button" disabled={busy} onClick={() => void act('signIn')}><LogIn size={14} /> Sign in</button>}

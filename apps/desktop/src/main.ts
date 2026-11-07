@@ -235,7 +235,7 @@ app.whenReady().then(async () => {
         label: 'File',
         submenu: [
           {
-            label: 'Refresh Paired Workspaces',
+            label: 'Refresh Repositories',
             accelerator: 'CmdOrCtrl+O',
             click: () =>
               void openRepository()

@@ -20,7 +20,7 @@ export function RunReview({ workspace, onClose, onContinue }: {
   }, [workspace.id]);
   return <Modal title="Review interrupted work" onClose={onClose}>
     <p>The computer stopped before it could confirm the outcome. Review what happened and give a new instruction to continue.</p>
-    {!review && !error && <p role="status">Inspecting saved output and workspace changes…</p>}
+    {!review && !error && <p role="status">Inspecting saved output and file changes…</p>}
     {review && <>
       <p>{review.prompt}</p>
       {review.unresolved.map((item) => <p key={item} className="form-error">{item}</p>)}
