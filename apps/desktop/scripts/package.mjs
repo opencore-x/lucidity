@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { downloadArtifact } from '@electron/get';
+import { setWindowsIcon } from './windows-icon.mjs';
 const require = createRequire(import.meta.url);
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const root = path.resolve(desktop, '../..');
@@ -60,7 +61,11 @@ try {
     await fs.copyFile(path.join(desktop, 'assets/icon.icns'), path.join(resources, 'lucidity-code.icns'));
     run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', bundle]);
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
-  } else await fs.rename(path.join(bundle, 'electron.exe'), path.join(bundle, 'Lucidity Code.exe'));
+  } else {
+    const executable = path.join(bundle, 'Lucidity Code.exe');
+    await fs.rename(path.join(bundle, 'electron.exe'), executable);
+    await setWindowsIcon(executable, path.join(desktop, 'assets/icon.ico'));
+  }
   const output = path.join(release, releaseId);
   // No replacement of an existing artifact: retain previous acceptance evidence.
   await fs.access(output).then(() => { throw new Error(`Artifact already exists: ${output}`); }, (error) => { if (error.code !== 'ENOENT') throw error; });
