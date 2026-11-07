@@ -53,7 +53,13 @@ test('concurrent saves with the same version cannot both overwrite the file', as
     store.save(workspace.id, 'hello.ts', 'second', opened.version),
   ]);
   assert.equal(results.filter((r) => r.ok).length, 1);
-  assert.equal((await store.read(workspace.id, 'hello.ts')).text, 'first');
+  // Realpath resolution can finish in either order. Exactly one writer wins;
+  // the loser must report that writer's complete content as its conflict.
+  const winner = results.find((result) => result.ok)!;
+  const loser = results.find((result) => !result.ok)!;
+  assert.ok(winner.ok && !loser.ok);
+  assert.equal((await store.read(workspace.id, 'hello.ts')).text, winner.file.text);
+  assert.equal(loser.disk?.text, winner.file.text);
 });
 test('workspace file access rejects traversal, outside symlinks, and Git metadata aliases', async (t) => {
   const { store, directory, repo, workspace } = await fixture(t);
