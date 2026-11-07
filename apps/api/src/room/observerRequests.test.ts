@@ -18,3 +18,11 @@ test('malformed and unknown observer requests fail closed', () => {
     { kind: 'code' }, { kind: 'permission' }, { kind: 'cancel' }])
     assert.equal(observerMaySend(request), false, JSON.stringify(request));
 });
+
+test('observing editor files and terminal output never starts a shell or changes a file', () => {
+  for (const action of ['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead'])
+    assert.equal(observerMaySend({ kind: 'workspace-io', command: { operation: { action } } }), true, action);
+  for (const action of ['save', 'createFile', 'renameFile', 'deleteFile', 'restoreFile', 'commit', 'push', 'pullRequest',
+    'runSettings', 'terminalOpen', 'terminalWrite', 'terminalResize', 'terminalRestart', 'run', 'stopRun', 'unknown'])
+    assert.equal(observerMaySend({ kind: 'workspace-io', command: { operation: { action } } }), false, action);
+});

@@ -1,5 +1,5 @@
 import type { CodingProgressChecks } from '../coding/progress.js';
-import type { HarnessFile } from '@lucidity/shared';
+import type { HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
@@ -136,6 +136,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   recallService?: RecallBackend;
   admission?: WorkAdmission;
   videos?: VideoStore;
@@ -781,6 +782,9 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     } else if (req.kind === 'recall') {
       if (!deps.recallService) throw new Error('Update Lucidity on your computer to read recalled sources.');
       send({ requestId: req.id, kind: 'recall', result: await recallCommand(deps.recallService, req.command) });
+    } else if (req.kind === 'workspace-io') {
+      if (!deps.workspaceIO) throw new Error('Update Lucidity on your paired computer to use desktop workspace tools.');
+      send({ requestId: req.id, kind: 'workspace-io', result: await deps.workspaceIO(req.command) });
     } else if (req.kind === 'workspaces') {
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'continue-run') {
@@ -916,6 +920,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: () => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
@@ -1250,6 +1255,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       sendRaw,
       turnLogs,
       workspaces: opts.workspaces,
+      workspaceIO: opts.workspaceIO,
       recallService: opts.recallService,
       signal,
       codeHandler: codeHandler ? (request, context) => {

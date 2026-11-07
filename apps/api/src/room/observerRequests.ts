@@ -12,7 +12,12 @@ export function observerMaySend(request: unknown): boolean {
   const { kind, command } = request as { kind?: unknown; command?: unknown };
   if (typeof kind !== 'string') return false;
   if (READ_KINDS.has(kind)) return true;
+  if (kind === 'workspace-io' && command && typeof command === 'object') {
+    const { operation } = command as { operation?: { action?: unknown } };
+    return typeof operation?.action === 'string' && WORKSPACE_IO_READ_ACTIONS.has(operation.action);
+  }
   if (kind !== 'workspaces' || !command || typeof command !== 'object') return false;
   const { action } = command as { action?: unknown };
   return typeof action === 'string' && READ_WORKSPACE_ACTIONS.has(action);
 }
+import { WORKSPACE_IO_READ_ACTIONS } from '@lucidity/shared';
