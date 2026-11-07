@@ -52,7 +52,7 @@ export function conversationView(workspaceId: string, runs: WorkspaceRun[], lega
       if (frame.type === 'done') { text = typeof frame.text === 'string' ? frame.text : text; state = 'done'; freshStart = frame.freshStart === true; pending.clear(); }
       if (frame.type === 'error') {
         state = 'failed'; failure = typeof frame.message === 'string' ? frame.message : 'This turn could not finish.';
-        if (frame.code === 'interrupted_unknown') reviewRequestId = run.requestId;
+        if (frame.code === 'interrupted_unknown' && !run.reviewedContinuationId) reviewRequestId = run.requestId;
         pending.clear();
       }
       if (frame.type === 'cancelled') { state = 'cancelled'; queueAction = frame.queueAction; pending.clear(); }

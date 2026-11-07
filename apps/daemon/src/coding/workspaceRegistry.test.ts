@@ -128,6 +128,9 @@ test('review continuation cannot move to a repointed repository after admission 
     assert.throws(() => changed.continuation(continueCommand), /workspace changed/);
     await assert.rejects(changed.prepare(continuation), /workspace changed/);
     assert.equal((await f.registry.prepare(continuation)).path, f.repo);
+    f.store.accept(continuation);
+    const history = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.equal(history.runs?.find((run) => run.requestId === request.id)?.reviewedContinuationId, continuation.id);
   } finally { f.close(); }
 });
 

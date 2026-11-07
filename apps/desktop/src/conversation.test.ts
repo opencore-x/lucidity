@@ -34,6 +34,8 @@ test('pending approvals and held follow-ups survive history restoration without 
   assert.equal(view.reviewRequestId, first);
   assert.equal(view.queuePaused, true);
   assert.ok(view.messages.some((message) => message.text === 'Review the interrupted work'));
+  const continued = { ...mergeRun(active, run([{ seq: 2, type: 'error', code: 'interrupted_unknown' }], true)), reviewedContinuationId: second };
+  assert.equal(conversationView('workspace', [continued]).reviewRequestId, undefined);
 });
 
 test('provider identity comes from the saved session and queue cancellation removes only its prompt', () => {
