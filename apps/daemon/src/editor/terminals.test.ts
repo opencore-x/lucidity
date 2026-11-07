@@ -44,7 +44,7 @@ test('real host PTY remains available when a view detaches and reports its exit'
   await prepareTerminalHelper();
   const terminals = new WorkspaceTerminals({ shell: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh',
     spawn: (shell, _args, options) => pty.spawn(shell, process.platform === 'win32' ? ['-NoProfile'] : [], {
-      ...options, env: { PATH: process.env.PATH!, HOME: root, USERPROFILE: root, TERM: 'xterm-256color' },
+      ...options, env: { PATH: process.env.PATH!, TERM: 'xterm-256color' },
     }),
   });
   try {
@@ -81,4 +81,17 @@ test('managed updates wait for terminal exit and cannot start another shell whil
     terminals.write('one', 'shell', opened.generation, 'exit\r');
     await paused; assert.equal(admission.activeCount, 0);
   } finally { terminals.close(); }
+});
+
+test('an already-exited process cannot prevent other terminals from closing', async () => {
+  const admission = new WorkAdmission(); admission.resume();
+  let spawned = 0, killed = 0;
+  const terminals = new WorkspaceTerminals({ admission, spawn: () => {
+    const first = spawned++ === 0;
+    return { onData() {}, onExit() {}, kill() { killed++; if (first) throw new Error('Already exited'); } } as unknown as pty.IPty;
+  } });
+  await terminals.open('first', '/fixture', 80, 24, 'shell');
+  await terminals.open('second', '/fixture', 80, 24, 'shell');
+  terminals.close(); await admission.pause();
+  assert.equal(killed, 2); assert.equal(admission.activeCount, 0);
 });

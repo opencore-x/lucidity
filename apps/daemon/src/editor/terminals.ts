@@ -118,6 +118,7 @@ export class WorkspaceTerminals {
     this.closed = true;
     for (const entry of this.entries.values()) {
       try { if (entry.running) entry.process.kill(); }
+      catch { /* A process can exit before its native exit callback arrives. */ }
       finally { entry.leave(); }
     }
     this.entries.clear();
