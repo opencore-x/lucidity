@@ -169,7 +169,7 @@ export class RemoteWorkbench {
       const workspace: Workspace = { id, repoId: repo.id, workerId: worker?.workerId,
         name: `${repo.id} / ${worker?.title ?? 'Main'}`, path: worker ? '' : root, repoPath: root,
         mode: worker ? 'worktree' : 'in-place', branch: worker?.branch ?? repo.branch ?? '',
-        baseBranch: worker?.baseRef ?? '', baseSha: worker?.baseSha ?? '', isolated: !!worker,
+        baseBranch: (worker?.baseRef ?? '').replace(/^(?:refs\/remotes\/)?origin\//, '').replace(/^refs\/heads\//, ''), baseSha: worker?.baseSha ?? '', isolated: !!worker,
         provider: sessionProvider(worker?.resume) ?? this.config?.codeProvider ?? 'claude', permissionMode: 'auto',
         model: '', effort: this.config?.codeEffort, runCommand: '', sessions: {}, messages: [], queue: [], queuePaused: false, status: 'idle',
         ...old?.workspace,
