@@ -176,8 +176,10 @@ test('desktop observes, takes control and recovers output without resending work
   };
   const mobile = makeClient('mobile');
   await waitFor(() => mobile.client.presence?.readOnly === false);
+  mobile.client.watchTurn(turnId, 0, false);
   mobile.client.send({ id: turnId, kind: 'code', repoId: 'repo', prompt: 'Continue this workspace', stream: true });
   await waitFor(() => requests.some((req) => req.id === turnId));
+  assert.equal(requests.some((req) => req.kind === 'pull' && req.targetId === turnId), false, 'a new turn is watched without pulling before acceptance');
   saved.push({ requestId: turnId, type: 'accepted', seq: 1 }, { requestId: turnId, type: 'delta', seq: 2, text: 'Working' });
   for (const frame of saved) daemon.ws.send(JSON.stringify(frame));
   const desktop = makeClient('desktop');

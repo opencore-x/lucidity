@@ -111,7 +111,7 @@ export class RoomClient {
 
   /** Install the cursor from durable history before following live output.
    * Repeated calls may advance it but cannot erase already received frames. */
-  watchTurn(requestId: string, sinceSeq = 0): void {
+  watchTurn(requestId: string, sinceSeq = 0, recover = true): void {
     if (!Number.isSafeInteger(sinceSeq) || sinceSeq < 0) throw new Error('Invalid output cursor.');
     let turn = this.turns.get(requestId);
     if (!turn) {
@@ -123,7 +123,9 @@ export class RoomClient {
       for (const seq of turn.buffered.keys()) if (seq <= turn.seq) turn.buffered.delete(seq);
       this.drain(turn);
     }
-    this.pull(requestId, turn);
+    // A caller can install a new turn before sending it. Pulling at that point
+    // would ask the daemon for a request that it has not accepted yet.
+    if (recover) this.pull(requestId, turn);
   }
 
   unwatchTurn(requestId: string): void { this.turns.delete(requestId); }
