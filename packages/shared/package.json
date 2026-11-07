@@ -13,6 +13,10 @@
     "./quick-add": {
       "types": "./dist/quickAdd.d.ts",
       "default": "./dist/quickAdd.js"
+    },
+    "./room-client": {
+      "types": "./dist/roomClient.d.ts",
+      "default": "./dist/roomClient.js"
     }
   },
   "scripts": {
