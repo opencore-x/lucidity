@@ -217,7 +217,7 @@ export class RemoteWorkbench {
       const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
       entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
     }
-    const provider = entry.providerChoice ?? sessionProvider(entry.resume) ?? entry.workspace.provider;
+    const provider = entry.providerChoice ?? sessionProvider(entry.resume) ?? saved.continuationProvider ?? entry.workspace.provider;
     entry.workspace.provider = provider;
     const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider });
     if (preferences.modelPreferences) {
@@ -333,6 +333,21 @@ export class RemoteWorkbench {
   }
   async call(method: string, input?: unknown): Promise<unknown> {
     if (method === 'snapshot') return this.snapshot;
+    if (method === 'legacyList' || method === 'legacyImport') {
+      if (!this.connection.view.presence?.runtime?.features.includes('desktop-import')) throw new Error('Connect to an updated paired computer to import old desktop workspaces.');
+      if (method === 'legacyList') {
+        const saved = await this.command({ action: 'desktop-import-list' });
+        return { candidates: saved.desktopImports ?? [], errors: saved.desktopImportErrors ?? [] };
+      }
+      this.requireControl();
+      const saved = await this.command({ action: 'desktop-import', desktopImport: input as Requests['legacyImport']['input'] });
+      const result = saved.desktopImportResult;
+      if (!result) throw new Error('The computer did not confirm this import. Refresh the workspace list before trying again.');
+      await this.refresh();
+      const workspaceId = this.workspaceId(result.repoId, result.workerId);
+      this.activeId = workspaceId; await this.history(this.entry(workspaceId)); this.publish();
+      return { snapshot: this.snapshot, workspaceId, sourceId: result.sourceId, notices: result.notices };
+    }
     if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
     const args = (input ?? {}) as Record<string, unknown>;
     const entry = this.entry(args.workspaceId);

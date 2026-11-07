@@ -31,7 +31,7 @@ async function fixture() {
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence', readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['workspace-io'], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
+    runtime: { protocol: 1, features: ['workspace-io', 'desktop-import'], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -61,7 +61,9 @@ async function fixture() {
       if (request.kind === 'models') reply({ kind: 'models', provider: request.provider, models: [{ id: request.provider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
       if (request.kind === 'workspaces') {
         const command = request.command;
-        if (command.action === 'history') {
+        if (command.action === 'desktop-import-list') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImports: [], desktopImportErrors: [] } });
+        else if (command.action === 'desktop-import') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImportResult: { sourceId: command.desktopImport.sourceId, repoId: 'repo', checkout: true, notices: ['Original files preserved'] } } });
+        else if (command.action === 'history') {
           const snapshot = structuredClone({ workers: [], runs: [...runs.values()], checkout: { repoId: 'repo', conversationId: 'checkout', revision: '0', resume: 'canonical-phone-session' } });
           const release = () => reply({ kind: 'workspaces', snapshot });
           if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
@@ -229,5 +231,21 @@ test('editor adapter reads as observer, preserves stale saves, and never opens a
     const request = f.requests.find((r) => r.kind === 'workspace-io' && (r.command as any).operation.action === 'save')!;
     assert.equal((request.command as any).repoId, 'repo'); assert.equal((request.command as any).checkout, true);
     assert.equal((request.command as any).operation.workspaceId, undefined);
+  } finally { await f.close(); }
+});
+
+
+test('legacy imports require control and open the canonical workspace without running old prompts', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    assert.deepEqual(await d.workbench.call('legacyList'), { candidates: [], errors: [] });
+    const selection = { profile: 'default', sourceId: '00000000-0000-4000-8000-000000000001', version: 'a'.repeat(64), sessionPolicy: 'transcript' };
+    await assert.rejects(d.workbench.call('legacyImport', selection), /Use on this device/);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const result = await d.workbench.call('legacyImport', selection) as { workspaceId: string; sourceId: string };
+    assert.equal(result.workspaceId, d.current().id); assert.equal(result.sourceId, selection.sourceId);
+    assert.equal(f.requests.some((request) => request.kind === 'code'), false);
+    assert.equal(f.requests.filter((request) => (request.command as { action?: string } | undefined)?.action === 'desktop-import').length, 1);
   } finally { await f.close(); }
 });

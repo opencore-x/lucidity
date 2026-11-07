@@ -61,6 +61,8 @@ app.on('second-instance', () => {
   window?.focus();
 });
 const rendererMethods = new Set([
+  'legacyList',
+  'legacyImport',
   'commit',
   'push',
   'pullRequest',

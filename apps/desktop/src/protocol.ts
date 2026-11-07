@@ -1,5 +1,5 @@
 /** The renderer never receives filesystem or process handles. */
-import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand } from '@lucidity/shared';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string };
@@ -100,6 +100,8 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests {
+  legacyList: { input: void; output: { candidates: DesktopImportCandidate[]; errors: string[] } };
+  legacyImport: { input: NonNullable<WorkspaceCommand['desktopImport']>; output: { snapshot: Snapshot; workspaceId: string; sourceId: string; notices: string[] } };
   connection: { input: void; output: ConnectionView };
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };

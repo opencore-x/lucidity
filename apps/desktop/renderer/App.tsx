@@ -10,6 +10,7 @@ import {
   FileCode2,
   Folder,
   FolderOpen,
+  FolderInput,
   GitBranch,
   GitCompareArrows,
   MessageSquare,
@@ -41,6 +42,7 @@ import { api, errorText } from './api';
 import {
   bufferKey,
   closeBuffer,
+  copyWorkspaceDrafts,
   dirty,
   flushBuffers,
   focusedBuffer,
@@ -57,6 +59,7 @@ import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
 import { RunReview } from './RunReview';
+import { LegacyImport } from './LegacyImport';
 
 const statusLabel: Record<Workspace['status'], string> = {
   idle: 'Idle',
@@ -234,7 +237,7 @@ export function App() {
   const [filter, setFilter] = useState('');
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
-  const [modal, setModal] = useState<'task' | 'settings' | 'review' | null>(null);
+  const [modal, setModal] = useState<'task' | 'settings' | 'review' | 'import' | null>(null);
   const [busy, setBusy] = useState(false);
   const [fileAction, setFileAction] = useState<FileAction>();
   const [delivery, setDelivery] = useState(false);
@@ -348,7 +351,7 @@ export function App() {
     setFileAction(undefined);
     setSplitPath(undefined);
     setDelivery(false);
-    setModal(null);
+    setModal((current) => current === 'import' ? current : null);
     setFiles([]);
     setChanges(undefined);
     setDiff(undefined);
@@ -621,6 +624,7 @@ export function App() {
               <span className="section-label">Workspaces</span>
               <span className="count">{snapshot?.workspaces.length || 0}</span>
               <div className="spacer" />
+              <IconButton label="Import old desktop workspaces" onClick={() => setModal('import')}><FolderInput size={15} /></IconButton>
               <IconButton label="New task" onClick={() => setModal('task')}>
                 <Plus size={15} />
               </IconButton>
@@ -1607,6 +1611,18 @@ export function App() {
         />
       )}
       {modal === 'review' && ws && <RunReview workspace={ws} onClose={() => setModal(null)} onContinue={(state) => { setSnapshot(state); setModal(null); }} />}
+      {modal === 'import' && <LegacyImport onClose={() => setModal(null)} hasDrafts={(id) => buffers.some((buffer) => buffer.workspaceId === id && dirty(buffer)) || !!ui.drafts[id]} onImported={async (result, copyDrafts) => {
+        let conflicts = 0;
+        if (copyDrafts) {
+          conflicts = (await copyWorkspaceDrafts(result.sourceId, result.workspaceId)).conflicts;
+          setUI((current) => ({ ...current,
+            drafts: { ...current.drafts, [result.workspaceId]: current.drafts[result.workspaceId] || current.drafts[result.sourceId] || '' },
+            tabs: { ...current.tabs, [result.workspaceId]: [...new Set([...(current.tabs[result.workspaceId] ?? []), ...(current.tabs[result.sourceId] ?? [])])] },
+          }));
+        }
+        setSnapshot(result.snapshot); setModal(null);
+        if (conflicts) setError(`${conflicts} existing file drafts were kept. Their original legacy drafts are also preserved.`);
+      }} />}
     </div>
   );
 }

@@ -19,6 +19,7 @@ function timestamp(id: string): number | undefined {
 export function conversationView(workspaceId: string, runs: WorkspaceRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
   const messages: Message[] = legacy.map((message) => ({ id: message.id,
     role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text,
+    provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;

@@ -63,6 +63,24 @@ export async function flushBuffers() {
   if (!records.size) return;
   await writeRecords([...records.values()]);
 }
+/** Explicit legacy import copies unsaved drafts; both original records and any
+ * newer destination drafts survive. A failed IndexedDB transaction changes none. */
+export async function copyWorkspaceDrafts(sourceId: string, workspaceId: string) {
+  const copies: BufferRecord[] = []; let conflicts = 0;
+  for (const source of records.values()) {
+    if (source.workspaceId !== sourceId || source.text === source.savedText) continue;
+    const key = bufferKey(workspaceId, source.path), existing = records.get(key);
+    if (existing) { if (existing.text !== source.text) conflicts++; continue; }
+    const { model: _model, view: _view, saving: _saving, ...record } = source;
+    copies.push({ ...record, key, workspaceId });
+  }
+  if (copies.length) {
+    await writeRecords(copies);
+    for (const copy of copies) records.set(copy.key, copy);
+    notify();
+  }
+  return { copied: copies.length, conflicts };
+}
 export async function initializeBuffers(onFailure: (message: string) => void) {
   failure = onFailure;
   database = await new Promise<IDBDatabase>((resolve, reject) => {
