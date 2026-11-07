@@ -698,10 +698,7 @@ kbd {
   font-size: 13px;
 }
 .welcome-mark {
-  font-size: 58px;
-  font-family: Georgia, serif;
-  color: var(--accent);
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 .welcome .primary-button {
   height: 37px;
@@ -747,8 +744,6 @@ kbd {
   border: 1px solid var(--accent-border);
   border-radius: 5px;
   color: var(--accent);
-  font-family: Georgia, serif;
-  font-size: 16px;
 }
 .messages {
   flex: 1;

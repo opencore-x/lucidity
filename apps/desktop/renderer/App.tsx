@@ -833,7 +833,7 @@ export function App() {
           </header>
           {!ws ? (
             <div className="welcome">
-              <div className="welcome-mark">∿</div>
+              <div className="welcome-mark"><BrandMark size={56} /></div>
               <h2>Pick up where you left off.</h2>
               <p>
                 Sign in to open a workspace on your paired computer,
@@ -1197,7 +1197,7 @@ export function App() {
               {ui.chat && (
                 <aside className="chat-panel">
                   <header className="chat-header">
-                    <span className="agent-mark">∿</span>
+                    <span className="agent-mark"><BrandMark size={14} /></span>
                     <strong>Agent</strong>
                     <span className="muted">
                       {ws.provider === 'codex' ? 'Codex' : 'Claude'}
