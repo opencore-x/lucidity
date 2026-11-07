@@ -18,6 +18,7 @@ import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
 import type { HostEvent } from './protocol.js';
 
+declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
 app.setName('Lucidity Code');
 if (process.env.LUCIDITY_CODE_DATA)
   app.setPath('userData', path.resolve(process.env.LUCIDITY_CODE_DATA));
@@ -269,6 +270,7 @@ app.whenReady().then(async () => {
   try {
     connection = new DesktopConnection({
       directory: app.getPath('userData'),
+      release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || 'https://lucidity.my',
       name: `Lucidity Code on ${hostname()}`.slice(0, 120),
