@@ -96,6 +96,15 @@ test('commit includes selected files only, retaining unrelated pre-staged change
   assert.match(await git(repo, ['show', 'HEAD:two.ts']), /TWO/);
   assert.match(await git(repo, ['diff', '--cached', '--name-only']), /two.ts/);
 });
+
+test('a selected filename containing a wildcard cannot commit other files', async (t) => {
+  const { repo, workspace, delivery } = await fixture(t);
+  await fs.writeFile(path.join(repo, '*.ts'), 'literal filename');
+  await fs.writeFile(path.join(repo, 'one.ts'), 'unselected modification');
+  await delivery.commit(workspace.id, 'Only the literal filename', ['*.ts']);
+  assert.equal(await git(repo, ['show', 'HEAD:*.ts']), 'literal filename');
+  assert.match(await git(repo, ['show', 'HEAD:one.ts']), /ONE/);
+});
 test('committing a rename includes the old path and diff uses its original contents', async (t) => {
   const { repo, store, workspace, delivery } = await fixture(t);
   await git(repo, ['mv', 'one.ts', 'renamed.ts']);

@@ -17,7 +17,7 @@ export const hash = (text: string | Buffer) =>
   createHash('sha256').update(text).digest('hex');
 export async function git(cwd: string, args: string[]): Promise<string> {
   return (
-    await exec('git', args, {
+    await exec('git', ['--literal-pathspecs', ...args], {
       cwd,
       maxBuffer: 16 * 1024 * 1024,
       timeout: 30_000,
