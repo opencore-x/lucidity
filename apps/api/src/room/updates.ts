@@ -42,7 +42,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
     const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
     const role = context.req.query('role'), deviceId = context.req.query('device');
     const valid = user && deviceId && /^[a-zA-Z0-9._-]{1,128}$/.test(deviceId) && context.req.query('protocol') === '1' &&
-      (role === 'supervisor' ? key?.startsWith('luc_') : role === 'phone' && !key?.startsWith('luc_'));
+      (role === 'supervisor' ? key?.startsWith('luc_') : role === 'phone' && (!key?.startsWith('luc_') || key.startsWith('luc_pc_')));
     let paired = false;
     if (valid && role === 'supervisor') {
       try { paired = (await computers.get(user.id))?.id === deviceId; } catch { /* Fail closed. */ }

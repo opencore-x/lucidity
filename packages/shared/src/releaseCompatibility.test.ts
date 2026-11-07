@@ -89,3 +89,16 @@ test('catalog validation catches conflicting declarations and impossible recomme
   assert.equal(negotiateComputerProtocol([1, 2], [2, 3]), 2);
   assert.equal(negotiateComputerProtocol([1], [2]), null);
 });
+
+
+test('desktop releases use catalog compatibility without changing older mobile declarations', () => {
+  const next = ReleaseCatalogSchema.parse({ ...catalog, clients: [...catalog.clients,
+    { ...catalog.clients[0], id: 'macos-build-1', platform: 'macos' },
+    { ...catalog.clients[1], id: 'windows-build-2', platform: 'windows' },
+  ] });
+  const decision = selectDaemonRelease(next, installed, [ipad,
+    { deviceId: 'mac', releaseId: 'macos-build-1' }, { deviceId: 'pc', releaseId: 'windows-build-2' }]);
+  assert.equal(decision.target?.version, '0.10.0');
+  assert.deepEqual(decision.devices.map((device) => device.state), ['ready', 'ready', 'update_computer']);
+  assert.equal(selectDaemonRelease(next, installed, [{ deviceId: 'pc', releaseId: 'unpublished-build' }]).reason, 'unknown_client');
+});
