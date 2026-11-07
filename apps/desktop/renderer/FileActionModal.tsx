@@ -66,12 +66,12 @@ export function FileActionModal({
       >
         {action.kind === 'delete' ? (
           <p>
-            Delete <strong>{action.path}</strong> from this workspace? You can
+            Delete <strong>{action.path}</strong>? You can
             undo the deletion after it completes.
           </p>
         ) : (
           <label>
-            Path in workspace
+            File path
             <input
               autoFocus
               required

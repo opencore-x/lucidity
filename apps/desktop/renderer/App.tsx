@@ -306,7 +306,7 @@ export function App() {
   useEffect(() => {
     if (!api) {
       setError(
-        'Open Lucidity Code through the desktop app to access your local workspace.',
+        'Open Lucidity Code through the desktop app to access your paired computer.',
       );
       return;
     }
@@ -610,23 +610,23 @@ export function App() {
               </span>
               <div>
                 <strong>
-                  {ws ? ws.repoPath.split(/[\\/]/).pop() : 'Your workspace'}
+                  {ws ? ws.repoPath.split(/[\\/]/).pop() : 'Repositories'}
                 </strong>
                 <span>On your paired computer</span>
               </div>
               <IconButton
-                label="Refresh paired workspaces"
+                label="Refresh repositories"
                 onClick={() => void openRepo()}
               >
                 <FolderOpen size={15} />
               </IconButton>
             </div>
             <div className="section-heading">
-              <span className="section-label">Workspaces</span>
+              <span className="section-label">Worktrees</span>
               <span className="count">{snapshot?.workspaces.length || 0}</span>
               <div className="spacer" />
-              <IconButton label="Import old desktop workspaces" onClick={() => setModal('import')}><FolderInput size={15} /></IconButton>
-              <IconButton label="New task" onClick={() => setModal('task')}>
+              <IconButton label="Import old desktop work" onClick={() => setModal('import')}><FolderInput size={15} /></IconButton>
+              <IconButton label="New worktree" onClick={() => setModal('task')}>
                 <Plus size={15} />
               </IconButton>
             </div>
@@ -661,7 +661,7 @@ export function App() {
               disabled={!ws}
               onClick={() => setModal('task')}
             >
-              <Plus size={14} /> New task <span>Isolated branch</span>
+              <Plus size={14} /> New worktree <span>Isolated branch</span>
             </button>
             <div className="explorer-heading">
               <button
@@ -779,7 +779,7 @@ export function App() {
               <span>Paired computer</span>
               <div className="spacer" />
               <IconButton
-                label="Workspace settings"
+                label={ws?.isolated ? "Worktree settings" : "Main settings"}
                 onClick={() => setModal('settings')}
               >
                 <Settings2 size={15} />
@@ -801,9 +801,9 @@ export function App() {
           <header className="workspace-header">
             <div>
               <div className="eyebrow">
-                {ws?.isolated ? 'Task workspace' : 'Repository'}
+                {ws ? (ws.isolated ? 'Worktree' : 'Main') : 'Repository'}
               </div>
-              <h1>{ws?.name || 'Choose a workspace'}</h1>
+              <h1>{ws?.name || 'Choose a repository'}</h1>
             </div>
             <div className="spacer" />
             {ws && (
@@ -836,7 +836,7 @@ export function App() {
               <div className="welcome-mark"><BrandMark size={56} /></div>
               <h2>Pick up where you left off.</h2>
               <p>
-                Sign in to open a workspace on your paired computer,
+                Open a repository on your paired computer,
                 <br />
                 with the same files and conversation as your phone.
               </p>
@@ -846,7 +846,7 @@ export function App() {
                 disabled={!ready}
               >
                 <FolderOpen size={16} />
-                Load paired workspaces
+                Load repositories
               </button>
               <div className="welcome-footnote">
                 Files and commands stay on your paired computer.
@@ -1224,7 +1224,7 @@ export function App() {
                     {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
                     {!ws.messages.length && (
                       <div className="chat-empty">
-                        <span className="eyebrow">In this workspace</span>
+                        <span className="eyebrow">{ws.isolated ? 'In this worktree' : 'In Main'}</span>
                         <h2>Agent conversation.</h2>
                         <p>
                           Describe a change, ask a question, or select code and
@@ -1248,7 +1248,7 @@ export function App() {
                               : message.provider === 'claude'
                                 ? 'Claude'
                                 : message.role === 'notice'
-                                  ? 'Workspace'
+                                  ? 'Lucidity'
                                   : message.provider === 'codex' ? 'Codex' : 'Agent'}
                           </span>
                           {message.at !== undefined && <time>
@@ -1440,7 +1440,7 @@ export function App() {
                         <div className="spacer" />
                         {working && (
                           <IconButton
-                            label="Stop this workspace"
+                            label="Stop agent"
                             disabled={!ws.writable}
                             onClick={() =>
                               void act(async () =>
@@ -1471,7 +1471,7 @@ export function App() {
                     <div className="composer-footnote">
                       {!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : working
                         ? 'Follow-ups wait for this turn to finish.'
-                        : 'One conversation. The same workspace.'}
+                        : 'Same conversation on every device.'}
                     </div>
                   </div>
                 </aside>
@@ -1640,7 +1640,7 @@ function TaskModal({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
-    <Modal title="New task" onClose={onClose}>
+    <Modal title="New worktree" onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -1653,7 +1653,7 @@ function TaskModal({
       >
         <p>Create a separate branch and working copy for this change.</p>
         <label>
-          Task name
+          Worktree name
           <input
             autoFocus
             required
@@ -1679,7 +1679,7 @@ function TaskModal({
             Cancel
           </button>
           <button className="primary-button" disabled={busy || !name.trim()}>
-            {busy ? 'Creating…' : 'Create workspace'}
+            {busy ? 'Creating…' : 'Create worktree'}
           </button>
         </footer>
       </form>
@@ -1715,7 +1715,7 @@ function SettingsModal({
   const supportedEfforts = models.find((model) => model.id === values.model)?.efforts;
   const efforts = supportedEfforts?.length ? EFFORT_LEVELS.filter((effort) => effort === 'auto' || supportedEfforts.includes(effort)) : EFFORT_LEVELS;
   return (
-    <Modal title="Workspace settings" onClose={onClose}>
+    <Modal title={workspace.isolated ? "Worktree settings" : "Main settings"} onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -1816,11 +1816,11 @@ function SettingsModal({
           />
         </label>
         <p className="field-hint">
-          Runs in this workspace when you press Run. Nothing starts
+          Runs in the working folder when you press Run. Nothing starts
           automatically.
         </p>
         <div className="settings-path">
-          <span className="section-label">Workspace folder</span>
+          <span className="section-label">Working folder</span>
           <code>{workspace.path}</code>
         </div>
         {error && (

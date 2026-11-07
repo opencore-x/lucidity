@@ -105,7 +105,7 @@ export class RemoteWorkbench {
     void operation.catch((error) => this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error) }));
   }
   private entry(id: unknown): Conversation {
-    if (typeof id !== 'string' || !this.entries.has(id)) throw new Error('Select a workspace on your paired computer.');
+    if (typeof id !== 'string' || !this.entries.has(id)) throw new Error('Select Main or a worktree on your paired computer.');
     return this.entries.get(id)!;
   }
   private project(entry: Conversation) {
@@ -118,12 +118,12 @@ export class RemoteWorkbench {
     const client = this.connection.client, epoch = this.epoch;
     if (!client || !this.online) throw new Error('Your paired computer is offline. Your work has not been sent.');
     const response = await client.request(input);
-    if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reload the workspace.');
+    if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reopen the conversation.');
     return response;
   }
   private async command(command: WorkspaceCommand): Promise<SavedWorkspace> {
     const response = await this.request({ id: uuidv7(), kind: 'workspaces', command });
-    if (response.kind !== 'workspaces') throw new Error('The computer returned an unexpected workspace response.');
+    if (response.kind !== 'workspaces') throw new Error('The computer returned an unexpected response.');
     return response.snapshot;
   }
   private async io(entry: Conversation, operation: WorkspaceIOOperation): Promise<unknown> {
@@ -135,8 +135,8 @@ export class RemoteWorkbench {
   }
   private requireControl(entry?: Conversation): void {
     if (!this.online || this.connection.view.presence?.readOnly !== false)
-      throw new Error('Choose “Use on this device” before changing this workspace.');
-    if (entry && !entry.workspace.writable) throw new Error('This workspace is unavailable for changes. Create a task workspace or enable Main checkout coding on your computer.');
+      throw new Error('Choose “Use on this device” before making changes.');
+    if (entry && !entry.workspace.writable) throw new Error('This checkout is unavailable for changes. Create a worktree or enable Main checkout coding on your computer.');
   }
   async refresh(): Promise<void> {
     if (!this.ready) return;
@@ -149,7 +149,7 @@ export class RemoteWorkbench {
       this.request({ id: uuidv7(), kind: 'repos' }), this.request({ id: uuidv7(), kind: 'getConfig' }),
       this.command({ action: 'list' }),
     ]);
-    if (repos.kind !== 'repos' || config.kind !== 'config') throw new Error('Update Lucidity on your paired computer to list coding workspaces.');
+    if (repos.kind !== 'repos' || config.kind !== 'config') throw new Error('Update Lucidity on your paired computer to list repositories and worktrees.');
     this.repos = repos.repos; this.config = config.config;
     this.applyList(saved);
     if (this.activeId) await this.history(this.entry(this.activeId));
@@ -339,7 +339,7 @@ export class RemoteWorkbench {
   async call(method: string, input?: unknown): Promise<unknown> {
     if (method === 'snapshot') return this.snapshot;
     if (method === 'legacyList' || method === 'legacyImport') {
-      if (!this.connection.view.presence?.runtime?.features.includes('desktop-import')) throw new Error('Connect to an updated paired computer to import old desktop workspaces.');
+      if (!this.connection.view.presence?.runtime?.features.includes('desktop-import')) throw new Error('Connect to an updated paired computer to import old desktop work.');
       if (method === 'legacyList') {
         const saved = await this.command({ action: 'desktop-import-list' });
         return { candidates: saved.desktopImports ?? [], errors: saved.desktopImportErrors ?? [] };
@@ -347,7 +347,7 @@ export class RemoteWorkbench {
       this.requireControl();
       const saved = await this.command({ action: 'desktop-import', desktopImport: input as Requests['legacyImport']['input'] });
       const result = saved.desktopImportResult;
-      if (!result) throw new Error('The computer did not confirm this import. Refresh the workspace list before trying again.');
+      if (!result) throw new Error('The computer did not confirm this import. Refresh repositories before trying again.');
       await this.refresh();
       const workspaceId = this.workspaceId(result.repoId, result.workerId);
       this.activeId = workspaceId; await this.history(this.entry(workspaceId)); this.publish();

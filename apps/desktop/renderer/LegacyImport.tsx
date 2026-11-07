@@ -21,9 +21,9 @@ export function LegacyImport({ onClose, hasDrafts, onImported }: {
     }, (error) => { if (active) setErrors([errorText(error)]); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
-  return <Modal title="Import old desktop workspaces" onClose={onClose} className="legacy-import">
+  return <Modal title="Import old desktop work" onClose={onClose} className="legacy-import">
     <p>Recover work from the older Lucidity Code profile on your paired computer. Its profile, working folders and branches stay in place.</p>
-    {loading ? <p role="status">Reading existing profiles…</p> : !candidates.length && <p>No old desktop workspaces were found on the paired computer.</p>}
+    {loading ? <p role="status">Reading existing profiles…</p> : !candidates.length && <p>No saved work from the older desktop app was found on the paired computer.</p>}
     <div className="legacy-candidates">
       {candidates.map((candidate) => <button key={`${candidate.profile}:${candidate.sourceId}`} className={`legacy-candidate ${candidate === selected ? 'selected' : ''}`} disabled={busy || candidate.state === 'unavailable'} onClick={() => {
         setSelected(candidate); setPolicy(candidate.session === 'recorded' ? 'resume' : ''); setStopped(false); setCopyDrafts(false);
@@ -43,7 +43,7 @@ export function LegacyImport({ onClose, hasDrafts, onImported }: {
       {selected.state === 'busy' && <label className="import-choice"><input type="checkbox" checked={stopped} onChange={(event) => setStopped(event.target.checked)} /><span>I have stopped the old desktop host. I will inspect its unfinished work before continuing.</span></label>}
       {!!selected.queuedCount && <p>{selected.queuedCount} old queued messages will be kept as transcript notes. They will not execute.</p>}
       {hasDrafts(selected.sourceId) && <label className="import-choice"><input type="checkbox" checked={copyDrafts} onChange={(event) => setCopyDrafts(event.target.checked)} /><span>Copy unsaved drafts from this desktop. Keep the original drafts and any newer destination edits.</span></label>}
-      <footer><button type="button" className="quiet-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={busy || !policy || selected.state === 'busy' && !stopped}>{busy ? 'Importing…' : 'Import workspace'}</button></footer>
+      <footer><button type="button" className="quiet-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={busy || !policy || selected.state === 'busy' && !stopped}>{busy ? 'Importing…' : 'Import saved work'}</button></footer>
     </form>}
     {errors.map((error, index) => <p className="form-error" role="alert" key={index}>{error}</p>)}
   </Modal>;
