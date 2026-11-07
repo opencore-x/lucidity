@@ -38,7 +38,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 const APP_URL = 'lucidity-code://app/index.html';
 const DIST = path.resolve(__dirname, '../dist');
-const icon = path.join(__dirname, '../assets/icon.png');
+const icon = path.join(__dirname, process.platform === 'win32' ? '../assets/icon.ico' : '../assets/icon.png');
 let window: BrowserWindow | undefined;
 let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
