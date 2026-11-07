@@ -1,0 +1,217 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import type {
+  Changes,
+  FileContent,
+  FileDiff,
+  FileIndex,
+  SaveResult,
+} from './types.js';
+
+const exec = promisify(execFile);
+export const MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const hash = (text: string | Buffer) =>
+  createHash('sha256').update(text).digest('hex');
+export async function git(cwd: string, args: string[]): Promise<string> {
+  return (
+    await exec('git', ['--literal-pathspecs', ...args], {
+      cwd,
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: 30_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    })
+  ).stdout;
+}
+const inside = (root: string, file: string) =>
+  file !== root &&
+  !path.relative(root, file).startsWith(`..${path.sep}`) &&
+  path.relative(root, file) !== '..' &&
+  !path.isAbsolute(path.relative(root, file));
+
+export function validateEditorPath(relative: string): void {
+  // Use a portable lexical form: Windows ADS/drive names and case-insensitive
+  // Git metadata must not become a path escape when the host changes OS.
+  if (!relative || relative.includes('\0') || relative.includes('\\') || relative.includes(':') || path.isAbsolute(relative) ||
+    relative.split('/').some((part) => !part || part === '.' || part === '..' || part.replace(/[. ]+$/, '').toLowerCase() === '.git'))
+    throw new Error('Invalid workspace path.');
+}
+
+export interface EditorWorkspace { path: string; branch: string; status: 'idle' | 'running' | 'needs-approval'; }
+export class WorkspaceFiles {
+  readonly mutations = new Set<string>();
+  private fileLocks = new Map<string, Promise<unknown>>();
+  constructor(readonly directory: string, private readonly lookup: (id: string) => EditorWorkspace) {}
+  get(id: string): EditorWorkspace { return this.lookup(id); }
+  async resolve(id: string, relative: string) {
+    validateEditorPath(relative);
+    const root = await fs.realpath(this.get(id).path);
+    const target = await fs.realpath(path.resolve(root, relative));
+    if (
+      !inside(root, target) ||
+      path.relative(root, target).split(path.sep).some((part) => part.toLowerCase() === '.git')
+    )
+      throw new Error('This file resolves outside the editable workspace.');
+    return target;
+  }
+  async files(id: string): Promise<FileIndex> {
+    const paths = (
+      await git(this.get(id).path, [
+        'ls-files',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '-z',
+      ])
+    )
+      .split('\0')
+      .filter(Boolean);
+    const unique = [...new Set(paths)]
+      .filter((p) => !p.split('/').includes('.git'))
+      .sort();
+    const bounded: string[] = []; let bytes = 0;
+    for (const file of unique) {
+      bytes += Buffer.byteLength(file) + 4;
+      if (bounded.length >= 15000 || bytes > 1024 * 1024) break;
+      bounded.push(file);
+    }
+    return { paths: bounded, truncated: bounded.length < unique.length };
+  }
+  async read(id: string, relative: string): Promise<FileContent> {
+    const target = await this.resolve(id, relative);
+    const stat = await fs.stat(target);
+    if (!stat.isFile()) throw new Error('Only regular files can be edited.');
+    if (stat.size > MAX_FILE_BYTES)
+      throw new Error('This file exceeds the 2 MB editor limit.');
+    const bytes = await fs.readFile(target);
+    if (bytes.includes(0))
+      throw new Error('Binary files cannot be edited as text.');
+    const text = new TextDecoder('utf-8', {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
+    return { path: relative, text, version: hash(bytes) };
+  }
+  async save(
+    id: string,
+    relative: string,
+    text: string,
+    version: string,
+  ): Promise<SaveResult> {
+    if (Buffer.byteLength(text) > MAX_FILE_BYTES)
+      throw new Error('This file exceeds the 2 MB editor limit.');
+    let key: string;
+    try { key = await this.resolve(id, relative); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ok: false, disk: null };
+      throw error;
+    }
+    const previous = this.fileLocks.get(key) ?? Promise.resolve();
+    const operation = previous
+      .catch(() => {})
+      .then(async (): Promise<SaveResult> => {
+        let disk: FileContent;
+        try {
+          disk = await this.read(id, relative);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+            return { ok: false, disk: null };
+          throw error;
+        }
+        if (disk.version !== version) return { ok: false, disk };
+        const target = await this.resolve(id, relative);
+        const stat = await fs.stat(target);
+        const temporary = path.join(
+          path.dirname(target),
+          `.lucidity-save-${randomUUID()}`,
+        );
+        try {
+          await fs.writeFile(temporary, text, { mode: stat.mode, flag: 'wx' });
+          // Check again after preparing the replacement. Serializes app writes; external
+          // writers do not share this lock, so this is optimistic conflict detection.
+          const latest = await this.read(id, relative);
+          if (latest.version !== version) return { ok: false, disk: latest };
+          await fs.rename(temporary, target);
+        } finally {
+          await fs.rm(temporary, { force: true });
+        }
+        return {
+          ok: true,
+          file: { path: relative, text, version: hash(text) },
+        };
+      });
+    this.fileLocks.set(key, operation);
+    try {
+      return await operation;
+    } finally {
+      if (this.fileLocks.get(key) === operation) this.fileLocks.delete(key);
+    }
+  }
+  async changes(id: string): Promise<Changes> {
+    const ws = this.get(id);
+    const raw = (
+      await git(ws.path, [
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--untracked-files=all',
+      ])
+    ).split('\0');
+    const files: Changes['files'] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i];
+      if (!item) continue;
+      const status = item.slice(0, 2);
+      const file = item.slice(3);
+      const change: Changes['files'][number] = {
+        path: file,
+        status: status.trim(),
+      };
+      if (status.includes('R') || status.includes('C'))
+        change.previousPath = raw[++i];
+      files.push(change);
+      if (files.length > 3000) throw new Error('Too many changed files for the Git panel. Use the terminal to review this workspace.');
+    }
+    const branch =
+      (await git(ws.path, ['branch', '--show-current'])).trim() || 'detached';
+    let head = '';
+    try {
+      head = (await git(ws.path, ['rev-parse', '--verify', 'HEAD'])).trim();
+    } catch {
+      /* Unborn HEAD. */
+    }
+    ws.branch = branch;
+    return { branch, head, files };
+  }
+  async diff(id: string, relative: string): Promise<FileDiff> {
+    // Validate lexically even for a deleted path; don't use arbitrary Git revisions.
+    validateEditorPath(relative);
+    const ws = this.get(id);
+    let before = '';
+    let after = '';
+    const change = (await this.changes(id)).files.find(
+      (f) => f.path === relative,
+    );
+    try {
+      before = await git(ws.path, [
+        'show',
+        `HEAD:${change?.previousPath || relative}`,
+      ]);
+    } catch (error) {
+      // A missing HEAD blob is normal for untracked/added files; other Git errors
+      // are surfaced by the status request that supplies this path.
+      const listed = await this.changes(id);
+      if (!listed.files.some((f) => f.path === relative)) throw error;
+    }
+    try {
+      after = (await this.read(id, relative)).text;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    if (before.includes('\0') || before.length > MAX_FILE_BYTES)
+      throw new Error('This diff is too large or contains binary data.');
+    return { path: relative, before, after, base: 'HEAD' };
+  }
+}

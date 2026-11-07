@@ -188,6 +188,17 @@ export class RuntimeStore {
       AND runs.rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
       ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation, after ?? '')?.session;
   }
+  /** Current work remains visible even when follow-ups fill a history page.
+   * Keep SQLite admission order: device clocks and UUID timestamps can differ. */
+  withActiveCommands(conversation: string, page: ReturnType<RuntimeStore['commands']>): ReturnType<RuntimeStore['commands']> {
+    const ids = page.map((run) => run.request.id);
+    const placeholders = ids.map(() => '?').join(',');
+    const rows: { id: string; command: string }[] = this.db.prepare(
+      `SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL
+       AND (terminal IS NULL${ids.length ? ` OR id IN (${placeholders})` : ''}) ORDER BY rowid LIMIT 110`,
+    ).all(conversation, ...ids);
+    return rows.map((row) => ({ request: JSON.parse(row.command), state: this.read(row.id) }));
+  }
   /** Summary refreshes need prompts and final replies, without decoding tool logs or attachments. */
   completedText(conversation: string, after?: string): Array<{ id: string; prompt: string; text: string; outcome: string; queueAction: string | null; completedAt: number }> {
     return this.db.prepare(`SELECT id, json_extract(command, '$.prompt') AS prompt,

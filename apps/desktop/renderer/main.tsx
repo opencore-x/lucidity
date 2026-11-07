@@ -1,0 +1,31 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { App } from './App';
+import { SignInGate } from './SignInGate';
+import './styles.css';
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: string }
+> {
+  state = { error: '' };
+  static getDerivedStateFromError(error: Error) {
+    return { error: error.message };
+  }
+  render() {
+    return this.state.error ? (
+      <div className="fatal-error">
+        <h1>Lucidity Code needs to reopen.</h1>
+        <p>Your saved files and recovered drafts are retained.</p>
+        <pre>{this.state.error}</pre>
+        <button onClick={() => location.reload()}>Reopen workspace</button>
+      </div>
+    ) : (
+      this.props.children
+    );
+  }
+}
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <SignInGate><App /></SignInGate>
+  </ErrorBoundary>,
+);

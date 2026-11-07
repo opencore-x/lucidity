@@ -8,6 +8,8 @@ import { createRoomHandler } from './index.js';
 import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
+import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
+import { uuidv7 } from 'uuidv7';
 const savedComputers = new Map<string, Computer>();
 const computers = {
   get: async (userId: string) => savedComputers.get(userId) ?? null,
@@ -141,6 +143,117 @@ function waitFor(cond: () => boolean, ms = 3000, label = '') {
     }, 25);
   });
 }
+
+test('desktop observes, takes control and recovers output without resending work', { timeout: 10000 }, async (t) => {
+  const user = 'desktop-continuity', turnId = uuidv7();
+  const daemon = connect('daemon', user);
+  await daemon.open;
+  t.after(() => daemon.ws.close());
+  const saved: RoomFrame[] = [];
+  const requests: RoomFrame[] = [];
+  daemon.ws.on('message', (raw) => {
+    const req = JSON.parse(raw.toString());
+    requests.push(req);
+    if (req.kind === 'pull')
+      for (const frame of saved.filter((entry) => Number(entry.seq) > req.sinceSeq)) daemon.ws.send(JSON.stringify(frame));
+    if (req.kind === 'workspaces') daemon.ws.send(JSON.stringify({
+      requestId: req.id, kind: 'workspaces', snapshot: { workers: [], runs: [
+        { requestId: turnId, prompt: 'Continue this workspace', frames: saved, terminated: false },
+      ] },
+    }));
+  });
+  const makeClient = (device: string) => {
+    const sockets: WebSocket[] = [], frames: RoomFrame[] = [];
+    const client = new RoomClient({
+      url: `ws://127.0.0.1:${port}/api/room?userId=${user}`, deviceId: device,
+      requestId: uuidv7, retryMs: 10,
+      socket(url) { const socket = new WebSocket(url); sockets.push(socket); return socket; },
+    });
+    client.subscribe((event) => { if (event.type === 'frame') frames.push(event.frame); });
+    t.after(() => client.close());
+    client.start();
+    return { client, sockets, frames };
+  };
+  const mobile = makeClient('mobile');
+  await waitFor(() => mobile.client.presence?.readOnly === false);
+  mobile.client.watchTurn(turnId, 0, false);
+  mobile.client.send({ id: turnId, kind: 'code', repoId: 'repo', prompt: 'Continue this workspace', stream: true });
+  await waitFor(() => requests.some((req) => req.id === turnId));
+  assert.equal(requests.some((req) => req.kind === 'pull' && req.targetId === turnId), false, 'a new turn is watched without pulling before acceptance');
+  saved.push({ requestId: turnId, type: 'accepted', seq: 1 }, { requestId: turnId, type: 'delta', seq: 2, text: 'Working' });
+  for (const frame of saved) daemon.ws.send(JSON.stringify(frame));
+  const desktop = makeClient('desktop');
+  await waitFor(() => desktop.client.presence?.readOnly === true);
+  const history = await desktop.client.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } });
+  assert.equal(history.kind, 'workspaces');
+  if (history.kind === 'workspaces') assert.equal(history.snapshot.runs?.[0]?.prompt, 'Continue this workspace');
+  desktop.client.watchTurn(turnId, 2);
+  desktop.client.takeControl();
+  await waitFor(() => desktop.client.presence?.readOnly === false && mobile.client.presence?.readOnly === true);
+  desktop.sockets.at(-1)!.terminate();
+  saved.push({ requestId: turnId, type: 'delta', seq: 3, text: ' after reconnect' });
+  await waitFor(() => desktop.frames.some((frame) => frame.seq === 3));
+  assert.equal(desktop.client.presence?.readOnly, true, 'reconnection must not take control back');
+  assert.ok(requests.some((req) => req.kind === 'pull' && req.targetId === turnId && req.sinceSeq === 2));
+  assert.equal(requests.filter((req) => req.kind === 'code').length, 1);
+  // Duplicate replay is invisible, and a future event cannot skip a missing frame.
+  daemon.ws.send(JSON.stringify(saved[2]));
+  const fifth = { requestId: turnId, type: 'done', seq: 5, text: 'Finished' };
+  saved.push({ requestId: turnId, type: 'delta', seq: 4, text: ' recovered gap' }, fifth);
+  daemon.ws.send(JSON.stringify(fifth));
+  await waitFor(() => desktop.frames.some((frame) => frame.seq === 5));
+  assert.deepEqual(desktop.frames.filter((frame) => Number(frame.seq) >= 3).map((frame) => frame.seq), [3, 4, 5]);
+  desktop.client.close();
+  assert.equal(daemon.ws.readyState, WebSocket.OPEN, 'closing a view leaves the host connected');
+  assert.equal(requests.filter((req) => req.kind === 'cancel').length, 0);
+});
+
+test('client rejects an interrupted mutation and never retries it', { timeout: 10000 }, async (t) => {
+  const daemon = connect('daemon', 'lost-desktop-response');
+  await daemon.open;
+  let socket: WebSocket;
+  const client = new RoomClient({
+    url: `ws://127.0.0.1:${port}/api/room?userId=lost-desktop-response`, deviceId: 'desktop',
+    requestId: uuidv7, retryMs: 10,
+    socket(url) { return socket = new WebSocket(url); },
+  });
+  t.after(() => { client.close(); daemon.ws.close(); });
+  client.start();
+  await waitFor(() => client.presence?.daemonConnected === true);
+  const id = uuidv7();
+  const outcome = assert.rejects(client.request({ id, kind: 'workspaces', command: { action: 'create', repoId: 'repo', title: 'Draft' } }), /interrupted/);
+  await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === id));
+  socket!.terminate();
+  await outcome;
+  await waitFor(() => client.presence?.daemonConnected === true);
+  assert.equal(daemon.inbox.filter((frame) => JSON.parse(frame).id === id).length, 1);
+});
+
+test('desktop credentials preserve pairing, stay account scoped and revoke only that desktop', async (t) => {
+  const user = 'desktop-pairing-owner', key = `luc_pc_${'a'.repeat(64)}`;
+  const daemon = connect('daemon', user);
+  await daemon.open;
+  const health = { auth: 'unknown', allowance: 'unknown' };
+  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: 'paired-mac', name: 'Paired Mac',
+    runtime: { protocol: 1, features: ['code', 'workspaces'], permissions: ['coding'],
+      providers: { claude: health, codex: health }, defaults: { chat: 'claude', code: 'claude' } } }));
+  await waitFor(() => savedComputers.get(user)?.id === 'paired-mac');
+  const mobile = connect('phone', user, { id: 'mobile' }); await mobile.open;
+  const desktop = connect('phone', user, { id: 'desktop', observe: true }, key); await desktop.open;
+  const other = connect('phone', 'desktop-other-account', { id: 'other' }); await other.open;
+  t.after(() => { daemon.ws.close(); mobile.ws.close(); desktop.ws.close(); other.ws.close(); });
+  await waitFor(() => desktop.inbox.some((raw) => JSON.parse(raw).computer?.id === 'paired-mac'));
+  assert.equal(savedComputers.get(user)?.id, 'paired-mac');
+  const id = uuidv7();
+  other.ws.send(JSON.stringify({ id, kind: 'code', repoId: 'repo', prompt: 'Must not reach another account' }));
+  await waitFor(() => other.inbox.some((raw) => JSON.parse(raw).requestId === id));
+  assert.ok(!daemon.inbox.some((raw) => raw.includes(id)));
+  disconnectCredential(createHash('sha256').update(key).digest('hex'));
+  assert.equal(await desktop.closed, 4401);
+  assert.equal(daemon.ws.readyState, WebSocket.OPEN);
+  assert.equal(mobile.ws.readyState, WebSocket.OPEN);
+  assert.equal(savedComputers.get(user)?.id, 'paired-mac');
+});
 
 test('idle daemon heartbeats do not read or write computer presence', async (t) => {
   const userId = 'idle-computer';
@@ -469,9 +582,33 @@ test('a second client observes an active turn but cannot execute or resolve appr
   await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-automations'));
   observer.send(JSON.stringify({ id: 'read-commands', kind: 'commands', provider: 'codex' }));
   await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-commands'));
+  for (const action of ['list', 'history', 'settings', 'model-settings', 'overview-source']) {
+    const id = `read-workspace-${action}`;
+    observer.send(JSON.stringify({ id, kind: 'workspaces', command: { action, repoId: 'fixture' } }));
+    await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === id));
+  }
+  for (const action of ['create', 'import', 'continue-run', 'archive', 'clear-history', 'overview']) {
+    const id = `change-workspace-${action}`;
+    observer.send(JSON.stringify({ id, kind: 'workspaces', command: { action, repoId: 'fixture' } }));
+    await waitFor(() => inbox.some((frame) => frame.requestId === id));
+    assert.ok(!daemon.inbox.some((frame) => JSON.parse(frame).id === id));
+  }
+  for (const action of ['read', 'terminalRead']) {
+    const id = `editor-${action}`;
+    observer.send(JSON.stringify({ id, kind: 'workspace-io', command: { repoId: 'fixture', checkout: true, operation: { action, path: 'file.txt' } } }));
+    await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === id));
+  }
+  for (const action of ['save', 'terminalOpen', 'terminalWrite', 'run', 'commit']) {
+    const id = `editor-${action}`;
+    observer.send(JSON.stringify({ id, kind: 'workspace-io', command: { repoId: 'fixture', checkout: true, operation: { action } } }));
+    await waitFor(() => inbox.some((frame) => frame.requestId === id));
+    assert.ok(!daemon.inbox.some((frame) => { try { return JSON.parse(frame).id === id; } catch { return false; } }));
+  }
+  controller.ws.send('controller-still-owns-workspace');
+  await waitFor(() => daemon.inbox.includes('controller-still-owns-workspace'));
   observer.send(JSON.stringify({ id: 'change-automations', kind: 'automation', command: { action: 'run', jobId: 'job' } }));
   await waitFor(() => inbox.some((frame) => frame.requestId === 'change-automations'));
-  assert.ok(!daemon.inbox.some((frame) => JSON.parse(frame).id === 'change-automations'));
+  assert.ok(!daemon.inbox.some((frame) => frame.includes('change-automations')));
   observer.close();
   controller.ws.close();
   daemon.ws.close();

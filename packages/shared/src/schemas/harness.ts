@@ -9,6 +9,7 @@ import { ArtifactSchema } from '../artifacts.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
 import { WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
+import { WorkspaceIOCommandSchema } from '../workspaceIO.js';
 import { RecallCommandSchema, RecallResponseSchema } from '../recall.js';
 import {
   VoiceCaptureAudioSchema,
@@ -504,6 +505,7 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   HarnessRequestBase.extend({ kind: z.literal('video-upload'), command: VideoUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspaces'), command: WorkspaceCommandSchema }),
+  HarnessRequestBase.extend({ kind: z.literal('workspace-io'), command: WorkspaceIOCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('recall'), command: RecallCommandSchema }),
   HarnessRequestBase.extend({
     kind: z.literal('voice-capture'),
@@ -804,6 +806,7 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   HarnessResponseBase.extend({ kind: z.literal('video-upload'), receipt: VideoUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspaces'), snapshot: WorkspaceSnapshotSchema }),
+  HarnessResponseBase.extend({ kind: z.literal('workspace-io'), result: z.unknown() }),
   HarnessResponseBase.extend({ kind: z.literal('recall'), result: RecallResponseSchema }),
   HarnessResponseBase.extend({
     kind: z.literal('voice-capture'),

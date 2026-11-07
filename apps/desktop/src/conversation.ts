@@ -1,0 +1,87 @@
+import { sessionProvider, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
+import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
+
+export function mergeRun(previous: WorkspaceRun | undefined, incoming: WorkspaceRun): WorkspaceRun {
+  const frames = new Map<number, Record<string, unknown>>();
+  for (const frame of [...(previous?.frames ?? []), ...incoming.frames])
+    if (Number.isSafeInteger(frame.seq) && Number(frame.seq) > 0) frames.set(Number(frame.seq), frame);
+  const ordered = [...frames.entries()].sort(([a], [b]) => a - b).map(([, frame]) => frame);
+  return { ...previous, ...incoming, prompt: incoming.prompt || previous?.prompt || '', frames: ordered,
+    terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
+}
+
+function timestamp(id: string): number | undefined {
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-7/i.test(id) ? Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) : undefined;
+}
+
+/** Render durable history and live events identically. The daemon owns the
+ * conversation; this projection contains no executor or executable queue. */
+export function conversationView(workspaceId: string, runs: WorkspaceRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
+  const messages: Message[] = legacy.map((message) => ({ id: message.id,
+    role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text,
+    provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
+    at: typeof message.at === 'number' ? message.at : undefined }));
+  const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
+  let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
+  let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false;
+  for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
+    let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
+    let failure: string | undefined, progress: string | undefined, blocked = false;
+    let queueAction: unknown, freshStart = false;
+    const pending = new Map<string, Approval>();
+    let provider = run.handoff?.to ?? fallback;
+    for (const frame of run.frames) {
+      if (typeof frame.sessionId === 'string') {
+        resume = frame.sessionId;
+        provider = sessionProvider(resume) ?? provider;
+      }
+      if (frame.type === 'queue_state') {
+        state = frame.state === 'running' ? 'running' : 'queued';
+        blocked = typeof frame.blockedBy === 'string';
+        if (typeof frame.message === 'string') progress = frame.message;
+      }
+      if (frame.type === 'delta' && typeof frame.text === 'string') { text += frame.text; state = 'running'; }
+      if (frame.type === 'coding_progress' && frame.progress && typeof frame.progress === 'object' &&
+        typeof (frame.progress as { detail?: unknown }).detail === 'string') progress = (frame.progress as { detail: string }).detail;
+      if (frame.type === 'tool_call' && typeof frame.name === 'string') { progress = frame.name; state = 'running'; }
+      if (frame.type === 'approval_request' && typeof frame.id === 'string' && typeof frame.toolName === 'string') {
+        pending.set(frame.id, { id: frame.id, workspaceId, toolName: frame.toolName,
+          input: JSON.stringify(frame.toolInput ?? {}, null, 2) });
+        state = 'running';
+      }
+      if (frame.type === 'approval_resolved' && typeof frame.id === 'string') pending.delete(frame.id);
+      if (frame.type === 'done') { text = typeof frame.text === 'string' ? frame.text : text; state = 'done'; freshStart = frame.freshStart === true; pending.clear(); }
+      if (frame.type === 'error') {
+        state = 'failed'; failure = typeof frame.message === 'string' ? frame.message : 'This turn could not finish.';
+        if (frame.code === 'interrupted_unknown' && !run.reviewedContinuationId) reviewRequestId = run.requestId;
+        pending.clear();
+      }
+      if (frame.type === 'cancelled') { state = 'cancelled'; queueAction = frame.queueAction; pending.clear(); }
+    }
+    if (run.terminated && (state === 'queued' || state === 'running')) {
+      state = 'failed'; failure = 'This turn ended without a saved result. Review its work before continuing.';
+    }
+    if (queueAction === 'cancel') continue;
+    const at = timestamp(run.requestId);
+    if (run.handoff) messages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at });
+    if (state === 'queued' && !run.terminated) {
+      if (run.prompt) queue.push({ id: run.requestId, text: run.prompt });
+      queuePaused ||= blocked;
+      activity = progress ?? 'Waiting on the paired computer';
+    } else {
+      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', text: run.prompt, at });
+      if (queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at });
+      if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
+      if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
+    }
+    if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {
+      if (state === 'running') { activeId = run.requestId; activity = progress; status = pending.size ? 'needs-approval' : 'running'; }
+      approvals.push(...pending.values());
+    } else if (!activeId) {
+      status = state === 'failed' ? 'failed' : state === 'cancelled' ? 'interrupted' : 'idle';
+      error = failure;
+    }
+  }
+  if (queue.length && !activeId && !queuePaused) status = 'running';
+  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused };
+}

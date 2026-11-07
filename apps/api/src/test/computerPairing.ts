@@ -76,6 +76,18 @@ export function registerComputerPairingTests() {
       assert.equal(JSON.stringify(r.body).includes(key), false);
       return { ...r.body, secret, key };
     };
+    it('a desktop revokes only its own key after the pairing proof has been pruned', async () => {
+      const alice = await begin(), bob = await begin();
+      await call('/approve', { code: alice.code }, 'clerk_alice');
+      await call('/approve', { code: bob.code }, 'clerk_bob');
+      await db.execute(`DELETE FROM computer_pairings WHERE id = '${alice.id}'`);
+      assert.equal((await getUser(alice.key))?.id, ALICE.id);
+      assert.equal((await call('/disconnect', undefined, undefined, 'POST', ALICE.key)).status, 401);
+      assert.equal((await call('/disconnect', { id: bob.id }, undefined, 'POST', alice.key)).status, 204);
+      assert.equal(await getUser(alice.key), null);
+      assert.equal((await getUser(bob.key))?.id, BOB.id);
+      assert.equal((await call('/disconnect', undefined, undefined, 'POST', alice.key)).status, 204);
+    });
     it('returns JSON 413 for oversized fixed-length and streamed requests', async () => {
       const body = JSON.stringify({ name: 'x'.repeat(2100) });
       for (const contentLength of [true, false]) {

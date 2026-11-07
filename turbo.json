@@ -12,6 +12,7 @@
       ],
       "outputs": [
         "dist/**",
+        "dist-main/**",
         ".expo/**"
       ]
     },

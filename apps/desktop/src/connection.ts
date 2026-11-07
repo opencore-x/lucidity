@@ -1,0 +1,90 @@
+import { WebSocket } from 'ws';
+import { uuidv7 } from 'uuidv7';
+import { RoomClient, type RoomClientEvent } from '@lucidity/shared/room-client';
+import { DesktopUpdates, desktopCompatibility } from './updates.js';
+import { DesktopAuth, type CredentialEncryption } from './auth.js';
+import type { ConnectionView, HostEvent } from './protocol.js';
+
+interface Options {
+  directory: string;
+  apiUrl: string;
+  webUrl: string;
+  name: string;
+  release?: string;
+  encryption: CredentialEncryption;
+  openBrowser(url: string): Promise<void>;
+  emit(event: HostEvent): void;
+}
+
+/** Electron main owns credentials and the authenticated transport. No Node or
+ * raw socket is exposed across preload, and no local host is started here. */
+export class DesktopConnection {
+  readonly auth: DesktopAuth;
+  client?: RoomClient;
+  private credential?: string;
+  private updates?: DesktopUpdates;
+  private message?: string;
+  private readonly listeners = new Set<(event: RoomClientEvent) => void>();
+  constructor(private readonly options: Options) {
+    this.auth = new DesktopAuth({ ...options, changed: () => this.synchronize() });
+  }
+  get view(): ConnectionView {
+    const auth = this.auth.view;
+    const presence = this.client?.presence;
+    const compatibility = desktopCompatibility(presence?.runtime?.managedUpdates === 1, this.options.release,
+      presence?.computer?.id, presence?.runtime?.protocol, this.updates?.state ?? null);
+    return { workReady: compatibility.ready, auth: auth.status, account: auth.account, approvalCode: auth.code,
+      connected: this.client?.connected ?? false, presence: this.client?.presence ?? null,
+      message: auth.error ?? compatibility.message ?? this.message };
+  }
+  async start(): Promise<void> {
+    try { await this.auth.load(); }
+    catch { this.publish(); }
+  }
+  async signIn(): Promise<ConnectionView> { await this.auth.begin(); return this.view; }
+  async signOut(): Promise<ConnectionView> {
+    this.client?.close(); this.updates?.close();
+    await this.auth.signOut();
+    return this.view;
+  }
+  takeControl(): ConnectionView {
+    if (!this.client) throw new Error('Sign in before taking control.');
+    this.client.takeControl();
+    return this.view;
+  }
+  subscribe(listener: (event: RoomClientEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  close(): void { this.auth.close(); this.client?.close(); this.updates?.close(); }
+
+  private synchronize(): void {
+    const credential = this.auth.credential;
+    if (credential !== this.credential) {
+      this.client?.close(); this.updates?.close(); this.updates = undefined;
+      this.client = undefined;
+      this.credential = credential;
+      this.message = undefined;
+      if (credential) {
+        if (this.options.release) {
+          this.updates = new DesktopUpdates({ apiUrl: this.options.apiUrl, credential, deviceId: this.auth.deviceId,
+            releaseId: this.options.release, changed: () => this.publish() });
+          this.updates.start();
+        }
+        const client = new RoomClient({ url: new URL('/api/room', this.options.apiUrl).toString(),
+          deviceId: this.auth.deviceId, release: this.options.release, requestId: uuidv7,
+          socket: (url) => new WebSocket(url, { headers: { Authorization: `Bearer ${credential}` } }),
+        });
+        this.client = client;
+        client.subscribe((event) => {
+          if (this.client !== client) return;
+          if (event.type === 'connection') { this.message = event.reason; this.publish(); }
+          for (const listener of this.listeners) listener(event);
+        });
+        client.start();
+      }
+    }
+    this.publish();
+  }
+  private publish(): void { this.options.emit({ type: 'connection', connection: this.view }); }
+}

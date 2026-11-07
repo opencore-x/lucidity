@@ -6,6 +6,8 @@ import { createHash as videoAccountHash } from 'node:crypto';
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, ProviderFallback, type AgentExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
+import { WorkspaceEditor } from './editor/service.js';
+import { DesktopImporter } from './editor/importer.js';
 import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
@@ -312,6 +314,9 @@ async function main(): Promise<void> {
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
       chatExecutor.run({ ...input, signal: roomController.signal }))));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
+  const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
+    store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
+  const desktopImporter = new DesktopImporter({ registry: workspaces, store: turnLogs.runtime, repos: () => listAllowlist(config) });
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
@@ -523,6 +528,8 @@ async function main(): Promise<void> {
   });
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
+    desktopImport: (command) => desktopImporter.command(command),
+    workspaceIO: (command) => editor.command(command),
     memoryContext: () => recall.memoryContext(),
     recallService: recall,
     recall: query => recallContext(recall, query),
@@ -568,8 +575,7 @@ async function main(): Promise<void> {
     progressChecks,
     codeHandler:
       config.repos.length || config.repoRoots.length
-        ? (req, ctx) => {
-            const request = { ...req, resume: workspaces.resume(req) };
+        ? (request, ctx) => {
             return runCodeTurn(request, {
               recall: (query, repoId) => recallContext(recall, query, repoId),
               memoryContext: () => recall.memoryContext(),
@@ -580,7 +586,7 @@ async function main(): Promise<void> {
               executor,
               mcp: codingMcp,
               onApproval: (approval) =>
-                controls.request(req.id, approval, ctx.signal, ctx.send, null),
+                controls.request(request.id, approval, ctx.signal, ctx.send, null),
               send: ctx.send,
               signal: ctx.signal,
               model: config.codeModel,
@@ -698,6 +704,7 @@ async function main(): Promise<void> {
     clearInterval(mergedSweep);
     clearInterval(lifecycleSweep);
     roomClient.stop();
+    editor.close();
     roomController.abort();
     cleaningUp = (async () => {
       await Promise.all([

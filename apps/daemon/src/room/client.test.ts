@@ -37,6 +37,29 @@ function tmpStore() {
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
+test('editor controls return correlated results and require a human client', async () => {
+  const { deps, sent } = harness({}); let calls = 0;
+  deps.workspaceIO = async () => { calls++; return { paths: ['file.txt'], truncated: false }; };
+  const request = { id: rid(1301), kind: 'workspace-io', command: { repoId: 'repo', checkout: true, operation: { action: 'files' } } };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.deepEqual(sent, [{ requestId: request.id, kind: 'workspace-io', result: { paths: ['file.txt'], truncated: false } }]);
+  await dispatchRequest(JSON.stringify({ ...request, id: rid(1302), senderKind: 'agent' }), deps);
+  assert.equal(calls, 1);
+  assert.match((sent.at(-1) as unknown as { message: string }).message, /human client/);
+});
+
+test('desktop import is an explicit human workspace control and never starts inference', async () => {
+  const { deps, sent } = harness({ ask: async () => assert.fail('Import must not start inference') });
+  let calls = 0;
+  deps.desktopImport = async () => { calls++; return { workers: [], desktopImports: [] }; };
+  const request = { id: rid(1303), kind: 'workspaces', command: { action: 'desktop-import-list' } };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.deepEqual(sent[0], { requestId: request.id, kind: 'workspaces', snapshot: { workers: [], desktopImports: [] } });
+  await dispatchRequest(JSON.stringify({ ...request, id: rid(1304), senderKind: 'agent' }), deps);
+  assert.equal(calls, 1);
+  assert.match((sent.at(-1) as unknown as { message: string }).message, /human client/);
+});
+
 test('recall source requests use the private backend without starting inference', async () => {
   const { deps, sent } = harness({ ask: async () => assert.fail('Recall must not start a model') });
   deps.recallService = { binding: () => 'owner', search: () => ({ hits: [], coverage: [] }),

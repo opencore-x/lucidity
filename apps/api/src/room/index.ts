@@ -4,6 +4,7 @@ import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
 import type { WebSocket as NodeWebSocket } from 'ws';
 import { RoomRegistry, type Role, type RoomStats } from './registry.js';
+import { observerMaySend } from './observerRequests.js';
 import {
   ComputerHelloSchema,
   CodingActivitySnapshotSchema,
@@ -368,10 +369,13 @@ export function createRoomHandler(
         if (role === 'phone' && runtime?.managedUpdates === 1) {
           const state = updateWorkState(userId, runtimeComputers.get(userId), deviceId, releaseId, runtime.protocol);
           if (state !== 'ready') {
-            let request: { id?: string; kind?: string; targetId?: string; command?: { action?: string } } = {};
+            let request: { id?: string; kind?: string; targetId?: string; command?: { action?: string; operation?: { action?: string } } } = {};
             try { request = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)) ?? {}; } catch {}
             const control = ['cancel', 'permission', 'steer', 'queue-control', 'pull', 'progress-check'].includes(request.kind ?? '')
-              || (request.kind === 'automation' && request.command?.action === 'cancel');
+              || (request.kind === 'automation' && request.command?.action === 'cancel')
+              // Existing terminals hold an update-admission lease. Let their
+              // owner read output or exit them while new work is paused.
+              || (request.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun'].includes(request.command?.operation?.action ?? ''));
             if (!control) {
               if (typeof request.id === 'string') ws.send(JSON.stringify({ type: 'error', requestId: request.id,
                 code: 'computer_update_required', retryable: false,
@@ -395,19 +399,7 @@ export function createRoomHandler(
           } catch {
             return;
           }
-          if (
-            ![
-              'pull',
-              'getConfig',
-              'getAutomations',
-              'models',
-              'usage',
-              'commands',
-              'repos',
-              'prs',
-              'journal',
-            ].includes(request.kind ?? '')
-          ) {
+          if (!observerMaySend(request)) {
             if (request.id)
               ws.send(
                 JSON.stringify({

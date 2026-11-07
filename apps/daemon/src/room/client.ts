@@ -1,5 +1,5 @@
 import type { CodingProgressChecks } from '../coding/progress.js';
-import type { HarnessFile } from '@lucidity/shared';
+import type { HarnessFile, WorkspaceIOCommand, WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
@@ -136,6 +136,8 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  desktopImport?: (command: WorkspaceCommand) => Promise<WorkspaceSnapshot>;
+  workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   recallService?: RecallBackend;
   admission?: WorkAdmission;
   videos?: VideoStore;
@@ -271,6 +273,7 @@ export async function dispatchRequest(
   if (!deps.admission) return execute();
   try {
     const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check'].includes(req.kind)
+      || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun'].includes(req.command.operation.action))
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
     else await deps.admission.run(execute);
@@ -781,7 +784,16 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     } else if (req.kind === 'recall') {
       if (!deps.recallService) throw new Error('Update Lucidity on your computer to read recalled sources.');
       send({ requestId: req.id, kind: 'recall', result: await recallCommand(deps.recallService, req.command) });
+    } else if (req.kind === 'workspace-io') {
+      if (req.senderKind !== 'human') throw new Error('Desktop workspace controls require a human client.');
+      if (!deps.workspaceIO) throw new Error('Update Lucidity on your paired computer to use desktop workspace tools.');
+      send({ requestId: req.id, kind: 'workspace-io', result: await deps.workspaceIO(req.command) });
     } else if (req.kind === 'workspaces') {
+      if (req.command.action === 'desktop-import' || req.command.action === 'desktop-import-list') {
+        if (!deps.desktopImport || req.senderKind !== 'human') throw new Error('Desktop import requires an updated computer and a human client.');
+        send({ requestId: req.id, kind: 'workspaces', snapshot: await deps.desktopImport(req.command) });
+        return;
+      }
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'continue-run') {
         if (!deps.turnQueue) throw new Error('The computer queue is unavailable.');
@@ -916,6 +928,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
+  desktopImport?: (command: WorkspaceCommand) => Promise<WorkspaceSnapshot>;
+  workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: () => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
@@ -1250,12 +1264,18 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       sendRaw,
       turnLogs,
       workspaces: opts.workspaces,
+      workspaceIO: opts.workspaceIO,
+      desktopImport: opts.desktopImport,
       recallService: opts.recallService,
       signal,
       codeHandler: codeHandler ? (request, context) => {
         const worker = opts.workspaces?.list(request.repoId).find(w => w.workerId === request.workerId);
         codingActivity.begin(request, worker?.title ?? (request.workerId ? `Worktree ${request.workerId.slice(0, 8)}` : 'Main'));
-        return codeHandler(request, context);
+        // Every connected UI continues the daemon's canonical conversation,
+        // including clients that have no cached provider session handle.
+        return codeHandler(opts.workspaces
+          ? { ...request, ...opts.workspaces.continuationFields(request) }
+          : request, context);
       } : undefined,
         cloneHandler,
       queue: executionLanes,

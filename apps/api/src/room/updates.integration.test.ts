@@ -93,7 +93,7 @@ test('supervisor reconnect clears stale status and replays connected devices wit
 test('rejects missing auth, wrong roles, unpaired computers and raced credential/account revocation', async (t) => {
   for (const args of [
     ['phone', randomUUID(), 'iphone', ''], ['supervisor', randomUUID(), 'computer', 'phone-jwt'],
-    ['phone', randomUUID(), 'iphone', 'luc_pc_test'], ['supervisor', randomUUID(), 'wrong', 'luc_pc_test'],
+    ['phone', randomUUID(), 'iphone', 'luc_other_key'], ['supervisor', randomUUID(), 'wrong', 'luc_pc_test'],
     ['supervisor', 'revoke-during-auth', 'computer', 'luc_pc_race'], ['phone', 'delete-during-auth', 'iphone', 'phone-jwt'],
   ]) {
     const peer = connect(t, args[0]!, args[1]!, args[2]!, args[3]!);
@@ -157,6 +157,15 @@ test('managed AI work uses exact per-device compatibility while controls and out
   const wrongProtocol = randomUUID(); phone.socket.send(JSON.stringify({ id: wrongProtocol, kind: 'ask' }));
   await until(() => phone.inbox.some((frame) => frame.requestId === wrongProtocol && /Update Lucidity/.test(frame.message)));
   await publish('waiting_for_work', [{ deviceId: 'iphone', releaseId: 'ios-v1', state: 'ready', protocol: 1 }]);
+  for (const action of ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun']) {
+    const control = randomUUID(); phone.socket.send(JSON.stringify({ id: control, kind: 'workspace-io', command: { operation: { action } } }));
+    await until(() => daemon.inbox.some((frame) => frame.id === control));
+  }
+  for (const action of ['terminalOpen', 'terminalRestart', 'run', 'save']) {
+    const blocked = randomUUID(); phone.socket.send(JSON.stringify({ id: blocked, kind: 'workspace-io', command: { operation: { action } } }));
+    await until(() => phone.inbox.some((frame) => frame.requestId === blocked && frame.code === 'computer_update_required'));
+    assert.equal(daemon.inbox.some((frame) => frame.id === blocked), false);
+  }
   const cancelAutomation = randomUUID();
   phone.socket.send(JSON.stringify({ id: cancelAutomation, kind: 'automation', command: { action: 'cancel', runId: randomUUID() } }));
   await until(() => daemon.inbox.some((frame) => frame.id === cancelAutomation));
@@ -174,4 +183,21 @@ test('managed AI work uses exact per-device compatibility while controls and out
   const offline = randomUUID(); phone.socket.send(JSON.stringify({ id: offline, kind: 'ask' }));
   await until(() => phone.inbox.some((frame) => frame.requestId === offline && frame.code === 'computer_update_required'));
   assert.equal(daemon.inbox.some((frame) => frame.id === offline), false);
+});
+
+
+test('a desktop credential observes compatibility but cannot publish supervisor status', async (t) => {
+  const account = randomUUID(), key = 'luc_pc_desktop';
+  const desktop = connect(t, 'phone', account, 'desktop', key);
+  const supervisor = connect(t, 'supervisor', account);
+  await Promise.all([desktop.open, supervisor.open]);
+  desktop.socket.send(JSON.stringify({ ...hello, releaseId: 'macos-build-1' }));
+  await until(() => supervisor.inbox.some((frame) => frame.deviceId === 'desktop' && frame.releaseId === 'macos-build-1'));
+  supervisor.socket.send(JSON.stringify({ ...status, devices: [{ deviceId: 'desktop', releaseId: 'macos-build-1', state: 'ready', protocol: 1 }] }));
+  await until(() => desktop.inbox.at(-1)?.device?.state === 'ready');
+  desktop.socket.send(JSON.stringify(status));
+  assert.equal((await desktop.closed)[0], 4400);
+  const again = connect(t, 'phone', account, 'desktop', key); await again.open;
+  disconnectCredential(createHash('sha256').update(key).digest('hex'));
+  assert.equal((await again.closed)[0], 4401);
 });

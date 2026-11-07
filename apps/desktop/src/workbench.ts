@@ -1,0 +1,419 @@
+import { uuidv7 } from 'uuidv7';
+import { sessionProvider, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
+  type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
+  type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation } from '@lucidity/shared';
+import type { RoomClient, RoomClientEvent, RoomFrame } from '@lucidity/shared/room-client';
+import { conversationView, mergeRun } from './conversation.js';
+import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
+
+export interface WorkbenchConnection {
+  readonly view: ConnectionView;
+  readonly client?: RoomClient;
+  subscribe(listener: (event: RoomClientEvent) => void): () => void;
+}
+interface Conversation {
+  workspace: Workspace;
+  runs: Map<string, WorkspaceRun>;
+  legacy: SavedWorkspace['legacyMessages'];
+  revision?: string;
+  resume?: string;
+  providerChoice?: Provider;
+  loading?: Promise<void>;
+  loaded: boolean;
+}
+interface Receipt { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
+type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
+
+/** Only translates UI operations. Worktrees, provider sessions, approvals and
+ * executable queues belong to the paired daemon, including while this is closed. */
+export class RemoteWorkbench {
+  private identity?: string;
+  private epoch = 0;
+  private revision = 0;
+  private online = false;
+  private ready = false;
+  private activeId?: string;
+  private entries = new Map<string, Conversation>();
+  private runOwners = new Map<string, Conversation>();
+  private receipts = new Map<string, Receipt>();
+  private watches = new Set<string>();
+  private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
+  private listRevision = -1;
+  private listing?: Promise<void>;
+  private repos: Repo[] = [];
+  private config?: Extract<HarnessResponse, { kind: 'config' }>['config'];
+  private unsubscribe: () => void;
+  private poll: ReturnType<typeof setInterval>;
+  private painting?: ReturnType<typeof setTimeout>;
+  constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void) {
+    this.unsubscribe = connection.subscribe((event) => this.receive(event));
+    this.poll = setInterval(() => {
+      if (this.online && this.ready && this.activeId) this.background(this.history(this.entry(this.activeId)));
+    }, 10_000);
+    this.poll.unref?.();
+  }
+  close(): void {
+    clearInterval(this.poll); clearTimeout(this.painting); this.unsubscribe();
+    for (const timer of this.refreshes.values()) clearTimeout(timer);
+    for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The editor closed. Check saved history before sending again.'));
+  }
+  get snapshot(): Snapshot {
+    const approvals: Snapshot['approvals'] = [];
+    const control = this.online && this.connection.view.presence?.readOnly === false;
+    const workspaces = [...this.entries.values()].map((entry) => {
+      const view = this.project(entry);
+      approvals.push(...view.approvals);
+      const provider = entry.providerChoice ?? sessionProvider(entry.resume ?? view.resume) ?? entry.workspace.provider;
+      return { ...entry.workspace, ...view, provider,
+        toolsAvailable: this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false,
+        sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
+        writable: control && entry.workspace.writable,
+        canSend: this.ready && control && entry.workspace.writable && entry.loaded && !entry.loading && !view.reviewRequestId,
+        historyLoading: !!entry.loading };
+    });
+    return { version: 1, revision: this.revision, activeId: this.activeId, workspaces, approvals };
+  }
+  /** Auth publishes separately from room presence, including successful sign-out. */
+  reconcile(): void {
+    const view = this.connection.view;
+    const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
+      ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
+    if (view.auth !== 'signed-in' || (identity && identity !== this.identity)) {
+      this.epoch++; this.identity = identity; this.entries.clear(); this.runOwners.clear();
+      this.activeId = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
+      for (const id of this.watches) this.connection.client?.unwatchTurn(id);
+      this.watches.clear();
+      for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The signed-in account or paired computer changed.'));
+    }
+    const online = !!identity && view.connected && !!view.presence?.daemonConnected;
+    const ready = online && view.workReady !== false;
+    const cameOnline = ready && !this.ready;
+    this.ready = ready;
+    this.online = online;
+    this.publish();
+    if (cameOnline || (ready && !this.entries.size && !this.listing)) this.background(this.refresh());
+  }
+  private publish(): void {
+    this.revision++;
+    if (this.painting) return;
+    this.painting = setTimeout(() => {
+      this.painting = undefined;
+      this.emit({ type: 'snapshot', snapshot: this.snapshot });
+    }, 32);
+  }
+  private background(operation: Promise<unknown>): void {
+    void operation.catch((error) => this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error) }));
+  }
+  private entry(id: unknown): Conversation {
+    if (typeof id !== 'string' || !this.entries.has(id)) throw new Error('Select a workspace on your paired computer.');
+    return this.entries.get(id)!;
+  }
+  private project(entry: Conversation) {
+    return conversationView(entry.workspace.id, [...entry.runs.values()], entry.legacy, entry.workspace.provider);
+  }
+  private scope(entry: Conversation) {
+    return { repoId: entry.workspace.repoId!, ...(entry.workspace.workerId ? { workerId: entry.workspace.workerId } : { checkout: true }) };
+  }
+  private async request(input: HarnessRequestInput): Promise<HarnessResponse> {
+    const client = this.connection.client, epoch = this.epoch;
+    if (!client || !this.online) throw new Error('Your paired computer is offline. Your work has not been sent.');
+    const response = await client.request(input);
+    if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reload the workspace.');
+    return response;
+  }
+  private async command(command: WorkspaceCommand): Promise<SavedWorkspace> {
+    const response = await this.request({ id: uuidv7(), kind: 'workspaces', command });
+    if (response.kind !== 'workspaces') throw new Error('The computer returned an unexpected workspace response.');
+    return response.snapshot;
+  }
+  private async io(entry: Conversation, operation: WorkspaceIOOperation): Promise<unknown> {
+    if (!this.connection.view.presence?.runtime?.features.includes('workspace-io'))
+      throw new Error('Update Lucidity on the paired computer to use editor, Git, and terminal tools.');
+    const response = await this.request({ id: uuidv7(), kind: 'workspace-io', command: { ...this.scope(entry), operation } });
+    if (response.kind !== 'workspace-io') throw new Error('The computer returned an unexpected editor response.');
+    return response.result;
+  }
+  private requireControl(entry?: Conversation): void {
+    if (!this.online || this.connection.view.presence?.readOnly !== false)
+      throw new Error('Choose “Use on this device” before changing this workspace.');
+    if (entry && !entry.workspace.writable) throw new Error('This workspace is unavailable for changes. Create a task workspace or enable Main checkout coding on your computer.');
+  }
+  async refresh(): Promise<void> {
+    if (!this.ready) return;
+    if (this.listing) return this.listing;
+    const operation = this.loadList(); this.listing = operation;
+    try { await operation; } finally { if (this.listing === operation) this.listing = undefined; }
+  }
+  private async loadList(): Promise<void> {
+    const [repos, config, saved] = await Promise.all([
+      this.request({ id: uuidv7(), kind: 'repos' }), this.request({ id: uuidv7(), kind: 'getConfig' }),
+      this.command({ action: 'list' }),
+    ]);
+    if (repos.kind !== 'repos' || config.kind !== 'config') throw new Error('Update Lucidity on your paired computer to list coding workspaces.');
+    this.repos = repos.repos; this.config = config.config;
+    this.applyList(saved);
+    if (this.activeId) await this.history(this.entry(this.activeId));
+  }
+  private workspaceId(repo: string, worker?: string): string {
+    // Stable across desktop restarts, distinct across accounts, computers and modes.
+    return `remote:${Buffer.from(JSON.stringify([this.identity, repo, worker ?? 'checkout'])).toString('base64url')}`;
+  }
+  private applyList(saved: SavedWorkspace): void {
+    if (saved.scope && saved.scope.revision < this.listRevision) return;
+    if (saved.scope) this.listRevision = saved.scope.revision;
+    const retained = new Set<string>();
+    const add = (repo: Repo, worker?: WorkerWorkspace) => {
+      const id = this.workspaceId(repo.id, worker?.workerId); retained.add(id);
+      const old = this.entries.get(id);
+      const root = this.config?.repos.find((r) => r.id === repo.id)?.path ?? repo.id;
+      const workspace: Workspace = { id, repoId: repo.id, workerId: worker?.workerId,
+        name: `${repo.id} / ${worker?.title ?? 'Main'}`, path: worker ? '' : root, repoPath: root,
+        mode: worker ? 'worktree' : 'in-place', branch: worker?.branch ?? repo.branch ?? '',
+        baseBranch: (worker?.baseRef ?? '').replace(/^(?:refs\/remotes\/)?origin\//, '').replace(/^refs\/heads\//, ''), baseSha: worker?.baseSha ?? '', isolated: !!worker,
+        provider: sessionProvider(worker?.resume) ?? this.config?.codeProvider ?? 'claude', permissionMode: 'auto',
+        model: '', effort: this.config?.codeEffort, runCommand: '', sessions: {}, messages: [], queue: [], queuePaused: false, status: 'idle',
+        ...old?.workspace,
+        writable: worker ? worker.state === 'ready' && !worker.setup : !!repo.allowInPlace,
+      };
+      workspace.branch = worker?.branch ?? repo.branch ?? workspace.branch;
+      workspace.name = `${repo.id} / ${worker?.title ?? 'Main'}`;
+      if (old) { old.workspace = workspace; if (worker?.resume) old.resume = worker.resume; }
+      else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume });
+    };
+    for (const repo of this.repos) add(repo);
+    for (const worker of saved.workers) {
+      const repo = this.repos.find((r) => r.id === worker.repoId);
+      if (repo && worker.state !== 'archived') add(repo, worker);
+    }
+    if (saved.scope) for (const [id, entry] of this.entries) {
+      if (!retained.has(id)) {
+        for (const runId of entry.runs.keys()) { this.connection.client?.unwatchTurn(runId); this.watches.delete(runId); this.runOwners.delete(runId); }
+        this.entries.delete(id);
+      }
+    }
+    if (!this.activeId || !this.entries.has(this.activeId)) this.activeId = this.entries.keys().next().value;
+    this.publish();
+  }
+  private async history(entry: Conversation, older = false): Promise<void> {
+    if (!this.ready) return;
+    if (entry.loading) { await entry.loading; if (!older) return; }
+    if (older && !entry.workspace.nextBefore) return;
+    const operation = this.loadHistory(entry, older); entry.loading = operation; this.publish();
+    try { await operation; } finally { if (entry.loading === operation) entry.loading = undefined; this.publish(); }
+  }
+  private async loadHistory(entry: Conversation, older: boolean): Promise<void> {
+    const before = older ? entry.workspace.nextBefore : undefined;
+    const saved = await this.command({ action: 'history', ...this.scope(entry), before });
+    if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
+      for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
+      entry.runs.clear(); entry.legacy = []; entry.resume = undefined;
+      entry.loaded = false; entry.workspace.nextBefore = undefined;
+    }
+    entry.revision = saved.checkout?.revision;
+    // An older page describes an older provider session, never the current one.
+    if (!older) entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
+    if (!older) entry.legacy = saved.legacyMessages ?? [];
+    for (const run of saved.runs ?? []) {
+      entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
+    }
+    if (older || !entry.loaded) entry.workspace.nextBefore = saved.nextBefore;
+    entry.loaded = true;
+    if (this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
+      const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
+      entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
+    }
+    const provider = entry.providerChoice ?? sessionProvider(entry.resume) ?? saved.continuationProvider ?? entry.workspace.provider;
+    entry.workspace.provider = provider;
+    const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider });
+    if (preferences.modelPreferences) {
+      entry.workspace.model = preferences.modelPreferences.model; entry.workspace.effort = preferences.modelPreferences.effort;
+    } else {
+      entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : '';
+      entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : undefined;
+    }
+    this.watchActive();
+  }
+  private watchActive(): void {
+    const wanted = new Set<string>();
+    if (this.activeId) for (const run of this.entry(this.activeId).runs.values()) {
+      if (run.terminated) continue;
+      wanted.add(run.requestId);
+      if (!this.watches.has(run.requestId) && wanted.size <= 64) {
+        this.watches.add(run.requestId);
+        this.connection.client?.watchTurn(run.requestId, this.contiguousSeq(run));
+      }
+    }
+    for (const id of this.watches) if (!wanted.has(id)) { this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
+  }
+  private contiguousSeq(run: WorkspaceRun): number {
+    let cursor = 0;
+    for (const frame of run.frames) { if (frame.seq !== cursor + 1) break; cursor++; }
+    return cursor;
+  }
+  private scheduleHistory(entry: Conversation): void {
+    if (this.refreshes.has(entry.workspace.id)) return;
+    this.refreshes.set(entry.workspace.id, setTimeout(() => {
+      this.refreshes.delete(entry.workspace.id);
+      if (this.entries.get(entry.workspace.id) === entry && this.online) this.background(this.history(entry));
+    }, 100));
+  }
+  private receive(event: RoomClientEvent): void {
+    if (event.type === 'connection') {
+      if (!event.connected) for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('Connection interrupted before confirmation. Check saved history before sending again.'));
+      this.reconcile(); return;
+    }
+    if (event.type === 'history-required') {
+      const entry = this.runOwners.get(event.requestId); this.watches.delete(event.requestId);
+      if (entry) this.scheduleHistory(entry); return;
+    }
+    this.frame(event.frame);
+  }
+  private frame(frame: RoomFrame): void {
+    if (frame.kind === 'workspace-update' && frame.computerId === this.connection.view.presence?.computer?.id) {
+      const parsed = WorkspaceSnapshotSchema.safeParse(frame.snapshot);
+      if (parsed.success && this.config) this.applyList(parsed.data);
+      return;
+    }
+    const id = typeof frame.requestId === 'string' ? frame.requestId : undefined;
+    if (!id) return;
+    if (frame.type === 'accepted') this.finishReceipt(id);
+    if (frame.type === 'error') this.finishReceipt(id, new Error(String(frame.message ?? 'The turn was rejected.')));
+    let entry = this.runOwners.get(id);
+    if (!entry && frame.type === 'accepted' && frame.scope && typeof frame.scope === 'object') {
+      const scope = frame.scope as Record<string, unknown>;
+      if (scope.kind !== 'code' || typeof scope.repoId !== 'string' || (!scope.workerId && scope.mode !== 'in-place')) return;
+      entry = this.entries.get(this.workspaceId(scope.repoId, typeof scope.workerId === 'string' ? scope.workerId : undefined));
+      if (entry) { this.runOwners.set(id, entry); this.scheduleHistory(entry); }
+    }
+    if (!entry || !Number.isSafeInteger(frame.seq) || Number(frame.seq) < 1) return;
+    const run = mergeRun(entry.runs.get(id), { requestId: id, prompt: '', frames: [frame], terminated: false });
+    entry.runs.set(id, run);
+    if (typeof frame.sessionId === 'string') entry.resume = frame.sessionId;
+    if (run.terminated) {
+      this.connection.client?.unwatchTurn(id); this.watches.delete(id); this.scheduleHistory(entry);
+    }
+    this.publish();
+  }
+  private finishReceipt(id: string, error?: Error): void {
+    const receipt = this.receipts.get(id); if (!receipt) return;
+    this.receipts.delete(id); clearTimeout(receipt.timer);
+    if (error) receipt.reject(error); else receipt.resolve();
+  }
+  private async send(entry: Conversation, text: string): Promise<void> {
+    this.requireControl(entry);
+    if (!text.trim() || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
+    await this.history(entry);
+    this.requireControl(entry);
+    const view = this.project(entry);
+    if (view.reviewRequestId) throw new Error('Review the interrupted turn before continuing.');
+    const id = uuidv7();
+    const previous = [...entry.runs.values()].filter((run) => !run.terminated).sort((a, b) => a.requestId.localeCompare(b.requestId)).at(-1);
+    const from = sessionProvider(entry.resume) ?? entry.workspace.provider;
+    const provider = entry.providerChoice;
+    // Switching providers is explicit. Normal continuation leaves session selection
+    // to the daemon, including messages queued from another device.
+    const transcript = view.messages.map((m) => `${m.role}:\n${m.text}`).join('\n\n').slice(-100_000);
+    const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
+    if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
+    const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
+      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, queue: true,
+      expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
+      afterRequestId: previous?.requestId, ...(provider ? { provider, handoff } : {}) };
+    entry.runs.set(id, { requestId: id, prompt: text, frames: [], terminated: false,
+      ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
+    this.runOwners.set(id, entry);
+    const receipt = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => this.finishReceipt(id, new Error('No acceptance confirmation received. Check saved history before sending again.')), 30_000);
+      this.receipts.set(id, { resolve, reject, timer });
+    });
+    try {
+      this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
+      this.connection.client!.send(request);
+    } catch (error) { this.finishReceipt(id, error instanceof Error ? error : new Error(String(error))); }
+    try { await receipt; entry.providerChoice = undefined; }
+    catch (error) {
+      if (!entry.runs.get(id)?.frames.length) { entry.runs.delete(id); this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
+      throw error;
+    } finally { this.publish(); }
+  }
+  async call(method: string, input?: unknown): Promise<unknown> {
+    if (method === 'snapshot') return this.snapshot;
+    if (method === 'legacyList' || method === 'legacyImport') {
+      if (!this.connection.view.presence?.runtime?.features.includes('desktop-import')) throw new Error('Connect to an updated paired computer to import old desktop workspaces.');
+      if (method === 'legacyList') {
+        const saved = await this.command({ action: 'desktop-import-list' });
+        return { candidates: saved.desktopImports ?? [], errors: saved.desktopImportErrors ?? [] };
+      }
+      this.requireControl();
+      const saved = await this.command({ action: 'desktop-import', desktopImport: input as Requests['legacyImport']['input'] });
+      const result = saved.desktopImportResult;
+      if (!result) throw new Error('The computer did not confirm this import. Refresh the workspace list before trying again.');
+      await this.refresh();
+      const workspaceId = this.workspaceId(result.repoId, result.workerId);
+      this.activeId = workspaceId; await this.history(this.entry(workspaceId)); this.publish();
+      return { snapshot: this.snapshot, workspaceId, sourceId: result.sourceId, notices: result.notices };
+    }
+    if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
+    const args = (input ?? {}) as Record<string, unknown>;
+    const entry = this.entry(args.workspaceId);
+    if (method === 'activate') { this.activeId = entry.workspace.id; this.watchActive(); this.publish(); await this.history(entry); }
+    else if (method === 'olderHistory') await this.history(entry, true);
+    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text); }
+    else if (method === 'newTask') {
+      this.requireControl();
+      const workerId = uuidv7();
+      const saved = await this.command({ action: 'create', repoId: entry.workspace.repoId, workerId, title: String(args.name ?? '') });
+      this.applyList(saved); const worker = saved.workers.find((item) => item.workerId === workerId);
+      if (worker) { this.activeId = this.workspaceId(worker.repoId, worker.workerId); await this.history(this.entry(this.activeId)); }
+    } else if (method === 'providerModels') {
+      const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider });
+      if (response.kind !== 'models') throw new Error('The computer could not load models.');
+      return response.models;
+    } else if (method === 'settings') {
+      this.requireControl(entry);
+      const values = args as unknown as Requests['settings']['input'];
+      if (values.permissionMode !== 'auto') throw new Error('The paired computer uses automatic approval review.');
+      const preferences = WorkspaceModelPreferencesSchema.parse({ provider: values.provider, model: values.model, effort: values.effort });
+      await this.command({ action: 'save-model-settings', ...this.scope(entry), provider: preferences.provider, modelPreferences: preferences });
+      if (preferences.provider !== (sessionProvider(entry.resume) ?? entry.workspace.provider)) entry.providerChoice = preferences.provider;
+      else entry.providerChoice = undefined;
+      entry.workspace = { ...entry.workspace, ...preferences };
+      if (values.runCommand !== entry.workspace.runCommand) {
+        await this.io(entry, { action: 'runSettings', command: values.runCommand });
+        entry.workspace.runCommand = values.runCommand;
+      }
+    } else if (method === 'inspectRun') {
+      this.requireControl(entry);
+      const requestId = this.project(entry).reviewRequestId;
+      if (!requestId) throw new Error('There is no interrupted turn to review.');
+      const saved = await this.command({ action: 'inspect-run', ...this.scope(entry), requestId });
+      if (!saved.review) throw new Error('The computer could not inspect this turn.');
+      return saved.review;
+    } else if (method === 'continueRun') {
+      this.requireControl(entry);
+      await this.command({ action: 'continue-run', ...this.scope(entry), requestId: String(args.requestId), reviewId: String(args.reviewId), instruction: String(args.instruction) });
+      await this.history(entry);
+    } else if (method === 'stop') {
+      this.requireControl(entry); const view = this.project(entry);
+      const targetId = view.activeId;
+      if (!targetId) throw new Error('No running turn. Remove a queued message to cancel it.');
+      this.connection.client!.send({ id: uuidv7(), kind: 'cancel', targetId });
+    } else if (method === 'approve' || method === 'dropQueued') {
+      this.requireControl(entry);
+      const view = this.project(entry);
+      if (method === 'approve' && (!view.activeId || !view.approvals.some((a) => a.id === args.approvalId))) throw new Error('This approval is no longer pending.');
+      if (method === 'dropQueued' && !view.queue.some((q) => q.id === args.promptId)) throw new Error('This message is no longer queued.');
+      const response = await this.request(method === 'approve'
+        ? { id: uuidv7(), kind: 'permission', targetId: view.activeId!, approvalId: String(args.approvalId), decision: args.allow === true ? 'allow' : 'deny' }
+        : { id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'cancel' });
+      if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
+      await this.history(entry);
+    } else {
+      const action = method === 'terminalOpen' && this.connection.view.presence?.readOnly !== false ? 'terminalRead' : method;
+      const command = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { ...args, action } });
+      if (!WORKSPACE_IO_READ_ACTIONS.has(action)) this.requireControl(entry);
+      return this.io(entry, command.operation);
+    }
+    this.publish(); return this.snapshot;
+  }
+}

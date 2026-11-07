@@ -93,9 +93,27 @@ export const WorkerWorkspaceSchema = z.object({
 });
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
+export const DesktopImportCandidateSchema = z.object({
+  profile: z.enum(['default', 'preview']), sourceId: z.string().uuid(), version: z.string(),
+  title: z.string(), path: z.string(), repoId: z.string().optional(),
+  provider: z.enum(['claude', 'codex']), session: z.enum(['recorded', 'missing', 'incompatible']),
+  state: z.enum(['ready', 'busy', 'unavailable', 'imported']), reason: z.string().optional(),
+  messageCount: z.number(), queuedCount: z.number(),
+});
+export type DesktopImportCandidate = z.infer<typeof DesktopImportCandidateSchema>;
+export const DesktopImportResultSchema = z.object({
+  sourceId: z.string().uuid(), repoId: z.string(), workerId: z.uuidv7().optional(), checkout: z.boolean().optional(),
+  notices: z.array(z.string()),
+});
+export type DesktopImportResult = z.infer<typeof DesktopImportResultSchema>;
+
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings', 'desktop-import-list', 'desktop-import']),
+  desktopImport: z.object({
+    profile: z.enum(['default', 'preview']), sourceId: z.string().uuid(), version: z.string().regex(/^[a-f0-9]{64}$/),
+    sessionPolicy: z.enum(['resume', 'transcript']), confirmStopped: z.boolean().optional(),
+  }).optional(),
   source: ConversationSourceSchema.optional(),
   /** Retry a failed overview without discarding the last saved one. */
   retry: z.boolean().optional(),
@@ -127,6 +145,8 @@ export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  /** A reviewed continuation was durably accepted; the original is not replayable. */
+  reviewedContinuationId: z.uuidv7().optional(),
   handoff: z.object({ from: z.enum(['claude', 'codex']), to: z.enum(['claude', 'codex']) }).optional(),
   frames: z.array(z.record(z.string(), z.unknown())),
   terminated: z.boolean(),
@@ -161,6 +181,10 @@ export const WorktreeLifecycleRequestSchema = z.discriminatedUnion('action', [
 export type WorktreeLifecycleRequest = z.infer<typeof WorktreeLifecycleRequestSchema>;
 
 export const WorkspaceSnapshotSchema = z.object({
+  continuationProvider: z.enum(['claude', 'codex']).optional(),
+  desktopImports: z.array(DesktopImportCandidateSchema).optional(),
+  desktopImportResult: DesktopImportResultSchema.optional(),
+  desktopImportErrors: z.array(z.string()).optional(),
   /** Present only for complete lists, never history or other partial replies. */
   scope: z.object({ repoIds: z.array(z.string()), revision: z.number().int().nonnegative() }).optional(),
   operations: z.array(WorktreeOperationSchema).optional(),

@@ -128,6 +128,9 @@ test('review continuation cannot move to a repointed repository after admission 
     assert.throws(() => changed.continuation(continueCommand), /workspace changed/);
     await assert.rejects(changed.prepare(continuation), /workspace changed/);
     assert.equal((await f.registry.prepare(continuation)).path, f.repo);
+    f.store.accept(continuation);
+    const history = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.equal(history.runs?.find((run) => run.requestId === request.id)?.reviewedContinuationId, continuation.id);
   } finally { f.close(); }
 });
 
@@ -495,5 +498,22 @@ test('failed archive keeps the worktree and a restart never replays a running ar
     assert.match(restarted.requestLifecycle(interrupted).message, /restarted/);
     await restarted.processLifecycle();
     assert.equal(restarted.list()[0]?.state, 'ready');
+  } finally { f.close(); }
+});
+
+test('a long follow-up queue cannot hide the active turn and its pending approval', async () => {
+  const f = fixture();
+  try {
+    const first = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const, repoId: 'repo', prompt: 'Active work', stream: true };
+    f.store.accept(first);
+    f.store.append(first.id, { type: 'approval_request', id: 'approval', toolName: 'Fixture approval', toolInput: {} });
+    for (let index = 0; index < 15; index++) f.store.accept({ ...first, id: uuidv7(), prompt: `Follow-up ${index}`, afterRequestId: first.id });
+    const history = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.equal(history.runs?.length, 16);
+    assert.equal(history.runs?.[0]?.requestId, first.id);
+    assert.ok(history.runs?.[0]?.frames.some((frame) => frame.type === 'approval_request'));
+    assert.ok(history.nextBefore);
+    const older = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true, before: history.nextBefore });
+    assert.equal(older.runs?.length, 6, 'older pagination retains its existing boundary');
   } finally { f.close(); }
 });
