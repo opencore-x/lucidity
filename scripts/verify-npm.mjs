@@ -87,6 +87,20 @@ try {
   const reopened = new RuntimeStore(ledgerPath);
   assert.equal(reopened.read('package-check').frames.at(-1).text, 'Stored');
   reopened.close();
+  // The remote editor loads node-pty lazily. Importing the daemon alone cannot
+  // prove its native binary/helper survived a clean --ignore-scripts install.
+  const { WorkspaceTerminals } = await import(pathToFileURL(join(installed, 'dist/editor/terminals.js')).href);
+  const terminals = new WorkspaceTerminals({ shell: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh' });
+  try {
+    await terminals.run('package-terminal', consumer, process.platform === 'win32'
+      ? "Write-Output 'lucidity-package-terminal'" : "printf 'lucidity-package-terminal\\n'");
+    for (let attempt = 0; attempt < 100 && terminals.read('package-terminal', 'run').running; attempt++) await delay(50);
+    const terminal = terminals.read('package-terminal', 'run');
+    assert.equal(terminal.running, false, 'Packaged native terminal must exit');
+    assert.equal(terminal.exitCode, 0);
+    assert.match(terminal.output, /lucidity-package-terminal/);
+    console.log(`Packaged native terminal verified on ${process.platform}/${process.arch}.`);
+  } finally { terminals.close(); }
   const { createSetupServer } = await import(pathToFileURL(join(installed, 'dist/setup/server.js')).href);
   const setup = await createSetupServer({ directory: join(consumer, 'setup-check') });
   try {
