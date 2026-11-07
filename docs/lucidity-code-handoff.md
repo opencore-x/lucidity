@@ -152,3 +152,12 @@ Commits remain focused, including separate source/dependency imports. No public
 release, API deployment, signed-catalog publication, installed daemon replacement
 or live desktop-profile migration has occurred. Managed-host production use needs
 those normal release steps; do not call a dev merge a production rollout.
+
+The 8 November layout follow-up puts Files, Changes and Search in a resizable
+right sidebar. Worktrees stay left; conversation, file and diff tabs share the
+center, with a common terminal below. Old profile drafts and open files survive
+the layout change. Desktop types/build and 16 tests passed; the isolated Electron
+fixture checked tab state, draft persistence, search/diff navigation, terminal
+continuity, sidebar shortcuts/resizing, reload and sign-out at 1480×960 and
+1000×650. Captures are in `.context/desktop-layout/`. These remain local fixture
+checks, not production or native Windows acceptance.

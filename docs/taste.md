@@ -155,3 +155,11 @@ Keep tip copy to one line where space allows, with a small leading icon like the
 ## Desktop branding, 8 November 2026
 
 Use Lucidity's original head-and-star mark in the desktop app and its violet palette in place of the tan accent. Give the desktop app icon rounded corners. This is explicit feedback for Lucidity Code, separate from the earlier Deck concept review.
+
+
+## Desktop layout, 8 November 2026
+
+Use Conductor’s file tree on the right as the layout reference, with worktree
+navigation on the left and the main work in the center. The owner explicitly
+prefers that arrangement and its tidy appearance. Desktop labels follow mobile:
+Repositories, Main, Worktrees and New worktree.

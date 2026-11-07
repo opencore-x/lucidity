@@ -75,9 +75,10 @@ interface UIState {
   drafts: Record<string, string>;
   terminal: boolean;
   left: boolean;
-  chat: boolean;
+  right: boolean;
+  content: Record<string, 'conversation' | 'editor'>;
   sidebarWidth: number;
-  chatWidth: number;
+  explorerWidth: number;
   terminalHeight: number;
 }
 const defaultUI: UIState = {
@@ -86,9 +87,10 @@ const defaultUI: UIState = {
   drafts: {},
   terminal: false,
   left: true,
-  chat: true,
-  sidebarWidth: 235,
-  chatWidth: 340,
+  right: true,
+  content: {},
+  sidebarWidth: 220,
+  explorerWidth: 280,
   terminalHeight: 210,
 };
 function readUI(): UIState {
@@ -233,12 +235,15 @@ export function App() {
   const [truncated, setTruncated] = useState(false);
   const [changes, setChanges] = useState<Changes>();
   const [view, setView] = useState<'files' | 'changes' | 'search'>('files');
+  const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
   const [diff, setDiff] = useState<FileDiff>();
   const [compare, setCompare] = useState(false);
   const [filter, setFilter] = useState('');
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
-  const [modal, setModal] = useState<'task' | 'settings' | 'review' | 'import' | null>(null);
+  const [modal, setModal] = useState<
+    'task' | 'settings' | 'review' | 'import' | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [fileAction, setFileAction] = useState<FileAction>();
   const [delivery, setDelivery] = useState(false);
@@ -277,6 +282,7 @@ export function App() {
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
+  const content = wsId && (selected || diff) ? ui.content[wsId] || 'conversation' : 'conversation';
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
   const tabs = wsId ? ui.tabs[wsId] || [] : [];
@@ -295,6 +301,13 @@ export function App() {
   const tree = useMemo(() => treeFor(filtered), [filtered]);
   const updateUI = (patch: Partial<UIState>) =>
     setUI((current) => ({ ...current, ...patch }));
+  function showConversation() {
+    if (wsId)
+      setUI((current) => ({
+        ...current,
+        content: { ...current.content, [wsId]: 'conversation' },
+      }));
+  }
   async function act<T>(action: () => Promise<T>): Promise<T | undefined> {
     try {
       return await action();
@@ -352,10 +365,11 @@ export function App() {
     setFileAction(undefined);
     setSplitPath(undefined);
     setDelivery(false);
-    setModal((current) => current === 'import' ? current : null);
+    setModal((current) => (current === 'import' ? current : null));
     setFiles([]);
     setChanges(undefined);
     setDiff(undefined);
+    setEditorView('files');
     setFilter('');
     setCompare(false);
     const refresh = async () => {
@@ -394,16 +408,16 @@ export function App() {
     void act(() => openBuffer(wsId, selected));
   }, [wsId, selected, ready]);
   useEffect(() => {
-    if (followChat.current)
+    if (content === 'conversation' && followChat.current)
       messagesEnd.current?.scrollIntoView({ block: 'end' });
-  }, [wsId, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
+  }, [wsId, content, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey) {
         if (event.shiftKey && event.key.toLowerCase() === 'f') {
           event.preventDefault();
           setView('search');
-          setUI((current) => ({ ...current, left: true }));
+          setUI((current) => ({ ...current, right: true }));
         }
         if (event.key.toLowerCase() === 'p') {
           event.preventDefault();
@@ -418,9 +432,13 @@ export function App() {
           event.preventDefault();
           setUI((current) => ({ ...current, terminal: !current.terminal }));
         }
-        if (event.key.toLowerCase() === 'b') {
+        if (event.code === 'KeyB' || event.key.toLowerCase() === 'b') {
           event.preventDefault();
-          setUI((current) => ({ ...current, left: !current.left }));
+          setUI((current) =>
+            event.altKey
+              ? { ...current, right: !current.right }
+              : { ...current, left: !current.left },
+          );
         }
       }
     };
@@ -428,7 +446,7 @@ export function App() {
     return () => window.removeEventListener('keydown', keydown);
   }, [buffer]);
   useEffect(() => {
-    if (!wsId || view !== 'changes' || !diff) return;
+    if (!wsId || editorView !== 'changes' || !diff) return;
     let stale = false;
     const timer = setInterval(() => {
       void api
@@ -447,7 +465,7 @@ export function App() {
       stale = true;
       clearInterval(timer);
     };
-  }, [wsId, view, diff?.path]);
+  }, [wsId, editorView, diff?.path]);
   function openFile(file: string) {
     if (!wsId) return;
     setUI((current) => ({
@@ -457,8 +475,9 @@ export function App() {
         [wsId]: [...new Set([...(current.tabs[wsId] || []), file])],
       },
       selected: { ...current.selected, [wsId]: file },
+      content: { ...current.content, [wsId]: 'editor' },
     }));
-    setView((current) => (current === 'search' ? 'search' : 'files'));
+    setEditorView('files');
     setCompare(false);
     setQuick(false);
   }
@@ -470,6 +489,13 @@ export function App() {
       return {
         ...current,
         tabs: { ...current.tabs, [wsId]: remaining },
+        content: {
+          ...current.content,
+          [wsId]:
+            !remaining.length && editorView !== 'changes'
+              ? 'conversation'
+              : current.content[wsId],
+        },
         selected: {
           ...current.selected,
           [wsId]:
@@ -497,7 +523,11 @@ export function App() {
       id === activeWorkspace.current
     ) {
       setDiff(result);
-      setView('changes');
+      setEditorView('changes');
+      setUI((current) => ({
+        ...current,
+        content: { ...current.content, [id]: 'editor' },
+      }));
     }
   }
   async function send() {
@@ -546,11 +576,11 @@ export function App() {
       style={
         {
           '--sidebar-width': `${ui.sidebarWidth}px`,
-          '--chat-width': `${ui.chatWidth}px`,
+          '--explorer-width': `${ui.explorerWidth}px`,
           '--terminal-height': `${ui.terminalHeight}px`,
         } as React.CSSProperties
       }
-      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''} ${!ui.left ? 'without-sidebar' : ''} ${!ui.chat ? 'without-chat' : ''}`}
+      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''}`}
     >
       <header className="titlebar">
         <div className="brand">
@@ -571,7 +601,7 @@ export function App() {
         </div>
         <div className="window-actions">
           <IconButton
-            label="Toggle sidebar · ⌘B"
+            label="Toggle worktrees · ⌘B"
             onClick={() => updateUI({ left: !ui.left })}
           >
             {ui.left ? (
@@ -581,10 +611,10 @@ export function App() {
             )}
           </IconButton>
           <IconButton
-            label="Toggle agent chat"
-            onClick={() => updateUI({ chat: !ui.chat })}
+            label="Toggle files · ⌘⌥B"
+            onClick={() => updateUI({ right: !ui.right })}
           >
-            {ui.chat ? (
+            {ui.right ? (
               <PanelRightClose size={16} />
             ) : (
               <PanelRightOpen size={16} />
@@ -663,123 +693,12 @@ export function App() {
             >
               <Plus size={14} /> New worktree <span>Isolated branch</span>
             </button>
-            <div className="explorer-heading">
-              <button
-                className={view === 'files' ? 'active' : ''}
-                onClick={() => setView('files')}
-              >
-                <Folder size={13} /> Files
-              </button>
-              <button
-                className={view === 'changes' ? 'active' : ''}
-                onClick={() => setView('changes')}
-              >
-                <GitCompareArrows size={13} /> Changes{' '}
-                <span className="count">{changes?.files.length || 0}</span>
-              </button>
-              <div className="spacer" />
-              <IconButton
-                label="Search in files · ⌘⇧F"
-                onClick={() => setView('search')}
-                active={view === 'search'}
-              >
-                <Search size={13} />
-              </IconButton>
-              <IconButton
-                label="New file"
-                onClick={() => setFileAction({ kind: 'create', path: '' })}
-              >
-                <Plus size={13} />
-              </IconButton>
-            </div>
-            {view !== 'search' && (
-              <div className="file-filter">
-                <Search size={13} />
-                <input
-                  aria-label="Find a file"
-                  placeholder="Find a file…"
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                />
-                <kbd>⌘P</kbd>
-              </div>
-            )}
-            <div className="file-list">
-              {view === 'search' && wsId ? (
-                <SearchPanel
-                  key={wsId}
-                  workspaceId={wsId}
-                  onOpen={(file, line, column) => {
-                    openFile(file);
-                    setLocation({ path: file, line, column, key: Date.now() });
-                  }}
-                />
-              ) : view !== 'changes' ? (
-                <FileTree
-                  key={wsId}
-                  nodes={tree}
-                  selected={selected}
-                  onOpen={openFile}
-                  changed={changed}
-                />
-              ) : changes?.files.length ? (
-                changes.files
-                  .filter((f) =>
-                    f.path.toLowerCase().includes(filter.toLowerCase()),
-                  )
-                  .map((file) => (
-                    <button
-                      className={`tree-row change-row ${diff?.path === file.path ? 'selected' : ''}`}
-                      key={file.path}
-                      onClick={() => void selectDiff(file.path)}
-                      title={file.path}
-                    >
-                      <FileCode2 size={13} />
-                      <span>
-                        {file.path.split('/').pop()}
-                        <small>
-                          {file.path.includes('/')
-                            ? file.path.slice(0, file.path.lastIndexOf('/'))
-                            : ''}
-                        </small>
-                      </span>
-                      <b>{file.status === '??' ? 'U' : file.status}</b>
-                    </button>
-                  ))
-              ) : (
-                <p className="sidebar-empty">Your working tree is clean.</p>
-              )}
-              {truncated && (
-                <p className="sidebar-empty">Showing the first 15,000 files.</p>
-              )}
-            </div>
-            {view === 'changes' && (
-              <div className="change-actions">
-                <button
-                  className="quiet-button"
-                  onClick={() => setDelivery(true)}
-                >
-                  Commit & delivery…
-                </button>
-              </div>
-            )}
-            {recovered.length > 0 && (
-              <div className="recovered">
-                <span className="section-label">Recovered drafts</span>
-                {recovered.map((b) => (
-                  <button key={b.key} onClick={() => openFile(b.path)}>
-                    <span className="modified-dot" />
-                    {b.path.split('/').pop()}
-                  </button>
-                ))}
-              </div>
-            )}
             <footer className="sidebar-footer">
               <span className="local-dot" />
               <span>Paired computer</span>
               <div className="spacer" />
               <IconButton
-                label={ws?.isolated ? "Worktree settings" : "Main settings"}
+                label={ws?.isolated ? 'Worktree settings' : 'Main settings'}
                 onClick={() => setModal('settings')}
               >
                 <Settings2 size={15} />
@@ -853,69 +772,95 @@ export function App() {
               </div>
             </div>
           ) : (
-            <div className="editor-and-chat">
-              <div className="editor-column">
-                <div className="editor-tabs">
-                  {view === 'changes' ? (
-                    <div className="file-tab active">
-                      <GitCompareArrows size={13} />
-                      <span>Working changes</span>
-                    </div>
-                  ) : (
-                    tabs.map((file) => {
-                      const b = getBuffer(bufferKey(ws.id, file));
-                      return (
-                        <div
-                          className={`file-tab ${selected === file ? 'active' : ''}`}
-                          key={file}
-                        >
-                          <button
-                            className="tab-select"
-                            onClick={() => openFile(file)}
-                          >
-                            <span className="file-type">
-                              {file.split('.').pop()?.slice(0, 3).toUpperCase()}
-                            </span>
-                            {file.split('/').pop()}
-                            {b && dirty(b) && <i className="modified-dot" />}
-                          </button>
-                          <button
-                            className="tab-close"
-                            aria-label={`Close ${file}`}
-                            title={
-                              b && dirty(b)
-                                ? 'Close tab · draft retained'
-                                : 'Close tab'
-                            }
-                            onClick={() => closeTab(file)}
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-                      );
-                    })
-                  )}
-                  <div className="spacer" />
-                  <IconButton
-                    label="Quick Open · ⌘P"
+            <div className="work-area">
+              <div className="editor-tabs">
+                <button
+                  className={`file-tab ${content === 'conversation' ? 'active' : ''}`}
+                  aria-pressed={content === 'conversation'}
+                  onClick={showConversation}
+                >
+                  <MessageSquare size={13} /> Conversation
+                  {working && <span className={`workspace-dot ${ws.status}`} />}
+                </button>
+                {diff && (
+                  <button
+                    className={`file-tab ${content === 'editor' && editorView === 'changes' ? 'active' : ''}`}
+                    aria-pressed={
+                      content === 'editor' && editorView === 'changes'
+                    }
                     onClick={() => {
-                      setQuick(true);
-                      setQuickQuery('');
+                      setEditorView('changes');
+                      setUI((current) => ({
+                        ...current,
+                        content: { ...current.content, [ws.id]: 'editor' },
+                      }));
                     }}
                   >
-                    <Search size={14} />
-                  </IconButton>
-                </div>
+                    <GitCompareArrows size={13} /> Working changes
+                  </button>
+                )}
+                {tabs.map((file) => {
+                  const b = getBuffer(bufferKey(ws.id, file));
+                  return (
+                    <div
+                      className={`file-tab ${content === 'editor' && editorView === 'files' && selected === file ? 'active' : ''}`}
+                      title={file}
+                      key={file}
+                    >
+                      <button
+                        className="tab-select"
+                        onClick={() => openFile(file)}
+                      >
+                        <span className="file-type">
+                          {file.split('.').pop()?.slice(0, 3).toUpperCase()}
+                        </span>
+                        {file.split('/').pop()}
+                        {b && dirty(b) && <i className="modified-dot" />}
+                      </button>
+                      <button
+                        className="tab-close"
+                        aria-label={`Close ${file}`}
+                        title={
+                          b && dirty(b)
+                            ? 'Close tab · draft retained'
+                            : 'Close tab'
+                        }
+                        onClick={() => closeTab(file)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+                <div className="spacer" />
+                <IconButton
+                  label="Toggle terminal · ⌘`"
+                  onClick={() => updateUI({ terminal: !ui.terminal })}
+                  active={ui.terminal}
+                >
+                  <TerminalSquare size={14} />
+                </IconButton>
+                <IconButton
+                  label="Quick Open · ⌘P"
+                  onClick={() => {
+                    setQuick(true);
+                    setQuickQuery('');
+                  }}
+                >
+                  <Search size={14} />
+                </IconButton>
+              </div>
+              <div className="editor-column" hidden={content !== 'editor'}>
                 <div className="breadcrumbs">
                   <span>{ws.name}</span>
                   <ChevronRight size={11} />
                   <span>
-                    {view === 'changes'
+                    {editorView === 'changes'
                       ? diff?.path || 'Changes against HEAD'
                       : selected || 'Files'}
                   </span>
                   <div className="spacer" />
-                  {buffer && view !== 'changes' && (
+                  {buffer && editorView !== 'changes' && (
                     <>
                       <IconButton
                         label="Split editor"
@@ -976,7 +921,7 @@ export function App() {
                     </>
                   )}
                 </div>
-                {buffer?.conflict !== undefined && view !== 'changes' && (
+                {buffer?.conflict !== undefined && editorView !== 'changes' && (
                   <div className="conflict-banner">
                     <div>
                       <strong>This file changed on disk.</strong>
@@ -1017,9 +962,9 @@ export function App() {
                   </div>
                 )}
                 <div
-                  className={`editor-surface ${split && view !== 'changes' && !compare ? 'split' : ''}`}
+                  className={`editor-surface ${split && editorView !== 'changes' && !compare ? 'split' : ''}`}
                 >
-                  {view === 'changes' ? (
+                  {editorView === 'changes' ? (
                     diff ? (
                       <DiffEditor diff={diff} />
                     ) : (
@@ -1052,7 +997,7 @@ export function App() {
                             ...current,
                             [ws.id]: context,
                           }));
-                          updateUI({ chat: true });
+                          showConversation();
                           setTimeout(() => textarea.current?.focus(), 0);
                         }}
                       />
@@ -1076,7 +1021,7 @@ export function App() {
                       </button>
                     </div>
                   )}
-                  {split && view !== 'changes' && !compare && buffer && (
+                  {split && editorView !== 'changes' && !compare && buffer && (
                     <div className="editor-pane split-pane">
                       <div className="split-file-heading">
                         <select
@@ -1106,7 +1051,8 @@ export function App() {
                               ...current,
                               [ws.id]: context,
                             }));
-                            updateUI({ chat: true });
+                            showConversation();
+                            setTimeout(() => textarea.current?.focus(), 0);
                           }}
                         />
                       </div>
@@ -1126,12 +1072,12 @@ export function App() {
                   <span>{changes?.branch || ws.branch}</span>
                   <div className="spacer" />
                   <span>
-                    {view !== 'changes' && buffer
+                    {editorView !== 'changes' && buffer
                       ? position
                       : changes?.head.slice(0, 8) || 'No commits'}
                   </span>
                   <span>
-                    {buffer && view !== 'changes'
+                    {buffer && editorView !== 'changes'
                       ? languageFor(buffer.path)
                       : 'Working tree'}
                   </span>
@@ -1159,326 +1105,443 @@ export function App() {
                     }}
                   />
                 )}
-                {ui.terminal && (
-                  <ResizeHandle
-                    direction="vertical"
-                    label="Resize terminal"
-                    value={ui.terminalHeight}
-                    min={100}
-                    max={450}
-                    reverse
-                    onChange={(terminalHeight) => updateUI({ terminalHeight })}
-                  />
-                )}
-                {ui.terminal && (
-                  <Terminal
-                    key={ws.id}
-                    workspaceId={ws.id}
-                    writable={!!ws.writable}
-                    kind={terminalKind}
-                    runVersion={runVersion}
-                    onKind={setTerminalKind}
-                    onClose={() => updateUI({ terminal: false })}
-                    onError={setError}
-                  />
-                )}
               </div>
-              {ui.chat && (
+              <section
+                className="chat-panel"
+                aria-label="Conversation"
+                hidden={content !== 'conversation'}
+              >
+                <header className="chat-header">
+                  <span className="agent-mark"><BrandMark size={14} /></span>
+                  <strong>Agent</strong>
+                  <span className="muted">
+                    {ws.provider === 'codex' ? 'Codex' : 'Claude'}
+                  </span>
+                  <div className="spacer" />
+                  <IconButton
+                    label="Agent settings"
+                    onClick={() => setModal('settings')}
+                  >
+                    <MoreHorizontal size={17} />
+                  </IconButton>
+                </header>
+                <div
+                  className="messages"
+                  onScroll={(event) => {
+                    const element = event.currentTarget;
+                    followChat.current =
+                      element.scrollHeight -
+                        element.scrollTop -
+                        element.clientHeight <
+                      60;
+                  }}
+                >
+                  {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
+                  {!ws.messages.length && (
+                    <div className="chat-empty">
+                      <span className="eyebrow">{ws.isolated ? 'In this worktree' : 'In Main'}</span>
+                      <h2>Agent conversation.</h2>
+                      <p>
+                        Describe a change, ask a question, or select code and
+                        press <kbd>⌘L</kbd> to bring it here.
+                      </p>
+                      <div className="context-note">
+                        <GitBranch size={13} />
+                        <span>{ws.branch}</span>
+                      </div>
+                    </div>
+                  )}
+                  {ws.messages.map((message) => (
+                    <article
+                      key={message.id}
+                      className={`message ${message.role}`}
+                    >
+                      <div className="message-meta">
+                        <span>
+                          {message.role === 'user'
+                            ? 'You'
+                            : message.provider === 'claude'
+                              ? 'Claude'
+                              : message.role === 'notice'
+                                ? 'Lucidity'
+                                : message.provider === 'codex' ? 'Codex' : 'Agent'}
+                        </span>
+                        {message.at !== undefined && <time>
+                          {new Date(message.at).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </time>}
+                      </div>
+                      {message.text ? (
+                        <Markdown
+                          components={{
+                            a: ({ href, children }) => (
+                              <a
+                                href={href}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  if (href)
+                                    void act(() =>
+                                      api.request('openExternal', {
+                                        url: href,
+                                      }),
+                                    );
+                                }}
+                              >
+                                {children}
+                              </a>
+                            ),
+                            img: () => null,
+                          }}
+                        >
+                          {message.text}
+                        </Markdown>
+                      ) : (
+                        <span className="thinking">
+                          {working ? 'Working…' : 'No response received.'}
+                        </span>
+                      )}
+                    </article>
+                  ))}
+                  {ws.activity && (
+                    <div className="activity">
+                      <span className={`workspace-dot ${ws.status}`} />
+                      {ws.activity}
+                    </div>
+                  )}
+                  {ws.error && (
+                    <div className="turn-error" role="status">
+                      {ws.error}
+                    </div>
+                  )}
+                  <div ref={messagesEnd} />
+                </div>
+                {approval && (
+                  <div className="approval">
+                    <strong>Permission needed · {approval.toolName}</strong>
+                    <details>
+                      <summary>Review request</summary>
+                      <pre>{approval.input}</pre>
+                    </details>
+                    <div>
+                      <button
+                        className="quiet-button"
+                        onClick={() =>
+                          void act(async () =>
+                            setSnapshot(
+                              await api.request('approve', {
+                                workspaceId: ws.id,
+                                approvalId: approval.id,
+                                allow: false,
+                              }),
+                            ),
+                          )
+                        }
+                      >
+                        Deny
+                      </button>
+                      <button
+                        className="primary-button"
+                        onClick={() =>
+                          void act(async () =>
+                            setSnapshot(
+                              await api.request('approve', {
+                                workspaceId: ws.id,
+                                approvalId: approval.id,
+                                allow: true,
+                              }),
+                            ),
+                          )
+                        }
+                      >
+                        Allow
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {ws.queue.length > 0 && (
+                  <div className="queue">
+                    <div>
+                      <span className="section-label">
+                        {ws.queuePaused ? 'Paused queue' : 'Up next'} ·{' '}
+                        {ws.queue.length}
+                      </span>
+                    </div>
+                    {ws.queue.map((prompt) => (
+                      <div key={prompt.id}>
+                        <span>{prompt.text}</span>
+                        <IconButton
+                          label="Remove queued message"
+                          onClick={() =>
+                            void act(async () =>
+                              setSnapshot(
+                                await api.request('dropQueued', {
+                                  workspaceId: ws.id,
+                                  promptId: prompt.id,
+                                }),
+                              ),
+                            )
+                          }
+                        >
+                          <X size={12} />
+                        </IconButton>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
+                <div className="composer">
+                  <div className="composer-input">
+                    {attachment && (
+                      <div className="attachment">
+                        <FileCode2 size={12} />
+                        <span>
+                          {attachment.path.split('/').pop()}:
+                          {attachment.start}–{attachment.end}
+                        </span>
+                        <IconButton
+                          label="Remove selection"
+                          onClick={() =>
+                            setAttachments((current) => ({
+                              ...current,
+                              [ws.id]: undefined,
+                            }))
+                          }
+                        >
+                          <X size={12} />
+                        </IconButton>
+                      </div>
+                    )}
+                    <textarea
+                      ref={textarea}
+                      aria-label="Message the agent"
+                      placeholder={
+                        working
+                          ? 'Add a follow-up…'
+                          : 'Ask, build, or explore…'
+                      }
+                      value={ui.drafts[ws.id] || ''}
+                      onChange={(event) =>
+                        setUI((current) => ({
+                          ...current,
+                          drafts: {
+                            ...current.drafts,
+                            [ws.id]: event.target.value,
+                          },
+                        }))
+                      }
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === 'Enter' &&
+                          !event.shiftKey &&
+                          !event.nativeEvent.isComposing
+                        ) {
+                          event.preventDefault();
+                          void send();
+                        }
+                      }}
+                    />
+                    <div className="composer-actions">
+                      <button
+                        className="mode-button"
+                        title="Agent and approval settings"
+                        onClick={() => setModal('settings')}
+                      >
+                        <span className="local-dot" />
+                        {ws.permissionMode === 'auto' ? 'Auto' : 'Ask'}
+                        <ChevronDown size={11} />
+                      </button>
+                      <div className="spacer" />
+                      {working && (
+                        <IconButton
+                          label="Stop agent"
+                          disabled={!ws.writable}
+                          onClick={() =>
+                            void act(async () =>
+                              setSnapshot(
+                                await api.request('stop', {
+                                  workspaceId: ws.id,
+                                }),
+                              ),
+                            )
+                          }
+                        >
+                          <Square size={14} />
+                        </IconButton>
+                      )}
+                      <button
+                        className="send-button"
+                        title={working ? 'Queue follow-up' : 'Send message'}
+                        aria-label={
+                          working ? 'Queue follow-up' : 'Send message'
+                        }
+                        disabled={busy || !ws.canSend || !(ui.drafts[ws.id] || '').trim()}
+                        onClick={() => void send()}
+                      >
+                        {working ? <Plus size={17} /> : <ArrowUp size={17} />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="composer-footnote">
+                    {!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : working
+                      ? 'Follow-ups wait for this turn to finish.'
+                      : 'Same conversation on every device.'}
+                  </div>
+                </div>
+              </section>
+              {ui.terminal && (
                 <ResizeHandle
-                  direction="horizontal"
-                  label="Resize agent chat"
-                  value={ui.chatWidth}
-                  min={280}
-                  max={500}
+                  direction="vertical"
+                  label="Resize terminal"
+                  value={ui.terminalHeight}
+                  min={100}
+                  max={450}
                   reverse
-                  onChange={(chatWidth) => updateUI({ chatWidth })}
+                  onChange={(terminalHeight) => updateUI({ terminalHeight })}
                 />
               )}
-              {ui.chat && (
-                <aside className="chat-panel">
-                  <header className="chat-header">
-                    <span className="agent-mark"><BrandMark size={14} /></span>
-                    <strong>Agent</strong>
-                    <span className="muted">
-                      {ws.provider === 'codex' ? 'Codex' : 'Claude'}
-                    </span>
-                    <div className="spacer" />
-                    <IconButton
-                      label="Agent settings"
-                      onClick={() => setModal('settings')}
-                    >
-                      <MoreHorizontal size={17} />
-                    </IconButton>
-                  </header>
-                  <div
-                    className="messages"
-                    onScroll={(event) => {
-                      const element = event.currentTarget;
-                      followChat.current =
-                        element.scrollHeight -
-                          element.scrollTop -
-                          element.clientHeight <
-                        60;
-                    }}
-                  >
-                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
-                    {!ws.messages.length && (
-                      <div className="chat-empty">
-                        <span className="eyebrow">{ws.isolated ? 'In this worktree' : 'In Main'}</span>
-                        <h2>Agent conversation.</h2>
-                        <p>
-                          Describe a change, ask a question, or select code and
-                          press <kbd>⌘L</kbd> to bring it here.
-                        </p>
-                        <div className="context-note">
-                          <GitBranch size={13} />
-                          <span>{ws.branch}</span>
-                        </div>
-                      </div>
-                    )}
-                    {ws.messages.map((message) => (
-                      <article
-                        key={message.id}
-                        className={`message ${message.role}`}
-                      >
-                        <div className="message-meta">
-                          <span>
-                            {message.role === 'user'
-                              ? 'You'
-                              : message.provider === 'claude'
-                                ? 'Claude'
-                                : message.role === 'notice'
-                                  ? 'Lucidity'
-                                  : message.provider === 'codex' ? 'Codex' : 'Agent'}
-                          </span>
-                          {message.at !== undefined && <time>
-                            {new Date(message.at).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </time>}
-                        </div>
-                        {message.text ? (
-                          <Markdown
-                            components={{
-                              a: ({ href, children }) => (
-                                <a
-                                  href={href}
-                                  onClick={(event) => {
-                                    event.preventDefault();
-                                    if (href)
-                                      void act(() =>
-                                        api.request('openExternal', {
-                                          url: href,
-                                        }),
-                                      );
-                                  }}
-                                >
-                                  {children}
-                                </a>
-                              ),
-                              img: () => null,
-                            }}
-                          >
-                            {message.text}
-                          </Markdown>
-                        ) : (
-                          <span className="thinking">
-                            {working ? 'Working…' : 'No response received.'}
-                          </span>
-                        )}
-                      </article>
-                    ))}
-                    {ws.activity && (
-                      <div className="activity">
-                        <span className={`workspace-dot ${ws.status}`} />
-                        {ws.activity}
-                      </div>
-                    )}
-                    {ws.error && (
-                      <div className="turn-error" role="status">
-                        {ws.error}
-                      </div>
-                    )}
-                    <div ref={messagesEnd} />
-                  </div>
-                  {approval && (
-                    <div className="approval">
-                      <strong>Permission needed · {approval.toolName}</strong>
-                      <details>
-                        <summary>Review request</summary>
-                        <pre>{approval.input}</pre>
-                      </details>
-                      <div>
-                        <button
-                          className="quiet-button"
-                          onClick={() =>
-                            void act(async () =>
-                              setSnapshot(
-                                await api.request('approve', {
-                                  workspaceId: ws.id,
-                                  approvalId: approval.id,
-                                  allow: false,
-                                }),
-                              ),
-                            )
-                          }
-                        >
-                          Deny
-                        </button>
-                        <button
-                          className="primary-button"
-                          onClick={() =>
-                            void act(async () =>
-                              setSnapshot(
-                                await api.request('approve', {
-                                  workspaceId: ws.id,
-                                  approvalId: approval.id,
-                                  allow: true,
-                                }),
-                              ),
-                            )
-                          }
-                        >
-                          Allow
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {ws.queue.length > 0 && (
-                    <div className="queue">
-                      <div>
-                        <span className="section-label">
-                          {ws.queuePaused ? 'Paused queue' : 'Up next'} ·{' '}
-                          {ws.queue.length}
-                        </span>
-                      </div>
-                      {ws.queue.map((prompt) => (
-                        <div key={prompt.id}>
-                          <span>{prompt.text}</span>
-                          <IconButton
-                            label="Remove queued message"
-                            onClick={() =>
-                              void act(async () =>
-                                setSnapshot(
-                                  await api.request('dropQueued', {
-                                    workspaceId: ws.id,
-                                    promptId: prompt.id,
-                                  }),
-                                ),
-                              )
-                            }
-                          >
-                            <X size={12} />
-                          </IconButton>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
-                  <div className="composer">
-                    <div className="composer-input">
-                      {attachment && (
-                        <div className="attachment">
-                          <FileCode2 size={12} />
-                          <span>
-                            {attachment.path.split('/').pop()}:
-                            {attachment.start}–{attachment.end}
-                          </span>
-                          <IconButton
-                            label="Remove selection"
-                            onClick={() =>
-                              setAttachments((current) => ({
-                                ...current,
-                                [ws.id]: undefined,
-                              }))
-                            }
-                          >
-                            <X size={12} />
-                          </IconButton>
-                        </div>
-                      )}
-                      <textarea
-                        ref={textarea}
-                        aria-label="Message the agent"
-                        placeholder={
-                          working
-                            ? 'Add a follow-up…'
-                            : 'Ask, build, or explore…'
-                        }
-                        value={ui.drafts[ws.id] || ''}
-                        onChange={(event) =>
-                          setUI((current) => ({
-                            ...current,
-                            drafts: {
-                              ...current.drafts,
-                              [ws.id]: event.target.value,
-                            },
-                          }))
-                        }
-                        onKeyDown={(event) => {
-                          if (
-                            event.key === 'Enter' &&
-                            !event.shiftKey &&
-                            !event.nativeEvent.isComposing
-                          ) {
-                            event.preventDefault();
-                            void send();
-                          }
-                        }}
-                      />
-                      <div className="composer-actions">
-                        <button
-                          className="mode-button"
-                          title="Agent and approval settings"
-                          onClick={() => setModal('settings')}
-                        >
-                          <span className="local-dot" />
-                          {ws.permissionMode === 'auto' ? 'Auto' : 'Ask'}
-                          <ChevronDown size={11} />
-                        </button>
-                        <div className="spacer" />
-                        {working && (
-                          <IconButton
-                            label="Stop agent"
-                            disabled={!ws.writable}
-                            onClick={() =>
-                              void act(async () =>
-                                setSnapshot(
-                                  await api.request('stop', {
-                                    workspaceId: ws.id,
-                                  }),
-                                ),
-                              )
-                            }
-                          >
-                            <Square size={14} />
-                          </IconButton>
-                        )}
-                        <button
-                          className="send-button"
-                          title={working ? 'Queue follow-up' : 'Send message'}
-                          aria-label={
-                            working ? 'Queue follow-up' : 'Send message'
-                          }
-                          disabled={busy || !ws.canSend || !(ui.drafts[ws.id] || '').trim()}
-                          onClick={() => void send()}
-                        >
-                          {working ? <Plus size={17} /> : <ArrowUp size={17} />}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="composer-footnote">
-                      {!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : working
-                        ? 'Follow-ups wait for this turn to finish.'
-                        : 'Same conversation on every device.'}
-                    </div>
-                  </div>
-                </aside>
+              {ui.terminal && (
+                <Terminal
+                  key={ws.id}
+                  workspaceId={ws.id}
+                  writable={!!ws.writable}
+                  kind={terminalKind}
+                  runVersion={runVersion}
+                  onKind={setTerminalKind}
+                  onClose={() => updateUI({ terminal: false })}
+                  onError={setError}
+                />
               )}
             </div>
           )}
         </main>
+        {ui.right && ws && (
+          <>
+            <ResizeHandle
+              direction="horizontal"
+              label="Resize files"
+              value={ui.explorerWidth}
+              min={230}
+              max={440}
+              reverse
+              onChange={(explorerWidth) => updateUI({ explorerWidth })}
+            />
+            <aside className="explorer-sidebar" aria-label="File tools">
+              <div className="explorer-heading">
+                <button
+                  className={view === 'files' ? 'active' : ''}
+                  onClick={() => setView('files')}
+                >
+                  <Folder size={13} /> Files
+                </button>
+                <button
+                  className={view === 'changes' ? 'active' : ''}
+                  onClick={() => setView('changes')}
+                >
+                  <GitCompareArrows size={13} /> Changes{' '}
+                  <span className="count">{changes?.files.length || 0}</span>
+                </button>
+                <div className="spacer" />
+                <IconButton
+                  label="Search in files · ⌘⇧F"
+                  onClick={() => setView('search')}
+                  active={view === 'search'}
+                >
+                  <Search size={13} />
+                </IconButton>
+                <IconButton
+                  label="New file"
+                  onClick={() => setFileAction({ kind: 'create', path: '' })}
+                >
+                  <Plus size={13} />
+                </IconButton>
+              </div>
+              {view !== 'search' && (
+                <div className="file-filter">
+                  <Search size={13} />
+                  <input
+                    aria-label="Find a file"
+                    placeholder="Find a file…"
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value)}
+                  />
+                  <kbd>⌘P</kbd>
+                </div>
+              )}
+              <div className="file-list">
+                {view === 'search' && wsId ? (
+                  <SearchPanel
+                    key={wsId}
+                    workspaceId={wsId}
+                    onOpen={(file, line, column) => {
+                      openFile(file);
+                      setLocation({ path: file, line, column, key: Date.now() });
+                    }}
+                  />
+                ) : view !== 'changes' ? (
+                  <FileTree
+                    key={wsId}
+                    nodes={tree}
+                    selected={selected}
+                    onOpen={openFile}
+                    changed={changed}
+                  />
+                ) : changes?.files.length ? (
+                  changes.files
+                    .filter((f) =>
+                      f.path.toLowerCase().includes(filter.toLowerCase()),
+                    )
+                    .map((file) => (
+                      <button
+                        className={`tree-row change-row ${diff?.path === file.path ? 'selected' : ''}`}
+                        key={file.path}
+                        onClick={() => void selectDiff(file.path)}
+                        title={file.path}
+                      >
+                        <FileCode2 size={13} />
+                        <span>
+                          {file.path.split('/').pop()}
+                          <small>
+                            {file.path.includes('/')
+                              ? file.path.slice(0, file.path.lastIndexOf('/'))
+                              : ''}
+                          </small>
+                        </span>
+                        <b>{file.status === '??' ? 'U' : file.status}</b>
+                      </button>
+                    ))
+                ) : (
+                  <p className="sidebar-empty">Your working tree is clean.</p>
+                )}
+                {truncated && (
+                  <p className="sidebar-empty">Showing the first 15,000 files.</p>
+                )}
+              </div>
+              {view === 'changes' && (
+                <div className="change-actions">
+                  <button
+                    className="quiet-button"
+                    onClick={() => setDelivery(true)}
+                  >
+                    Commit & delivery…
+                  </button>
+                </div>
+              )}
+              {recovered.length > 0 && (
+                <div className="recovered">
+                  <span className="section-label">Recovered drafts</span>
+                  {recovered.map((b) => (
+                    <button key={b.key} onClick={() => openFile(b.path)}>
+                      <span className="modified-dot" />
+                      {b.path.split('/').pop()}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </aside>
+          </>
+        )}
       </div>
       {recovery && (
         <div className="undo-toast">
