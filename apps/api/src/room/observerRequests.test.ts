@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { observerMaySend } from './observerRequests.js';
 
 test('observers can retrieve a workspace without changing it', () => {
-  for (const action of ['list', 'history', 'settings', 'model-settings', 'overview-source'])
+  for (const action of ['list', 'history', 'settings', 'model-settings', 'overview-source', 'desktop-import-list'])
     assert.equal(observerMaySend({ kind: 'workspaces', command: { action } }), true, action);
   for (const action of ['create', 'archive', 'restore', 'import', 'clear-history', 'continue-run',
-    'save-settings', 'setup', 'delete', 'overview', 'save-model-settings'])
+    'save-settings', 'setup', 'delete', 'overview', 'save-model-settings', 'desktop-import'])
     assert.equal(observerMaySend({ kind: 'workspaces', command: { action } }), false, action);
 });
 
