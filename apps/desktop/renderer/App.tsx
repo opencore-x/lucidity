@@ -686,7 +686,7 @@ export function App() {
         </div>
       </header>
       {error && (
-        <div className="error-banner" role="alert">
+        <div className="error-toast" role="alert">
           <span>{error}</span>
           <IconButton label="Dismiss message" onClick={() => setError('')}>
             <X size={14} />

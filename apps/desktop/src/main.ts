@@ -131,6 +131,9 @@ async function createWindow() {
     title: 'Lucidity Code',
     show: process.env.LUCIDITY_CODE_TEST_HIDE !== '1',
     backgroundColor: '#202020',
+    // Vibrancy needs an alpha-backed window from creation. Changing only the
+    // background later leaves stale Chromium pixels in the translucent sidebar.
+    transparent: process.platform === 'darwin',
     icon,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 17, y: 17 },

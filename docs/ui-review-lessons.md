@@ -431,3 +431,7 @@ The 30 October shelf review found that GitHub's graph derived its width from the
 ## Keep transient composer status out of its geometry
 
 The 8 November desktop review found that adding and removing the loading/follow-up footnote moved the input. Keep a fixed status slot, even when empty. A floating input also needs measured end clearance as drafts, selection attachments and approval controls change height. Let the transcript fill the panel behind the input, keep its outer backing transparent, and make overflowing approval/queue controls scroll independently. Check idle/loading/running/read-only transitions without moving the input, the final message at the bottom, reading older messages during new arrivals, and long drafts with the terminal open at minimum window size and 130% zoom.
+
+## Verify transparent desktop windows with native captures
+
+The 9 November review found old sidebar selections and dismissed banner text persisting in the frosted Mac sidebar. Chromium screenshots showed the correct DOM while native window captures revealed the stale pixels. Create the Mac window with transparency enabled before applying vibrancy; changing its background alpha after creation is insufficient. Check repeated repository switches, error dismissal, window resizing and Reduce Transparency with native captures. Keep file errors in their tabs and global notices outside the layout flow so neither moves the navigation. Background history refresh must also preserve loaded content and composer availability.
