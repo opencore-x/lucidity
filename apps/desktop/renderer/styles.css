@@ -776,7 +776,7 @@ kbd {
 }
 .composer-input:focus-within {
   border-color: #797080;
-  box-shadow: 0 0 0 1px #bda7ff18;
+  box-shadow: 0 0 0 1px #bda7ff18, 0 6px 24px #0004;
 }
 .composer textarea {
   width: 100%;
@@ -1193,7 +1193,7 @@ kbd {
 }
 
 :root:has(.workbench.mac), .workbench.mac { background: transparent; }
-.mac .sidebar { background: #20202088; border-right: 1px solid #ffffff08; }
+.mac .sidebar { background: #20202040; border-right: 1px solid #ffffff08; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .mac .sidebar { background: #202020; }
   .composer-input { background: #252525; backdrop-filter: none; }

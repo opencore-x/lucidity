@@ -621,7 +621,7 @@ export function App() {
       className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''}`}
     >
       <header className="titlebar">
-        <div className="brand" title="Lucidity Code"><BrandMark size={23} /><strong>Lucidity</strong></div>
+        <div className="brand" title="Lucidity Code"><BrandMark size={18} /><strong>Lucidity</strong></div>
         <div className="titlebar-center">
           {ws ? <>
             <button className="breadcrumb-repository" title={repositoryId(ws)} onClick={() => void openRepo()}>{repositoryName(ws)}</button>
