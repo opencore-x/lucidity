@@ -19,13 +19,13 @@ export async function loadWorkspaceHistory(
   command: WorkspaceCommand,
   initial?: WorkspaceSnapshot,
 ): Promise<WorkspaceSnapshot> {
-  let page = initial ?? await fetch({ ...command, ...(command.checkout && command.action === 'history' && !command.before ? { open: true } : {}) });
+  let page = initial ?? await fetch(command);
   const complete = { ...page, runs: [...(page.runs ?? [])] };
   const cursors = new Set<string>();
   while (page.nextBefore) {
     if (cursors.has(page.nextBefore)) throw new Error('Conversation history did not advance. Reconnect and try again.');
     cursors.add(page.nextBefore);
-    page = await fetch({ ...command, before: page.nextBefore });
+    page = await fetch({ ...command, open: undefined, before: page.nextBefore });
     if (page.checkout?.revision !== complete.checkout?.revision)
       throw new Error('This conversation was cleared while loading. Refresh its history.');
     complete.runs = [...(page.runs ?? []), ...complete.runs];

@@ -32,7 +32,12 @@ test('opening Main records navigation once without marking pagination as another
   await loadWorkspaceHistory(async command => {
     commands.push(command);
     return command.before ? snapshot('0') : { ...snapshot('0'), nextBefore: 'older' };
-  }, { action: 'history', checkout: true, repoId: 'repo' });
+  }, { action: 'history', checkout: true, repoId: 'repo', open: true });
   assert.equal(commands[0]?.open, true);
   assert.equal(commands[1]?.open, undefined);
+  commands.length = 0;
+  await loadWorkspaceHistory(async command => { commands.push(command); return snapshot('0'); },
+    { action: 'history', checkout: true, repoId: 'repo', open: true }, { ...snapshot('0'), nextBefore: 'older' });
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0]?.open, undefined, 'the already-fetched first page must not be replayed');
 });

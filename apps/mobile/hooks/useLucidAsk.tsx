@@ -1415,7 +1415,7 @@ function useLucidAskState() {
     const version = mainVersions.current.get(repoId) ?? 0;
     const context = checkoutContextsRef.current[repoId];
     const pendingLoad = (async () => {
-      const command = { action: 'history' as const, checkout: true, repoId };
+      const command = { action: 'history' as const, checkout: true, repoId, open: true };
       let snapshot = await client.workspaces(command);
       const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
       if (!context && cached.length && checkoutCacheMatches(snapshot, context, computerId)) {
