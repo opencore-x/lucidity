@@ -271,6 +271,7 @@ export function App() {
   >({});
   const buffers = useBuffers();
   const latestUI = useRef(ui);
+  const navigationRestored = useRef(false);
   latestUI.current = ui;
   const textarea = useRef<HTMLTextAreaElement>(null);
   const messagesEnd = useRef<HTMLDivElement>(null);
@@ -347,13 +348,16 @@ export function App() {
       await initializeBuffers(setError);
       const state = await api.request('snapshot', undefined);
       setSnapshot(state);
-      const previous = latestUI.current.activeWorkspace;
-      if (previous && previous !== state.activeId && state.workspaces.some(item => item.id === previous))
-        setSnapshot(await api.request('activate', { workspaceId: previous }));
       setReady(true);
     });
     return unsubscribe;
   }, []);
+  useEffect(() => {
+    if (!ready || !snapshot?.workspaces.length || navigationRestored.current) return;
+    navigationRestored.current = true;
+    const previous = snapshot.workspaces.find(item => item.id === latestUI.current.activeWorkspace);
+    if (previous && previous.id !== snapshot.activeId) void activateWorkspace(previous);
+  }, [ready, snapshot]);
   useEffect(() => {
     try {
       localStorage.setItem('workbench', JSON.stringify(ui));
@@ -1548,6 +1552,7 @@ export function App() {
               name,
             });
             setSnapshot(state);
+            updateUI({ activeWorkspace: state.activeId });
             setModal(null);
           }}
         />
@@ -1574,7 +1579,7 @@ export function App() {
             tabs: { ...current.tabs, [result.workspaceId]: [...new Set([...(current.tabs[result.workspaceId] ?? []), ...(current.tabs[result.sourceId] ?? [])])] },
           }));
         }
-        setSnapshot(result.snapshot); setModal(null);
+        setSnapshot(result.snapshot); updateUI({ activeWorkspace: result.workspaceId }); setModal(null);
         if (conflicts) setError(`${conflicts} existing file drafts were kept. Their original legacy drafts are also preserved.`);
       }} />}
     </div>
