@@ -1,4 +1,6 @@
 import { BrandMark } from './BrandMark';
+import { ChatActivity } from './ChatActivity';
+import { toolLineLabel } from '@lucidity/shared/chat-activity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
@@ -1121,16 +1123,17 @@ export function App() {
                         >
                           {message.text}
                         </Markdown>
-                      ) : (
+                      ) : !message.live && !message.tools?.length ? (
                         <span className="thinking">
-                          {working ? 'Working…' : 'No response received.'}
+                          {message.stopped ? 'Stopped.' : 'No response received.'}
                         </span>
-                      )}
+                      ) : null}
+                      {message.live && content === 'conversation' && <ChatActivity tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
+                      {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                     </article>
                   ))}
-                  {ws.activity && (
+                  {ws.activity && !ws.messages.some(message => message.live) && (
                     <div className="activity">
-                      <span className={`workspace-dot ${ws.status}`} />
                       {ws.activity}
                     </div>
                   )}

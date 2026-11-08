@@ -2,9 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
 import { conversationView, mergeRun } from './conversation.js';
+import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('only the live reply animates, and tool labels share the mobile state mapping', () => {
+  const old = run([{ seq: 1, type: 'cancelled' }], true);
+  const current = { ...run([{ seq: 1, type: 'queue_state', state: 'running' }]), requestId: second };
+  let replies = conversationView('workspace', [old, current]).messages.filter(message => message.role === 'assistant');
+  assert.equal(replies[0]?.live, false); assert.equal(replies[0]?.stopped, true);
+  assert.equal(replies[1]?.live, true);
+  current.frames.push({ seq: 2, type: 'tool_call', phase: 'start', name: 'Read' },
+    { seq: 3, type: 'tool_call', phase: 'end', name: 'Read' }, { seq: 4, type: 'delta', text: 'Reviewing the file.' });
+  let reply = conversationView('workspace', [old, current]).messages.at(-1)!;
+  assert.equal(reply.tools?.length, 1, 'tool endings do not count twice');
+  assert.equal(orbStateForTurn(reply.tools, true), 'searching');
+  assert.equal(toolLineLabel(reply.tools!, true), 'Read…');
+  current.frames.push({ seq: 5, type: 'tool_call', phase: 'start', name: 'Edit' });
+  reply = conversationView('workspace', [current]).messages.at(-1)!;
+  assert.equal(orbStateForTurn(reply.tools, true), 'solving');
+  current.frames.push({ seq: 6, type: 'done', text: 'Finished.' }); current.terminated = true;
+  reply = conversationView('workspace', [current]).messages.at(-1)!;
+  assert.equal(reply.live, false); assert.equal(toolLineLabel(reply.tools!, false), 'Read and 1 more tool used');
+  assert.equal(orbStateForTurn([], true), 'shaping');
+  assert.equal(orbStateForTurn([], false), 'working');
+});
 
 test('history arriving after live output cannot duplicate or rewind the reply', () => {
   const live = run([{ seq: 1, type: 'accepted' }, { seq: 2, type: 'delta', text: 'Hello' }, { seq: 3, type: 'delta', text: ' desktop' }]);

@@ -1,4 +1,5 @@
 import { sessionProvider, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
+import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
 
 export function mergeRun(previous: WorkspaceRun | undefined, incoming: WorkspaceRun): WorkspaceRun {
@@ -29,6 +30,7 @@ export function conversationView(workspaceId: string, runs: WorkspaceRun[], lega
     let failure: string | undefined, progress: string | undefined, blocked = false;
     let queueAction: unknown, freshStart = false;
     const pending = new Map<string, Approval>();
+    const tools: ToolMark[] = [];
     let provider = run.handoff?.to ?? fallback;
     for (const frame of run.frames) {
       if (typeof frame.sessionId === 'string') {
@@ -44,6 +46,8 @@ export function conversationView(workspaceId: string, runs: WorkspaceRun[], lega
       if (frame.type === 'coding_progress' && frame.progress && typeof frame.progress === 'object' &&
         typeof (frame.progress as { detail?: unknown }).detail === 'string') progress = (frame.progress as { detail: string }).detail;
       if (frame.type === 'tool_call' && typeof frame.name === 'string') { progress = frame.name; state = 'running'; }
+      if (frame.type === 'tool_call' && frame.phase === 'start' && typeof frame.name === 'string')
+        tools.push({ name: frame.name, afterChars: text.length });
       if (frame.type === 'approval_request' && typeof frame.id === 'string' && typeof frame.toolName === 'string') {
         pending.set(frame.id, { id: frame.id, workspaceId, toolName: frame.toolName,
           input: JSON.stringify(frame.toolInput ?? {}, null, 2) });
@@ -67,10 +71,11 @@ export function conversationView(workspaceId: string, runs: WorkspaceRun[], lega
     if (state === 'queued' && !run.terminated) {
       if (run.prompt) queue.push({ id: run.requestId, text: run.prompt });
       queuePaused ||= blocked;
-      activity = progress ?? 'Waiting on the paired computer';
+      activity = progress ?? 'Waiting for computer…';
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', text: run.prompt, at });
-      if (queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at });
+      if (queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at,
+        live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
     }
