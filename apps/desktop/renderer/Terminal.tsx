@@ -36,7 +36,7 @@ export function Terminal({
       lineHeight: 1.35,
       fontFamily: '"SF Mono", Menlo, Consolas, monospace',
       theme: {
-        background: '#171A1D',
+        background: '#151515',
         foreground: '#C8CFD2',
         cursor: '#BDA7FF',
         selectionBackground: '#7C3AED40',

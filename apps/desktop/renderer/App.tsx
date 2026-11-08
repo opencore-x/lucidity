@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Code2,
   Columns2,
   CircleAlert,
   FileCode2,
@@ -15,7 +14,6 @@ import {
   GitBranch,
   GitCompareArrows,
   MessageSquare,
-  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -1031,7 +1029,7 @@ export function App() {
               >
 
                 <div
-                  className="messages"
+                  className={`messages ${!ws.messages.length ? 'is-empty' : ''}`}
                   onScroll={(event) => {
                     const element = event.currentTarget;
                     followChat.current =
@@ -1044,40 +1042,17 @@ export function App() {
                   {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
                   {!ws.messages.length && (
                     <div className="chat-empty">
-                      <span className="eyebrow">{ws.isolated ? 'In this worktree' : 'In Main'}</span>
-                      <h2>Agent conversation.</h2>
-                      <p>
-                        Describe a change, ask a question, or select code and
-                        press <kbd>⌘L</kbd> to bring it here.
-                      </p>
-                      <div className="context-note">
-                        <GitBranch size={13} />
-                        <span>{ws.branch}</span>
-                      </div>
+                      <BrandMark size={66} />
+                      <p>{ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.'}</p>
                     </div>
                   )}
                   {ws.messages.map((message) => (
                     <article
                       key={message.id}
                       className={`message ${message.role}`}
+                      aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                      title={message.at !== undefined ? new Date(message.at).toLocaleString() : undefined}
                     >
-                      <div className="message-meta">
-                        <span>
-                          {message.role === 'user'
-                            ? 'You'
-                            : message.provider === 'claude'
-                              ? 'Claude'
-                              : message.role === 'notice'
-                                ? 'Lucidity'
-                                : message.provider === 'codex' ? 'Codex' : 'Agent'}
-                        </span>
-                        {message.at !== undefined && <time>
-                          {new Date(message.at).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </time>}
-                      </div>
                       {message.text ? (
                         <Markdown
                           components={{
@@ -1250,11 +1225,12 @@ export function App() {
                     <div className="composer-actions">
                       <button
                         className="mode-button"
-                        title="Agent and approval settings"
+                        title="Model and effort"
+                        aria-label="Model and effort"
                         onClick={() => setModal('settings')}
                       >
-                        <span className="local-dot" />
-                        {ws.permissionMode === 'auto' ? 'Auto' : 'Ask'}
+                        <span>{ws.model || (ws.provider === 'codex' ? 'Codex' : 'Claude')}</span>
+                        {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
                         <ChevronDown size={11} />
                       </button>
                       <div className="spacer" />
@@ -1288,11 +1264,9 @@ export function App() {
                       </button>
                     </div>
                   </div>
-                  <div className="composer-footnote">
-                    {!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : working
-                      ? 'Follow-ups wait for this turn to finish.'
-                      : 'Same conversation on every device.'}
-                  </div>
+                  {(!ws.writable || ws.historyLoading || working) && <div className="composer-footnote" role="status">
+                    {!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : 'Follow-ups wait for this turn to finish.'}
+                  </div>}
                 </div>
               </section>
               {ui.terminal && (
