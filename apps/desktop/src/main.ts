@@ -5,6 +5,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   net,
   protocol,
   safeStorage,
@@ -16,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { hostname } from 'node:os';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
+import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
@@ -127,10 +129,11 @@ async function createWindow() {
     minHeight: 650,
     title: 'Lucidity Code',
     show: process.env.LUCIDITY_CODE_TEST_HIDE !== '1',
-    backgroundColor: '#17191b',
+    backgroundColor: '#202020',
     icon,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 17, y: 17 },
+    visualEffectState: 'followWindow',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -139,6 +142,11 @@ async function createWindow() {
       webSecurity: true,
     },
   });
+  const currentWindow = window;
+  const updateAppearance = () => applyWindowAppearance(currentWindow, nativeTheme);
+  updateAppearance();
+  nativeTheme.on('updated', updateAppearance);
+  currentWindow.once('closed', () => nativeTheme.removeListener('updated', updateAppearance));
   window.webContents.setWindowOpenHandler(({ url }) => {
     void openExternal(url).catch(() => {});
     return { action: 'deny' };
@@ -187,6 +195,7 @@ async function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  nativeTheme.themeSource = 'dark';
   protocol.handle('lucidity-code', async (request) => {
     const url = new URL(request.url);
     const pathname = decodeURIComponent(url.pathname);

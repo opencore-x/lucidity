@@ -1153,12 +1153,18 @@ kbd {
   .modal,
   .sidebar,
   .titlebar {
-    background: #22272a;
+    background: #202020;
     backdrop-filter: none;
   }
   .modal::backdrop {
     backdrop-filter: none;
   }
+}
+
+:root:has(.workbench.mac), .workbench.mac { background: transparent; }
+.mac .sidebar { background: #20202088; border-right: 1px solid #ffffff08; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .mac .sidebar { background: #202020; }
 }
 .explorer-heading {
   gap: 12px;
