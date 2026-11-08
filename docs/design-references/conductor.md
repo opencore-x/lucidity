@@ -13,7 +13,7 @@ The captures show Conductor 0.93.0 (build 0.93.0) on macOS 26.5.2 (25F84), in a 
 - **Consistent secondary surfaces.** Settings use a category sidebar, simple section titles, separators and aligned controls. The search/action palette uses one field and short grouped result rows.
 - **Restrained surfaces.** Few nested cards, quiet borders and small status accents leave more attention for content. Preserve meaningful connection, approval, loading and failure states when simplifying Lucidity.
 
-These are observations from the captured build. The owner approved minimal UI and the right-side file tree. Grouping Lucidity's repositories, keeping a composer beside files and moving its terminal are proposals to evaluate, not separately approved requirements.
+These are observations from the captured build. The owner approved minimal UI and the right-side file tree, then approved repository accordions, short labels, two header rows, charcoal surface hierarchy, a simpler transcript, a stronger composer and an optional frosted left sidebar. Keeping a composer beside files and moving its terminal remain proposals to evaluate.
 
 ## Screens and capture coverage
 
@@ -56,5 +56,7 @@ These live captures contain account display names, repository/worktree labels an
 The live comparison found Lucidity stacking branding, computer/account status, worktree details, tabs and an Agent row above the conversation. Its flat list combined Main entries from many repositories with isolated worktrees. Start a simplification pass with those repeated layers and navigation relationships, then verify the same states with a realistic number of repositories and long conversations.
 
 Keep availability explicit. In the live Lucidity check at source `808dbc16`, the paired computer did not advertise `workspace-io`: Files was blank and Changes incorrectly said the working tree was clean, while Terminal correctly explained that the computer needed an update. A clean design must still distinguish unavailable data from an empty or clean result. This is a recorded defect, not a fix delivered by this reference library. The paired-computer release and native Windows acceptance remain separate work in [the desktop handoff](../lucidity-code-handoff.md).
+
+The subsequent implementation fixes that unavailable-host display and applies the approved hierarchy. [Lucidity Code at 130% zoom](../assets/lucidity-code/2026-11-08/minimal-ui.png) is an original macOS window capture of the real Electron renderer with isolated sample conversations, not a production conversation or a mockup. Its native sidebar material comes from [Electron vibrancy](https://www.electronjs.org/docs/latest/api/browser-window#winsetvibrancytype-options-macos); Reduce Transparency/high contrast and other platforms use solid charcoal. The capture includes a local unsaved file draft to verify that simplifying navigation retained editing state. The source and validation context are in the desktop handoff.
 
 Read [taste](../taste.md#desktop-layout-8-november-2026), inspect the relevant full-size captures, then inspect the running Lucidity screen before editing. After implementation, exercise file opening, menu dismissal, draft retention, keyboard navigation, resizing and unavailable-host states. Do not call screenshot similarity functional acceptance.

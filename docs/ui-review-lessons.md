@@ -8,7 +8,11 @@ The 8 November desktop review caught “Workspaces” and “New task” where m
 
 ## Review the real host's unavailable states
 
-The 8 November [Conductor comparison](design-references/conductor.md) found that Lucidity's paired computer could load conversations but did not advertise the new editor/Git/terminal capability. Files stayed blank and Changes claimed the tree was clean; only Terminal explained that the computer needed an update. The earlier fixture supplied every capability and missed this state. Treat unknown Git status separately from a clean result, show the missing capability beside its tools, and test a connected older host alongside a fully capable fixture. This finding remains open; the screenshot reference does not fix it or authorize a daemon update.
+The 8 November [Conductor comparison](design-references/conductor.md) found that Lucidity's paired computer could load conversations but did not advertise the new editor/Git/terminal capability. Files stayed blank and Changes claimed the tree was clean; only Terminal explained that the computer needed an update. The earlier fixture supplied every capability and missed this state. Treat unknown Git status separately from a clean result, show the missing capability beside its tools, and test a connected older host alongside a fully capable fixture. The subsequent desktop simplification fixes the display and clears stale file state when capabilities change. Its fixture checks the unavailable state and recovery; that does not replace or authorize updating the paired daemon.
+
+## Check the actual first request when sharing navigation
+
+The desktop simplification review found that mobile fetches Main's first history page before calling the shared pagination helper. Adding navigation metadata only inside the helper missed the real opening request. Put the explicit open marker on the caller's first request, keep pagination/background reads separate, and verify the initial-page and already-fetched-page paths. A navigation operation must not start inference, create a checkout or replay a prompt. Also cover empty initial desktop snapshots, which can arrive before the host's catalog and must not prevent restoring the last selection.
 
 ## Review iPad presentation and rotation independently
 
