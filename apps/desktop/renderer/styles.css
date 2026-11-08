@@ -637,6 +637,8 @@ kbd {
   margin-top: 14px;
 }
 .chat-panel {
+  position: relative;
+  container-type: size;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -744,14 +746,33 @@ kbd {
   width: 100%;
   max-width: 836px;
   align-self: center;
-  padding: 12px 28px 22px;
+  padding: 12px 28px 6px;
   flex-shrink: 0;
 }
+.chat-dock {
+  position: absolute;
+  inset: auto 0 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.conversation-controls {
+  width: calc(100% - 56px);
+  max-width: 780px;
+  align-self: center;
+  min-height: 0;
+  overflow-y: auto;
+  border-radius: 10px;
+  pointer-events: auto;
+}
 .composer-input {
-  background: #252525;
+  pointer-events: auto;
+  background: #252525c7;
+  backdrop-filter: blur(20px);
   border: 1px solid #414141;
   border-radius: 14px;
-  box-shadow: 0 4px 16px #0002;
+  box-shadow: 0 6px 24px #0004;
 }
 .composer-input:focus-within {
   border-color: #797080;
@@ -761,8 +782,8 @@ kbd {
   width: 100%;
   field-sizing: content;
   resize: none;
-  min-height: 100px;
-  max-height: min(240px, 30vh);
+  min-height: min(100px, 20cqh);
+  max-height: min(240px, 35cqh);
   border: 0;
   background: transparent;
   padding: 18px 18px 10px;
@@ -813,7 +834,17 @@ kbd {
   font-size: 11px;
   color: var(--muted);
   text-align: center;
-  margin-top: 10px;
+  margin-top: 8px;
+  height: 14px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-footnote span:not(:empty) {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #151515e6;
 }
 .attachment {
   display: flex;
@@ -1165,6 +1196,8 @@ kbd {
 .mac .sidebar { background: #20202088; border-right: 1px solid #ffffff08; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .mac .sidebar { background: #202020; }
+  .composer-input { background: #252525; backdrop-filter: none; }
+  .composer-footnote span:not(:empty) { background: var(--canvas); }
 }
 .explorer-heading {
   gap: 12px;
@@ -1541,6 +1574,7 @@ kbd {
   .explorer-sidebar { width: min(var(--explorer-width), 240px); }
   .messages { padding-left: 18px; padding-right: 18px; }
   .composer { padding-left: 18px; padding-right: 18px; }
+  .conversation-controls { width: calc(100% - 36px); }
 }
 @media (max-width: 850px) {
   .explorer-sidebar { width: 210px; }
