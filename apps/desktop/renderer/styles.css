@@ -1539,7 +1539,9 @@ kbd {
 .repository-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-toggle small { display: block; color: var(--muted); font-size: 11px; font-weight: 400; margin-top: 3px; }
 .repository-row > .icon-button { opacity: 0; }
-.repository-row:hover > .icon-button, .repository-row:focus-within > .icon-button { opacity: 1; }
+.repository-row:hover > .icon-button, .repository-row:focus-within > .icon-button, .repository-row.is-creating > .icon-button { opacity: 1; }
+.worktree-spinner { animation: worktree-spin 1s linear infinite; }
+@keyframes worktree-spin { to { transform: rotate(360deg); } }
 .worktree-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-row > svg { color: var(--muted); }
 .workspace-row > small { font-size: 10px; color: #e3bb94; }

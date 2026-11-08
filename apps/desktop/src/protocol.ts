@@ -152,7 +152,7 @@ export interface Requests {
   olderHistory: { input: { workspaceId: string }; output: Snapshot };
   inspectRun: { input: { workspaceId: string }; output: RunReview };
   continueRun: { input: { workspaceId: string; requestId: string; reviewId: string; instruction: string }; output: Snapshot };
-  newTask: { input: { workspaceId: string; name: string }; output: Snapshot };
+  newTask: { input: { workspaceId: string }; output: Snapshot };
   files: { input: { workspaceId: string }; output: FileIndex };
   read: { input: { workspaceId: string; path: string }; output: FileContent };
   save: {

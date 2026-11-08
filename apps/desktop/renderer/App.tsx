@@ -244,9 +244,11 @@ export function App() {
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
   const [modal, setModal] = useState<
-    'task' | 'settings' | 'review' | 'import' | 'repositories' | null
+    'settings' | 'review' | 'import' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
+  const [creatingRepository, setCreatingRepository] = useState<string>();
+  const creatingWorktree = useRef(false);
   const [fileAction, setFileAction] = useState<FileAction>();
   const [delivery, setDelivery] = useState(false);
   const [recovery, setRecovery] = useState<{
@@ -548,6 +550,26 @@ export function App() {
       collapsedRepos: { ...current.collapsedRepos, [repositoryId(item)]: false } }));
     return true;
   }
+  async function createWorktree(item: Workspace) {
+    if (creatingWorktree.current) return;
+    creatingWorktree.current = true;
+    setCreatingRepository(repositoryId(item));
+    setError('');
+    try {
+      await act(async () => {
+        const state = await api.request('newTask', { workspaceId: item.id });
+        setSnapshot(state);
+        setUI(current => ({ ...current, activeWorkspace: state.activeId,
+          collapsedRepos: { ...current.collapsedRepos, [repositoryId(item)]: false } }));
+        requestAnimationFrame(() => {
+          if (activeWorkspace.current === state.activeId) textarea.current?.focus();
+        });
+      });
+    } finally {
+      creatingWorktree.current = false;
+      setCreatingRepository(undefined);
+    }
+  }
   async function selectDiff(file: string) {
     if (!wsId) return;
     const id = wsId;
@@ -666,7 +688,8 @@ export function App() {
               selected={wsId} collapsed={ui.collapsedRepos}
               onToggle={repo => setUI(current => ({ ...current, collapsedRepos: { ...current.collapsedRepos, [repo]: !current.collapsedRepos[repo] } }))}
               onSelect={item => void activateWorkspace(item)}
-              onNew={item => void activateWorkspace(item).then(ok => { if (ok) setModal('task'); })}
+              creatingRepository={creatingRepository}
+              onNew={item => void createWorktree(item)}
               onBrowse={() => void openRepo()}
             />
             <footer className="sidebar-footer">
@@ -1560,21 +1583,6 @@ export function App() {
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
-      {modal === 'task' && ws && (
-        <TaskModal
-          workspace={ws}
-          onClose={() => setModal(null)}
-          onCreate={async (name) => {
-            const state = await api.request('newTask', {
-              workspaceId: ws.id,
-              name,
-            });
-            setSnapshot(state);
-            updateUI({ activeWorkspace: state.activeId });
-            setModal(null);
-          }}
-        />
-      )}
       {modal === 'settings' && ws && (
         <SettingsModal
           workspace={ws}
@@ -1601,65 +1609,6 @@ export function App() {
         if (conflicts) setError(`${conflicts} existing file drafts were kept. Their original legacy drafts are also preserved.`);
       }} />}
     </div>
-  );
-}
-function TaskModal({
-  workspace,
-  onClose,
-  onCreate,
-}: {
-  workspace: Workspace;
-  onClose: () => void;
-  onCreate: (name: string) => Promise<void>;
-}) {
-  const [name, setName] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  return (
-    <Modal title="New worktree" onClose={onClose}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          setBusy(true);
-          void onCreate(name.trim()).catch((cause) => {
-            setError(errorText(cause));
-            setBusy(false);
-          });
-        }}
-      >
-        <p>Create a separate branch and working copy for this change.</p>
-        <label>
-          Worktree name
-          <input
-            autoFocus
-            required
-            maxLength={100}
-            placeholder="What are you working on?"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        <div className="form-note">
-          <GitBranch size={14} />
-          <span>
-            Starts from the repository’s configured base branch on your paired computer.
-          </span>
-        </div>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        <footer>
-          <button type="button" className="quiet-button" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="primary-button" disabled={busy || !name.trim()}>
-            {busy ? 'Creating…' : 'Create worktree'}
-          </button>
-        </footer>
-      </form>
-    </Modal>
   );
 }
 function SettingsModal({
