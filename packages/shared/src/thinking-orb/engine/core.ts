@@ -4,7 +4,7 @@
 // alone. Plain 2D canvas fills only: no ctx.filter, no SVG filters, so
 // every mode renders identically in Chrome, Safari and Firefox.
 
-import type { Ctx2D } from './ctx';
+import type { Ctx2D } from './ctx.js';
 
 export interface Dot {
   x: number;

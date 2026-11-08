@@ -1,5 +1,6 @@
 /** The renderer never receives filesystem or process handles. */
 import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand } from '@lucidity/shared';
+import type { ToolMark } from '@lucidity/shared/chat-activity';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string };
@@ -23,6 +24,9 @@ export interface Message {
   text: string;
   provider?: Provider;
   at?: number;
+  live?: boolean;
+  stopped?: boolean;
+  tools?: ToolMark[];
 }
 export interface QueuedPrompt {
   id: string;

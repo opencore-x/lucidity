@@ -1,6 +1,6 @@
 # thinking-orb (native port)
 
-The dot-cloud animation engine in `engine/` and `presets.ts` is vendored
+The dot-cloud animation engine in `packages/shared/src/thinking-orb/engine/` and `presets.ts` is vendored
 from **thinking-orbs** by Jakub Antalik & Alex Brinza and is used under the
 MIT License.
 
@@ -9,7 +9,7 @@ MIT License.
 
 Only the rendering wrapper is ours: the web package draws to a DOM
 `<canvas>`, which does not exist in React Native. `skiaCtx.ts` re-implements
-the ~6-method slice of the Canvas 2D API the engine uses (`engine/ctx.ts`)
+the ~6-method slice of the Canvas 2D API the engine uses (the shared `Ctx2D` interface)
 on top of `@shopify/react-native-skia`, and `ThinkingOrb.tsx` swaps the
 web's `requestAnimationFrame` + `<canvas>` loop for a per-frame Skia
 `Picture`. The engine math is unmodified except for retyping its context

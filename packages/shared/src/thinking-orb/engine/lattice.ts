@@ -2,8 +2,8 @@
 // wave (listening). All draw a lat/long dot field with mode-specific
 // motion, then hand off to the shared z-sorted painter.
 
-import type { Dot, ModeDraw } from './types';
-import { angleDelta, hashD, makeProj, paint, radiusScale } from './core';
+import type { Dot, ModeDraw } from './types.js';
+import { angleDelta, hashD, makeProj, paint, radiusScale } from './core.js';
 
 // --- the shared solver heartbeat (rubik) ------------------------------
 // Rapid eased moves scramble, then replay in reverse (palindrome) so
@@ -48,12 +48,12 @@ function applyMoves(
   let [x, y, z] = pt3;
   let inActive = false;
   for (let i = 0; i < moves.length; i++) {
-    if (sc.amount[i] <= 0) continue;
-    const mv = moves[i];
+    if (sc.amount[i]! <= 0) continue;
+    const mv = moves[i]!;
     const coord = mv.axis === 0 ? x : mv.axis === 1 ? y : z;
     if (coord < mv.lo || coord >= mv.hi) continue;
     if (i === sc.active) inActive = true;
-    const a = mv.ang * sc.amount[i];
+    const a = mv.ang * sc.amount[i]!;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
     if (mv.axis === 0) {

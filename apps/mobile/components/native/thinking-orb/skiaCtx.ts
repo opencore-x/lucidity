@@ -5,7 +5,7 @@
 // byte-for-byte the same as it does on the web — Skia just replaces the
 // rasterizer. No WebGL, no per-mode rewrite.
 import { Skia, type SkCanvas, type SkPaint } from '@shopify/react-native-skia';
-import type { Ctx2D } from './engine/ctx';
+import type { Ctx2D } from '@lucidity/shared/thinking-orb';
 
 export class SkiaCtx2D implements Ctx2D {
   fillStyle = '#000';

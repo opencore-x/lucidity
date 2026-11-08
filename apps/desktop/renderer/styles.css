@@ -724,6 +724,11 @@ kbd {
   color: #8b969c;
   font-size: 11px;
 }
+.thinking-orb { display: block; width: 20px; height: 20px; flex-shrink: 0; }
+.chat-activity { display: flex; align-items: center; gap: 7px; min-height: 26px; color: var(--muted); font-size: 15px; }
+.tool-label, .tool-summary { font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; overflow-wrap: anywhere; color: var(--muted); }
+.tool-summary { margin-top: 8px; }
+.activity-elapsed { margin-left: auto; color: var(--muted); opacity: .5; font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; white-space: nowrap; }
 .activity {
   display: flex;
   align-items: center;
