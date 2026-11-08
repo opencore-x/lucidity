@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Monitor, LogIn } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
+import { Popover } from './Popover';
 
 const initial: ConnectionView = { auth: 'signed-out', connected: false, presence: null };
-export function ConnectionBar() {
+export function ConnectionBar({ compact = false }: { compact?: boolean }) {
   const [view, setView] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -27,7 +28,7 @@ export function ConnectionBar() {
         : view.presence?.daemonConnected ? `${computer} · ${view.presence.readOnly ? 'Viewing' : 'In control'}`
           : view.presence?.computer === null ? 'No computer paired' : `${computer} is offline`;
   const message = error || view.message;
-  return <div className="connection-bar" role="region" aria-label="Computer connection">
+  const controls = <div className="connection-bar" role="region" aria-label="Computer connection">
     <Monitor size={15} aria-hidden="true" />
     <div className="connection-description">
       <strong>{title}</strong>
@@ -41,4 +42,10 @@ export function ConnectionBar() {
       <button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Sign out</button>
     </>}
   </div>;
+  if (!compact) return controls;
+  const attention = !!message || !view.connected || !view.presence?.daemonConnected || view.presence.readOnly;
+  const state = message ? 'Connection needs attention' : !view.connected ? 'Connecting…'
+    : !view.presence?.daemonConnected ? 'Computer offline' : 'Viewing';
+  return <Popover label="Account and computer" className={attention ? 'connection-attention' : ''}
+    trigger={<><Monitor size={17} />{attention && <span role="status">{state}</span>}</>}>{controls}</Popover>;
 }

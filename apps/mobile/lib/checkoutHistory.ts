@@ -25,7 +25,7 @@ export async function loadWorkspaceHistory(
   while (page.nextBefore) {
     if (cursors.has(page.nextBefore)) throw new Error('Conversation history did not advance. Reconnect and try again.');
     cursors.add(page.nextBefore);
-    page = await fetch({ ...command, before: page.nextBefore });
+    page = await fetch({ ...command, open: undefined, before: page.nextBefore });
     if (page.checkout?.revision !== complete.checkout?.revision)
       throw new Error('This conversation was cleared while loading. Refresh its history.');
     complete.runs = [...(page.runs ?? []), ...complete.runs];

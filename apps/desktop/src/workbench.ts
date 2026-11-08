@@ -145,12 +145,36 @@ export class RemoteWorkbench {
     try { await operation; } finally { if (this.listing === operation) this.listing = undefined; }
   }
   private async loadList(): Promise<void> {
+    const epoch = this.epoch;
     const [repos, config, saved] = await Promise.all([
       this.request({ id: uuidv7(), kind: 'repos' }), this.request({ id: uuidv7(), kind: 'getConfig' }),
       this.command({ action: 'list' }),
     ]);
     if (repos.kind !== 'repos' || config.kind !== 'config') throw new Error('Update Lucidity on your paired computer to list repositories and worktrees.');
     this.repos = repos.repos; this.config = config.config;
+    // Older computers have no navigation metadata. Read history without opening
+    // conversations or starting work; keep every repository available in Open.
+    if (!saved.openedCheckouts) {
+      const pending = [...this.repos];
+      const opened: string[] = [];
+      let incomplete = false;
+      await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
+        for (let repo = pending.shift(); repo; repo = pending.shift()) {
+          try {
+            const history = await this.command({ action: 'history', repoId: repo.id, checkout: true });
+            if (history.runs?.length || history.legacyMessages?.length || history.checkout?.resume ||
+              (history.checkout?.revision && history.checkout.revision !== '0')) opened.push(repo.id);
+          } catch (error) {
+            if (epoch !== this.epoch || !this.ready) throw error;
+            // A failed read is not evidence that this repository has no saved work.
+            opened.push(repo.id);
+            incomplete = true;
+          }
+        }
+      }));
+      saved.openedCheckouts = opened;
+      if (incomplete) this.emit({ type: 'hostError', message: 'Some saved conversations could not be checked. Their repositories remain visible; open one to retry.' });
+    }
     this.applyList(saved);
     if (this.activeId) await this.history(this.entry(this.activeId));
   }
@@ -167,16 +191,17 @@ export class RemoteWorkbench {
       const old = this.entries.get(id);
       const root = this.config?.repos.find((r) => r.id === repo.id)?.path ?? repo.id;
       const workspace: Workspace = { id, repoId: repo.id, workerId: worker?.workerId,
-        name: `${repo.id} / ${worker?.title ?? 'Main'}`, path: worker ? '' : root, repoPath: root,
+        name: worker?.title ?? 'Main', path: worker ? '' : root, repoPath: root,
         mode: worker ? 'worktree' : 'in-place', branch: worker?.branch ?? repo.branch ?? '',
         baseBranch: (worker?.baseRef ?? '').replace(/^(?:refs\/remotes\/)?origin\//, '').replace(/^refs\/heads\//, ''), baseSha: worker?.baseSha ?? '', isolated: !!worker,
         provider: sessionProvider(worker?.resume) ?? this.config?.codeProvider ?? 'claude', permissionMode: 'auto',
         model: '', effort: this.config?.codeEffort, runCommand: '', sessions: {}, messages: [], queue: [], queuePaused: false, status: 'idle',
         ...old?.workspace,
+        opened: !!worker || !!old?.workspace.opened || !!saved.openedCheckouts?.includes(repo.id),
         writable: worker ? worker.state === 'ready' && !worker.setup : !!repo.allowInPlace,
       };
       workspace.branch = worker?.branch ?? repo.branch ?? workspace.branch;
-      workspace.name = `${repo.id} / ${worker?.title ?? 'Main'}`;
+      workspace.name = worker?.title ?? 'Main';
       if (old) { old.workspace = workspace; if (worker?.resume) old.resume = worker.resume; }
       else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume });
     };
@@ -191,19 +216,19 @@ export class RemoteWorkbench {
         this.entries.delete(id);
       }
     }
-    if (!this.activeId || !this.entries.has(this.activeId)) this.activeId = this.entries.keys().next().value;
+    if (!this.activeId || !this.entries.has(this.activeId)) this.activeId = [...this.entries.values()].find(entry => entry.workspace.opened)?.workspace.id;
     this.publish();
   }
-  private async history(entry: Conversation, older = false): Promise<void> {
+  private async history(entry: Conversation, older = false, open = false): Promise<void> {
     if (!this.ready) return;
-    if (entry.loading) { await entry.loading; if (!older) return; }
+    if (entry.loading) { await entry.loading; if (!older && !open) return; }
     if (older && !entry.workspace.nextBefore) return;
-    const operation = this.loadHistory(entry, older); entry.loading = operation; this.publish();
+    const operation = this.loadHistory(entry, older, open); entry.loading = operation; this.publish();
     try { await operation; } finally { if (entry.loading === operation) entry.loading = undefined; this.publish(); }
   }
-  private async loadHistory(entry: Conversation, older: boolean): Promise<void> {
+  private async loadHistory(entry: Conversation, older: boolean, open: boolean): Promise<void> {
     const before = older ? entry.workspace.nextBefore : undefined;
-    const saved = await this.command({ action: 'history', ...this.scope(entry), before });
+    const saved = await this.command({ action: 'history', ...this.scope(entry), before, ...(open ? { open: true } : {}) });
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
       for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
       entry.runs.clear(); entry.legacy = []; entry.resume = undefined;
@@ -283,7 +308,7 @@ export class RemoteWorkbench {
       const scope = frame.scope as Record<string, unknown>;
       if (scope.kind !== 'code' || typeof scope.repoId !== 'string' || (!scope.workerId && scope.mode !== 'in-place')) return;
       entry = this.entries.get(this.workspaceId(scope.repoId, typeof scope.workerId === 'string' ? scope.workerId : undefined));
-      if (entry) { this.runOwners.set(id, entry); this.scheduleHistory(entry); }
+      if (entry) { entry.workspace.opened = true; this.runOwners.set(id, entry); this.scheduleHistory(entry); }
     }
     if (!entry || !Number.isSafeInteger(frame.seq) || Number(frame.seq) < 1) return;
     const run = mergeRun(entry.runs.get(id), { requestId: id, prompt: '', frames: [frame], terminated: false });
@@ -356,7 +381,7 @@ export class RemoteWorkbench {
     if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
     const args = (input ?? {}) as Record<string, unknown>;
     const entry = this.entry(args.workspaceId);
-    if (method === 'activate') { this.activeId = entry.workspace.id; this.watchActive(); this.publish(); await this.history(entry); }
+    if (method === 'activate') { this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.history(entry, false, true); }
     else if (method === 'olderHistory') await this.history(entry, true);
     else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text); }
     else if (method === 'newTask') {

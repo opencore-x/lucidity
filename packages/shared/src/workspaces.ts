@@ -123,6 +123,8 @@ export const WorkspaceCommandSchema = z.object({
   checkout: z.boolean().optional(), revision: z.string().optional(),
   title: z.string().trim().min(1).max(200).optional(),
   brief: z.string().max(8000).optional(), before: z.string().optional(),
+  /** History navigation only: remember an explicitly opened Main conversation. */
+  open: z.boolean().optional(),
   settings: RepoSettingsSchema.optional(),
   provider: z.enum(['claude', 'codex']).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.optional(),
@@ -187,6 +189,8 @@ export const WorkspaceSnapshotSchema = z.object({
   desktopImportErrors: z.array(z.string()).optional(),
   /** Present only for complete lists, never history or other partial replies. */
   scope: z.object({ repoIds: z.array(z.string()), revision: z.number().int().nonnegative() }).optional(),
+  /** Main conversations opened on a client or containing saved work. List replies only. */
+  openedCheckouts: z.array(z.string()).optional(),
   operations: z.array(WorktreeOperationSchema).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.nullable().optional(),
   workers: z.array(WorkerWorkspaceSchema),

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
-import type { WorkspaceSnapshot } from '@lucidity/shared';
+import type { WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
 
 const snapshot = (revision: string): WorkspaceSnapshot => ({ workers: [],
   checkout: { repoId: 'repo', conversationId: 'main', revision },
@@ -25,4 +25,19 @@ test('history loads all pages in order and rejects a clear that races the next p
   assert.deepEqual(loaded.runs?.map((run) => run.requestId), ['earlier', 'run']);
   await assert.rejects(loadWorkspaceHistory(async () => snapshot('cleared'), { action: 'history' }, latest), /cleared while loading/);
   await assert.rejects(loadWorkspaceHistory(async () => latest, { action: 'history' }, latest), /did not advance/);
+});
+
+test('opening Main records navigation once without marking pagination as another open', async () => {
+  const commands: WorkspaceCommand[] = [];
+  await loadWorkspaceHistory(async command => {
+    commands.push(command);
+    return command.before ? snapshot('0') : { ...snapshot('0'), nextBefore: 'older' };
+  }, { action: 'history', checkout: true, repoId: 'repo', open: true });
+  assert.equal(commands[0]?.open, true);
+  assert.equal(commands[1]?.open, undefined);
+  commands.length = 0;
+  await loadWorkspaceHistory(async command => { commands.push(command); return snapshot('0'); },
+    { action: 'history', checkout: true, repoId: 'repo', open: true }, { ...snapshot('0'), nextBefore: 'older' });
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0]?.open, undefined, 'the already-fetched first page must not be replayed');
 });

@@ -19,17 +19,19 @@ async function until(condition: () => boolean) {
   for (let i = 0; i < 300; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
-async function fixture() {
+async function fixture(navigation = false) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>((resolve) => wss.once('listening', resolve));
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
   const port = address.port;
   const requests: RoomFrame[] = [], runs = new Map<string, WorkspaceRun>();
   const preferences = new Map<string, WorkspaceModelPreferences>();
+  const openedCheckouts = new Set(['repo']);
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
+  let failUnusedHistory = false;
   const presence = (readOnly = true) => ({ type: 'presence', readOnly, daemonConnected: true,
     runtime: { protocol: 1, features: ['workspace-io', 'desktop-import'], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
@@ -56,7 +58,7 @@ async function fixture() {
       const request = JSON.parse(raw.toString()); requests.push(request);
       const reply = (body: RoomFrame) => { if (socket.readyState === 1) socket.send(JSON.stringify({ requestId: request.id, ...body })); };
       if (request.t === 'ka') { reply({ t: 'kb' }); return; }
-      if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }] });
+      if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
       if (request.kind === 'getConfig') reply({ kind: 'config', config });
       if (request.kind === 'models') reply({ kind: 'models', provider: request.provider, models: [{ id: request.provider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
       if (request.kind === 'workspaces') {
@@ -64,10 +66,12 @@ async function fixture() {
         if (command.action === 'desktop-import-list') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImports: [], desktopImportErrors: [] } });
         else if (command.action === 'desktop-import') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImportResult: { sourceId: command.desktopImport.sourceId, repoId: 'repo', checkout: true, notices: ['Original files preserved'] } } });
         else if (command.action === 'history') {
-          const snapshot = structuredClone({ workers: [], runs: [...runs.values()], checkout: { repoId: 'repo', conversationId: 'checkout', revision: '0', resume: 'canonical-phone-session' } });
+          if (failUnusedHistory && command.repoId === 'unused') { reply({ type: 'error', message: 'History unavailable' }); return; }
+          if (navigation && command.open) openedCheckouts.add(command.repoId);
+          const snapshot = structuredClone({ workers: [], runs: command.repoId === 'repo' ? [...runs.values()] : [], checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume: 'canonical-phone-session' } : {}) } });
           const release = () => reply({ kind: 'workspaces', snapshot });
           if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
-        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers: [], scope: { repoIds: ['repo'], revision: 0 } } });
+        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers: [], scope: { repoIds: ['repo', 'unused'], revision: 0 }, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
           reply({ kind: 'workspaces', snapshot: { workers: [], modelPreferences: preferences.get(command.provider) ?? null } });
@@ -107,6 +111,7 @@ async function fixture() {
     return { client, workbench, events, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial,
+    failUnusedHistory: () => { failUnusedHistory = true; },
     holdAcceptance: () => { holdAcceptance = true; },
     holdHistory: (callback: (release: () => void) => void) => { holdHistory = callback; },
     switchComputer: () => { computer = 'host-two'; runs.clear(); broadcast(presence()); },
@@ -114,6 +119,41 @@ async function fixture() {
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
 }
+
+test('navigation separates saved work from the repository catalog, including older hosts', async () => {
+  for (const navigation of [false, true]) {
+    const f = await fixture(navigation);
+    try {
+      const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+      const entries = d.workbench.snapshot.workspaces;
+      assert.equal(entries.find(w => w.repoId === 'repo')?.opened, true);
+      const unused = entries.find(w => w.repoId === 'unused')!;
+      assert.equal(unused.opened, false);
+      assert.equal(unused.name, 'Main');
+      assert.equal(f.requests.some(r => r.kind === 'code'), false);
+      await d.workbench.call('activate', { workspaceId: unused.id });
+      assert.equal(d.workbench.snapshot.workspaces.find(w => w.id === unused.id)?.opened, true);
+      assert.ok(f.requests.some(r => r.kind === 'workspaces' && (r.command as any).repoId === 'unused' && (r.command as any).open));
+      if (navigation) {
+        const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
+        assert.equal(second.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')?.opened, true);
+      }
+      assert.equal(f.requests.some(r => r.kind === 'code'), false, 'navigation never executes a prompt');
+    } finally { await f.close(); }
+  }
+});
+
+test('one unreadable legacy conversation cannot hide the rest of the computer', async () => {
+  const f = await fixture();
+  try {
+    f.failUnusedHistory();
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    assert.match(d.current().messages.map(m => m.text).join('\n'), /Saved answer from mobile/);
+    assert.equal(d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')?.opened, true);
+    assert.ok(d.events.some(event => event.type === 'hostError' && event.message.includes('could not be checked')));
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+  } finally { await f.close(); }
+});
 
 test('desktop restores mobile history, waits for durable acceptance, and never supplies a stale session', async () => {
   const f = await fixture();

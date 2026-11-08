@@ -57,6 +57,8 @@ export interface Workspace {
   historyLoading?: boolean;
   canSend?: boolean;
   toolsAvailable?: boolean;
+  /** Catalog entries stay available to Open, without filling the sidebar. */
+  opened?: boolean;
   reviewRequestId?: string;
 }
 export interface Approval {
@@ -217,6 +219,7 @@ export interface Requests {
 }
 export type RequestMethod = keyof Requests;
 export type HostEvent =
+  | { type: 'openRepository' }
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'prepareClose' }
   | { type: 'snapshot'; snapshot: Snapshot }
