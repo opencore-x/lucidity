@@ -162,11 +162,7 @@ function FileTree({
   const [expanded, setExpanded] = useState<Set<string>>(
     () =>
       new Set(
-        depth === 0
-          ? nodes
-              .filter((n) => ['src', 'app', 'renderer'].includes(n.name))
-              .map((n) => n.path)
-          : [],
+        depth === 0 ? ['src', 'app', 'renderer'] : [],
       ),
   );
   return (
@@ -238,6 +234,8 @@ export function App() {
   const [files, setFiles] = useState<string[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [changes, setChanges] = useState<Changes>();
+  const [fileStatus, setFileStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [fileError, setFileError] = useState('');
   const [view, setView] = useState<'files' | 'changes' | 'search'>('files');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
   const [diff, setDiff] = useState<FileDiff>();
@@ -366,7 +364,6 @@ export function App() {
     }
   }, [ui]);
   useEffect(() => {
-    if (!wsId || !ws?.toolsAvailable) return;
     let stale = false;
     let polling = false;
     followChat.current = true;
@@ -375,11 +372,15 @@ export function App() {
     setDelivery(false);
     setModal((current) => current === 'settings' || current === 'review' ? null : current);
     setFiles([]);
+    setTruncated(false);
     setChanges(undefined);
+    setFileStatus('loading');
+    setFileError('');
     setDiff(undefined);
     setEditorView('files');
     setFilter('');
     setCompare(false);
+    if (!wsId || !ws?.toolsAvailable) return;
     const refresh = async () => {
       if (polling) return;
       polling = true;
@@ -397,9 +398,11 @@ export function App() {
         );
         setTruncated(index.truncated);
         setChanges(status);
+        setFileStatus('ready');
+        setFileError('');
         await refreshBuffers(wsId);
       } catch (cause) {
-        if (!stale) setError(errorText(cause));
+        if (!stale) { setFileStatus('error'); setFileError(errorText(cause)); }
       } finally {
         polling = false;
       }
@@ -412,9 +415,9 @@ export function App() {
     };
   }, [wsId, ws?.toolsAvailable]);
   useEffect(() => {
-    if (!wsId || !selected || !ready) return;
+    if (!wsId || !selected || !ready || !ws?.toolsAvailable) return;
     void act(() => openBuffer(wsId, selected));
-  }, [wsId, selected, ready]);
+  }, [wsId, selected, ready, ws?.toolsAvailable]);
   useEffect(() => {
     if (content === 'conversation' && followChat.current)
       messagesEnd.current?.scrollIntoView({ block: 'end' });
@@ -822,7 +825,7 @@ export function App() {
                       <button
                         className="text-button"
                         onClick={() => void act(() => saveBuffer(buffer.key))}
-                        disabled={!dirty(buffer) || buffer.saving}
+                        disabled={!dirty(buffer) || buffer.saving || !ws.toolsAvailable || !ws.writable}
                       >
                         {buffer.saving ? (
                           'Saving…'
@@ -887,12 +890,12 @@ export function App() {
                       <div className="editor-empty">
                         <GitCompareArrows size={28} />
                         <h2>
-                          {changes?.files.length
+                          {!ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changes.files.length
                             ? 'See what changed.'
                             : 'A clean working tree.'}
                         </h2>
                         <p>
-                          {changes?.files.length
+                          {!ws.toolsAvailable ? 'Update Lucidity on your paired computer to use files, Git and terminals.' : !changes ? 'Waiting for your paired computer to report changes.' : changes.files.length
                             ? 'Choose a file in Changes to review its diff.'
                             : 'Your edits and the agent’s changes will appear here.'}
                         </p>
@@ -1319,11 +1322,12 @@ export function App() {
                   onClick={() => setView('changes')}
                 >
                   <GitCompareArrows size={13} /> Changes{' '}
-                  <span className="count">{changes?.files.length || 0}</span>
+                  {changes && fileStatus === 'ready' && <span className="count">{changes.files.length}</span>}
                 </button>
                 <div className="spacer" />
                 <IconButton
                   label="Search in files · ⌘⇧F"
+                  disabled={!ws.toolsAvailable}
                   onClick={() => setView('search')}
                   active={view === 'search'}
                 >
@@ -1331,12 +1335,13 @@ export function App() {
                 </IconButton>
                 <IconButton
                   label="New file"
+                  disabled={!ws.toolsAvailable || !ws.writable}
                   onClick={() => setFileAction({ kind: 'create', path: '' })}
                 >
                   <Plus size={13} />
                 </IconButton>
               </div>
-              {view !== 'search' && (
+              {view !== 'search' && ws.toolsAvailable && (
                 <div className="file-filter">
                   <Search size={13} />
                   <input
@@ -1349,7 +1354,10 @@ export function App() {
                 </div>
               )}
               <div className="file-list">
-                {view === 'search' && wsId ? (
+                {ws.toolsAvailable && fileError && <p className="sidebar-empty" role="status">{fileError}{changes ? ' Showing the last received files.' : ''}</p>}
+                {!ws.toolsAvailable ? <p className="sidebar-empty" role="status">Update Lucidity on your paired computer to use files, Git and terminals.</p>
+                : fileStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading files and changes…</p>
+                : view === 'search' && wsId ? (
                   <SearchPanel
                     key={wsId}
                     workspaceId={wsId}
@@ -1391,16 +1399,17 @@ export function App() {
                       </button>
                     ))
                 ) : (
-                  <p className="sidebar-empty">Your working tree is clean.</p>
+                  <p className="sidebar-empty">{fileStatus === 'ready' && changes ? 'Your working tree is clean.' : 'Git status unavailable.'}</p>
                 )}
                 {truncated && (
                   <p className="sidebar-empty">Showing the first 15,000 files.</p>
                 )}
               </div>
-              {view === 'changes' && (
+              {view === 'changes' && ws.toolsAvailable && (
                 <div className="change-actions">
                   <button
                     className="quiet-button"
+                    disabled={!ws.writable || fileStatus !== 'ready'}
                     onClick={() => setDelivery(true)}
                   >
                     Commit & delivery…
