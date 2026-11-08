@@ -68,6 +68,11 @@ export class WorkspaceRegistry {
   snapshot(repoId?: string): WorkspaceSnapshot {
     const repoIds = this.repos().map(r => r.id).filter(id => !repoId || id === repoId);
     return { workers: this.list(repoId), scope: { repoIds, revision: this.revision() },
+      openedCheckouts: repoIds.filter(id => {
+        const conversation = conversationKey({ kind: 'code', repoId: id, mode: 'in-place' });
+        return this.store.get('opened-checkouts', conversation) || this.store.get('checkout-conversations', conversation) ||
+          this.store.lastCommand(conversation);
+      }),
       operations: this.store.list<SavedOperation>('worktree-operations')
         .filter(op => repoIds.includes(op.repoId)).filter((op, index, all) => op.state === 'waiting' || op.state === 'running' || index >= all.length - 100).map(({ force: _, ...op }) => op) };
   }
@@ -601,6 +606,10 @@ export class WorkspaceRegistry {
     const conversationId = conversationKey({ kind: 'code', repoId: command.repoId, mode: 'in-place' });
     if (!['history', 'import', 'clear-history'].includes(command.action))
       throw new Error('Main checkout supports history, import and clear.');
+    if (command.action === 'history' && command.open && !command.before && !this.store.get('opened-checkouts', conversationId)) {
+      this.store.set('opened-checkouts', conversationId, true);
+      this.changed();
+    }
     const saved = () => this.store.get<SavedCheckout>('checkout-conversations', conversationId) ?? { revision: '0' };
     if (command.action !== 'history') {
       this.store.transaction(() => {

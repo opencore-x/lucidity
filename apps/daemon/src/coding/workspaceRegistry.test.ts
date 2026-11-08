@@ -114,6 +114,33 @@ test('Main history imports once, rebuilds after restart and stays separate from 
   } finally { f.close(); }
 });
 
+test('opened Main conversations survive devices and restart without creating a turn', async () => {
+  const f = fixture();
+  try {
+    assert.deepEqual(f.registry.snapshot().openedCheckouts, []);
+    await f.registry.command({ action: 'history', checkout: true, repoId: 'repo' });
+    assert.deepEqual(f.registry.snapshot().openedCheckouts, [], 'background history is not navigation');
+    let updates = 0;
+    f.registry.subscribe(() => updates++);
+    const history = await f.registry.command({ action: 'history', checkout: true, repoId: 'repo', open: true });
+    await f.registry.command({ action: 'history', checkout: true, repoId: 'repo', open: true });
+    assert.equal(updates, 1);
+    assert.deepEqual(history.runs, []);
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.deepEqual(restarted.snapshot().openedCheckouts, ['repo']);
+    assert.deepEqual(restarted.snapshot('other-repository').openedCheckouts, []);
+    assert.equal(f.store.lastCommand(history.checkout!.conversationId), undefined);
+  } finally { f.close(); }
+});
+
+test('existing Main work is discoverable without opening every configured repository', async () => {
+  const f = fixture();
+  try {
+    f.store.accept({ id: uuidv7(), kind: 'code', senderKind: 'human', mode: 'in-place', repoId: 'repo', prompt: 'Saved mobile work', stream: true });
+    assert.deepEqual(f.registry.snapshot().openedCheckouts, ['repo']);
+  } finally { f.close(); }
+});
+
 test('review continuation cannot move to a repointed repository after admission or restart', async () => {
   const f = fixture();
   try {

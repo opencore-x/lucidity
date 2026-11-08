@@ -19,7 +19,7 @@ export async function loadWorkspaceHistory(
   command: WorkspaceCommand,
   initial?: WorkspaceSnapshot,
 ): Promise<WorkspaceSnapshot> {
-  let page = initial ?? await fetch(command);
+  let page = initial ?? await fetch({ ...command, ...(command.checkout && command.action === 'history' && !command.before ? { open: true } : {}) });
   const complete = { ...page, runs: [...(page.runs ?? [])] };
   const cursors = new Set<string>();
   while (page.nextBefore) {

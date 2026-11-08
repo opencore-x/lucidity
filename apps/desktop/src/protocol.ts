@@ -57,6 +57,8 @@ export interface Workspace {
   historyLoading?: boolean;
   canSend?: boolean;
   toolsAvailable?: boolean;
+  /** Catalog entries stay available to Open, without filling the sidebar. */
+  opened?: boolean;
   reviewRequestId?: string;
 }
 export interface Approval {
