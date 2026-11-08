@@ -392,7 +392,7 @@ export function App() {
     setCompare(false);
     if (!wsId || !ws?.toolsAvailable) return;
     const refresh = async () => {
-      if (polling) return;
+      if (polling || document.hidden) return;
       polling = true;
       try {
         const [index, status] = await Promise.all([
@@ -418,10 +418,13 @@ export function App() {
       }
     };
     void refresh();
-    const timer = setInterval(() => void refresh(), 2500);
+    const timer = setInterval(() => void refresh(), 10_000);
+    const onVisible = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       stale = true;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [wsId, ws?.toolsAvailable]);
   useEffect(() => {
@@ -481,6 +484,7 @@ export function App() {
     if (!wsId || editorView !== 'changes' || !diff) return;
     let stale = false;
     const timer = setInterval(() => {
+      if (document.hidden) return;
       void api
         .request('diff', { workspaceId: wsId, path: diff.path })
         .then((next) => {
@@ -492,7 +496,7 @@ export function App() {
             );
         })
         .catch(() => {});
-    }, 2500);
+    }, 10_000);
     return () => {
       stale = true;
       clearInterval(timer);

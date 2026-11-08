@@ -286,7 +286,8 @@ app.whenReady().then(async () => {
       openBrowser: openExternal,
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
-    workbench = new RemoteWorkbench(connection, broadcast);
+    workbench = new RemoteWorkbench(connection, broadcast,
+      () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized());
     await connection.start();
     await createWindow();
   } catch (error) {

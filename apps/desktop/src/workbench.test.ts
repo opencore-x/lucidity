@@ -126,6 +126,30 @@ async function fixture(navigation = false) {
   };
 }
 
+test('initial history loads visibly but refreshing saved history keeps the composer available', async () => {
+  const f = await fixture(true);
+  try {
+    let release: (() => void) | undefined;
+    f.holdHistory(value => { release = value; });
+    const d = f.desktop();
+    await until(() => !!release);
+    assert.equal(d.current().historyLoading, true);
+    assert.equal(d.current().canSend, false);
+    release!();
+    await until(() => !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    release = undefined;
+    f.holdHistory(value => { release = value; });
+    const refreshing = d.workbench.call('chooseRepository');
+    await until(() => !!release);
+    assert.equal(d.current().historyLoading, false);
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+    release!(); await refreshing;
+    assert.equal(d.current().canSend, true);
+  } finally { await f.close(); }
+});
+
 test('navigation separates saved work from the repository catalog, including older hosts', async () => {
   for (const navigation of [false, true]) {
     const f = await fixture(navigation);
