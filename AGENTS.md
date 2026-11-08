@@ -35,4 +35,6 @@ do not turn hypotheses into requirements. Use Lucidity's automation tools to rea
 saved design runs and feedback before continuing a run from another client.
 See [docs/deck-designer.md](docs/deck-designer.md) for setup and the review workflow.
 
+For Lucidity Code desktop UI work, also inspect the dated [Conductor screenshot reference](docs/design-references/conductor.md) before changing the layout. Keep Lucidity branding and mobile terminology while simplifying the interface.
+
 For native implementation or review, also read [docs/ui-review-lessons.md](docs/ui-review-lessons.md) and update it when a review reveals a repeatable mistake.

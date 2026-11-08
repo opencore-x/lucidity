@@ -6,6 +6,10 @@ I caught these mistakes while reviewing the recovery and saved-workflow screens 
 
 The 8 November desktop review caught “Workspaces” and “New task” where mobile uses “Worktrees” and “New worktree”. Follow the [mobile Code menu](../apps/mobile/lib/worktree-menu.ts): Repositories, Main, Worktrees and New worktree. Use conversation for the chat and working folder for a filesystem path. Check Main and isolated worktrees separately, including settings, empty states, tooltips, dialogs and error messages. Internal protocol names do not determine product labels.
 
+## Review the real host's unavailable states
+
+The 8 November [Conductor comparison](design-references/conductor.md) found that Lucidity's paired computer could load conversations but did not advertise the new editor/Git/terminal capability. Files stayed blank and Changes claimed the tree was clean; only Terminal explained that the computer needed an update. The earlier fixture supplied every capability and missed this state. Treat unknown Git status separately from a clean result, show the missing capability beside its tools, and test a connected older host alongside a fully capable fixture. This finding remains open; the screenshot reference does not fix it or authorize a daemon update.
+
 ## Review iPad presentation and rotation independently
 
 The 30 October task review showed that a medium sheet leaves little room for task content on iPad. Task details now use a full-screen presentation with a separately scrolling properties sidebar in portrait and landscape; the iPhone keeps its expandable sheet. Check the smallest supported tablet width, explicit Close and parent navigation, native menus, read-only controls and keyboard avoidance. A successful phone check does not establish the tablet layout.
