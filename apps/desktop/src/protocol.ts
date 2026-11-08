@@ -219,6 +219,7 @@ export interface Requests {
 }
 export type RequestMethod = keyof Requests;
 export type HostEvent =
+  | { type: 'openRepository' }
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'prepareClose' }
   | { type: 'snapshot'; snapshot: Snapshot }

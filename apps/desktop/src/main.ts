@@ -235,17 +235,9 @@ app.whenReady().then(async () => {
         label: 'File',
         submenu: [
           {
-            label: 'Refresh Repositories',
+            label: 'Open Repository…',
             accelerator: 'CmdOrCtrl+O',
-            click: () =>
-              void openRepository()
-                .then((snapshot) => {
-                  if (snapshot)
-                    broadcast({ type: 'snapshot', snapshot: snapshot as any });
-                })
-                .catch((error) =>
-                  dialog.showErrorBox('Cannot open repository', String(error)),
-                ),
+            click: () => broadcast({ type: 'openRepository' }),
           },
           { type: 'separator' },
           { role: 'close' },

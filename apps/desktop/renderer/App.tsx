@@ -61,6 +61,7 @@ import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
 import { RunReview } from './RunReview';
 import { LegacyImport } from './LegacyImport';
+import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
 
 const statusLabel: Record<Workspace['status'], string> = {
   idle: 'Idle',
@@ -80,6 +81,9 @@ interface UIState {
   sidebarWidth: number;
   explorerWidth: number;
   terminalHeight: number;
+  collapsedRepos: Record<string, boolean>;
+  opened: string[];
+  activeWorkspace?: string;
 }
 const defaultUI: UIState = {
   tabs: {},
@@ -89,9 +93,11 @@ const defaultUI: UIState = {
   left: true,
   right: true,
   content: {},
-  sidebarWidth: 220,
+  sidebarWidth: 250,
   explorerWidth: 280,
   terminalHeight: 210,
+  collapsedRepos: {},
+  opened: [],
 };
 function readUI(): UIState {
   try {
@@ -242,7 +248,7 @@ export function App() {
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
   const [modal, setModal] = useState<
-    'task' | 'settings' | 'review' | 'import' | null
+    'task' | 'settings' | 'review' | 'import' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
   const [fileAction, setFileAction] = useState<FileAction>();
@@ -277,7 +283,7 @@ export function App() {
   const diffRequest = useRef(0);
   const ws =
     snapshot?.workspaces.find((w) => w.id === snapshot.activeId) ||
-    snapshot?.workspaces[0];
+    snapshot?.workspaces.find((w) => w.opened !== false);
   const wsId = ws?.id;
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
@@ -325,6 +331,7 @@ export function App() {
     }
     const unsubscribe = api.subscribe((event) => {
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
+      if (event.type === 'openRepository') void openRepo();
       if (event.type === 'hostError') setError(event.message);
       if (event.type === 'prepareClose')
         void (async () => {
@@ -344,6 +351,9 @@ export function App() {
       await initializeBuffers(setError);
       const state = await api.request('snapshot', undefined);
       setSnapshot(state);
+      const previous = latestUI.current.activeWorkspace;
+      if (previous && previous !== state.activeId && state.workspaces.some(item => item.id === previous))
+        setSnapshot(await api.request('activate', { workspaceId: previous }));
       setReady(true);
     });
     return unsubscribe;
@@ -365,7 +375,7 @@ export function App() {
     setFileAction(undefined);
     setSplitPath(undefined);
     setDelivery(false);
-    setModal((current) => (current === 'import' ? current : null));
+    setModal((current) => current === 'settings' || current === 'review' ? null : current);
     setFiles([]);
     setChanges(undefined);
     setDiff(undefined);
@@ -507,8 +517,18 @@ export function App() {
     });
   }
   async function openRepo() {
+    setModal('repositories');
     const state = await act(() => api.request('chooseRepository', undefined));
     if (state) setSnapshot(state);
+  }
+  async function activateWorkspace(item: Workspace) {
+    const state = await act(() => api.request('activate', { workspaceId: item.id }));
+    if (!state) return false;
+    setSnapshot(state);
+    setUI(current => ({ ...current, activeWorkspace: item.id,
+      opened: [...new Set([...current.opened, item.id])],
+      collapsedRepos: { ...current.collapsedRepos, [repositoryId(item)]: false } }));
+    return true;
   }
   async function selectDiff(file: string) {
     if (!wsId) return;
@@ -583,46 +603,35 @@ export function App() {
       className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''}`}
     >
       <header className="titlebar">
-        <div className="brand">
-          <BrandMark />
-          <strong>
-            Lucidity <span>Code</span>
-          </strong>
-        </div>
+        <div className="brand" title="Lucidity Code"><BrandMark size={23} /><strong>Lucidity</strong></div>
         <div className="titlebar-center">
-          {ws ? (
-            <>
-              <GitBranch size={12} />
-              <span>{changes?.branch || ws.branch}</span>
-            </>
-          ) : (
-            'A place for your code'
-          )}
+          {ws ? <>
+            <button className="breadcrumb-repository" title={repositoryId(ws)} onClick={() => void openRepo()}>{repositoryName(ws)}</button>
+            <ChevronRight size={14} />
+            <strong title={`${worktreeName(ws)} · ${changes?.branch || ws.branch}`}>{worktreeName(ws)}</strong>
+          </> : <span>Lucidity Code</span>}
         </div>
         <div className="window-actions">
-          <IconButton
-            label="Toggle worktrees · ⌘B"
-            onClick={() => updateUI({ left: !ui.left })}
-          >
-            {ui.left ? (
-              <PanelLeftClose size={16} />
-            ) : (
-              <PanelLeftOpen size={16} />
-            )}
+          {ws && <>
+            {ws.status !== 'idle' && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
+            <IconButton label="Run project" disabled={!ws.toolsAvailable} onClick={() => {
+              if (!ws.runCommand) setModal('settings');
+              else void act(async () => {
+                await api.request('run', { workspaceId: ws.id });
+                setTerminalKind('run'); setRunVersion(current => current + 1); updateUI({ terminal: true });
+              });
+            }}><Play size={15} /></IconButton>
+            <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
+          </>}
+          <ConnectionBar compact />
+          <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
+            {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
           </IconButton>
-          <IconButton
-            label="Toggle files · ⌘⌥B"
-            onClick={() => updateUI({ right: !ui.right })}
-          >
-            {ui.right ? (
-              <PanelRightClose size={16} />
-            ) : (
-              <PanelRightOpen size={16} />
-            )}
+          <IconButton label="Toggle files · ⌘⌥B" onClick={() => updateUI({ right: !ui.right })}>
+            {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
           </IconButton>
         </div>
       </header>
-      <ConnectionBar />
       {error && (
         <div className="error-banner" role="alert">
           <span>{error}</span>
@@ -634,75 +643,16 @@ export function App() {
       <div className="workspace-layout">
         {ui.left && (
           <aside className="sidebar">
-            <div className="project-heading">
-              <span className="project-icon">
-                <Code2 size={18} />
-              </span>
-              <div>
-                <strong>
-                  {ws ? ws.repoPath.split(/[\\/]/).pop() : 'Repositories'}
-                </strong>
-                <span>On your paired computer</span>
-              </div>
-              <IconButton
-                label="Refresh repositories"
-                onClick={() => void openRepo()}
-              >
-                <FolderOpen size={15} />
-              </IconButton>
-            </div>
-            <div className="section-heading">
-              <span className="section-label">Worktrees</span>
-              <span className="count">{snapshot?.workspaces.length || 0}</span>
-              <div className="spacer" />
-              <IconButton label="Import old desktop work" onClick={() => setModal('import')}><FolderInput size={15} /></IconButton>
-              <IconButton label="New worktree" onClick={() => setModal('task')}>
-                <Plus size={15} />
-              </IconButton>
-            </div>
-            <div className="workspace-list">
-              {snapshot?.workspaces.map((item) => (
-                <button
-                  className={`workspace-row ${item.id === wsId ? 'selected' : ''}`}
-                  key={item.id}
-                  onClick={() =>
-                    void act(async () =>
-                      setSnapshot(
-                        await api.request('activate', { workspaceId: item.id }),
-                      ),
-                    )
-                  }
-                >
-                  <span className={`workspace-dot ${item.status}`} />
-                  <div>
-                    <strong>{item.name}</strong>
-                    <span>
-                      {item.id === wsId
-                        ? statusLabel[item.status]
-                        : item.branch}
-                    </span>
-                  </div>
-                  {item.isolated && <GitBranch size={12} />}
-                </button>
-              ))}
-            </div>
-            <button
-              className="new-task"
-              disabled={!ws}
-              onClick={() => setModal('task')}
-            >
-              <Plus size={14} /> New worktree <span>Isolated branch</span>
-            </button>
+            <RepositorySidebar
+              workspaces={(snapshot?.workspaces || []).map(item => ui.opened.includes(item.id) ? { ...item, opened: true } : item)}
+              selected={wsId} collapsed={ui.collapsedRepos}
+              onToggle={repo => setUI(current => ({ ...current, collapsedRepos: { ...current.collapsedRepos, [repo]: !current.collapsedRepos[repo] } }))}
+              onSelect={item => void activateWorkspace(item)}
+              onNew={item => void activateWorkspace(item).then(ok => { if (ok) setModal('task'); })}
+              onBrowse={() => void openRepo()}
+            />
             <footer className="sidebar-footer">
-              <span className="local-dot" />
-              <span>Paired computer</span>
-              <div className="spacer" />
-              <IconButton
-                label={ws?.isolated ? 'Worktree settings' : 'Main settings'}
-                onClick={() => setModal('settings')}
-              >
-                <Settings2 size={15} />
-              </IconButton>
+              <button className="sidebar-import" onClick={() => setModal('import')}><FolderInput size={15} /> Import desktop work</button>
             </footer>
           </aside>
         )}
@@ -717,39 +667,7 @@ export function App() {
           />
         )}
         <main className="main-area">
-          <header className="workspace-header">
-            <div>
-              <div className="eyebrow">
-                {ws ? (ws.isolated ? 'Worktree' : 'Main') : 'Repository'}
-              </div>
-              <h1>{ws?.name || 'Choose a repository'}</h1>
-            </div>
-            <div className="spacer" />
-            {ws && (
-              <>
-                <span className={`status-label ${ws.status}`}>
-                  <span className={`workspace-dot ${ws.status}`} />
-                  {statusLabel[ws.status]}
-                </span>
-                <button
-                  className="quiet-button"
-                  onClick={() => {
-                    if (!ws.runCommand) setModal('settings');
-                    else {
-                      void act(async () => {
-                        await api.request('run', { workspaceId: ws.id });
-                        setTerminalKind('run');
-                        setRunVersion((current) => current + 1);
-                        updateUI({ terminal: true });
-                      });
-                    }
-                  }}
-                >
-                  <Play size={13} /> Run
-                </button>
-              </>
-            )}
-          </header>
+
           {!ws ? (
             <div className="welcome">
               <div className="welcome-mark"><BrandMark size={56} /></div>
@@ -765,7 +683,7 @@ export function App() {
                 disabled={!ready}
               >
                 <FolderOpen size={16} />
-                Load repositories
+                Open repository
               </button>
               <div className="welcome-footnote">
                 Files and commands stay on your paired computer.
@@ -852,7 +770,7 @@ export function App() {
               </div>
               <div className="editor-column" hidden={content !== 'editor'}>
                 <div className="breadcrumbs">
-                  <span>{ws.name}</span>
+                  <span>{worktreeName(ws)}</span>
                   <ChevronRight size={11} />
                   <span>
                     {editorView === 'changes'
@@ -1111,20 +1029,7 @@ export function App() {
                 aria-label="Conversation"
                 hidden={content !== 'conversation'}
               >
-                <header className="chat-header">
-                  <span className="agent-mark"><BrandMark size={14} /></span>
-                  <strong>Agent</strong>
-                  <span className="muted">
-                    {ws.provider === 'codex' ? 'Codex' : 'Claude'}
-                  </span>
-                  <div className="spacer" />
-                  <IconButton
-                    label="Agent settings"
-                    onClick={() => setModal('settings')}
-                  >
-                    <MoreHorizontal size={17} />
-                  </IconButton>
-                </header>
+
                 <div
                   className="messages"
                   onScroll={(event) => {
@@ -1571,6 +1476,8 @@ export function App() {
           </IconButton>
         </div>
       )}
+      {modal === 'repositories' && <RepositoryPicker workspaces={snapshot?.workspaces || []}
+        onClose={() => setModal(null)} onSelect={item => void activateWorkspace(item).then(ok => { if (ok) setModal(null); })} />}
       {fileAction && ws && (
         <FileActionModal
           workspaceId={ws.id}
