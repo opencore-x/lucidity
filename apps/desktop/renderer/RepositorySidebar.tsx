@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, FolderOpen, GitBranch, Plus, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
 
@@ -11,8 +11,9 @@ export function worktreeName(workspace: Workspace) {
   return workspace.name.startsWith(prefix) ? workspace.name.slice(prefix.length) : workspace.name;
 }
 
-export function RepositorySidebar({ workspaces, selected, collapsed, onToggle, onSelect, onNew, onBrowse }: {
+export function RepositorySidebar({ workspaces, selected, collapsed, creatingRepository, onToggle, onSelect, onNew, onBrowse }: {
   workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
+  creatingRepository?: string;
   onToggle: (repo: string) => void; onSelect: (workspace: Workspace) => void;
   onNew: (workspace: Workspace) => void; onBrowse: () => void;
 }) {
@@ -36,13 +37,15 @@ export function RepositorySidebar({ workspaces, selected, collapsed, onToggle, o
         const main = items.find(item => !item.isolated) || items[0];
         const expanded = !collapsed[id];
         return <section className="repository-group" key={id}>
-          <div className="repository-row">
+          <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className="repository-toggle" title={id} aria-expanded={expanded} onClick={() => onToggle(id)}>
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               <span>{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
               {!expanded && items.some(item => item.status !== 'idle') && <i className="workspace-dot running" aria-label="Work needs attention" />}
             </button>
-            <IconButton label={`New worktree in ${name}`} onClick={() => onNew(main)}><Plus size={15} /></IconButton>
+            <IconButton label={`New worktree in ${name}`} disabled={!!creatingRepository} onClick={() => onNew(main)}>
+              {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
+            </IconButton>
           </div>
           {expanded && <div className="repository-worktrees">
             {[...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item =>

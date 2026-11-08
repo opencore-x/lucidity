@@ -387,9 +387,10 @@ export class RemoteWorkbench {
     else if (method === 'newTask') {
       this.requireControl();
       const workerId = uuidv7();
-      const saved = await this.command({ action: 'create', repoId: entry.workspace.repoId, workerId, title: String(args.name ?? '') });
+      const saved = await this.command({ action: 'create', repoId: entry.workspace.repoId, workerId });
       this.applyList(saved); const worker = saved.workers.find((item) => item.workerId === workerId);
-      if (worker) { this.activeId = this.workspaceId(worker.repoId, worker.workerId); await this.history(this.entry(this.activeId)); }
+      if (!worker) throw new Error('The computer did not confirm this worktree. Refresh repositories before trying again.');
+      this.activeId = this.workspaceId(worker.repoId, worker.workerId); await this.history(this.entry(this.activeId));
     } else if (method === 'providerModels') {
       const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider });
       if (response.kind !== 'models') throw new Error('The computer could not load models.');

@@ -4,7 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
-import type { WorkspaceRun, WorkspaceModelPreferences } from '@lucidity/shared';
+import type { WorkspaceRun, WorkspaceModelPreferences, WorkerWorkspace } from '@lucidity/shared';
 import { RemoteWorkbench } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
@@ -27,6 +27,7 @@ async function fixture(navigation = false) {
   const requests: RoomFrame[] = [], runs = new Map<string, WorkspaceRun>();
   const preferences = new Map<string, WorkspaceModelPreferences>();
   const openedCheckouts = new Set(['repo']);
+  const workers: WorkerWorkspace[] = [];
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
@@ -68,10 +69,15 @@ async function fixture(navigation = false) {
         else if (command.action === 'history') {
           if (failUnusedHistory && command.repoId === 'unused') { reply({ type: 'error', message: 'History unavailable' }); return; }
           if (navigation && command.open) openedCheckouts.add(command.repoId);
-          const snapshot = structuredClone({ workers: [], runs: command.repoId === 'repo' ? [...runs.values()] : [], checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume: 'canonical-phone-session' } : {}) } });
+          const snapshot = structuredClone({ workers, runs: command.repoId === 'repo' && !command.workerId ? [...runs.values()] : [], ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume: 'canonical-phone-session' } : {}) } } : {}) });
           const release = () => reply({ kind: 'workspaces', snapshot });
           if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
-        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers: [], scope: { repoIds: ['repo', 'unused'], revision: 0 }, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
+        } else if (command.action === 'create') {
+          workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
+            brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
+            createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+          reply({ kind: 'workspaces', snapshot: { workers } });
+        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 }, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
           reply({ kind: 'workspaces', snapshot: { workers: [], modelPreferences: preferences.get(command.provider) ?? null } });
@@ -141,6 +147,37 @@ test('navigation separates saved work from the repository catalog, including old
       assert.equal(f.requests.some(r => r.kind === 'code'), false, 'navigation never executes a prompt');
     } finally { await f.close(); }
   }
+});
+
+test('new worktrees use the paired computer sequence and preserve Main without running a prompt', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const main = d.current();
+    await assert.rejects(d.workbench.call('newTask', { workspaceId: main.id }), /Use on this device/);
+    assert.equal(f.requests.some(r => r.kind === 'workspaces' && (r.command as any).action === 'create'), false);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    for (const name of ['Worktree 7', 'Worktree 8']) {
+      const next = await d.workbench.call('newTask', { workspaceId: main.id }) as Snapshot;
+      const active = next.workspaces.find(w => w.id === next.activeId)!;
+      assert.equal(active.name, name);
+      assert.equal(active.repoId, main.repoId);
+      assert.equal(active.isolated, true);
+      assert.equal(active.messages.length, 0);
+      assert.equal(active.canSend, true);
+      assert.equal(next.workspaces.find(w => w.id === main.id)?.name, 'Main');
+    }
+    const creates = f.requests.filter(r => r.kind === 'workspaces' && (r.command as any).action === 'create');
+    assert.equal(creates.length, 2);
+    assert.ok(creates.every(r => !Object.hasOwn(r.command as object, 'title')), 'the host chooses the sequence');
+    assert.notEqual((creates[0].command as any).workerId, (creates[1].command as any).workerId);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    await d.workbench.call('chooseRepository');
+    assert.deepEqual(d.workbench.snapshot.workspaces.filter(w => w.isolated).map(w => w.name), ['Worktree 7', 'Worktree 8']);
+    await d.workbench.call('activate', { workspaceId: main.id });
+    assert.equal(d.workbench.snapshot.activeId, main.id);
+    assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+  } finally { await f.close(); }
 });
 
 test('one unreadable legacy conversation cannot hide the rest of the computer', async () => {
