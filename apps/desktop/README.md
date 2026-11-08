@@ -20,6 +20,8 @@ The terminal stays below either central view. `Cmd/Ctrl+B` toggles worktrees,
 `Cmd/Ctrl+Alt+B` toggles files, and `Cmd/Ctrl+Shift+F` opens search on the right.
 Switching tabs preserves the conversation draft and editor state.
 
+Before changing the desktop layout, inspect the [Conductor screenshot reference](../../docs/design-references/conductor.md) and [confirmed taste guidance](../../docs/taste.md#desktop-layout-8-november-2026). The reference records the desired minimal UI; it does not replace Lucidity's branding, terminology or paired-computer behavior.
+
 ## Development
 
 ```sh

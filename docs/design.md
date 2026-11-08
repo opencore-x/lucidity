@@ -8,6 +8,8 @@ Before extending the app's visual design, inspect the [native UI reference](desi
 
 For native implementation and review, read [UI review lessons](ui-review-lessons.md). It records mistakes caught in real reviews, the existing components to reuse, and how to verify interactions and capture reliable evidence. Add new lessons there with their source; keep confirmed visual preferences in `taste.md`.
 
+For Lucidity Code desktop work, inspect the [Conductor screenshot reference](design-references/conductor.md) alongside the running Lucidity app. It records the minimal UI direction and dated examples of navigation, files, conversations and secondary controls. Keep observed patterns separate from approved preferences and verify the actual interactions after adapting them.
+
 ## Dashboard Deck
 
 - Lucidity is a LifeOS: new concepts may cover hobbies, relationships, learning,

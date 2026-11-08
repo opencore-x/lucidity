@@ -163,3 +163,5 @@ Use Conductor’s file tree on the right as the layout reference, with worktree
 navigation on the left and the main work in the center. The owner explicitly
 prefers that arrangement and its tidy appearance. Desktop labels follow mobile:
 Repositories, Main, Worktrees and New worktree.
+
+The owner also explicitly prefers Conductor's minimal UI and requested a screenshot library for future agents to simplify Lucidity Code. Read the [Conductor reference](design-references/conductor.md) before desktop layout work. Reduce repeated headings and always-visible secondary controls while keeping the conversation prominent. Keep Lucidity's head mark, violet accents, mobile terminology and mandatory sign-in. Repository grouping, a composer in file views and terminal placement are proposals from the review, not individually approved changes.
