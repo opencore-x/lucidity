@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import type { IPty } from 'node-pty';
-import type { WorkspaceIOCommand } from '@lucidity/shared';
+import type { ImagePreview, WorkspaceIOCommand } from '@lucidity/shared';
 import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { LaneQueue } from '../queue.js';
@@ -40,6 +40,10 @@ test('remote editor resolves registered scopes, checks saves and enforces Main p
   const f = await fixture();
   try {
     const original = await f.call({ action: 'read', path: 'file.txt' }) as FileContent;
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=', 'base64');
+    await writeFile(path.join(f.repo, 'photo.png'), png);
+    const image = await f.call({ action: 'read', format: 'image', path: 'photo.png' }) as ImagePreview;
+    assert.equal(image.dataUrl, `data:image/png;base64,${png.toString('base64')}`);
     const results = await Promise.all(['one', 'two'].map((text) => f.call({ action: 'save', path: 'file.txt', text, version: original.version }) as Promise<SaveResult>));
     assert.equal(results.filter((result) => result.ok).length, 1);
     assert.equal(await readFile(path.join(f.repo, 'file.txt'), 'utf8'), 'one');

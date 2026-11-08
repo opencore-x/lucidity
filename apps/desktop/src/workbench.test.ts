@@ -19,7 +19,7 @@ async function until(condition: () => boolean) {
   for (let i = 0; i < 300; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
-async function fixture(navigation = false) {
+async function fixture(navigation = false, imagePreviews = false) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>((resolve) => wss.once('listening', resolve));
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
@@ -34,7 +34,7 @@ async function fixture(navigation = false) {
   let holdHistory: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
   const presence = (readOnly = true) => ({ type: 'presence', readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['workspace-io', 'desktop-import'], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
+    runtime: { protocol: 1, features: ['workspace-io', 'desktop-import', ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -87,7 +87,7 @@ async function fixture(navigation = false) {
       if (request.kind === 'workspace-io') {
         const op = request.command.operation;
         if (op.action === 'info') reply({ kind: 'workspace-io', result: { path: '/fixture/repo', runCommand } });
-        else if (op.action === 'read') reply({ kind: 'workspace-io', result: file() });
+        else if (op.action === 'read') reply({ kind: 'workspace-io', result: op.format === 'image' ? { path: op.path, dataUrl: 'data:image/png;base64,fixture' } : file() });
         else if (op.action === 'save') {
           if (op.version !== file().version) reply({ kind: 'workspace-io', result: { ok: false, disk: file() } });
           else { fileText = op.text; reply({ kind: 'workspace-io', result: { ok: true, file: file() } }); }
@@ -125,6 +125,49 @@ async function fixture(navigation = false) {
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
 }
+
+test('image previews are read-only requests gated by the paired computer capability', async () => {
+  for (const supported of [false, true]) {
+    const f = await fixture(true, supported);
+    try {
+      const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+      assert.equal(d.current().imagePreviewsAvailable, supported);
+      assert.equal(d.current().canSend, false, 'the fixture remains an observer');
+      const preview = d.workbench.call('imagePreview', { workspaceId: d.current().id, path: 'photo.png' });
+      if (supported) {
+        assert.deepEqual(await preview, { path: 'photo.png', dataUrl: 'data:image/png;base64,fixture' });
+        assert.ok(f.requests.some(r => r.kind === 'workspace-io' && (r.command as any).operation.format === 'image' && (r.command as any).operation.action === 'read'));
+      } else {
+        await assert.rejects(preview, /update on your paired computer/);
+        assert.equal(f.requests.some(r => r.kind === 'workspace-io' && (r.command as any).operation.format === 'image'), false);
+      }
+    } finally { await f.close(); }
+  }
+});
+
+test('initial history loads visibly but refreshing saved history keeps the composer available', async () => {
+  const f = await fixture(true);
+  try {
+    let release: (() => void) | undefined;
+    f.holdHistory(value => { release = value; });
+    const d = f.desktop();
+    await until(() => !!release);
+    assert.equal(d.current().historyLoading, true);
+    assert.equal(d.current().canSend, false);
+    release!();
+    await until(() => !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    release = undefined;
+    f.holdHistory(value => { release = value; });
+    const refreshing = d.workbench.call('chooseRepository');
+    await until(() => !!release);
+    assert.equal(d.current().historyLoading, false);
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+    release!(); await refreshing;
+    assert.equal(d.current().canSend, true);
+  } finally { await f.close(); }
+});
 
 test('navigation separates saved work from the repository catalog, including older hosts', async () => {
   for (const navigation of [false, true]) {

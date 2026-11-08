@@ -83,6 +83,7 @@ const rendererMethods = new Set([
   'newTask',
   'files',
   'read',
+  'imagePreview',
   'save',
   'changes',
   'diff',
@@ -130,6 +131,9 @@ async function createWindow() {
     title: 'Lucidity Code',
     show: process.env.LUCIDITY_CODE_TEST_HIDE !== '1',
     backgroundColor: '#202020',
+    // Vibrancy needs an alpha-backed window from creation. Changing only the
+    // background later leaves stale Chromium pixels in the translucent sidebar.
+    transparent: process.platform === 'darwin',
     icon,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 17, y: 17 },
@@ -286,7 +290,8 @@ app.whenReady().then(async () => {
       openBrowser: openExternal,
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
-    workbench = new RemoteWorkbench(connection, broadcast);
+    workbench = new RemoteWorkbench(connection, broadcast,
+      () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized());
     await connection.start();
     await createWindow();
   } catch (error) {

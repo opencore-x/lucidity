@@ -45,11 +45,12 @@ export class RemoteWorkbench {
   private unsubscribe: () => void;
   private poll: ReturnType<typeof setInterval>;
   private painting?: ReturnType<typeof setTimeout>;
-  constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void) {
+  constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void,
+    visible: () => boolean = () => true) {
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
     this.poll = setInterval(() => {
-      if (this.online && this.ready && this.activeId) this.background(this.history(this.entry(this.activeId)));
-    }, 10_000);
+      if (visible() && this.online && this.ready && this.activeId) this.background(this.history(this.entry(this.activeId)));
+    }, 60_000);
     this.poll.unref?.();
   }
   close(): void {
@@ -66,10 +67,11 @@ export class RemoteWorkbench {
       const provider = entry.providerChoice ?? sessionProvider(entry.resume ?? view.resume) ?? entry.workspace.provider;
       return { ...entry.workspace, ...view, provider,
         toolsAvailable: this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false,
+        imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable,
-        canSend: this.ready && control && entry.workspace.writable && entry.loaded && !entry.loading && !view.reviewRequestId,
-        historyLoading: !!entry.loading };
+        canSend: this.ready && control && entry.workspace.writable && entry.loaded && !view.reviewRequestId,
+        historyLoading: !!entry.loading && !entry.loaded };
     });
     return { version: 1, revision: this.revision, activeId: this.activeId, workspaces, approvals };
   }
@@ -435,8 +437,11 @@ export class RemoteWorkbench {
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
       await this.history(entry);
     } else {
-      const action = method === 'terminalOpen' && this.connection.view.presence?.readOnly !== false ? 'terminalRead' : method;
-      const command = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { ...args, action } });
+      if (method === 'imagePreview' && !this.connection.view.presence?.runtime?.features.includes('image-preview'))
+        throw new Error('Image previews need an update on your paired computer.');
+      const action = method === 'imagePreview' ? 'read'
+        : method === 'terminalOpen' && this.connection.view.presence?.readOnly !== false ? 'terminalRead' : method;
+      const command = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { ...args, action, ...(method === 'imagePreview' ? { format: 'image' } : {}) } });
       if (!WORKSPACE_IO_READ_ACTIONS.has(action)) this.requireControl(entry);
       return this.io(entry, command.operation);
     }

@@ -125,6 +125,7 @@ kbd {
   background: #ffffff0a;
 }
 .workbench {
+  position: relative;
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -477,6 +478,8 @@ kbd {
   flex-direction: column;
   background: var(--canvas);
 }
+.image-preview { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; padding: 24px; overflow: auto; }
+.image-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .editor-tabs {
   height: 42px;
   min-height: 42px;
@@ -946,20 +949,29 @@ kbd {
 .terminal-host .xterm {
   height: 100%;
 }
-.error-banner {
+.error-toast {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  max-width: min(480px, calc(100% - 32px));
   display: flex;
   gap: 12px;
-  align-items: center;
-  background: #392c24;
-  border-bottom: 1px solid #755942;
-  color: #dac19e;
-  font-size: 11px;
-  padding: 7px 15px;
-  z-index: 2;
+  align-items: flex-start;
+  background: #292929;
+  border: 1px solid #b9a4ff55;
+  border-radius: 10px;
+  color: #e7e2ef;
+  font-size: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 8px 24px #0005;
+  z-index: 20;
 }
-.error-banner > span {
+.error-toast > span {
   flex: 1;
   line-height: 1.5;
+  max-height: 160px;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .conflict-banner {
   background: #342e23;
