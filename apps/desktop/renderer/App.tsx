@@ -1,5 +1,5 @@
 import { BrandMark } from './BrandMark';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
   Check,
@@ -275,6 +275,8 @@ export function App() {
   latestUI.current = ui;
   const textarea = useRef<HTMLTextAreaElement>(null);
   const messagesEnd = useRef<HTMLDivElement>(null);
+  const chatDock = useRef<HTMLDivElement>(null);
+  const [chatDockHeight, setChatDockHeight] = useState(0);
   const followChat = useRef(true);
   const activeWorkspace = useRef<string | undefined>(undefined);
   const diffRequest = useRef(0);
@@ -422,10 +424,21 @@ export function App() {
     if (!wsId || !selected || !ready || !ws?.toolsAvailable) return;
     void act(() => openBuffer(wsId, selected));
   }, [wsId, selected, ready, ws?.toolsAvailable]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const dock = chatDock.current;
+    if (!dock) return;
+    const measure = () => {
+      if (dock.offsetHeight) setChatDockHeight(dock.offsetHeight);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [wsId]);
+  useLayoutEffect(() => {
     if (content === 'conversation' && followChat.current)
       messagesEnd.current?.scrollIntoView({ block: 'end' });
-  }, [wsId, content, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
+  }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey) {
@@ -608,7 +621,7 @@ export function App() {
       className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''}`}
     >
       <header className="titlebar">
-        <div className="brand" title="Lucidity Code"><BrandMark size={23} /><strong>Lucidity</strong></div>
+        <div className="brand" title="Lucidity Code"><BrandMark size={18} /><strong>Lucidity</strong></div>
         <div className="titlebar-center">
           {ws ? <>
             <button className="breadcrumb-repository" title={repositoryId(ws)} onClick={() => void openRepo()}>{repositoryName(ws)}</button>
@@ -1037,6 +1050,7 @@ export function App() {
 
                 <div
                   className={`messages ${!ws.messages.length ? 'is-empty' : ''}`}
+                  style={{ paddingBottom: chatDockHeight + 24 }}
                   onScroll={(event) => {
                     const element = event.currentTarget;
                     followChat.current =
@@ -1102,178 +1116,182 @@ export function App() {
                       {ws.error}
                     </div>
                   )}
-                  <div ref={messagesEnd} />
+                  <div ref={messagesEnd} style={{ scrollMarginBottom: chatDockHeight + 24 }} />
                 </div>
-                {approval && (
-                  <div className="approval">
-                    <strong>Permission needed · {approval.toolName}</strong>
-                    <details>
-                      <summary>Review request</summary>
-                      <pre>{approval.input}</pre>
-                    </details>
-                    <div>
-                      <button
-                        className="quiet-button"
-                        onClick={() =>
-                          void act(async () =>
-                            setSnapshot(
-                              await api.request('approve', {
-                                workspaceId: ws.id,
-                                approvalId: approval.id,
-                                allow: false,
-                              }),
-                            ),
-                          )
-                        }
-                      >
-                        Deny
-                      </button>
-                      <button
-                        className="primary-button"
-                        onClick={() =>
-                          void act(async () =>
-                            setSnapshot(
-                              await api.request('approve', {
-                                workspaceId: ws.id,
-                                approvalId: approval.id,
-                                allow: true,
-                              }),
-                            ),
-                          )
-                        }
-                      >
-                        Allow
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {ws.queue.length > 0 && (
-                  <div className="queue">
-                    <div>
-                      <span className="section-label">
-                        {ws.queuePaused ? 'Paused queue' : 'Up next'} ·{' '}
-                        {ws.queue.length}
-                      </span>
-                    </div>
-                    {ws.queue.map((prompt) => (
-                      <div key={prompt.id}>
-                        <span>{prompt.text}</span>
-                        <IconButton
-                          label="Remove queued message"
-                          onClick={() =>
-                            void act(async () =>
-                              setSnapshot(
-                                await api.request('dropQueued', {
-                                  workspaceId: ws.id,
-                                  promptId: prompt.id,
-                                }),
-                              ),
-                            )
-                          }
-                        >
-                          <X size={12} />
-                        </IconButton>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
-                <div className="composer">
-                  <div className="composer-input">
-                    {attachment && (
-                      <div className="attachment">
-                        <FileCode2 size={12} />
-                        <span>
-                          {attachment.path.split('/').pop()}:
-                          {attachment.start}–{attachment.end}
-                        </span>
-                        <IconButton
-                          label="Remove selection"
-                          onClick={() =>
-                            setAttachments((current) => ({
-                              ...current,
-                              [ws.id]: undefined,
-                            }))
-                          }
-                        >
-                          <X size={12} />
-                        </IconButton>
+                <div className="chat-dock" ref={chatDock}>
+                  {(approval || ws.queue.length > 0 || ws.reviewRequestId) && <div className="conversation-controls">
+                    {approval && (
+                      <div className="approval">
+                        <strong>Permission needed · {approval.toolName}</strong>
+                        <details>
+                          <summary>Review request</summary>
+                          <pre>{approval.input}</pre>
+                        </details>
+                        <div>
+                          <button
+                            className="quiet-button"
+                            onClick={() =>
+                              void act(async () =>
+                                setSnapshot(
+                                  await api.request('approve', {
+                                    workspaceId: ws.id,
+                                    approvalId: approval.id,
+                                    allow: false,
+                                  }),
+                                ),
+                              )
+                            }
+                          >
+                            Deny
+                          </button>
+                          <button
+                            className="primary-button"
+                            onClick={() =>
+                              void act(async () =>
+                                setSnapshot(
+                                  await api.request('approve', {
+                                    workspaceId: ws.id,
+                                    approvalId: approval.id,
+                                    allow: true,
+                                  }),
+                                ),
+                              )
+                            }
+                          >
+                            Allow
+                          </button>
+                        </div>
                       </div>
                     )}
-                    <textarea
-                      ref={textarea}
-                      aria-label="Message the agent"
-                      placeholder={
-                        working
-                          ? 'Add a follow-up…'
-                          : 'Ask, build, or explore…'
-                      }
-                      value={ui.drafts[ws.id] || ''}
-                      onChange={(event) =>
-                        setUI((current) => ({
-                          ...current,
-                          drafts: {
-                            ...current.drafts,
-                            [ws.id]: event.target.value,
-                          },
-                        }))
-                      }
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === 'Enter' &&
-                          !event.shiftKey &&
-                          !event.nativeEvent.isComposing
-                        ) {
-                          event.preventDefault();
-                          void send();
-                        }
-                      }}
-                    />
-                    <div className="composer-actions">
-                      <button
-                        className="mode-button"
-                        title="Model and effort"
-                        aria-label="Model and effort"
-                        onClick={() => setModal('settings')}
-                      >
-                        <span>{ws.model || (ws.provider === 'codex' ? 'Codex' : 'Claude')}</span>
-                        {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
-                        <ChevronDown size={11} />
-                      </button>
-                      <div className="spacer" />
-                      {working && (
-                        <IconButton
-                          label="Stop agent"
-                          disabled={!ws.writable}
-                          onClick={() =>
-                            void act(async () =>
-                              setSnapshot(
-                                await api.request('stop', {
-                                  workspaceId: ws.id,
-                                }),
-                              ),
-                            )
-                          }
-                        >
-                          <Square size={14} />
-                        </IconButton>
+                    {ws.queue.length > 0 && (
+                      <div className="queue">
+                        <div>
+                          <span className="section-label">
+                            {ws.queuePaused ? 'Paused queue' : 'Up next'} ·{' '}
+                            {ws.queue.length}
+                          </span>
+                        </div>
+                        {ws.queue.map((prompt) => (
+                          <div key={prompt.id}>
+                            <span>{prompt.text}</span>
+                            <IconButton
+                              label="Remove queued message"
+                              onClick={() =>
+                                void act(async () =>
+                                  setSnapshot(
+                                    await api.request('dropQueued', {
+                                      workspaceId: ws.id,
+                                      promptId: prompt.id,
+                                    }),
+                                  ),
+                                )
+                              }
+                            >
+                              <X size={12} />
+                            </IconButton>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
+                  </div>}
+                  <div className="composer">
+                    <div className="composer-input">
+                      {attachment && (
+                        <div className="attachment">
+                          <FileCode2 size={12} />
+                          <span>
+                            {attachment.path.split('/').pop()}:
+                            {attachment.start}–{attachment.end}
+                          </span>
+                          <IconButton
+                            label="Remove selection"
+                            onClick={() =>
+                              setAttachments((current) => ({
+                                ...current,
+                                [ws.id]: undefined,
+                              }))
+                            }
+                          >
+                            <X size={12} />
+                          </IconButton>
+                        </div>
                       )}
-                      <button
-                        className="send-button"
-                        title={working ? 'Queue follow-up' : 'Send message'}
-                        aria-label={
-                          working ? 'Queue follow-up' : 'Send message'
+                      <textarea
+                        ref={textarea}
+                        aria-label="Message the agent"
+                        placeholder={
+                          working
+                            ? 'Add a follow-up…'
+                            : 'Ask, build, or explore…'
                         }
-                        disabled={busy || !ws.canSend || !(ui.drafts[ws.id] || '').trim()}
-                        onClick={() => void send()}
-                      >
-                        {working ? <Plus size={17} /> : <ArrowUp size={17} />}
-                      </button>
+                        value={ui.drafts[ws.id] || ''}
+                        onChange={(event) =>
+                          setUI((current) => ({
+                            ...current,
+                            drafts: {
+                              ...current.drafts,
+                              [ws.id]: event.target.value,
+                            },
+                          }))
+                        }
+                        onKeyDown={(event) => {
+                          if (
+                            event.key === 'Enter' &&
+                            !event.shiftKey &&
+                            !event.nativeEvent.isComposing
+                          ) {
+                            event.preventDefault();
+                            void send();
+                          }
+                        }}
+                      />
+                      <div className="composer-actions">
+                        <button
+                          className="mode-button"
+                          title="Model and effort"
+                          aria-label="Model and effort"
+                          onClick={() => setModal('settings')}
+                        >
+                          <span>{ws.model || (ws.provider === 'codex' ? 'Codex' : 'Claude')}</span>
+                          {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
+                          <ChevronDown size={11} />
+                        </button>
+                        <div className="spacer" />
+                        {working && (
+                          <IconButton
+                            label="Stop agent"
+                            disabled={!ws.writable}
+                            onClick={() =>
+                              void act(async () =>
+                                setSnapshot(
+                                  await api.request('stop', {
+                                    workspaceId: ws.id,
+                                  }),
+                                ),
+                              )
+                            }
+                          >
+                            <Square size={14} />
+                          </IconButton>
+                        )}
+                        <button
+                          className="send-button"
+                          title={working ? 'Queue follow-up' : 'Send message'}
+                          aria-label={
+                            working ? 'Queue follow-up' : 'Send message'
+                          }
+                          disabled={busy || !ws.canSend || !(ui.drafts[ws.id] || '').trim()}
+                          onClick={() => void send()}
+                        >
+                          {working ? <Plus size={17} /> : <ArrowUp size={17} />}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="composer-footnote" role="status">
+                      <span>{!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : working ? 'Follow-ups wait for this turn to finish.' : ''}</span>
                     </div>
                   </div>
-                  {(!ws.writable || ws.historyLoading || working) && <div className="composer-footnote" role="status">
-                    {!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : 'Follow-ups wait for this turn to finish.'}
-                  </div>}
                 </div>
               </section>
               {ui.terminal && (

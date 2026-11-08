@@ -424,3 +424,8 @@ The 30 October Messages review found a composer floating above a partially dismi
 ## Size dashboard cards from their container
 
 The 30 October shelf review found that GitHub's graph derived its width from the window, which is too wide when several cards share that window. Pass the tile's geometry to card content and check dense graphs alongside editable cards. Keep tile keys flat and stable when changing row counts so rotation does not discard an open editor. Check live system text-size changes as well as a fresh launch: React Native action labels can retain stale measurements, so recreate the label, rather than its stateful card, when the font scale changes.
+
+
+## Keep transient composer status out of its geometry
+
+The 8 November desktop review found that adding and removing the loading/follow-up footnote moved the input. Keep a fixed status slot, even when empty. A floating input also needs measured end clearance as drafts, selection attachments and approval controls change height. Let the transcript fill the panel behind the input, keep its outer backing transparent, and make overflowing approval/queue controls scroll independently. Check idle/loading/running/read-only transitions without moving the input, the final message at the bottom, reading older messages during new arrivals, and long drafts with the terminal open at minimum window size and 130% zoom.
