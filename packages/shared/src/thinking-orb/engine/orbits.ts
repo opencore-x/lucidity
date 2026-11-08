@@ -2,8 +2,8 @@
 // (the tuned preset runs coreless): just ghost paths and the particles
 // doing the work.
 
-import type { Dot, ModeDraw } from './types';
-import { hashD, makeProj, paint, radiusScale } from './core';
+import type { Dot, ModeDraw } from './types.js';
+import { hashD, makeProj, paint, radiusScale } from './core.js';
 
 export const drawOrbits: ModeDraw = (ctx, size, t, dark, o) => {
   const cx = size / 2;

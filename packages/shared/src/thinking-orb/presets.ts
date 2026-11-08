@@ -3,9 +3,9 @@
 // fine profiles; `speed` multiplies the shared clock. Resolved once per
 // (state, size) pair and cached — the render loop sees plain numbers.
 
-import type { ModeOpts } from './engine/profiles';
-import { BASE_PROFILES, scaleCounts, scaleRadii } from './engine/profiles';
-import type { OrbSize, OrbState } from './types';
+import type { ModeOpts } from './engine/profiles.js';
+import { BASE_PROFILES, scaleCounts, scaleRadii } from './engine/profiles.js';
+import type { OrbSize, OrbState } from './types.js';
 
 export type ModeKey = 'orbits' | 'globe' | 'rubik' | 'wave' | 'ribbon' | 'morph';
 

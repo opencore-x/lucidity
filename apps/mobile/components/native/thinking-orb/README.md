@@ -14,12 +14,12 @@ import { ThinkingOrb } from '@/components/native/thinking-orb';
 ## How the port works
 
 The upstream package draws to a DOM `<canvas>`, which RN doesn't have. The
-animation **engine** (`engine/`, `presets.ts`) is vendored verbatim — it's
+animation **engine** in `@lucidity/shared/thinking-orb` (`packages/shared/src/thinking-orb/`) is vendored verbatim — it's
 pure math that emits a z-sorted cloud of grayscale dots and pushes them
 through one `paint()` that touches only `fillStyle` / `beginPath` / `arc` /
 `fill`. We:
 
-1. retype that ~6-method surface as `engine/ctx.ts` (`Ctx2D`),
+1. retype that ~6-method surface as the shared `Ctx2D` interface,
 2. back it with Skia in `skiaCtx.ts` (`arc`+`fill` → `SkCanvas.drawCircle`),
 3. replace the web's `<canvas>`+rAF wrapper with `ThinkingOrb.tsx`, which
    records a fresh Skia `Picture` per frame and updates a Reanimated shared value.

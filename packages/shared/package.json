@@ -17,6 +17,14 @@
     "./room-client": {
       "types": "./dist/roomClient.d.ts",
       "default": "./dist/roomClient.js"
+    },
+    "./thinking-orb": {
+      "types": "./dist/thinking-orb/index.d.ts",
+      "default": "./dist/thinking-orb/index.js"
+    },
+    "./chat-activity": {
+      "types": "./dist/chatActivity.d.ts",
+      "default": "./dist/chatActivity.js"
     }
   },
   "scripts": {

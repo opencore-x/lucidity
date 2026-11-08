@@ -8,10 +8,7 @@ import { AppState, useColorScheme } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { Canvas, Picture, Skia, type SkPicture } from '@shopify/react-native-skia';
 import { perf } from '@/lib/perfMeter';
-import { MODE_DRAWS } from './engine/registry';
-import type { ModeDraw } from './engine/types';
-import type { ModeOpts } from './engine/profiles';
-import { resolvePreset } from './presets';
+import { MODE_DRAWS, resolvePreset, type ModeDraw, type ModeOpts } from '@lucidity/shared/thinking-orb';
 import { SkiaCtx2D } from './skiaCtx';
 import type { ThinkingOrbProps } from './types';
 

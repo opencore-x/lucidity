@@ -2,8 +2,8 @@
 // the "composing" state. The tuned preset freezes the 3D tumble
 // (spin 0), leaving the traveling undulation on a fixed band.
 
-import type { Dot, ModeDraw } from './types';
-import { fibDir, makeProj, paint, radiusScale } from './core';
+import type { Dot, ModeDraw } from './types.js';
+import { fibDir, makeProj, paint, radiusScale } from './core.js';
 
 export const drawRibbon: ModeDraw = (ctx, size, t, dark, o) => {
   const cx = size / 2;
