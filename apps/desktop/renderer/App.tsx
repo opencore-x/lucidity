@@ -1,4 +1,5 @@
 import { BrandMark } from './BrandMark';
+import { ImagePreview, isImage } from './ImagePreview';
 import { ChatActivity } from './ChatActivity';
 import { toolLineLabel } from '@lucidity/shared/chat-activity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -238,6 +239,7 @@ export function App() {
   const [changes, setChanges] = useState<Changes>();
   const [fileStatus, setFileStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [fileError, setFileError] = useState('');
+  const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [view, setView] = useState<'files' | 'changes' | 'search'>('files');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
   const [diff, setDiff] = useState<FileDiff>();
@@ -428,8 +430,13 @@ export function App() {
     };
   }, [wsId, ws?.toolsAvailable]);
   useEffect(() => {
-    if (!wsId || !selected || !ready || !ws?.toolsAvailable) return;
-    void act(() => openBuffer(wsId, selected));
+    if (!wsId || !selected || !ready || !ws?.toolsAvailable || isImage(selected)) return;
+    let stale = false;
+    setOpenError(undefined);
+    void openBuffer(wsId, selected).catch(cause => {
+      if (!stale) setOpenError({ key: bufferKey(wsId, selected), message: errorText(cause) });
+    });
+    return () => { stale = true; };
   }, [wsId, selected, ready, ws?.toolsAvailable]);
   useLayoutEffect(() => {
     const dock = chatDock.current;
@@ -927,7 +934,7 @@ export function App() {
                   </div>
                 )}
                 <div
-                  className={`editor-surface ${split && editorView !== 'changes' && !compare ? 'split' : ''}`}
+                  className={`editor-surface ${split && editorView !== 'changes' && !compare && !isImage(selected || '') ? 'split' : ''}`}
                 >
                   {editorView === 'changes' ? (
                     diff ? (
@@ -947,6 +954,10 @@ export function App() {
                         </p>
                       </div>
                     )
+                  ) : selected && isImage(selected) ? (
+                    <ImagePreview key={bufferKey(ws.id, selected)} workspaceId={ws.id} path={selected} available={!!ws.imagePreviewsAvailable} />
+                  ) : !buffer && openError?.key === bufferKey(ws.id, selected || '') ? (
+                    <div className="editor-empty" role="status"><h2>Cannot open this file.</h2><p>{openError.message}</p></div>
                   ) : compareDiff ? (
                     <DiffEditor diff={compareDiff} />
                   ) : buffer ? (
@@ -970,7 +981,7 @@ export function App() {
                   ) : (
                     <div className="editor-empty">
                       <BrandMark size={48} />
-                      <h2>Start with the code.</h2>
+                      <h2>{selected ? 'Loading file…' : 'Start with the code.'}</h2>
                       <p>
                         Choose a file, or find one with <kbd>⌘P</kbd>.
                       </p>
@@ -986,7 +997,7 @@ export function App() {
                       </button>
                     </div>
                   )}
-                  {split && editorView !== 'changes' && !compare && buffer && (
+                  {split && editorView !== 'changes' && !compare && buffer && !isImage(selected || '') && (
                     <div className="editor-pane split-pane">
                       <div className="split-file-heading">
                         <select
@@ -1000,7 +1011,7 @@ export function App() {
                             });
                           }}
                         >
-                          {tabs.map((file) => (
+                          {tabs.filter(file => !isImage(file)).map((file) => (
                             <option key={file} value={file}>
                               {file}
                             </option>

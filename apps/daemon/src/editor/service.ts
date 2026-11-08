@@ -42,7 +42,7 @@ export class WorkspaceEditor {
       switch (op.action) {
         case 'info': return { path: workspace.path, runCommand: runCommand() };
         case 'files': return this.files.files(id);
-        case 'read': return this.files.read(id, op.path);
+        case 'read': return op.format === 'image' ? this.files.imagePreview(id, op.path) : this.files.read(id, op.path);
         case 'save': return this.files.save(id, op.path, op.text, op.version);
         case 'createFile': return this.actions.create(id, op.path);
         case 'renameFile': return this.actions.rename(id, op.path, op.next);

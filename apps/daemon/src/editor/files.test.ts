@@ -28,6 +28,23 @@ async function fixture(t: { after: (fn: () => Promise<unknown>) => void }) {
   });
   return { directory, repo, store, workspace };
 }
+test('image previews preserve bytes and reject disguised, oversized and out-of-scope files', async t => {
+  const { store, repo, directory, workspace } = await fixture(t);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=', 'base64');
+  await fs.writeFile(path.join(repo, 'image.png'), png);
+  const image = await store.imagePreview(workspace.id, 'image.png');
+  assert.equal(image.dataUrl, `data:image/png;base64,${png.toString('base64')}`);
+  await assert.rejects(store.read(workspace.id, 'image.png'), /Binary/);
+  await fs.writeFile(path.join(repo, 'disguised.png'), '<svg onload="alert(1)"/>');
+  await assert.rejects(store.imagePreview(workspace.id, 'disguised.png'), /not a supported/);
+  await fs.writeFile(path.join(repo, 'large.png'), Buffer.alloc(MAX_FILE_BYTES + 1));
+  await assert.rejects(store.imagePreview(workspace.id, 'large.png'), /preview limit/);
+  await fs.writeFile(path.join(directory, 'outside.png'), png);
+  await fs.symlink(path.join(directory, 'outside.png'), path.join(repo, 'linked.png'));
+  for (const file of ['../outside.png', 'linked.png', '.git/config'])
+    await assert.rejects(store.imagePreview(workspace.id, file));
+});
+
 test('stale human saves preserve the agent edit and return both versions', async (t) => {
   const { store, repo, workspace } = await fixture(t);
   const opened = await store.read(workspace.id, 'hello.ts');

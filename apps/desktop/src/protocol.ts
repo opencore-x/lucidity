@@ -1,5 +1,5 @@
 /** The renderer never receives filesystem or process handles. */
-import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
@@ -61,6 +61,7 @@ export interface Workspace {
   historyLoading?: boolean;
   canSend?: boolean;
   toolsAvailable?: boolean;
+  imagePreviewsAvailable?: boolean;
   /** Catalog entries stay available to Open, without filling the sidebar. */
   opened?: boolean;
   reviewRequestId?: string;
@@ -159,6 +160,7 @@ export interface Requests {
   newTask: { input: { workspaceId: string }; output: Snapshot };
   files: { input: { workspaceId: string }; output: FileIndex };
   read: { input: { workspaceId: string; path: string }; output: FileContent };
+  imagePreview: { input: { workspaceId: string; path: string }; output: ImagePreview };
   save: {
     input: { workspaceId: string; path: string; text: string; version: string };
     output: SaveResult;

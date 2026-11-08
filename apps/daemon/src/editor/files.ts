@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import type { ImagePreview } from '@lucidity/shared';
 import type {
   Changes,
   FileContent,
@@ -93,6 +94,32 @@ export class WorkspaceFiles {
       ignoreBOM: true,
     }).decode(bytes);
     return { path: relative, text, version: hash(bytes) };
+  }
+  async imagePreview(id: string, relative: string): Promise<ImagePreview> {
+    const target = await this.resolve(id, relative);
+    const file = await fs.open(target, 'r');
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile()) throw new Error('Only regular files can be previewed.');
+      if (stat.size > MAX_FILE_BYTES) throw new Error('This image exceeds the 2 MB preview limit.');
+      // Bound the read even if another process grows the file after stat.
+      const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
+      let bytesRead = 0;
+      while (bytesRead < buffer.length) {
+        const part = await file.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+        if (!part.bytesRead) break;
+        bytesRead += part.bytesRead;
+      }
+      if (bytesRead > MAX_FILE_BYTES) throw new Error('This image exceeds the 2 MB preview limit.');
+      const bytes = buffer.subarray(0, bytesRead);
+      const mime = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'image/png'
+        : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'image/jpeg'
+        : ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii')) ? 'image/gif'
+        : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP' ? 'image/webp'
+        : undefined;
+      if (!mime) throw new Error('This file is not a supported PNG, JPEG, GIF or WebP image.');
+      return { path: relative, dataUrl: `data:${mime};base64,${bytes.toString('base64')}` };
+    } finally { await file.close(); }
   }
   async save(
     id: string,

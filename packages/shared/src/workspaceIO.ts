@@ -10,7 +10,7 @@ export const WorkspaceIOCommandSchema = z.object({
   operation: z.discriminatedUnion('action', [
     z.object({ action: z.literal('info') }),
     z.object({ action: z.literal('files') }),
-    z.object({ action: z.literal('read'), ...file }),
+    z.object({ action: z.literal('read'), ...file, format: z.enum(['text', 'image']).optional() }),
     z.object({ action: z.literal('save'), ...file, text: z.string().max(2 * 1024 * 1024), version }),
     z.object({ action: z.literal('createFile'), ...file }),
     z.object({ action: z.literal('renameFile'), ...file, next: file.path }),
@@ -36,6 +36,7 @@ export const WorkspaceIOCommandSchema = z.object({
 export type WorkspaceIOCommand = z.infer<typeof WorkspaceIOCommandSchema>;
 export type WorkspaceIOOperation = WorkspaceIOCommand['operation'];
 export const WORKSPACE_IO_READ_ACTIONS: ReadonlySet<string> = new Set(['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead']);
+export interface ImagePreview { path: string; dataUrl: string; }
 export interface TerminalOutput {
   output: string; running: boolean; exitCode?: number;
   generation: string; cursor: number; reset: boolean; truncated: boolean;

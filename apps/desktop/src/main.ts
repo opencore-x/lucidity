@@ -83,6 +83,7 @@ const rendererMethods = new Set([
   'newTask',
   'files',
   'read',
+  'imagePreview',
   'save',
   'changes',
   'diff',

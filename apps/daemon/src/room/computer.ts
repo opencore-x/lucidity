@@ -63,7 +63,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.codeHandler ? ['code', 'file-attachments', 'coding-activity'] : []),
       ...(opts.progressChecks ? ['progress-check'] : []),
       ...(opts.workspaces ? ['workspaces', 'checkout-history', 'repo-settings', 'worktree-delete', 'workspace-models'] : []),
-      ...(opts.workspaceIO ? ['workspace-io'] : []),
+      ...(opts.workspaceIO ? ['workspace-io', 'image-preview'] : []),
       ...(opts.desktopImport ? ['desktop-import'] : []),
       ...(opts.recallService ? ['recall'] : []),
       ...(opts.cloneHandler ? ['clone'] : []),
