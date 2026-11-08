@@ -145,6 +145,7 @@ export class RemoteWorkbench {
     try { await operation; } finally { if (this.listing === operation) this.listing = undefined; }
   }
   private async loadList(): Promise<void> {
+    const epoch = this.epoch;
     const [repos, config, saved] = await Promise.all([
       this.request({ id: uuidv7(), kind: 'repos' }), this.request({ id: uuidv7(), kind: 'getConfig' }),
       this.command({ action: 'list' }),
@@ -156,14 +157,23 @@ export class RemoteWorkbench {
     if (!saved.openedCheckouts) {
       const pending = [...this.repos];
       const opened: string[] = [];
+      let incomplete = false;
       await Promise.all(Array.from({ length: Math.min(4, pending.length) }, async () => {
         for (let repo = pending.shift(); repo; repo = pending.shift()) {
-          const history = await this.command({ action: 'history', repoId: repo.id, checkout: true });
-          if (history.runs?.length || history.legacyMessages?.length || history.checkout?.resume || history.checkout?.revision !== '0' && history.checkout?.revision)
+          try {
+            const history = await this.command({ action: 'history', repoId: repo.id, checkout: true });
+            if (history.runs?.length || history.legacyMessages?.length || history.checkout?.resume ||
+              (history.checkout?.revision && history.checkout.revision !== '0')) opened.push(repo.id);
+          } catch (error) {
+            if (epoch !== this.epoch || !this.ready) throw error;
+            // A failed read is not evidence that this repository has no saved work.
             opened.push(repo.id);
+            incomplete = true;
+          }
         }
       }));
       saved.openedCheckouts = opened;
+      if (incomplete) this.emit({ type: 'hostError', message: 'Some saved conversations could not be checked. Their repositories remain visible; open one to retry.' });
     }
     this.applyList(saved);
     if (this.activeId) await this.history(this.entry(this.activeId));
