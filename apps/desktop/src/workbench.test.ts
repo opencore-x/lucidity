@@ -5,7 +5,7 @@ import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
 import type { WorkspaceRun, WorkspaceModelPreferences, WorkerWorkspace } from '@lucidity/shared';
-import { RemoteWorkbench } from './workbench.js';
+import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
 const config = {
@@ -108,10 +108,10 @@ async function fixture(navigation = false, imagePreviews = false) {
     });
   });
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
-  function desktop(account = 'owner') {
+  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal']) {
     const events: HostEvent[] = [];
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
-    const connection = { client, get view() { return { auth: 'signed-in' as const, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
+    const connection = { client, readLocal, get view() { return { auth: 'signed-in' as const, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
     const workbench = new RemoteWorkbench(connection, (event) => events.push(event));
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, current: () => workbench.snapshot.workspaces[0]! };
@@ -125,6 +125,34 @@ async function fixture(navigation = false, imagePreviews = false) {
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
 }
+
+test('file reads prefer the local host, fall back remotely, and discard a changed computer response', async () => {
+  const f = await fixture(true);
+  try {
+    let mode = 'local', reads = 0, release: (() => void) | undefined;
+    const d = f.desktop('owner', async (computer, command) => {
+      if (command.operation.action !== 'read') return;
+      assert.equal(computer, 'host-one'); reads++;
+      if (mode === 'remote') return;
+      if (mode === 'delay') await new Promise<void>(resolve => { release = resolve; });
+      return { result: { path: 'file.txt', text: 'local file', version: 'fixture' } };
+    });
+    await until(() => !!d.current() && !d.current().historyLoading);
+    const input = { workspaceId: d.current().id, path: 'file.txt' };
+    assert.equal((await d.workbench.call('read', input) as any).text, 'local file');
+    assert.equal(f.requests.some(r => r.kind === 'workspace-io' && (r.command as any).operation.action === 'read'), false);
+    mode = 'remote';
+    assert.equal((await d.workbench.call('read', input) as any).text, 'Shared source');
+    const before = reads;
+    await assert.rejects(d.workbench.call('push', { workspaceId: d.current().id }), /Use on this device/);
+    assert.equal(reads, before, 'mutation control cannot be bypassed by the local route');
+    mode = 'delay';
+    const pending = assert.rejects(d.workbench.call('read', input), /connection changed/);
+    await until(() => !!release);
+    f.switchComputer(); await until(() => d.current()?.id !== input.workspaceId);
+    release!(); await pending;
+  } finally { await f.close(); }
+});
 
 test('image previews are read-only requests gated by the paired computer capability', async () => {
   for (const supported of [false, true]) {

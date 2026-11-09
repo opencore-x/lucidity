@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -13,6 +13,39 @@ import { createChatServer } from './server.js';
 import { createHash } from 'node:crypto';
 import { RuntimeStore } from '../runtimeStore.js';
 import { ConversationRecall } from '../recall/conversations.js';
+import { publishLocalEditor } from '../editor/localEndpoint.js';
+
+test('local editor discovery and reads require the token, paired identity and read-only operations', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-local-editor-'));
+  let calls = 0;
+  const server = createChatServer({ token: 'private-token', config: { vaultPath: directory } as DaemonConfig,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    editor: { computerId: 'paired', read: async command => { calls++; return { action: command.operation.action }; } },
+  });
+  publishLocalEditor(server, directory, 'paired');
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(directory, { recursive: true, force: true }); });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const file = join(directory, 'editor-endpoint.json');
+  const endpoint = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(endpoint.computerId, 'paired');
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  const url = `http://127.0.0.1:${endpoint.port}/editor/read`;
+  const send = (operation: unknown, headers: Record<string, string> = {}) => fetch(url, { method: 'POST',
+    headers: { Authorization: 'Bearer private-token', 'X-Lucidity-Computer': 'paired', ...headers },
+    body: JSON.stringify({ repoId: 'repo', checkout: true, operation }),
+  });
+  const read = { action: 'read', path: 'file.txt' };
+  assert.equal((await send(read, { Authorization: 'Bearer wrong' })).status, 401);
+  assert.equal((await send(read, { 'X-Lucidity-Computer': 'other' })).status, 403);
+  assert.equal((await send(read, { Origin: 'https://untrusted.invalid' })).status, 403);
+  assert.equal((await send({ action: 'push' })).status, 403);
+  assert.equal((await send({ action: 'read' })).status, 400);
+  assert.equal(calls, 0);
+  assert.deepEqual(await (await send(read)).json(), { computerId: 'paired', result: { action: 'read' } });
+  assert.equal(calls, 1);
+  server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
+  assert.equal(existsSync(file), false, 'stopped servers remove discovery');
+});
 
 function deferred() {
   let resolve!: () => void;

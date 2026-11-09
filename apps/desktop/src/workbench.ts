@@ -1,7 +1,7 @@
 import { uuidv7 } from 'uuidv7';
 import { sessionProvider, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
-  type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation } from '@lucidity/shared';
+  type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand } from '@lucidity/shared';
 import type { RoomClient, RoomClientEvent, RoomFrame } from '@lucidity/shared/room-client';
 import { conversationView, mergeRun } from './conversation.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
@@ -9,6 +9,7 @@ import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests
 export interface WorkbenchConnection {
   readonly view: ConnectionView;
   readonly client?: RoomClient;
+  readLocal?(computerId: string, command: WorkspaceIOCommand): Promise<{ result: unknown } | undefined>;
   subscribe(listener: (event: RoomClientEvent) => void): () => void;
 }
 interface Conversation {
@@ -131,7 +132,16 @@ export class RemoteWorkbench {
   private async io(entry: Conversation, operation: WorkspaceIOOperation): Promise<unknown> {
     if (!this.connection.view.presence?.runtime?.features.includes('workspace-io'))
       throw new Error('Update Lucidity on the paired computer to use editor, Git, and terminal tools.');
-    const response = await this.request({ id: uuidv7(), kind: 'workspace-io', command: { ...this.scope(entry), operation } });
+    const command = { ...this.scope(entry), operation };
+    const computerId = this.connection.view.presence?.computer?.id;
+    if (this.online && this.ready && computerId && WORKSPACE_IO_READ_ACTIONS.has(operation.action) && this.connection.readLocal) {
+      const epoch = this.epoch, client = this.connection.client;
+      const local = await this.connection.readLocal(computerId, command);
+      if (epoch !== this.epoch || client !== this.connection.client || !this.ready)
+        throw new Error('The connection changed. Reopen the file.');
+      if (local) return local.result;
+    }
+    const response = await this.request({ id: uuidv7(), kind: 'workspace-io', command });
     if (response.kind !== 'workspace-io') throw new Error('The computer returned an unexpected editor response.');
     return response.result;
   }
