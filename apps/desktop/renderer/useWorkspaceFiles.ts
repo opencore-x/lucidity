@@ -9,14 +9,14 @@ const cached = (workspaceId?: string): State => ({ workspaceId,
   changes: workspaceId ? gitStatuses.peek(workspaceId) : undefined });
 const empty: string[] = [];
 
-export function useWorkspaceFiles(workspaceId: string | undefined, available: boolean) {
+export function useWorkspaceFiles(workspaceId: string | undefined, available: boolean, visible = true) {
   const [state, setState] = useState<State>(() => cached(workspaceId));
   // Select the next repository's cached tree on the first render, before effects.
   const current = state.workspaceId === workspaceId ? state : cached(workspaceId);
   useEffect(() => {
     let stale = false;
     setState(cached(workspaceId));
-    if (!workspaceId || !available) return;
+    if (!workspaceId || !available || !visible) return;
     const update = (patch: Partial<State>) => {
       if (!stale) setState(value => {
         if (value.workspaceId === workspaceId && Object.entries(patch).every(([key, next]) => value[key as keyof State] === next)) return value;
@@ -43,7 +43,7 @@ export function useWorkspaceFiles(workspaceId: string | undefined, available: bo
     const timer = setInterval(refresh, 10_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { stale = true; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [workspaceId, available]);
+  }, [workspaceId, available, visible]);
 
   function setFiles(action: SetStateAction<string[]>) {
     if (!workspaceId) return;

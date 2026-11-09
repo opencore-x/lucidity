@@ -287,7 +287,7 @@ export function App() {
     snapshot?.workspaces.find((w) => w.id === snapshot.activeId) ||
     snapshot?.workspaces.find((w) => w.opened !== false);
   const wsId = ws?.id;
-  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable);
+  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;

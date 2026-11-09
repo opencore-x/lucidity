@@ -108,11 +108,11 @@ async function fixture(navigation = false, imagePreviews = false) {
     });
   });
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
-  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal']) {
+  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true) {
     const events: HostEvent[] = [];
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
     const connection = { client, readLocal, get view() { return { auth: 'signed-in' as const, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
-    const workbench = new RemoteWorkbench(connection, (event) => events.push(event));
+    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible);
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, current: () => workbench.snapshot.workspaces[0]! };
   }
@@ -193,6 +193,54 @@ test('initial history loads visibly but refreshing saved history keeps the compo
     assert.equal(d.current().canSend, true);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     release!(); await refreshing;
+    assert.equal(d.current().canSend, true);
+  } finally { await f.close(); }
+});
+
+test('idle history stays quiet and active recovery never disables a loaded composer', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const f = await fixture(true);
+  try {
+    let visible = true;
+    const d = f.desktop('owner', undefined, () => visible);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const historyCount = () => f.requests.filter(r => r.kind === 'workspaces' && (r.command as any).action === 'history').length;
+    const before = historyCount();
+    t.mock.timers.tick(180_000);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(historyCount(), before, 'idle minutes must not fetch history');
+
+    const run = uuidv7();
+    f.accept({ id: run, prompt: 'Active work' });
+    await until(() => d.current().status === 'running' && historyCount() > before);
+    await until(() => !(d.workbench as any).entries.get(d.current().id).loading);
+    const activeCount = historyCount();
+    visible = false;
+    t.mock.timers.tick(60_000);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(historyCount(), activeCount, 'hidden windows do not poll active history');
+    visible = true;
+    let release: (() => void) | undefined;
+    f.holdHistory(value => { release = value; });
+    t.mock.timers.tick(60_000);
+    await until(() => !!release);
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().historyLoading, false);
+    assert.equal(d.current().writable, true);
+    assert.equal(d.current().messages.some(m => m.text === 'Saved answer from mobile'), true);
+    t.mock.timers.tick(60_000);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(historyCount(), activeCount + 1, 'slow recovery requests are coalesced');
+    release!();
+    await until(() => !(d.workbench as any).entries.get(d.current().id).loading);
+    f.append(run, { type: 'done', text: 'Finished' });
+    await until(() => d.current().status === 'idle' && historyCount() > activeCount + 1);
+    await until(() => !(d.workbench as any).entries.get(d.current().id).loading);
+    const doneCount = historyCount();
+    t.mock.timers.tick(180_000);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(historyCount(), doneCount, 'finished work returns to idle without polling');
     assert.equal(d.current().canSend, true);
   } finally { await f.close(); }
 });

@@ -50,7 +50,9 @@ export class RemoteWorkbench {
     visible: () => boolean = () => true) {
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
     this.poll = setInterval(() => {
-      if (visible() && this.online && this.ready && this.activeId) this.background(this.history(this.entry(this.activeId)));
+      if (!visible() || !this.online || !this.ready || !this.activeId) return;
+      const entry = this.entry(this.activeId);
+      if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.history(entry));
     }, 60_000);
     this.poll.unref?.();
   }
