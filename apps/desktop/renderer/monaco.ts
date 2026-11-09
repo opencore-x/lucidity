@@ -1,3 +1,4 @@
+import { codeThemes, readCodeTheme } from './codeThemes';
 import * as monaco from 'monaco-editor';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
@@ -14,32 +15,8 @@ self.MonacoEnvironment = {
     return new EditorWorker();
   },
 };
-monaco.editor.defineTheme('lucidity', {
-  base: 'vs-dark',
-  inherit: true,
-  rules: [
-    { token: 'comment', foreground: '7E8986' },
-    { token: 'string', foreground: 'BCD6AF' },
-    { token: 'keyword', foreground: 'C4B5DE' },
-    { token: 'number', foreground: 'DDBA91' },
-  ],
-  colors: {
-    'editor.background': '#151515',
-    'editor.foreground': '#DADEE1',
-    'editorLineNumber.foreground': '#5E686F',
-    'editorLineNumber.activeForeground': '#C9CED1',
-    'editor.selectionBackground': '#7C3AED40',
-    'editor.lineHighlightBackground': '#1D1D1D',
-    'editorCursor.foreground': '#BDA7FF',
-    'editorIndentGuide.background1': '#303030',
-    'editorWidget.background': '#252525',
-    'editorWidget.border': '#414141',
-    'editor.findMatchBackground': '#7C3AED66',
-    'diffEditor.insertedTextBackground': '#6FA88625',
-    'diffEditor.removedTextBackground': '#C8787825',
-  },
-});
-monaco.editor.setTheme('lucidity');
+for (const [name, theme] of Object.entries(codeThemes)) monaco.editor.defineTheme(name, theme);
+monaco.editor.setTheme(readCodeTheme());
 monaco.typescript.typescriptDefaults.setCompilerOptions({
   target: monaco.typescript.ScriptTarget.ESNext,
   module: monaco.typescript.ModuleKind.ESNext,
