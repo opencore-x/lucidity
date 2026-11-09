@@ -1,6 +1,38 @@
 # Lucidity Code continuity
 
-Updated 8 November 2026. Live task status belongs to Lucidity parent **#550**.
+Updated 10 November 2026. Live task status belongs to Lucidity parent **#550**.
+
+## Latest desktop checkpoint
+
+PRs #526 through #536 are merged into `dev`; #536 is `fd75f241`. The later
+installation evidence supersedes the no-install statements in the historical
+checkpoints below. The paired Mac runs local daemon build `0.9.6-c4e55a6d`, with
+pairing, runtime history and prior installations preserved. Its loopback endpoint
+serves authenticated reads to the desktop on the same Mac; remote clients and
+mutations retain the relay path. Real desktop reads measured 4.9 ms median versus
+250.4 ms through the relay, and file listings 74.8 ms versus 1132.6 ms, across five
+samples per operation. These are this Mac's measurements, not latency guarantees.
+
+The desktop has quiet background conversation refreshes, image previews, local
+file errors, floating global error toasts and corrected native sidebar redraws.
+File trees and previews are cached, Git does not block the file tree, and only
+visible editor buffers are refreshed. Keychain unlock and a normal signed-in
+relaunch passed on 9 November. Tasks #560 and #564 are complete.
+
+Task #565 adds device-local Lucidity Dark/Dracula code themes under Settings →
+Appearance (sidebar footer or Cmd/Ctrl+,). Lucidity Dark remains the default.
+The choice updates existing editors and diffs without recreating their models;
+chat code and the settings preview use the same Monaco palette. The application
+shell, typography and spacing retain their existing design. Renderer acceptance
+evidence is retained under `.context/themes/` in thimphu.
+
+Remaining parent #550 work is #557: native Windows execution, real Claude
+continuity after the provider's organization-policy blocker is resolved, and
+physical mobile-device acceptance. The successful Codex handoff used protocol
+clients. Public signing/notarization, desktop compatibility catalog publication
+and coordinated main promotion remain release work. GitHub billing and required
+hosted acceptance remain tracked by open task #549; local builds are not a public
+release or passing hosted CI. Read live tasks before resuming these items.
 
 ## Contract
 
