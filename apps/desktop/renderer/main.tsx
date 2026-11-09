@@ -25,8 +25,14 @@ class ErrorBoundary extends React.Component<
     );
   }
 }
-createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary>
-    <CodeThemeProvider><SignInGate><App /></SignInGate></CodeThemeProvider>
-  </ErrorBoundary>,
-);
+// Load local fonts before Monaco and the terminal measure character widths.
+void Promise.allSettled([
+  document.fonts.load('14px "Geist"'),
+  document.fonts.load('14px "Geist Mono"'),
+]).then(() => {
+  createRoot(document.getElementById('root')!).render(
+    <ErrorBoundary>
+      <CodeThemeProvider><SignInGate><App /></SignInGate></CodeThemeProvider>
+    </ErrorBoundary>,
+  );
+});
