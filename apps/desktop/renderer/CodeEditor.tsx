@@ -26,7 +26,6 @@ export function CodeEditor({
   latest.current = { buffer, onSelection, onPosition };
   useEffect(() => {
     const instance = monaco.editor.create(element.current!, {
-      theme: 'lucidity',
       automaticLayout: true,
       minimap: { enabled: false },
       fontSize: 14,
@@ -112,7 +111,6 @@ export function DiffEditor({ diff }: { diff: FileDiff }) {
       languageFor(diff.path),
     );
     const instance = monaco.editor.createDiffEditor(element.current!, {
-      theme: 'lucidity',
       automaticLayout: true,
       readOnly: true,
       renderSideBySide: false,

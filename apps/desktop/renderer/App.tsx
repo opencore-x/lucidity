@@ -1,4 +1,6 @@
 import { BrandMark } from './BrandMark';
+import { AppearanceSettings } from './AppearanceSettings';
+import { MarkdownCodeBlock } from './CodeBlock';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
@@ -245,7 +247,7 @@ export function App() {
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
   const [modal, setModal] = useState<
-    'settings' | 'review' | 'import' | 'repositories' | null
+    'settings' | 'appearance' | 'review' | 'import' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
   const [creatingRepository, setCreatingRepository] = useState<string>();
@@ -421,6 +423,10 @@ export function App() {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey) {
+        if (event.key === ',' && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          setModal('appearance');
+        }
         if (event.shiftKey && event.key.toLowerCase() === 'f') {
           event.preventDefault();
           setView('search');
@@ -671,7 +677,8 @@ export function App() {
               onBrowse={() => void openRepo()}
             />
             <footer className="sidebar-footer">
-              <button className="sidebar-import" onClick={() => setModal('import')}><FolderInput size={15} /> Import desktop work</button>
+              <button className="sidebar-import" title="Import desktop work" onClick={() => setModal('import')}><FolderInput size={15} /><span>Import desktop work</span></button>
+              <IconButton label="Settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>
             </footer>
           </aside>
         )}
@@ -1082,6 +1089,7 @@ export function App() {
                       {message.text ? (
                         <Markdown
                           components={{
+                            pre: MarkdownCodeBlock,
                             a: ({ href, children }) => (
                               <a
                                 href={href}
@@ -1569,6 +1577,7 @@ export function App() {
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
+      {modal === 'appearance' && <AppearanceSettings onClose={() => setModal(null)} />}
       {modal === 'settings' && ws && (
         <SettingsModal
           workspace={ws}
