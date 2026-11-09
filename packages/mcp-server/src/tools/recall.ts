@@ -11,6 +11,7 @@ export async function recallRequest(body: unknown, request = fetch) {
     const config = JSON.parse(readFileSync(path, 'utf8'));
     if (config.apiKey !== process.env.LUCIDITY_API_KEY || config.apiUrl !== process.env.LUCIDITY_API_URL)
       throw new Error('The recall connection belongs to another account.');
+    config.chatPort ??= 4849;
     if (!Number.isInteger(config.chatPort) || config.chatPort < 1 || config.chatPort > 65535)
       throw new Error('Invalid local Lucidity port.');
     return config;
