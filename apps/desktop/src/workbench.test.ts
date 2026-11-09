@@ -110,17 +110,19 @@ async function fixture(navigation = false, imagePreviews = false) {
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
   function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true) {
     const events: HostEvent[] = [];
+    let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
-    const connection = { client, readLocal, get view() { return { auth: 'signed-in' as const, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
+    const connection = { client, readLocal, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
     const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible);
     clients.push(client); workbenches.push(workbench); client.start();
-    return { client, workbench, events, current: () => workbench.snapshot.workspaces[0]! };
+    return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial,
     failUnusedHistory: () => { failUnusedHistory = true; },
     holdAcceptance: () => { holdAcceptance = true; },
     holdHistory: (callback: (release: () => void) => void) => { holdHistory = callback; },
     switchComputer: () => { computer = 'host-two'; runs.clear(); broadcast(presence()); },
+    daemonOffline: () => broadcast({ ...presence(false), daemonConnected: false }),
     disconnect: () => { for (const socket of wss.clients) socket.terminate(); },
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
@@ -190,6 +192,7 @@ test('initial history loads visibly but refreshing saved history keeps the compo
     const refreshing = d.workbench.call('chooseRepository');
     await until(() => !!release);
     assert.equal(d.current().historyLoading, false);
+    assert.equal(d.current().composerNotice, undefined);
     assert.equal(d.current().canSend, true);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     release!(); await refreshing;
@@ -227,6 +230,7 @@ test('idle history stays quiet and active recovery never disables a loaded compo
     await until(() => !!release);
     assert.equal(d.current().canSend, true);
     assert.equal(d.current().historyLoading, false);
+    assert.equal(d.current().composerNotice, undefined);
     assert.equal(d.current().writable, true);
     assert.equal(d.current().messages.some(m => m.text === 'Saved answer from mobile'), true);
     t.mock.timers.tick(60_000);
@@ -242,6 +246,35 @@ test('idle history stays quiet and active recovery never disables a loaded compo
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(historyCount(), doneCount, 'finished work returns to idle without polling');
     assert.equal(d.current().canSend, true);
+  } finally { await f.close(); }
+});
+
+test('composer notices distinguish a lost connection from another device owning control', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current() && !d.current().historyLoading);
+    assert.equal(d.current().composerNotice, 'Viewing. Use on this device to make changes.');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    assert.equal(d.current().composerNotice, undefined);
+    d.setWorkReady(false);
+    assert.equal(d.current().canSend, false);
+    assert.equal(d.current().composerNotice, 'Checking computer compatibility…');
+    d.setWorkReady(true);
+    assert.equal(d.current().canSend, true);
+    f.daemonOffline();
+    await until(() => !d.current().canSend);
+    assert.equal(d.current().composerNotice, 'Your computer is offline.');
+    d.client.close();
+    assert.equal(d.current().canSend, false);
+    assert.equal(d.current().composerNotice, 'Reconnecting to your computer…');
+    assert.equal(d.current().historyLoading, false);
+    assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+    d.client.start();
+    await until(() => d.current().composerNotice === 'Viewing. Use on this device to make changes.');
+    assert.equal(d.current().canSend, false);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    assert.equal(d.current().composerNotice, undefined);
   } finally { await f.close(); }
 });
 

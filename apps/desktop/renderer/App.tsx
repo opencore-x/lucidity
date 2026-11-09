@@ -1295,7 +1295,7 @@ export function App() {
                       </div>
                     </div>
                     <div className="composer-footnote" role="status">
-                      <span>{!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : working ? 'Follow-ups wait for this turn to finish.' : ''}</span>
+                      <span>{ws.composerNotice ?? (working ? 'Follow-ups wait for this turn to finish.' : '')}</span>
                     </div>
                   </div>
                 </div>
