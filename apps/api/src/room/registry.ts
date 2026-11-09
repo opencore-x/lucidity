@@ -56,6 +56,8 @@ export interface JoinOptions {
   /** "The human is on THIS device now" — take the room from whoever holds it. */
   takeover?: boolean;
   observe?: boolean;
+  /** Start as an observer unless this device already owns control or explicitly claims it. */
+  explicitControl?: boolean;
 }
 
 /** Close code for a peer turned away because another device holds the room. Distinct from
@@ -172,7 +174,7 @@ export class RoomRegistry {
   }
 
   private readonly rooms = new Map<string, RoomPeers>();
-  // Keep device identity so a promoted observer can later reconnect as itself.
+  // Observers never acquire control merely by staying connected.
   private readonly observers = new Map<
     string,
     Map<PeerSocket, string | undefined>
@@ -231,13 +233,11 @@ export class RoomRegistry {
   ): boolean {
     const r = this.room(userId);
     const existing = r[role];
-    if (existing && existing !== socket) {
-      const incumbentDevice = r.devices?.[role];
-      const otherDevice =
-        !!opts.deviceId &&
-        !!incumbentDevice &&
-        opts.deviceId !== incumbentDevice;
-      if (otherDevice && !opts.takeover && role === 'phone' && opts.observe) {
+    const incumbentDevice = r.devices?.[role];
+    const otherDevice = !!opts.deviceId && !!incumbentDevice && opts.deviceId !== incumbentDevice;
+    if (existing !== socket) {
+      if (!opts.takeover && role === 'phone' && opts.observe &&
+        (otherDevice || (opts.explicitControl && (!opts.deviceId || opts.deviceId !== incumbentDevice)))) {
         const observers =
           this.observers.get(userId) ??
           new Map<PeerSocket, string | undefined>();
@@ -257,8 +257,10 @@ export class RoomRegistry {
       }
       // Only a real device swap is worth announcing. Replacing yourself is an ordinary
       // reconnect, and that socket is one the client already detached.
-      if (otherDevice) notify(existing, 'evicted');
-      existing.close(4409, 'replaced by a newer connection');
+      if (existing) {
+        if (otherDevice) notify(existing, 'evicted');
+        existing.close(4409, 'replaced by a newer connection');
+      }
     }
     r[role] = socket;
     if (opts.deviceId) (r.devices ??= {})[role] = opts.deviceId;
@@ -280,23 +282,15 @@ export class RoomRegistry {
     if (!r) return;
     if (r[role] === socket) {
       delete r[role];
-      delete r.devices?.[role];
-      if (role === 'daemon') delete r.daemonMachine;
-      // An observer must not stay read-only after the actual controller leaves.
-      // Promote one waiting connection; onClose/onError publishes its new presence.
-      // A late close from a replaced controller never reaches this branch.
-      if (role === 'phone') {
-        const next = observers?.entries().next().value;
-        if (next) {
-          const [successor, deviceId] = next;
-          observers!.delete(successor);
-          r.phone = successor;
-          if (deviceId) (r.devices ??= {}).phone = deviceId;
-        }
+      // Keep the controller's identity across a socket gap. Otherwise an idle
+      // observer can steal control simply by reconnecting before the phone.
+      if (role === 'daemon') {
+        delete r.devices?.daemon;
+        delete r.daemonMachine;
       }
     }
     if (!observers?.size) this.observers.delete(userId);
-    if (!r.phone && !r.daemon) this.rooms.delete(userId);
+    if (!r.phone && !r.daemon && !observers?.size) this.rooms.delete(userId);
   }
 
   /** The peer socket for (userId, role), if connected — lets the server push a

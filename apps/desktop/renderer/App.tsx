@@ -289,7 +289,7 @@ export function App() {
     snapshot?.workspaces.find((w) => w.id === snapshot.activeId) ||
     snapshot?.workspaces.find((w) => w.opened !== false);
   const wsId = ws?.id;
-  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable);
+  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
@@ -1303,7 +1303,7 @@ export function App() {
                       </div>
                     </div>
                     <div className="composer-footnote" role="status">
-                      <span>{!ws.writable ? 'Viewing. Use on this device to make changes.' : ws.historyLoading ? 'Loading saved conversation…' : working ? 'Follow-ups wait for this turn to finish.' : ''}</span>
+                      <span>{ws.composerNotice ?? (working ? 'Follow-ups wait for this turn to finish.' : '')}</span>
                     </div>
                   </div>
                 </div>

@@ -39,6 +39,14 @@ Set `LUCIDITY_CODE_DATA` to an isolated directory under `.context/` for testing.
 always use the production endpoints. Never test migration against a live profile
 or register a second daemon against the user's production account.
 
+After building, `corepack pnpm --filter @lucidity/desktop test:composer` checks
+the rendered composer in installed Chrome (pass its executable path as the first
+argument on other platforms). It uses a temporary browser profile, loopback bridge
+and real workbench with delayed fixture history. It checks typing, Send availability,
+focus and composer position during refresh and observer transitions at two window
+sizes, including 130% zoom. Measurements go to `.context/composer-check/result.json`.
+This does not exercise the installed Electron window or production connection.
+
 The sandboxed renderer has no Node, provider credentials or direct filesystem
 access. Main encrypts browser-approved credentials with OS storage. Scoped daemon
 operations enforce the repository allowlist, controller ownership and file-version

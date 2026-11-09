@@ -1068,6 +1068,96 @@ test('live presence clears a previous observer warning when control becomes avai
   assert.equal(client.snapshot().outbox, 0);
 });
 
+test('Send takes control and dispatches once after fresh relay presence', async t => {
+  const { client, socket, sockets, urls } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const observed = { ...client.getComputerPresence(), readOnly: true };
+  socket().message(observed);
+  const sending = client.useHereForSend(new AbortController().signal).then(() => {
+    assert.equal(client.availability('code').canSend, true);
+    client.code('repo', 'kept draft', NOOP);
+  });
+  await tick();
+  assert.equal(sockets.length, 2);
+  assert.match(urls[1]!, /takeover=1/);
+  socket().onopen?.();
+  await tick();
+  assert.equal(socket().sent.some(raw => JSON.parse(raw).kind === 'code'), false);
+  socket().message({ ...observed, readOnly: false });
+  await sending;
+  socket().message({ ...observed, readOnly: false });
+  assert.equal(socket().sent.filter(raw => JSON.parse(raw).kind === 'code').length, 1);
+});
+
+test('cancelled Send never dispatches when control arrives later', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ ...client.getComputerPresence(), readOnly: true });
+  const controller = new AbortController();
+  const sending = client.useHereForSend(controller.signal).then(() => client.code('repo', 'old draft', NOOP));
+  const rejected = assert.rejects(sending, /Send cancelled/);
+  controller.abort();
+  await rejected;
+  await tick();
+  socket().open();
+  assert.equal(socket().sent.some(raw => JSON.parse(raw).kind === 'code'), false);
+});
+
+test('Send also reclaims control from a parked connection', async t => {
+  const { client, socket, urls } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ type: 'device_conflict', outcome: 'evicted' });
+  socket().drop(1005);
+  const sending = client.useHereForSend(new AbortController().signal).then(() => client.ask('Send here', NOOP));
+  await tick();
+  assert.match(urls.at(-1)!, /takeover=1/);
+  socket().onopen?.();
+  await tick();
+  assert.equal(socket().sent.some(raw => JSON.parse(raw).kind === 'ask'), false);
+  presence(socket(), true);
+  await sending;
+  assert.equal(socket().sent.filter(raw => JSON.parse(raw).kind === 'ask').length, 1);
+});
+
+test('Send preserves the draft if takeover times out or changes computer', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ ...client.getComputerPresence(), readOnly: true });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const timeout = assert.rejects(client.useHereForSend(new AbortController().signal), /Could not take control.*draft is kept/);
+  t.mock.timers.tick(10_000);
+  await timeout;
+  t.mock.timers.reset();
+  await tick();
+  socket().open();
+  const previous = client.getComputerPresence()!;
+  const changed = assert.rejects(client.useHereForSend(new AbortController().signal), /Computer changed/);
+  await tick();
+  socket().onopen?.();
+  socket().message({ ...previous, readOnly: false, computer: { ...previous.computer, id: 'different' } });
+  await changed;
+  assert.equal(client.snapshot().outbox, 0);
+});
+
+test('Send stops on rejected control or a closed client', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const observed = { ...client.getComputerPresence(), readOnly: true };
+  const rejected = assert.rejects(client.useHereForSend(new AbortController().signal), /still has control/);
+  await tick();
+  socket().onopen?.();
+  socket().message(observed);
+  await rejected;
+  const closed = assert.rejects(client.useHereForSend(new AbortController().signal), /Connection closed/);
+  client.close();
+  await closed;
+});
+
 test('a parked client requires explicit takeover before a new request', async () => {
   const { client, socket, sockets } = await makeClient();
   socket().open();

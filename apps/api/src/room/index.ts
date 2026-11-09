@@ -202,6 +202,7 @@ export function createRoomHandler(
     const releaseId = c.req.query('release');
     const takeover = c.req.query('takeover') === '1';
     const observeOnly = c.req.query('observe') === '1';
+    const explicitControl = c.req.query('control') === 'explicit';
 
     // Captured so a late close from a superseded connection can't evict the live one.
     let joined: WSContext<NodeWebSocket> | null = null;
@@ -266,6 +267,7 @@ export function createRoomHandler(
             deviceId,
             takeover,
             observe: observeOnly,
+            explicitControl,
           })
         )
           return;

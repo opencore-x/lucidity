@@ -47,3 +47,32 @@ test('both recall tools are read-only and reject unbounded requests', () => {
   assert.equal(search.limit.safeParse(500).success, false);
   assert.equal(search.query.safeParse('').success, false);
 });
+
+test('recall uses the default local port when omitted and validates explicit ports', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'recall-port-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, 'config.json');
+  const config = { apiKey: 'fixture', apiUrl: 'https://fixture.invalid' };
+  const env = { LUCIDITY_RECALL_CONFIG_PATH: path, LUCIDITY_API_KEY: config.apiKey, LUCIDITY_API_URL: config.apiUrl };
+  for (const [key, value] of Object.entries(env)) {
+    const prior = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
+  }
+  writeFileSync(join(root, 'chat-token'), 'token');
+  const urls: string[] = [];
+  const request: typeof fetch = async url => {
+    urls.push(String(url));
+    return Response.json({ hits: [] });
+  };
+  writeFileSync(path, JSON.stringify(config));
+  await recallRequest({ action: 'search' }, request);
+  writeFileSync(path, JSON.stringify({ ...config, chatPort: 12345 }));
+  await recallRequest({ action: 'search' }, request);
+  assert.deepEqual(urls, ['http://127.0.0.1:4849/recall', 'http://127.0.0.1:12345/recall']);
+  for (const chatPort of [0, -1, 65536, 1.5, '4849', 'https://other.test']) {
+    writeFileSync(path, JSON.stringify({ ...config, chatPort }));
+    await assert.rejects(recallRequest({}, request), /Invalid local Lucidity port/);
+  }
+  assert.equal(urls.length, 2, 'invalid ports never make a request');
+});

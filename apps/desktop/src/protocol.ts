@@ -60,6 +60,7 @@ export interface Workspace {
   nextBefore?: string;
   historyLoading?: boolean;
   canSend?: boolean;
+  composerNotice?: string;
   toolsAvailable?: boolean;
   imagePreviewsAvailable?: boolean;
   /** Catalog entries stay available to Open, without filling the sidebar. */

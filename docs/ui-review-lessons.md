@@ -439,3 +439,8 @@ The 9 November review found old sidebar selections and dismissed banner text per
 ## Keep file browsing independent of Git latency
 
 The 9 November file-loading review found that the desktop cleared its tree on every repository switch and waited for Git status before showing files. Keep a bounded cache scoped to the account, computer and repository, render cached content on the first frame, and refresh files and Git independently. Test with deliberately unequal response times and failed Git requests. Reopening an image should reuse its bytes while preserving a way to refresh external changes. Coalesce overlapping reads, retain unsaved drafts and reject late responses from a previous repository or account.
+
+
+## Distinguish viewing from a lost connection
+
+The 10 November desktop investigation found a composer hint derived only from `writable`. That flag is also false when the socket disconnects, so a network interruption displayed “Use on this device” without evidence that another device held control. Derive the notice from connection, compatibility, control and checkout state separately. The [workbench regressions](../apps/desktop/src/workbench.test.ts) cover each connection state and verify that a slow background history refresh leaves a loaded composer available. The [browser check](../apps/desktop/scripts/composer-check.mjs) also types during delayed history, checks the actual Send button and measures composer position when the notice appears at normal and 130% zoom. These isolated fixtures do not establish the cause of the reported disabled Send button and composer movement in the installed app.

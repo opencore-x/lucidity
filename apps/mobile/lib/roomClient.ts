@@ -520,6 +520,7 @@ export type ProviderSwitchFields = {
 
 export class LucidRoomClient {
   private computerPresence: ComputerPresence | null = null;
+  private controlWaiters = new Set<(error?: Error) => void>();
   private workspaceListeners = new Set<(snapshot: WorkspaceUpdateSnapshot, computerId: string) => void>();
   subscribeWorkspaces(listener: (snapshot: WorkspaceUpdateSnapshot, computerId: string) => void): () => void {
     this.workspaceListeners.add(listener);
@@ -1458,6 +1459,7 @@ export class LucidRoomClient {
 
   close(): void {
     this.closedByUser = true;
+    for (const finish of this.controlWaiters) finish(new Error('Connection closed. Your draft is kept.'));
     this.flushRecorder(); // persist the ledger before the client is torn down
     this.stopKeepalive();
     this.clearAllTimers();
@@ -1514,6 +1516,28 @@ export class LucidRoomClient {
     this.reconnect();
   }
 
+  /** A Send gesture claims control, then waits for the relay to confirm it. */
+  useHereForSend(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(new Error('Send cancelled. Your draft is kept.'));
+    const computerId = this.computerPresence?.computer?.id;
+    return new Promise((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        this.controlWaiters.delete(finish);
+        if (error) reject(error);
+        else if (this.computerPresence?.computer?.id !== computerId)
+          reject(new Error('Computer changed. Your draft is kept; review it before sending.'));
+        else resolve();
+      };
+      const abort = () => finish(new Error('Send cancelled. Your draft is kept.'));
+      const timer = setTimeout(() => finish(new Error('Could not take control. Your draft is kept. Try Send again.')), 10_000);
+      signal.addEventListener('abort', abort, { once: true });
+      this.controlWaiters.add(finish);
+      this.useHere();
+    });
+  }
+
   private handleMessage(raw: string): void {
     let json: unknown;
     try {
@@ -1549,6 +1573,8 @@ export class LucidRoomClient {
         this.computerPresence = parsed.data;
         this.opts.onComputer?.(parsed.data);
         this.opts.onYield?.(parsed.data.readOnly ? 'rejected' : null);
+        for (const finish of this.controlWaiters) finish(parsed.data.readOnly
+          ? new Error('Another device still has control. Your draft is kept. Try Send again.') : undefined);
       }
       const connected = msg.daemonConnected === true;
       const m = typeof msg.machine === 'string' ? msg.machine : null;
@@ -1565,6 +1591,7 @@ export class LucidRoomClient {
     if (msg.type === 'device_conflict') {
       const outcome: DeviceYield = msg.outcome === 'evicted' ? 'evicted' : 'rejected';
       this.yielded = outcome;
+      for (const finish of this.controlWaiters) finish(new Error('Another device took control. Your draft is kept.'));
       this.diag('yield', outcome);
       this.setStatus('closed');
       this.opts.onYield?.(outcome);

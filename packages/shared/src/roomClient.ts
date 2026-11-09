@@ -33,6 +33,7 @@ interface WatchedTurn {
 export interface RoomClientOptions {
   url: string;
   deviceId: string;
+  explicitControl?: boolean;
   release?: string;
   socket(url: string): ClientSocket;
   requestId(): string;
@@ -169,6 +170,7 @@ export class RoomClient {
     url.searchParams.set('role', 'phone'); // Existing relay name for any UI client.
     url.searchParams.set('device', this.options.deviceId);
     url.searchParams.set('observe', '1');
+    if (this.options.explicitControl) url.searchParams.set('control', 'explicit');
     url.searchParams.delete('takeover');
     if (takeover) url.searchParams.set('takeover', '1');
     if (this.options.release) url.searchParams.set('release', this.options.release);

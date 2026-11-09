@@ -167,53 +167,75 @@ test('leaving forgets the device, so the next joiner is not turned away', () => 
   assert.equal(sim.closedWith(), undefined);
 });
 
-test('an observer regains control when the previous controller disconnects', () => {
+test('a desktop with explicit control never claims an empty room on startup', () => {
   const reg = new RoomRegistry();
-  const sim = fakeSocket();
+  const desktop = fakeSocket();
+  reg.join('u1', 'phone', desktop, { deviceId: 'desktop', observe: true, explicitControl: true });
+  assert.equal(reg.peer('u1', 'phone'), undefined);
+  assert.equal(reg.isObserver('u1', desktop), true);
   const phone = fakeSocket();
-  reg.join('u1', 'phone', sim, { deviceId: 'sim' });
   reg.join('u1', 'phone', phone, { deviceId: 'phone', observe: true });
-  assert.equal(reg.isObserver('u1', phone), true);
-  assert.equal(reg.peer('u1', 'phone'), sim);
-
-  reg.leave('u1', 'phone', sim);
   assert.equal(reg.peer('u1', 'phone'), phone);
-  assert.equal(reg.isObserver('u1', phone), false);
-  assert.deepEqual(reg.phones('u1'), [phone]);
-
-  // Promotion must preserve device identity, or its next reconnect looks like a conflict.
-  const reconnected = fakeSocket();
-  reg.join('u1', 'phone', reconnected, { deviceId: 'phone', observe: true });
-  assert.equal(reg.peer('u1', 'phone'), reconnected);
-  assert.equal(reg.isObserver('u1', reconnected), false);
-  assert.deepEqual(phone.sent, []);
-  assert.equal(phone.closedWith(), 4409);
+  reg.leave('u1', 'phone', phone);
+  assert.equal(reg.isObserver('u1', desktop), true);
+  reg.leave('u1', 'phone', desktop);
+  assert.equal(reg.stats().users, 0);
 });
 
-test('only one remaining observer is promoted, skipping clients that already left', () => {
+test('observers stay read-only across a controller disconnect and reconnect', () => {
   const reg = new RoomRegistry();
-  const controller = fakeSocket();
-  const departed = fakeSocket();
-  const first = fakeSocket();
-  const second = fakeSocket();
-  reg.join('u1', 'phone', controller, { deviceId: 'controller' });
-  reg.join('u1', 'phone', departed, { deviceId: 'departed', observe: true });
-  reg.join('u1', 'phone', first, { deviceId: 'first', observe: true });
-  reg.join('u1', 'phone', second, { deviceId: 'second', observe: true });
-  reg.leave('u1', 'phone', departed);
-  assert.equal(reg.peer('u1', 'phone'), controller);
+  const phone = fakeSocket(), desktop = fakeSocket();
+  reg.join('u1', 'phone', phone, { deviceId: 'phone' });
+  reg.join('u1', 'phone', desktop, { deviceId: 'desktop', observe: true });
+  reg.leave('u1', 'phone', phone);
+  assert.equal(reg.peer('u1', 'phone'), undefined);
+  assert.equal(reg.device('u1', 'phone'), 'phone');
+  assert.equal(reg.isObserver('u1', desktop), true);
+  assert.deepEqual(reg.phones('u1'), [desktop]);
 
-  reg.leave('u1', 'phone', controller);
-  assert.equal(reg.peer('u1', 'phone'), first);
-  assert.equal(reg.isObserver('u1', first), false);
-  assert.equal(reg.isObserver('u1', second), true);
-  assert.deepEqual(reg.phones('u1'), [first, second]);
+  const desktopAgain = fakeSocket();
+  reg.join('u1', 'phone', desktopAgain, { deviceId: 'desktop', observe: true });
+  reg.leave('u1', 'phone', desktop);
+  assert.equal(reg.isObserver('u1', desktopAgain), true);
+  assert.equal(reg.peer('u1', 'phone'), undefined);
 
-  reg.leave('u1', 'phone', controller); // duplicate/late close cannot change control
-  assert.equal(reg.peer('u1', 'phone'), first);
-  reg.leave('u1', 'phone', first);
-  assert.equal(reg.peer('u1', 'phone'), second);
-  assert.equal(reg.isObserver('u1', second), false);
+  const phoneAgain = fakeSocket();
+  reg.join('u1', 'phone', phoneAgain, { deviceId: 'phone', observe: true });
+  reg.leave('u1', 'phone', phone); // late close cannot displace the new socket
+  assert.equal(reg.peer('u1', 'phone'), phoneAgain);
+  assert.equal(reg.isObserver('u1', phoneAgain), false);
+  assert.deepEqual(phoneAgain.sent, []);
+  assert.deepEqual(reg.phones('u1'), [phoneAgain, desktopAgain]);
+});
+
+test('Use here can claim an absent controller, and its late reconnect stays read-only', () => {
+  const reg = new RoomRegistry();
+  const phone = fakeSocket(), desktop = fakeSocket();
+  reg.join('u1', 'daemon', fakeSocket());
+  reg.join('u1', 'phone', phone, { deviceId: 'phone' });
+  reg.leave('u1', 'phone', phone);
+  reg.join('u1', 'phone', desktop, { deviceId: 'desktop', observe: true, takeover: true });
+  assert.equal(reg.peer('u1', 'phone'), desktop);
+  assert.equal(reg.device('u1', 'phone'), 'desktop');
+  const phoneAgain = fakeSocket();
+  reg.join('u1', 'phone', phoneAgain, { deviceId: 'phone', observe: true });
+  assert.equal(reg.isObserver('u1', phoneAgain), true);
+  reg.leave('u1', 'phone', phone);
+  assert.equal(reg.peer('u1', 'phone'), desktop);
+});
+
+test('a connected daemon retains ownership after all UI sockets leave', () => {
+  const reg = new RoomRegistry();
+  const daemon = fakeSocket(), phone = fakeSocket(), desktop = fakeSocket();
+  reg.join('u1', 'daemon', daemon);
+  reg.join('u1', 'phone', phone, { deviceId: 'phone' });
+  reg.leave('u1', 'phone', phone);
+  reg.join('u1', 'phone', desktop, { deviceId: 'desktop', observe: true });
+  assert.equal(reg.isObserver('u1', desktop), true);
+  reg.leave('u1', 'daemon', daemon);
+  assert.equal(reg.device('u1', 'phone'), 'phone');
+  reg.leave('u1', 'phone', desktop);
+  assert.equal(reg.stats().users, 0);
 });
 
 test('a notify that throws still lets the join finish', () => {

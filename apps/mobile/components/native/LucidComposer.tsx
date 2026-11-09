@@ -355,6 +355,11 @@ export const LucidComposer = React.forwardRef<
   // Attached photos (vision inputs), downscaled on pick. Cleared on send alongside the text.
   const [images, setImages] = React.useState<ComposerImage[]>([]);
   const hasContent = hasText || images.length > 0;
+  const takeover = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => {
+    takeover.current?.abort();
+    takeover.current = null;
+  }, [draftKey, draftAccount, computer?.id, provider, feature, value, images, disabled]);
   // Held in a ref so the imperative handle's stable closures always call the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
   onChangeTextRef.current = (text) => {
@@ -493,6 +498,7 @@ export const LucidComposer = React.forwardRef<
   const steering = React.useRef(false);
   const submit = async (intent: 'send' | 'steer' = 'send') => {
     if (steering.current) return;
+    if (takeover.current) return;
     const v = valueRef.current.trim();
     const problem = commandDraftProblem(v, {
       enabled: true,
@@ -515,19 +521,23 @@ export const LucidComposer = React.forwardRef<
       return;
     }
     const client = getSharedRoomClient();
-    const current = client?.availability(feature, provider) ?? availability;
-    if (!current.canSend) {
-      if (current.state === 'other_device' && client) {
-        Alert.alert(
-          current.title,
-          `${current.detail} Your draft will be kept; tap Send again after switching.`,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Use on this device', onPress: () => client.useHere() },
-          ]
-        );
+    let current = client?.availability(feature, provider) ?? availability;
+    if (client && (current.state === 'other_device' || client.snapshot().yielded)) {
+      const controller = new AbortController();
+      takeover.current = controller;
+      try {
+        await client.useHereForSend(controller.signal);
+        if (controller.signal.aborted || getSharedRoomClient() !== client || valueRef.current.trim() !== v) return;
+        current = client.availability(feature, provider);
+      } catch (error) {
+        if (!controller.signal.aborted)
+          Alert.alert('Message not sent', error instanceof Error ? error.message : 'Your draft is kept. Try Send again.');
         return;
+      } finally {
+        if (takeover.current === controller) takeover.current = null;
       }
+    }
+    if (!current.canSend) {
       Alert.alert(current.title, current.detail, [
         { text: 'Close', style: 'cancel' },
         ...(current.state === 'offline' && computer

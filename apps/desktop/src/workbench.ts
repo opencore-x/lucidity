@@ -50,7 +50,9 @@ export class RemoteWorkbench {
     visible: () => boolean = () => true) {
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
     this.poll = setInterval(() => {
-      if (visible() && this.online && this.ready && this.activeId) this.background(this.history(this.entry(this.activeId)));
+      if (!visible() || !this.online || !this.ready || !this.activeId) return;
+      const entry = this.entry(this.activeId);
+      if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.history(entry));
     }, 60_000);
     this.poll.unref?.();
   }
@@ -61,7 +63,8 @@ export class RemoteWorkbench {
   }
   get snapshot(): Snapshot {
     const approvals: Snapshot['approvals'] = [];
-    const control = this.online && this.connection.view.presence?.readOnly === false;
+    const connection = this.connection.view;
+    const control = this.online && connection.presence?.readOnly === false;
     const workspaces = [...this.entries.values()].map((entry) => {
       const view = this.project(entry);
       approvals.push(...view.approvals);
@@ -72,6 +75,13 @@ export class RemoteWorkbench {
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable,
         canSend: this.ready && control && entry.workspace.writable && entry.loaded && !view.reviewRequestId,
+        composerNotice: !this.online
+          ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
+          : !this.ready ? connection.message ?? 'Checking computer compatibility…'
+          : !control ? 'Viewing. Use on this device to make changes.'
+          : !entry.workspace.writable ? 'This checkout is unavailable for changes.'
+          : !entry.loaded ? 'Loading saved conversation…'
+          : view.reviewRequestId ? 'Review the interrupted turn before continuing.' : undefined,
         historyLoading: !!entry.loading && !entry.loaded };
     });
     return { version: 1, revision: this.revision, activeId: this.activeId, workspaces, approvals };
