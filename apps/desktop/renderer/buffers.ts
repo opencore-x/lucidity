@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { FileContent } from '../src/protocol';
 import { api } from './api';
+import { fileReads } from './fileResources';
 import { languageFor, monaco } from './monaco';
 export interface BufferRecord {
   key: string;
@@ -145,8 +146,8 @@ export function modelFor(buffer: BufferRecord) {
 }
 export async function openBuffer(workspaceId: string, file: string) {
   const key = bufferKey(workspaceId, file);
+  const disk = await readDisk(workspaceId, file);
   let buffer = records.get(key);
-  const disk = await api.request('read', { workspaceId, path: file });
   if (buffer) reconcile(buffer, disk);
   else {
     buffer = {
@@ -163,6 +164,10 @@ export async function openBuffer(workspaceId: string, file: string) {
   persist(buffer);
   notify();
   return buffer;
+}
+function readDisk(workspaceId: string, path: string) {
+  // Coalesce overlapping opens and refreshes; every later read revalidates on disk.
+  return fileReads.load(bufferKey(workspaceId, path), () => api.request('read', { workspaceId, path }));
 }
 function reconcile(buffer: BufferRecord, disk: FileContent) {
   if (buffer.version === disk.version) {
@@ -183,15 +188,15 @@ function reconcile(buffer: BufferRecord, disk: FileContent) {
   persist(buffer);
   notify();
 }
-export async function refreshBuffers(workspaceId: string) {
+export async function refreshBuffers(workspaceId: string, paths?: ReadonlySet<string>) {
   await Promise.allSettled(
     [...records.values()]
-      .filter((b) => b.workspaceId === workspaceId && !b.saving)
+      .filter((b) => b.workspaceId === workspaceId && !b.saving && (!paths || paths.has(b.path)))
       .map(async (buffer) => {
         try {
           reconcile(
             buffer,
-            await api.request('read', { workspaceId, path: buffer.path }),
+            await readDisk(workspaceId, buffer.path),
           );
         } catch {
           /* A failed read must not discard a recovered or unsaved buffer. Save reports the exact failure. */

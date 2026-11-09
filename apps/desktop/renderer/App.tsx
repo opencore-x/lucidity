@@ -1,5 +1,7 @@
 import { BrandMark } from './BrandMark';
 import { ImagePreview, isImage } from './ImagePreview';
+import { clearFileResources, imageKey, imagePreviews } from './fileResources';
+import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { ChatActivity } from './ChatActivity';
 import { toolLineLabel } from '@lucidity/shared/chat-activity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -33,7 +35,7 @@ import {
 } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
-import type { Changes, FileDiff, Snapshot, Workspace } from '../src/protocol';
+import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
@@ -234,11 +236,6 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
   const [error, setError] = useState('');
-  const [files, setFiles] = useState<string[]>([]);
-  const [truncated, setTruncated] = useState(false);
-  const [changes, setChanges] = useState<Changes>();
-  const [fileStatus, setFileStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [fileError, setFileError] = useState('');
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [view, setView] = useState<'files' | 'changes' | 'search'>('files');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
@@ -290,6 +287,7 @@ export function App() {
     snapshot?.workspaces.find((w) => w.id === snapshot.activeId) ||
     snapshot?.workspaces.find((w) => w.opened !== false);
   const wsId = ws?.id;
+  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
@@ -335,6 +333,7 @@ export function App() {
       return;
     }
     const unsubscribe = api.subscribe((event) => {
+      if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
       if (event.type === 'openRepository') void openRepo();
       if (event.type === 'hostError') setError(event.message);
@@ -376,59 +375,25 @@ export function App() {
     }
   }, [ui]);
   useEffect(() => {
-    let stale = false;
-    let polling = false;
     followChat.current = true;
     setFileAction(undefined);
     setSplitPath(undefined);
     setDelivery(false);
     setModal((current) => current === 'settings' || current === 'review' ? null : current);
-    setFiles([]);
-    setTruncated(false);
-    setChanges(undefined);
-    setFileStatus('loading');
-    setFileError('');
     setDiff(undefined);
     setEditorView('files');
     setFilter('');
     setCompare(false);
-    if (!wsId || !ws?.toolsAvailable) return;
-    const refresh = async () => {
-      if (polling || document.hidden) return;
-      polling = true;
-      try {
-        const [index, status] = await Promise.all([
-          api.request('files', { workspaceId: wsId }),
-          api.request('changes', { workspaceId: wsId }),
-        ]);
-        if (stale) return;
-        setFiles((current) =>
-          current.length === index.paths.length &&
-          current.every((file, i) => file === index.paths[i])
-            ? current
-            : index.paths,
-        );
-        setTruncated(index.truncated);
-        setChanges(status);
-        setFileStatus('ready');
-        setFileError('');
-        await refreshBuffers(wsId);
-      } catch (cause) {
-        if (!stale) { setFileStatus('error'); setFileError(errorText(cause)); }
-      } finally {
-        polling = false;
-      }
-    };
-    void refresh();
-    const timer = setInterval(() => void refresh(), 10_000);
-    const onVisible = () => { if (!document.hidden) void refresh(); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      stale = true;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
   }, [wsId, ws?.toolsAvailable]);
+  useEffect(() => {
+    if (!wsId || !ws?.toolsAvailable || content !== 'editor') return;
+    const paths = new Set([selected, split ? splitPath : undefined].filter((path): path is string => !!path));
+    const refresh = () => { if (!document.hidden) void refreshBuffers(wsId, paths); };
+    refresh();
+    const timer = setInterval(refresh, 10_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [wsId, ws?.toolsAvailable, content, selected, split, splitPath]);
   useEffect(() => {
     if (!wsId || !selected || !ready || !ws?.toolsAvailable || isImage(selected)) return;
     let stale = false;
@@ -1385,7 +1350,7 @@ export function App() {
                   onClick={() => setView('changes')}
                 >
                   <GitCompareArrows size={13} /> Changes{' '}
-                  {changes && fileStatus === 'ready' && <span className="count">{changes.files.length}</span>}
+                  {changes && <span className="count">{changes.files.length}</span>}
                 </button>
                 <div className="spacer" />
                 <IconButton
@@ -1417,9 +1382,11 @@ export function App() {
                 </div>
               )}
               <div className="file-list">
-                {ws.toolsAvailable && fileError && <p className="sidebar-empty" role="status">{fileError}{changes ? ' Showing the last received files.' : ''}</p>}
+                {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
+                {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
                 {!ws.toolsAvailable ? <p className="sidebar-empty" role="status">Update Lucidity on your paired computer to use files, Git and terminals.</p>
-                : fileStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading files and changes…</p>
+                : view === 'files' && fileStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading files…</p>
+                : view === 'changes' && gitStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading changes…</p>
                 : view === 'search' && wsId ? (
                   <SearchPanel
                     key={wsId}
@@ -1462,7 +1429,7 @@ export function App() {
                       </button>
                     ))
                 ) : (
-                  <p className="sidebar-empty">{fileStatus === 'ready' && changes ? 'Your working tree is clean.' : 'Git status unavailable.'}</p>
+                  <p className="sidebar-empty">{changes ? 'Your working tree is clean.' : 'Git status unavailable.'}</p>
                 )}
                 {truncated && (
                   <p className="sidebar-empty">Showing the first 15,000 files.</p>
@@ -1472,7 +1439,7 @@ export function App() {
                 <div className="change-actions">
                   <button
                     className="quiet-button"
-                    disabled={!ws.writable || fileStatus !== 'ready'}
+                    disabled={!ws.writable || gitStatus !== 'ready'}
                     onClick={() => setDelivery(true)}
                   >
                     Commit & delivery…
@@ -1533,6 +1500,7 @@ export function App() {
             const action = fileAction;
             setFileAction(undefined);
             if (action.kind !== 'create') {
+              imagePreviews.delete(imageKey(ws.id, action.path));
               closeTab(action.path);
               setFiles((current) =>
                 current.filter((file) => file !== action.path),
