@@ -30,7 +30,7 @@ export function CodeEditor({
       minimap: { enabled: false },
       fontSize: 14,
       lineHeight: 23,
-      fontFamily: '"SF Mono", Menlo, Consolas, monospace',
+      fontFamily: '"Geist Mono", "SF Mono", Menlo, Consolas, monospace',
       fontLigatures: true,
       padding: { top: 14, bottom: 20 },
       scrollBeyondLastLine: false,
@@ -119,7 +119,7 @@ export function DiffEditor({ diff }: { diff: FileDiff }) {
       lineHeight: 23,
       scrollBeyondLastLine: false,
       padding: { top: 12 },
-      fontFamily: '"SF Mono", Menlo, Consolas, monospace',
+      fontFamily: '"Geist Mono", "SF Mono", Menlo, Consolas, monospace',
     });
     instance.setModel({ original, modified });
     return () => {

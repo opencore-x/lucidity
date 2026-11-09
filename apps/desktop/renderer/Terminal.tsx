@@ -32,9 +32,9 @@ export function Terminal({
   useEffect(() => {
     const terminal = new XTerm({
       cursorBlink: true,
-      fontSize: 12,
+      fontSize: 13,
       lineHeight: 1.35,
-      fontFamily: '"SF Mono", Menlo, Consolas, monospace',
+      fontFamily: '"Geist Mono", "SF Mono", Menlo, Consolas, monospace',
       theme: {
         background: '#151515',
         foreground: '#C8CFD2',
