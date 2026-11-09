@@ -81,7 +81,7 @@ export class DesktopConnection {
           this.updates.start();
         }
         const client = new RoomClient({ url: new URL('/api/room', this.options.apiUrl).toString(),
-          deviceId: this.auth.deviceId, release: this.options.release, requestId: uuidv7,
+          deviceId: this.auth.deviceId, explicitControl: true, release: this.options.release, requestId: uuidv7,
           socket: (url) => new WebSocket(url, { headers: { Authorization: `Bearer ${credential}` } }),
         });
         this.client = client;

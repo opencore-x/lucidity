@@ -73,11 +73,11 @@ after(() => {
 function connect(
   role: 'phone' | 'daemon',
   userId: string,
-  device?: { id: string; takeover?: boolean; observe?: boolean },
+  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean },
   key?: string,
 ) {
   const q = device
-    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}`
+    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}`
     : '';
   const ws = new WebSocket(
     `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`,
@@ -193,7 +193,8 @@ test('desktop observes, takes control and recovers output without resending work
   desktop.sockets.at(-1)!.terminate();
   saved.push({ requestId: turnId, type: 'delta', seq: 3, text: ' after reconnect' });
   await waitFor(() => desktop.frames.some((frame) => frame.seq === 3));
-  assert.equal(desktop.client.presence?.readOnly, true, 'reconnection must not take control back');
+  assert.equal(desktop.client.presence?.readOnly, false, 'the same device retains control across its own reconnect');
+  assert.equal(mobile.client.presence?.readOnly, true, 'the observer must not acquire control during the gap');
   assert.ok(requests.some((req) => req.kind === 'pull' && req.targetId === turnId && req.sinceSeq === 2));
   assert.equal(requests.filter((req) => req.kind === 'code').length, 1);
   // Duplicate replay is invisible, and a future event cannot skip a missing frame.
@@ -614,45 +615,68 @@ test('a second client observes an active turn but cannot execute or resolve appr
   daemon.ws.close();
 });
 
-test('an observer can send after the controlling client disappears without reconnecting', async (t) => {
-  const userId = 'observer-recovers-control';
+test('desktop waits for Use here even when it is the first client', async (t) => {
+  const userId = 'desktop-explicit-control';
   const daemon = connect('daemon', userId);
-  const controller = connect('phone', userId, { id: 'simulator' });
-  t.after(() => {
-    daemon.ws.terminate();
-    controller.ws.terminate();
-  });
-  await Promise.all([daemon.open, controller.open]);
-  const phone = connect('phone', userId, { id: 'phone', observe: true });
-  t.after(() => phone.ws.terminate());
-  await phone.open;
-  const latestPresence = () =>
-    phone.inbox
-      .map((raw) => JSON.parse(raw))
-      .filter((frame) => frame.type === 'presence')
-      .at(-1);
-  await waitFor(() => latestPresence()?.readOnly === true);
+  const desktop = connect('phone', userId, { id: 'desktop', observe: true, explicitControl: true });
+  t.after(() => { daemon.ws.terminate(); desktop.ws.terminate(); });
+  await Promise.all([daemon.open, desktop.open]);
+  await waitFor(() => desktop.inbox.some(raw => JSON.parse(raw).readOnly === true));
+  desktop.ws.send(JSON.stringify({ id: 'no-claim', kind: 'code' }));
+  await waitFor(() => desktop.inbox.some(raw => JSON.parse(raw).requestId === 'no-claim'));
+  assert.equal(daemon.inbox.some(raw => JSON.parse(raw).id === 'no-claim'), false);
+  desktop.ws.terminate(); await desktop.closed;
 
-  // While the simulator really is connected, sending is still blocked.
-  phone.ws.send(JSON.stringify({ id: 'blocked', kind: 'code' }));
-  await waitFor(() =>
-    phone.inbox.some((raw) => JSON.parse(raw).requestId === 'blocked'),
-  );
-  assert.equal(
-    daemon.inbox.some((raw) => JSON.parse(raw).id === 'blocked'),
-    false,
-  );
+  const claimed = connect('phone', userId, { id: 'desktop', observe: true, explicitControl: true, takeover: true });
+  t.after(() => claimed.ws.terminate()); await claimed.open;
+  await waitFor(() => claimed.inbox.some(raw => JSON.parse(raw).readOnly === false));
+  claimed.ws.terminate(); await claimed.closed;
+  const reconnected = connect('phone', userId, { id: 'desktop', observe: true, explicitControl: true });
+  t.after(() => reconnected.ws.terminate()); await reconnected.open;
+  await waitFor(() => reconnected.inbox.some(raw => JSON.parse(raw).readOnly === false));
+});
 
-  controller.ws.terminate();
-  await controller.closed;
-  await waitFor(() => latestPresence()?.readOnly === false);
-  assert.equal(phone.ws.readyState, WebSocket.OPEN);
-  assert.equal(daemon.inbox.length, 0); // no request is automatically submitted on promotion
+test('a phone reconnects without losing control to an idle desktop', async (t) => {
+  const userId = 'controller-reconnect';
+  const peers: ReturnType<typeof connect>[] = [];
+  const join = (role: 'phone' | 'daemon', device?: { id: string; observe?: boolean; takeover?: boolean }) => {
+    const peer = connect(role, userId, device); peers.push(peer); return peer;
+  };
+  t.after(() => { for (const peer of peers) peer.ws.terminate(); });
+  const presence = (peer: ReturnType<typeof connect>) => peer.inbox.map(raw => JSON.parse(raw))
+    .filter(frame => frame.type === 'presence').at(-1);
+  const daemon = join('daemon');
+  const phone = join('phone', { id: 'phone', observe: true });
+  await Promise.all([daemon.open, phone.open]);
+  await waitFor(() => presence(phone)?.readOnly === false);
+  const desktop = join('phone', { id: 'desktop', observe: true });
+  await desktop.open;
+  await waitFor(() => presence(desktop)?.readOnly === true);
 
-  phone.ws.send(JSON.stringify({ id: 'after-disconnect', kind: 'code' }));
-  await waitFor(() =>
-    daemon.inbox.some((raw) => JSON.parse(raw).id === 'after-disconnect'),
-  );
+  const beforeClose = desktop.inbox.length;
+  phone.ws.terminate(); await phone.closed;
+  await waitFor(() => desktop.inbox.slice(beforeClose).some(raw => JSON.parse(raw).type === 'presence'));
+  assert.equal(presence(desktop).readOnly, true);
+  desktop.ws.send(JSON.stringify({ id: 'background-write', kind: 'code' }));
+  await waitFor(() => desktop.inbox.some(raw => JSON.parse(raw).requestId === 'background-write'));
+  assert.equal(daemon.inbox.some(raw => JSON.parse(raw).id === 'background-write'), false);
+
+  desktop.ws.terminate(); await desktop.closed;
+  const desktopAgain = join('phone', { id: 'desktop', observe: true });
+  await desktopAgain.open;
+  await waitFor(() => presence(desktopAgain)?.readOnly === true);
+  const phoneAgain = join('phone', { id: 'phone', observe: true });
+  await phoneAgain.open;
+  await waitFor(() => presence(phoneAgain)?.readOnly === false);
+  phoneAgain.ws.send(JSON.stringify({ id: 'after-reconnect', kind: 'code' }));
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === 'after-reconnect'));
+
+  phoneAgain.ws.terminate(); await phoneAgain.closed;
+  const claimed = join('phone', { id: 'desktop', observe: true, takeover: true });
+  await claimed.open;
+  await waitFor(() => presence(claimed)?.readOnly === false);
+  claimed.ws.send(JSON.stringify({ id: 'explicit-claim', kind: 'code' }));
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === 'explicit-claim'));
 });
 
 test('offline pull errors correlate with the original turn and defer only output recovery', async () => {
