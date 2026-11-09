@@ -4,6 +4,8 @@ import { RoomClient, type RoomClientEvent } from '@lucidity/shared/room-client';
 import { DesktopUpdates, desktopCompatibility } from './updates.js';
 import { DesktopAuth, type CredentialEncryption } from './auth.js';
 import type { ConnectionView, HostEvent } from './protocol.js';
+import type { WorkspaceIOCommand } from '@lucidity/shared';
+import { LocalWorkspaceReader } from './localWorkspace.js';
 
 interface Options {
   directory: string;
@@ -19,6 +21,7 @@ interface Options {
 /** Electron main owns credentials and the authenticated transport. No Node or
  * raw socket is exposed across preload, and no local host is started here. */
 export class DesktopConnection {
+  private readonly local = new LocalWorkspaceReader();
   readonly auth: DesktopAuth;
   client?: RoomClient;
   private credential?: string;
@@ -55,6 +58,12 @@ export class DesktopConnection {
   subscribe(listener: (event: RoomClientEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+  async readLocal(computerId: string, command: WorkspaceIOCommand) {
+    const view = this.view;
+    if (view.auth !== 'signed-in' || !view.connected || !view.presence?.daemonConnected
+      || view.workReady === false || view.presence.computer?.id !== computerId) return;
+    return this.local.read(computerId, command);
   }
   close(): void { this.auth.close(); this.client?.close(); this.updates?.close(); }
 

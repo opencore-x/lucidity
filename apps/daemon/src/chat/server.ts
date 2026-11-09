@@ -13,7 +13,7 @@ import {
   RECALL_GUIDANCE,
   withCurrentContext,
 } from '@lucidity/runtime';
-import { WorktreeLifecycleRequestSchema } from '@lucidity/shared';
+import { WorktreeLifecycleRequestSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, type WorkspaceIOCommand } from '@lucidity/shared';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import type { DaemonConfig, ChatAgentWiring } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -32,6 +32,7 @@ export interface ChatServerDeps {
   signal?: AbortSignal;
   automations?: AutomationService;
   workspaces?: WorkspaceRegistry;
+  editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown> };
   config: DaemonConfig;
   executor: AgentExecutor;
   token: string;
@@ -93,7 +94,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall', '/worktrees'].includes(req.url ?? '')
+      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -102,6 +103,27 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (req.headers['authorization'] !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.url === '/editor/read') {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      if (!deps.editor) { res.writeHead(404); res.end('{}'); return; }
+      if (req.headers.origin || req.headers['x-lucidity-computer'] !== deps.editor.computerId) {
+        res.writeHead(403); res.end('{}'); return;
+      }
+      try {
+        const command = WorkspaceIOCommandSchema.parse(JSON.parse(await readBody(req)));
+        if (!WORKSPACE_IO_READ_ACTIONS.has(command.operation.action)) {
+          res.writeHead(403); res.end('{}'); return;
+        }
+        const execute = () => deps.editor!.read(command);
+        const result = deps.admission ? await deps.admission.run(execute) : await execute();
+        res.writeHead(200); res.end(JSON.stringify({ computerId: deps.editor.computerId, result }));
+      } catch (error) {
+        res.writeHead(400);
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Could not read this file.' }));
+      }
       return;
     }
     if (req.url === '/recall') {

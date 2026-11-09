@@ -7,6 +7,7 @@ import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, ProviderFallbac
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
 import { WorkspaceEditor } from './editor/service.js';
+import { publishLocalEditor } from './editor/localEndpoint.js';
 import { DesktopImporter } from './editor/importer.js';
 import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
@@ -493,7 +494,9 @@ async function main(): Promise<void> {
     chatAgent,
     automations,
     workspaces,
+    editor: { computerId: computerId(), read: command => editor.command(command) },
   });
+  publishLocalEditor(chatServer, CONFIG_DIR, computerId());
   const chatListening = once(chatServer, 'listening');
   chatServer.listen(config.chatPort, '127.0.0.1');
 

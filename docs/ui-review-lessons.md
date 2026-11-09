@@ -435,3 +435,7 @@ The 8 November desktop review found that adding and removing the loading/follow-
 ## Verify transparent desktop windows with native captures
 
 The 9 November review found old sidebar selections and dismissed banner text persisting in the frosted Mac sidebar. Chromium screenshots showed the correct DOM while native window captures revealed the stale pixels. Create the Mac window with transparency enabled before applying vibrancy; changing its background alpha after creation is insufficient. Check repeated repository switches, error dismissal, window resizing and Reduce Transparency with native captures. Keep file errors in their tabs and global notices outside the layout flow so neither moves the navigation. Background history refresh must also preserve loaded content and composer availability.
+
+## Keep file browsing independent of Git latency
+
+The 9 November file-loading review found that the desktop cleared its tree on every repository switch and waited for Git status before showing files. Keep a bounded cache scoped to the account, computer and repository, render cached content on the first frame, and refresh files and Git independently. Test with deliberately unequal response times and failed Git requests. Reopening an image should reuse its bytes while preserving a way to refresh external changes. Coalesce overlapping reads, retain unsaved drafts and reject late responses from a previous repository or account.
