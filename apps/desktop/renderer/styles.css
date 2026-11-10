@@ -47,6 +47,8 @@
   --canvas: #151515;
   --surface: #202020;
   --surface-raised: #292929;
+  --prompt-surface: #25232d;
+  --prompt-edge: #bda7ff66;
 }
 * {
   box-sizing: border-box;
@@ -725,9 +727,10 @@ kbd {
 .message.user {
   padding: 14px 18px;
   margin: 22px 0 0;
-  background: #ffffff07;
+  background: var(--prompt-surface);
+  box-shadow: inset 2px 0 0 var(--prompt-edge);
   border-radius: 10px;
-  color: #ededed;
+  color: var(--text);
 }
 .message p {
   margin-bottom: 9px;

@@ -187,3 +187,5 @@ Keep the header's repository/worktree breadcrumb in the center column, aligned w
 Use brighter, semibold conversation names to signal work or attention in the left sidebar, following Conductor's quieter treatment. Replace status dots and the inline attention badge with that text emphasis, including collapsed repository groups. Keep the exact run state available in tooltips and accessible labels.
 
 Reserve header and tab highlights for actionable states. Routine execution should not show a “Working” label or yellow status dots in either header row; its progress already belongs in the conversation. Approval and failure indicators can remain, with a conversation-tab marker when that conversation is hidden behind a file.
+
+User prompts should be easy to distinguish from assistant replies. The owner highlighted Conductor's tinted user-message surface as effective, but requested Lucidity's own treatment instead of the brown palette. Keep the conversation minimal and use a distinct prompt surface within Lucidity's charcoal and violet palette, without restoring repeated author labels.
