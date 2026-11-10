@@ -1215,6 +1215,19 @@ test('an accepted coding request is never executed twice across a reconnect', as
   }
 });
 
+test('the daemon admits a request for fallback when its selected provider is signed out', async () => {
+  const { deps } = harness();
+  let runs = 0;
+  deps.codeHandler = async () => { runs++; };
+  deps.runtime = () => ({ protocol: 1, features: ['code', 'provider-fallback'], permissions: ['coding'],
+    defaults: { chat: 'claude', code: 'claude' }, providers: {
+      claude: { auth: 'login_required', allowance: 'unknown', problem: 'login' },
+      codex: { auth: 'authenticated', allowance: 'available' },
+    } });
+  await dispatchRequest(JSON.stringify({ id: rid(1400), kind: 'code', repoId: 'repo', prompt: 'Review the change.' }), deps);
+  assert.equal(runs, 1);
+});
+
 test('the daemon refuses unready provider work even if a client bypasses its UI gate', async () => {
   const { deps, sent } = harness();
   let runs = 0;

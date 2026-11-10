@@ -189,3 +189,7 @@ Use brighter, semibold conversation names to signal work or attention in the lef
 Reserve header and tab highlights for actionable states. Routine execution should not show a “Working” label or yellow status dots in either header row; its progress already belongs in the conversation. Approval and failure indicators can remain, with a conversation-tab marker when that conversation is hidden behind a file.
 
 User prompts should be easy to distinguish from assistant replies. The owner highlighted Conductor's tinted user-message surface as effective, but requested Lucidity's own treatment instead of the brown palette. Keep the conversation minimal and use a distinct prompt surface within Lucidity's charcoal and violet palette, without restoring repeated author labels.
+
+## Task sheet footer, 10 November 2026
+
+Use round glass icon buttons for Report and Delete at the end of the task bottom sheet's scrolling content, aligned right on a transparent row. These occasional actions should scroll out of view, not stay pinned in front of the user. This supersedes the earlier floating and fixed footer layouts. Keep the comment shortcut available, icon actions accessible by name, and existing read-only and editing restrictions.

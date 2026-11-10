@@ -200,3 +200,18 @@ test('session preferences expose saved model choices without accepting malformed
   assert.equal(sessionPreferences(encode({ provider: 'unknown' })), undefined);
   assert.equal(sessionPreferences('lucidity-session:invalid!'), undefined);
 });
+
+test('updated computers allow inference when the alternate provider is ready', () => {
+  for (const selected of ['claude', 'codex'] as const) {
+    const other = selected === 'claude' ? 'codex' : 'claude';
+    const presence: ComputerPresence = { ...ready, runtime: { ...ready.runtime!,
+      features: [...ready.runtime!.features, 'provider-fallback'],
+      providers: { ...ready.runtime!.providers, [selected]: { auth: 'login_required', allowance: 'unknown' } },
+    } };
+    assert.equal(computerAvailability(presence, 'online', 'ask', selected).canSend, true);
+    assert.equal(computerAvailability({ ...presence, readOnly: true }, 'online', 'ask', selected).canSend, false);
+    assert.equal(computerAvailability(presence, 'offline', 'ask', selected).canSend, false);
+    presence.runtime!.providers[other] = { auth: 'authenticated', allowance: 'exhausted' };
+    assert.equal(computerAvailability(presence, 'online', 'ask', selected).canSend, false);
+  }
+});

@@ -55,9 +55,6 @@ import {
 } from '@/lib/imageAttachments';
 
 const MUTED_GRAY = '#8E8E93';
-/** Stays a literal red on a greyscale app because it is not an accent: it means "this is running
- *  and tapping stops it". Same reasoning as `TaskComposer.android`'s recording state. */
-const STOP_RED = '#FF3B30';
 
 /** Min height for the field's single-line state, so an empty composer reads as one comfortable
  *  text row before the controls sit beneath it. */
@@ -559,7 +556,7 @@ export const LucidComposer = React.forwardRef<
       android_ripple={ripple}
       accessibilityRole="button"
       accessibilityLabel="Stop response">
-      <SfIcon name="stop.circle.fill" size={28} color={STOP_RED} />
+      <SfIcon name="stop.circle.fill" size={28} color={COLORS[scheme].foreground} />
     </Pressable>
   ) : null;
 

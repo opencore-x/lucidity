@@ -82,7 +82,6 @@ import {
 
 const ICON_BLUE = '#0A84FF';
 const MUTED_GRAY = '#8E8E93';
-const STOP_RED = '#FF3B30';
 
 /** Min height for the field's single-line state (and the recording waveform), so an empty composer
  *  reads as one comfortable text row before the controls sit beneath it. */
@@ -600,7 +599,7 @@ export const LucidComposer = React.forwardRef<
     <Button
       onPress={onStop}
       modifiers={[buttonStyle('plain'), accessibilityLabel('Stop response')]}>
-      <Image systemName="stop.circle.fill" size={28} color={STOP_RED} modifiers={micHitSlop()} />
+      <Image systemName="stop.circle.fill" size={28} modifiers={[...micHitSlop(), foregroundStyle('primary')]} />
     </Button>
   ) : null;
 

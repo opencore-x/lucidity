@@ -1,5 +1,5 @@
 /** The renderer never receives filesystem or process handles. */
-import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
@@ -180,7 +180,7 @@ export interface Requests {
     };
     output: Snapshot;
   };
-  send: { input: { workspaceId: string; text: string }; output: Snapshot };
+  send: { input: { workspaceId: string; text: string; images?: HarnessImage[] }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
   approve: {
     input: { workspaceId: string; approvalId: string; allow: boolean };

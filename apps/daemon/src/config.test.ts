@@ -32,6 +32,24 @@ function withConfig(json: unknown, fn: (path: string) => void): void {
   }
 }
 
+test('fallback is automatic for new and upgraded configs, including writes from older clients', () => {
+  for (const backgroundFallback of [undefined, false, true]) {
+    withConfig({ apiKey: 'luc_test', backgroundFallback }, path => {
+      const config = loadConfig(path);
+      assert.equal(config.backgroundFallback, true);
+      assert.equal(configView(config).backgroundFallback, true);
+      persistNormalizedConfig(config, path);
+      assert.equal(JSON.parse(readFileSync(path, 'utf8')).backgroundFallback, true);
+      assert.equal(persistNormalizedConfig(config, path), false);
+      writeConfigPatch(path, { backgroundFallback: false });
+      applyPatchInMemory(config, { backgroundFallback: false });
+      assert.equal(JSON.parse(readFileSync(path, 'utf8')).backgroundFallback, true);
+      assert.equal(configView(config).backgroundFallback, true);
+      assert.equal(loadConfig(path).backgroundFallback, true);
+    });
+  }
+});
+
 test('provider session budgets are optional, independent, and support disabling retention', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => assert.equal(loadConfig(path).sessionRetention, undefined));
   withConfig({ apiKey: 'luc_test', sessionRetention: {

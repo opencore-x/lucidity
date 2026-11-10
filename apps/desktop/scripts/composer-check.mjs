@@ -13,12 +13,20 @@ const output = fileURLToPath(new URL('../../../.context/composer-check', import.
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
 const clients = new Set();
+let receive;
+let rejectSend = false;
+const sent = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
-  subscribe() { return () => {}; },
+  subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0;
-connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
+connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
+  if (rejectSend) throw Error('Fixture rejected this message');
+  sent.push(request);
+  receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
+  receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
+}, async request(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
@@ -94,11 +102,14 @@ try {
     const before = await measure(); assert.equal(before.disabled, false); assert.equal(before.focused, true);
     hold = true; release = undefined; const refreshing = workbench.refresh();
     await until(() => release); await new Promise(r => setTimeout(r, 100));
+    const pendingRefresh = await measure();
+    assert.deepEqual(pendingRefresh, before, 'refresh alone cannot move or disable the composer');
     await call('Input.insertText', { text: 'Still typing during refresh. ' });
     const during = await measure();
     assert.equal(during.disabled, false); assert.equal(during.visible, true); assert.equal(during.focused, true);
     assert.equal(during.draft, `${before.draft}Still typing during refresh. `);
-    assert.equal(during.notice, ''); assert.equal(during.top, before.top); assert.equal(during.sendTop, before.sendTop);
+    // Typing can legitimately add a wrapped line, especially with larger fonts at 130%.
+    assert.equal(during.notice, '');
     hold = false; release(); await refreshing; await new Promise(r => setTimeout(r, 100));
     const after = await measure(); assert.deepEqual(after, during);
     connection.view.presence.readOnly = true; workbench.reconcile();
@@ -106,10 +117,67 @@ try {
     const viewing = await measure(); assert.equal(viewing.disabled, true); assert.equal(viewing.top, after.top); assert.equal(viewing.sendTop, after.sendTop);
     connection.view.presence.readOnly = false; workbench.reconcile();
     await until(async () => !(await measure()).disabled);
-    results.push({ width, height, zoom, before, during, after, viewing });
+    results.push({ width, height, zoom, before, pendingRefresh, during, after, viewing });
   }
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results }, null, 2));
+  // Exercise a native file drop through Chrome, then the renderer/IPC/workbench path.
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.body.style.zoom = 1; document.querySelector('.composer textarea').focus()`);
+  const draft = (await measure()).draft;
+  const screenshot = path.join(output, 'drop-fixture.png');
+  const fixturePng = await evaluate(`(() => { const canvas = document.createElement('canvas'); canvas.width = 10; canvas.height = 10; canvas.getContext('2d').fillRect(0, 0, 10, 10); return canvas.toDataURL().split(',')[1]; })()`);
+  await writeFile(screenshot, Buffer.from(fixturePng, 'base64'));
+  const drop = async files => {
+    const { x, y } = await evaluate(`(() => { const r = document.querySelector('.composer textarea').getBoundingClientRect(); return {x: r.x + 30, y: r.y + 20}; })()`);
+    for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
+  };
+  await drop([screenshot]);
+  await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
+  assert.equal((await measure()).draft, draft);
+  assert.equal((await measure()).focused, true);
+  const imagePayload = await evaluate(`document.querySelector('.composer-image img').src.split(',')[1]`);
+  rejectSend = true;
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => evaluate(`document.body.textContent.includes('Fixture rejected this message')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1);
+  assert.equal((await measure()).draft, draft);
+  rejectSend = false;
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.composer textarea').value`));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].prompt, draft);
+  assert.deepEqual(sent[0].images, [{ mediaType: 'image/png', dataBase64: imagePayload }]);
+  await drop([screenshot]);
+  await until(() => evaluate(`Boolean(document.querySelector('.composer-image'))`));
+  await evaluate(`document.querySelector('[aria-label="Remove drop-fixture.png"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  assert.equal((await measure()).disabled, true);
+  await drop([screenshot]);
+  await until(() => evaluate(`Boolean(document.querySelector('.composer-image'))`));
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => sent.length === 2);
+  assert.equal(sent[1].prompt, 'Please look at the attached images.');
+  assert.deepEqual(sent[1].images, sent[0].images);
+  await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  await drop(Array(7).fill(screenshot));
+  await until(() => evaluate(`document.body.textContent.includes('Attach up to 6 images')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
+  const invalid = path.join(output, 'unsupported.txt'); await writeFile(invalid, 'Not an image');
+  await drop([invalid]);
+  await until(() => evaluate(`document.body.textContent.includes('Drop PNG, JPEG')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
+  // A large screenshot is prepared within the shared inline payload bounds.
+  await evaluate(`(async () => {
+    const canvas = document.createElement('canvas'); canvas.width = 3200; canvas.height = 1800;
+    canvas.getContext('2d').fillRect(0, 0, 3200, 1800);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    const dataTransfer = new DataTransfer(); dataTransfer.items.add(new File([blob], 'large.png', { type: 'image/png' }));
+    document.querySelector('.composer textarea').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  })()`);
+  await until(() => evaluate(`document.querySelector('.composer-image img')?.naturalWidth === 1568`));
+  assert.ok(await evaluate(`document.querySelector('.composer-image img').src.length < 5000000`));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.length }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
+  console.log('PASS: native screenshot drops, thumbnail removal, failed-send retention, text/image-only delivery, count/type limits, and resizing.');
   await call('Browser.close');
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();

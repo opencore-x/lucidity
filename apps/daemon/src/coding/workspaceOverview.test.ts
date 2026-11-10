@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { ExecutorRunInput } from '@lucidity/runtime';
+import { ProviderRouter, type ExecutorRunInput, type ExecutorResult } from '@lucidity/runtime';
 import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry } from './overviewSources.js';
 import { ConversationOverviewSchema } from '@lucidity/shared';
@@ -8,23 +8,84 @@ import { ConversationOverviewSchema } from '@lucidity/shared';
 const content = { title: 'Worktree experience', summary: 'Started with Aurora; now improving archive feedback.',
   topics: [{ title: 'Aurora', summary: 'Added a creation variant.', decisions: [] },
     { title: 'Archive feedback', summary: 'Discussing toast placement.', decisions: ['Keep its height.'] }] };
-function fixture() {
+function fixture(wrap: (generate: (input: ExecutorRunInput) => Promise<ExecutorResult>) =>
+  (input: ExecutorRunInput) => Promise<ExecutorResult> = generate => generate) {
   const rows = new Map<string, unknown>();
   const store = { get: <T>(bucket: string, id: string) => rows.get(`${bucket}:${id}`) as T | undefined,
     set: (bucket: string, id: string, value: unknown) => { rows.set(`${bucket}:${id}`, value); } };
   const calls: ExecutorRunInput[] = [];
   let response: string | undefined;
-  const service = new WorkspaceOverviews(store, async input => {
+  const service = new WorkspaceOverviews(store, wrap(async input => {
     calls.push(input);
     const { previous, conversation } = JSON.parse(input.userPrompt);
     const source = conversation.find((e: { role: string }) => e.role === 'user')?.sourceId ?? previous.topics[0].sources[0];
     return { text: response ?? JSON.stringify({ ...content, topics: content.topics.map((t, i) => ({ ...t,
       id: previous?.topics[i]?.id ?? null, mergedFrom: [], sources: [source],
       decisions: t.decisions.map(text => ({ text, sources: [source] })) })) }) };
-  });
+  }));
   return { service, calls, store, respond: (text: string) => { response = text; } };
 }
 const entry = (text: string): OverviewEntry => overviewEntry({ conversationId: 'a', messageId: text, kind: 'prompt' }, 'user', text);
+
+test('summaries fall back from Claude login, allowance and service failures, then return to Claude', async () => {
+  for (const failure of ['Claude needs subscription authentication.', 'You have reached your usage limit.', '503 Service unavailable']) {
+    let unavailable = true;
+    const attempts: string[] = [];
+    const f = fixture(generate => {
+      const router = new ProviderRouter({
+        claude: { name: 'claude', async run(input) {
+          attempts.push('claude');
+          assert.equal(input.model, 'haiku');
+          if (unavailable) throw new Error(failure);
+          return generate(input);
+        } },
+        codex: { name: 'codex', async run(input) {
+          attempts.push('codex');
+          assert.equal(input.model, undefined);
+          assert.equal(input.resume, undefined);
+          assert.equal(input.noTools, true);
+          assert.equal(input.isolateContext, true);
+          assert.ok(input.outputSchema);
+          return generate(input);
+        } },
+      }, () => ({ provider: 'claude', model: 'haiku' }));
+      return input => router.run(input);
+    });
+    const entries = [entry('Summarize this')];
+    f.service.read('a', entries);
+    await f.service.drain();
+    assert.equal(f.service.read('a', entries).status, 'ready');
+    assert.deepEqual(attempts, ['claude', 'codex']);
+    unavailable = false;
+    f.service.read('a', [...entries, entry('Continue')]);
+    await f.service.drain();
+    assert.deepEqual(attempts, ['claude', 'codex', 'claude']);
+  }
+});
+
+test('both providers failing preserves the previous summary and stops automatic retries', async () => {
+  let failing = false;
+  let attempts = 0;
+  const f = fixture(generate => {
+    const executor = { name: 'fixture', async run(input: ExecutorRunInput) {
+      attempts++;
+      if (failing) throw new Error('You have reached your usage limit.');
+      return generate(input);
+    } };
+    const router = new ProviderRouter({ claude: executor, codex: executor }, () => ({ provider: 'claude' }));
+    return input => router.run(input);
+  });
+  const entries = [entry('Original')];
+  f.service.read('a', entries);
+  await f.service.drain();
+  const saved = f.service.peek('a');
+  failing = true;
+  const next = [...entries, entry('New message')];
+  f.service.read('a', next);
+  await f.service.drain();
+  assert.deepEqual(f.service.read('a', next), { status: 'error', overview: saved });
+  assert.equal(attempts, 3);
+});
 
 test('forgetting hides saved timelines and prevents regeneration from retained originals', async () => {
   const f = fixture(), entries = [entry('Private preference')];

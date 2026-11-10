@@ -27,6 +27,8 @@ export type ProviderInspection =
   | { status: 'unknown' | 'unsupported'; reason: string };
 
 export interface ExecutorRunInput {
+  /** A caller coordinating its own fallback disables the router's additional attempt. */
+  automaticFallback?: boolean;
   /** Lucidity request identity, used for live controls; unrelated to provider session IDs. */
   requestId?: string;
   /** Synchronous durable write. A failure must prevent further provider work. */
@@ -112,6 +114,7 @@ export interface ExecutorResult {
 
 /** Shared model-engine boundary for local subscription adapters and other hosts. */
 export interface AgentExecutor {
+  health?(): import('@lucidity/shared').ProviderHealth;
   /** Stable id for logs, e.g. `"claude-code"`. */
   readonly name: string;
   /** Strict providers report resume failures instead of silently starting memoryless. */

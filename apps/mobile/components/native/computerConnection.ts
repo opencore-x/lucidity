@@ -66,10 +66,9 @@ export const SETUP_COMMAND = 'npm install -g @opencorelabs/lucidity\nlucidity --
 export const SETUP_REQUIREMENTS =
   'Requires Node.js 22 or newer. Keep Lucidity running on your computer for AI work.';
 export const MODELS_FOOTER =
-  'Existing conversations keep their provider. Chat and coding never switch provider automatically.';
-export const FALLBACK_LABEL = 'Switch if one is unavailable';
+  'Requests can use the other available provider. Existing conversations move only when their saved history can be carried safely.';
 export const FALLBACK_FOOTER =
-  'When on, background jobs like Journal and the daily briefing use the other provider if theirs is signed out or out of quota. Their text, including your journal, goes to that provider and uses its subscription.';
+  'AI requests automatically use the other available provider when it is safe to retry. This includes summaries and background jobs. Their text goes to that provider and uses its subscription. Work already underway is preserved.';
 export const READ_ONLY_DETAIL = 'Another device currently controls AI requests.';
 export const STALE_PROVIDERS = 'Last reported by your computer. Reconnect to refresh.';
 
@@ -175,9 +174,6 @@ export function useComputerConnection() {
 
   const usedFor = config?.providerRoles ?? null;
   const switchedJobs = usedFor?.filter((role) => role.fallback).length ?? 0;
-  const backgroundFallback = config?.backgroundFallback === true;
-  const setBackgroundFallback = (enabled: boolean) =>
-    useDaemonConfigStore.getState().setBackgroundFallback(enabled);
 
   const defaults = presence?.runtime?.defaults;
   const chatProvider = config?.chatProvider ?? defaults?.chat;
@@ -234,8 +230,6 @@ export function useComputerConnection() {
     providersFooter,
     usedFor,
     switchedJobs,
-    backgroundFallback,
-    setBackgroundFallback,
     phoneStatus,
     accountServices,
     aiConnection,

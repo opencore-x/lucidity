@@ -13,6 +13,7 @@ import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
+import { providerFallbackContext } from './providerFallbackContext.js';
 import { join } from 'node:path';
 import {
   ClaudeAgentExecutor,
@@ -208,16 +209,18 @@ async function main(): Promise<void> {
     codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(sessionOptions('codex')), 'codex', turnLogs?.runtime), 'codex', ownership)),
   };
   const controls = new AgentControls(Object.values(providers));
+  const fallbackOptions = { fallbackContext: (input: import('@lucidity/runtime').ExecutorRunInput) =>
+    turnLogs ? providerFallbackContext(turnLogs.runtime, input) : undefined };
   const executor = new ProviderRouter(providers, () => ({
     provider: config.codeProvider ?? 'claude',
     model: config.codeModel,
     effort: config.codeEffort,
-  }));
+  }), fallbackOptions);
   const chatExecutor = new ProviderRouter(providers, () => ({
     provider: config.chatProvider ?? 'claude',
     model: config.chatModel,
     effort: config.chatEffort,
-  }));
+  }), fallbackOptions);
   const planningExecutor = new ProviderRouter(providers, () => ({
     provider: config.codeProvider ?? 'claude',
     model: /haiku/i.test(config.codeModel ?? '') ? 'default' : config.codeModel,
@@ -226,7 +229,7 @@ async function main(): Promise<void> {
   const movedJobs: MovedJobs = new Map();
   const fallback = new ProviderFallback({
     executor,
-    enabled: () => config.backgroundFallback === true,
+    enabled: () => true,
     provider: () => config.codeProvider ?? 'claude',
     health: (provider) => providers[provider].health(),
     onRun: (job, move) => {
@@ -302,7 +305,7 @@ async function main(): Promise<void> {
   // once; idempotent, so it writes at most once per upgrade.
   if (persistNormalizedConfig(config)) {
     console.error(
-      '[config] migrated to the two-model schema (chatModel/codeModel).',
+      '[config] normalized model settings and automatic provider fallback.',
     );
   }
 

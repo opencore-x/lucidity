@@ -60,6 +60,7 @@ export type ComputerFeature =
   | 'worktree-delete'
   | 'turn-queue'
   | 'provider-handoff'
+  | 'provider-fallback'
   | 'queue-control'
   | 'day-plan'
   | 'ask'
@@ -201,6 +202,14 @@ export function computerAvailability(
       provider ?? runtime.defaults[feature === 'ask' ? 'chat' : 'code'];
     const health = runtime.providers[selected];
     const label = selected === 'claude' ? 'Claude' : 'Codex';
+    const other = selected === 'claude' ? 'codex' : 'claude';
+    const alternate = runtime.providers[other];
+    if (runtime.features.includes('provider-fallback') &&
+      (health.auth !== 'authenticated' || health.allowance === 'exhausted' || health.problem) &&
+      alternate.auth === 'authenticated' && alternate.allowance !== 'exhausted' && !alternate.problem) {
+      return { state: 'ready', title: `${other === 'claude' ? 'Claude' : 'Codex'} available`,
+        detail: 'Lucidity can use the other provider when it can safely carry the request and conversation history.', canSend: true };
+    }
     if (health.auth === 'login_required' || health.problem === 'login')
       return blocked(
         'provider',

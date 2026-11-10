@@ -353,6 +353,30 @@ test('one unreadable legacy conversation cannot hide the rest of the computer', 
   } finally { await f.close(); }
 });
 
+test('desktop delivers image bytes with text and image-only turns and rejects invalid attachments before sending', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const images = [{ mediaType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=' }];
+    for (const text of ['Explain this screenshot', '']) {
+      await d.workbench.call('send', { workspaceId, text, images });
+      const sent = f.requests.filter(request => request.kind === 'code').at(-1)!;
+      assert.deepEqual(sent.images, images);
+      assert.equal(sent.prompt, text || 'Please look at the attached images.');
+      assert.equal(sent.queue, true);
+    }
+    const before = f.requests.filter(request => request.kind === 'code').length;
+    for (const invalid of [Array(7).fill(images[0]), [{ mediaType: 'text/plain', dataBase64: 'abc' }],
+      [{ mediaType: 'image/png', dataBase64: 'A'.repeat(5_000_001) }], [{ mediaType: 'image/png', dataBase64: '' }]]) {
+      await assert.rejects(d.workbench.call('send', { workspaceId, text: 'Invalid', images: invalid }), /Attach up to 6/);
+    }
+    await assert.rejects(d.workbench.call('send', { workspaceId, text: '', images: [] }), /Write a message/);
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, before);
+  } finally { await f.close(); }
+});
+
 test('desktop restores mobile history, waits for durable acceptance, and never supplies a stale session', async () => {
   const f = await fixture();
   try {
