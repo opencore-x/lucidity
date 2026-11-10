@@ -67,14 +67,8 @@ import { ConnectionBar } from './ConnectionBar';
 import { RunReview } from './RunReview';
 import { LegacyImport } from './LegacyImport';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
+import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 
-const statusLabel: Record<Workspace['status'], string> = {
-  idle: 'Idle',
-  running: 'Working',
-  'needs-approval': 'Needs you',
-  interrupted: 'Stopped',
-  failed: 'Needs attention',
-};
 interface UIState {
   tabs: Record<string, string[]>;
   selected: Record<string, string>;
