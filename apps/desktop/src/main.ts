@@ -92,6 +92,7 @@ const rendererMethods = new Set([
   'stop',
   'approve',
   'dropQueued',
+  'steerQueued',
   'terminalOpen',
   'terminalRead',
   'terminalWrite',
