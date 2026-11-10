@@ -68,6 +68,7 @@ import { RunReview } from './RunReview';
 import { LegacyImport } from './LegacyImport';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
+import { QueuedMessages } from './QueuedMessages';
 
 interface UIState {
   tabs: Record<string, string[]>;
@@ -1174,36 +1175,10 @@ export function App() {
                         </div>
                       </div>
                     )}
-                    {ws.queue.length > 0 && (
-                      <div className="queue">
-                        <div className="queue-heading">
-                          <span>
-                            {ws.queuePaused ? 'Paused queue' : 'Up next'} ·{' '}
-                            {ws.queue.length}
-                          </span>
-                        </div>
-                        {ws.queue.map((prompt) => (
-                          <div className="queue-message" key={prompt.id}>
-                            <span>{prompt.text}</span>
-                            <IconButton
-                              label="Remove queued message"
-                              onClick={() =>
-                                void act(async () =>
-                                  setSnapshot(
-                                    await api.request('dropQueued', {
-                                      workspaceId: ws.id,
-                                      promptId: prompt.id,
-                                    }),
-                                  ),
-                                )
-                              }
-                            >
-                              <Trash2 size={15} />
-                            </IconButton>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
+                      onAction={async (action, promptId) => {
+                        await act(async () => setSnapshot(await api.request(action, { workspaceId: ws.id, promptId })));
+                      }} />}
                     {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
                   </div>}
                   <div className="composer">
