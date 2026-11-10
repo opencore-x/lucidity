@@ -13,11 +13,15 @@ export function useConversationOverview(input: { open: boolean; repoId: string |
   const sameAccount = !!userId && userId === account;
   const canRead = sameAccount && !!computer && availability.canSend;
   const retry = React.useRef(false);
+  const retrying = React.useRef(false);
   const query = useQuery({
     queryKey: ['conversation-overview', userId, computer, input.repoId, input.workerId, input.revision],
     enabled: input.open && !!input.repoId && canRead,
     staleTime: 0, retry: false,
-    refetchInterval: input.open && canRead ? 3000 : false,
+    // A failed generation needs an explicit retry, not repeated reads that
+    // replace the error controls with a transient fetching state.
+    refetchInterval: query => input.open && canRead && query.state.status !== 'error'
+      && query.state.data?.status !== 'error' ? 3000 : false,
     queryFn: async () => {
       const client = getSharedRoomClient();
       if (!client || !input.repoId) throw new Error('Connect your computer to read the overview.');
@@ -35,6 +39,14 @@ export function useConversationOverview(input: { open: boolean; repoId: string |
     notice: !canRead ? 'Connect your computer to update the overview.'
       : query.isError ? 'Couldn’t read the overview. Check your computer connection and Lucidity version.'
       : query.data?.status === 'error' ? 'Couldn’t update the overview. Try again when your AI provider is available.' : undefined,
-    retry: canRead && !query.isFetching ? () => { retry.current = true; void query.refetch(); } : undefined,
+    retry: canRead ? () => {
+      if (query.isFetching || retrying.current) return;
+      retrying.current = true;
+      retry.current = true;
+      void query.refetch({ cancelRefetch: false }).finally(() => {
+        retry.current = false;
+        retrying.current = false;
+      });
+    } : undefined,
   };
 }
