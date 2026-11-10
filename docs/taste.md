@@ -192,4 +192,4 @@ User prompts should be easy to distinguish from assistant replies. The owner hig
 
 ## Task sheet footer, 10 November 2026
 
-Use icons in round glass buttons for the task bottom sheet's actions, grouped at the bottom right in a fixed row below the scrolling content. The follow-up correction removes the iOS overlay; content must not scroll behind these buttons. Keep the icon actions accessible by name and retain the existing read-only and editing restrictions.
+Use round glass icon buttons for Report and Delete at the end of the task bottom sheet's scrolling content, aligned right on a transparent row. These occasional actions should scroll out of view, not stay pinned in front of the user. This supersedes the earlier floating and fixed footer layouts. Keep the comment shortcut available, icon actions accessible by name, and existing read-only and editing restrictions.

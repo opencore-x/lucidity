@@ -1283,16 +1283,18 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
               : <TaskActivityRow event={entry.event} />}
           </TaskTimelineRow>)}
           </Column>
+          <Row horizontalArrangement="end" modifiers={[fillMaxWidth(), padding(0, 8, 0, 8)]}>
+            <Row horizontalArrangement={{ spacedBy: 12 }}>
+              <IconAction icon={Flag} label="Report task" floating enabled={!busy}
+                onClick={() => openContentReport('task', task.id)} />
+              {canEdit ? <IconAction icon={Trash2} label="Delete task" floating destructive enabled={!busy} onClick={props.onDelete} /> : null}
+            </Row>
+          </Row>
         </LazyColumn>
       )}
-      {!editor && !props.focusCommentId ? <Row horizontalArrangement="end"
+      {!editor && !props.focusCommentId && canEdit ? <Row horizontalArrangement="end"
         modifiers={[fillMaxWidth(), padding(16, 4, 16, 8)]}>
-        <Row horizontalArrangement={{ spacedBy: 12 }}>
-          <IconAction icon={Flag} label="Report task" floating enabled={!busy}
-            onClick={() => openContentReport('task', task.id)} />
-          {canEdit ? <IconAction icon={Trash2} label="Delete task" floating destructive enabled={!busy} onClick={props.onDelete} /> : null}
-          {canEdit ? <IconAction icon={MessageCircle} label="Write a comment…" floating enabled={!busy} onClick={() => setEditor('comment')} /> : null}
-        </Row>
+        <IconAction icon={MessageCircle} label="Write a comment…" floating enabled={!busy} onClick={() => setEditor('comment')} />
       </Row> : null}
       {props.undoMessage ? (
         <Row
