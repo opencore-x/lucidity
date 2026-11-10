@@ -448,3 +448,7 @@ The 10 November desktop investigation found a composer hint derived only from `w
 ## Keep recovery controls independent of background reads
 
 The 10 November mobile summary report exposed a retry button that disappeared during every three-second poll because its callback was conditional on `isFetching`. Keep the recovery action mounted while reads are in flight, guard duplicate taps inside the handler, and stop interval polling after generation or transport errors. Resume progress polling when an explicit retry is accepted. The overview hook regression exercises delayed reads and repeat failures with the real query cache; it does not establish native-device visual acceptance.
+
+## Measure circular targets in the presented sheet
+
+The 10 November task-footer check measured a declared 44-point circle at 42.25 points in the iPhone's medium sheet. Use 48-point footer circles and check their actual accessibility frames, along with right alignment, read-only actions and comment-keyboard transitions. A source-level frame size alone does not verify the presented touch target.

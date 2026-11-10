@@ -242,3 +242,7 @@ Existing iPad Pro 13-inch (M5), iOS 26.5 development client, default text size, 
 | Queue dividers and vertical dots, light | [Native capture](../assets/ui/2026-10-30/queue-light.png) |
 | Icon-and-text queue menu, light | [Native capture](../assets/ui/2026-10-30/queue-menu-light.png) |
 | Icon-and-text queue menu, dark | [Native capture](../assets/ui/2026-10-30/queue-menu-dark.png) |
+
+## Task footer icons, 10 November 2026
+
+[Light](../assets/ui/2026-11-10/task-footer-icons-light.png) and [dark](../assets/ui/2026-11-10/task-footer-icons-dark.png), captured at 07:20 IST on the dedicated iPhone 17 Pro simulator, iOS 26.5, default text size, 1206 × 2622. Source `14c8e0ad` plus this footer patch, existing development client and synthetic task-preview data. Report, Delete and Comment use 48-point glass circles aligned at the bottom right; iPad retains its full-page controls. The final `testTaskFooterIcons` run passed at 07:22 IST, covering medium-sheet touch targets, both themes, read-only controls and comment-keyboard opening. Mobile types and lint passed (four existing warnings); Android's preview bundle compiled. Android native interaction, larger text and physical-device acceptance were not checked.

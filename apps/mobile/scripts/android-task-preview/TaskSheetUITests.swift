@@ -85,6 +85,52 @@ final class TaskSheetUITests: XCTestCase {
     XCTAssertTrue(element.isHittable, app.debugDescription)
   }
 
+  func testTaskFooterIcons() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Requires the task bottom sheet")
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Open task"].waitForExistence(timeout: 90), app.debugDescription)
+    for theme in ["light", "dark"] {
+      let themeButton = app.buttons["Use \(theme) theme"]
+      if themeButton.exists { themeButton.tap() }
+      app.buttons["Open task"].tap()
+      let report = app.buttons["Report task"]
+      let delete = app.buttons["Delete task"]
+      XCTAssertTrue(report.waitForExistence(timeout: 15), app.debugDescription)
+      XCTAssertTrue(report.isHittable)
+      XCTAssertTrue(delete.isHittable)
+      for button in [report, delete] {
+        XCTAssertEqual(button.frame.width, button.frame.height, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+        XCTAssertLessThan(button.frame.width, 56)
+        XCTAssertGreaterThan(button.frame.midX, app.frame.midX)
+        XCTAssertGreaterThan(button.frame.midY, app.frame.height * 0.75)
+      }
+      let comment = app.buttons["Write a comment…"]
+      scrollTaskTo(app, element: comment)
+      XCTAssertTrue(comment.isHittable)
+      XCTAssertEqual(comment.frame.width, comment.frame.height, accuracy: 2)
+      XCTAssertLessThan(delete.frame.maxX, comment.frame.minX)
+      captureDevice("task-footer-icons-\(theme)")
+      dismissTask(app)
+    }
+    app.buttons["Read-only task"].tap()
+    XCTAssertTrue(app.buttons["Report task"].waitForExistence(timeout: 15))
+    XCTAssertFalse(app.buttons["Delete task"].exists)
+    XCTAssertFalse(app.buttons["Write a comment…"].exists)
+    captureDevice("task-footer-icons-read-only")
+    dismissTask(app)
+    app.buttons["Editable task"].tap()
+    let comment = app.buttons["Write a comment…"]
+    scrollTaskTo(app, element: comment)
+    comment.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Send comment"].exists)
+    XCTAssertFalse(app.buttons["Delete task"].exists)
+    captureDevice("task-footer-comment-keyboard")
+  }
+
   func testConversationCards() {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
     app.launchArguments = ["-RCT_jsLocation", ProcessInfo.processInfo.environment["TASK_PREVIEW_URL"] ?? "localhost:8099"]

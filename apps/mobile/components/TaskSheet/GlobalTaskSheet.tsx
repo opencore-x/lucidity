@@ -802,6 +802,12 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
     }),
   ];
 
+  const footerGlass = [
+    buttonStyle('plain'),
+    frame({ width: 48, height: 48 }),
+    glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
+  ];
+
   // The prominent "save"/confirm affordance: a blue-tinted INTERACTIVE-GLASS circle.
   //
   // IMPORTANT — for a colored icon button, use interactive glass, NOT a flat
@@ -1031,6 +1037,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
   // Share task controls across presentations. iPad shows the current stack entry in
   // one page; iPhone keeps one native sheet per level.
   const canShowCommentEntry = !!task && !readOnly && !composeMode && !isEditingText && commentFocus?.taskId !== task.id;
+  const showSheetActions = !!task && !fullPage && !composeMode && !isEditingText && commentFocus?.taskId !== task.id;
   const showCommentEntry = canShowCommentEntry && activityEntry.taskId === task?.id && activityEntry.visible;
   const fullContent = (
     <VStack spacing={12}>
@@ -1231,30 +1238,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
             <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly}
               onHeadingLayout={handleActivityHeadingLayout} />
 
-            {/* iPad exposes these actions in the toolbar menu. */}
-            {!fullPage ? <Section>
-              <HStack spacing={12} modifiers={[
-                // Leave room for each button's corners inside the grouped section's mask.
-                listRowInsets({ top: 8, bottom: 8, leading: 4, trailing: 4 }),
-                listRowBackground('transparent'), listRowSeparator('hidden'),
-              ]}>
-                <Button onPress={() => openContentReport('task', task.id)} modifiers={[buttonStyle('plain')]}>
-                  <Text modifiers={[
-                    foregroundStyle(ICON_BLUE), padding({ horizontal: 12 }), frame({ minHeight: 44, maxWidth: Infinity }),
-                    background(colorScheme === 'dark' ? '#2C2C2E' : '#F2F2F7', shapes.roundedRectangle({ cornerRadius: 12 })),
-                    contentShape(shapes.rectangle()),
-                  ]}>Report task</Text>
-                </Button>
-                {!readOnly ? <Button onPress={handleDeleteTask} role="destructive" modifiers={[buttonStyle('plain')]}>
-                  <Text modifiers={[
-                    foregroundStyle(DESTRUCTIVE_RED), padding({ horizontal: 12 }), frame({ minHeight: 44, maxWidth: Infinity }),
-                    background(colorScheme === 'dark' ? '#2C2C2E' : '#F2F2F7', shapes.roundedRectangle({ cornerRadius: 12 })),
-                    contentShape(shapes.rectangle()),
-                  ]}>Delete Task</Text>
-                </Button> : null}
-              </HStack>
-            </Section> : null}
-            {canShowCommentEntry ? <Spacer modifiers={[
+            {canShowCommentEntry || showSheetActions ? <Spacer modifiers={[
               frame({ height: 64 }), listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
               listRowBackground('transparent'), listRowSeparator('hidden'),
             ]} /> : null}
@@ -1266,7 +1250,19 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
         <VStack spacing={8}>
           <NativeUndoBar />
 
-          {showCommentEntry ? (
+          {task && showSheetActions ? <HStack spacing={12} modifiers={[padding({ horizontal: 16, bottom: 8 })]}>
+            <Spacer />
+            <Button onPress={() => openContentReport('task', task.id)} modifiers={[...footerGlass, accessibilityLabel('Report task'), disabled(updateTask.isPending)]}>
+              <Image systemName="flag" size={19} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
+            </Button>
+            {!readOnly ? <Button onPress={handleDeleteTask} role="destructive" modifiers={[...footerGlass, accessibilityLabel('Delete task'), disabled(updateTask.isPending)]}>
+              <Image systemName="trash" size={19} color={DESTRUCTIVE_RED} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
+            </Button> : null}
+            {showCommentEntry ? <Button onPress={addComment} modifiers={[...footerGlass, accessibilityLabel('Write a comment…'), disabled(updateTask.isPending)]}>
+              <Image systemName="bubble.left" size={19} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
+            </Button> : null}
+          </HStack> : null}
+          {fullPage && showCommentEntry ? (
             <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16 })]}>
               <HStack spacing={10} modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 16 }), contentShape(shapes.rectangle()), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' })]}>
                 <Image systemName="bubble.left" size={18} color={MENU_VALUE_GRAY} />
