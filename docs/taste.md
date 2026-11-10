@@ -185,3 +185,5 @@ Queued follow-ups should retain normal conversation-sized text and contrast. The
 Keep the header's repository/worktree breadcrumb in the center column, aligned with the work below it. The left header should contain a smaller Lucidity mark without the wordmark, with the worktree-sidebar toggle at its right edge. Preserve that alignment when resizing the sidebar and keep the toggle accessible when collapsed.
 
 Use brighter, semibold conversation names to signal work or attention in the left sidebar, following Conductor's quieter treatment. Replace status dots and the inline attention badge with that text emphasis, including collapsed repository groups. Keep the exact run state available in tooltips and accessible labels.
+
+Reserve header and tab highlights for actionable states. Routine execution should not show a “Working” label or yellow status dots in either header row; its progress already belongs in the conversation. Approval and failure indicators can remain, with a conversation-tab marker when that conversation is hidden behind a file.
