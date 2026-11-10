@@ -295,6 +295,7 @@ export function App() {
     wsId && splitPath ? getBuffer(bufferKey(wsId, splitPath)) : buffer;
   const attachment = wsId ? attachments[wsId] : undefined;
   const working = ws?.status === 'running' || ws?.status === 'needs-approval';
+  const needsAttention = ws?.status === 'needs-approval' || ws?.status === 'failed';
   const changed = useMemo(
     () => new Set(changes?.files.map((f) => f.path)),
     [changes],
@@ -636,7 +637,7 @@ export function App() {
         </div>
         <div className="window-actions">
           {ws && <>
-            {ws.status !== 'idle' && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
+            {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
             <IconButton label="Run project" disabled={!ws.toolsAvailable} onClick={() => {
               if (!ws.runCommand) setModal('settings');
               else void act(async () => {
@@ -720,7 +721,7 @@ export function App() {
                   onClick={showConversation}
                 >
                   <MessageSquare size={13} /> Conversation
-                  {working && <span className={`workspace-dot ${ws.status}`} />}
+                  {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
                 </button>
                 {diff && (
                   <button
