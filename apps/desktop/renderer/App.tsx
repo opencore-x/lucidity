@@ -1344,7 +1344,7 @@ export function App() {
                           disabled={busy || preparingImages[ws.id] || !ws.canSend || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
-                          {working ? <Plus size={17} /> : <ArrowUp size={17} />}
+                          <ArrowUp size={17} />
                         </button>
                       </div>
                     </div>
