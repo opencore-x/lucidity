@@ -192,4 +192,4 @@ User prompts should be easy to distinguish from assistant replies. The owner hig
 
 ## Task sheet footer, 10 November 2026
 
-Use icons in round glass buttons for the task bottom sheet's actions, grouped at the bottom right. Keep the icon actions accessible by name and retain the existing read-only and editing restrictions.
+Use icons in round glass buttons for the task bottom sheet's actions, grouped at the bottom right in a fixed row below the scrolling content. The follow-up correction removes the iOS overlay; content must not scroll behind these buttons. Keep the icon actions accessible by name and retain the existing read-only and editing restrictions.

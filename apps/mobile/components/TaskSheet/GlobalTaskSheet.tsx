@@ -1238,7 +1238,7 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
             <TaskTimeline key={task.id} taskId={task.id} readOnly={readOnly}
               onHeadingLayout={handleActivityHeadingLayout} />
 
-            {canShowCommentEntry || showSheetActions ? <Spacer modifiers={[
+            {fullPage && canShowCommentEntry ? <Spacer modifiers={[
               frame({ height: 64 }), listRowInsets({ top: 0, bottom: 0, leading: 0, trailing: 0 }),
               listRowBackground('transparent'), listRowSeparator('hidden'),
             ]} /> : null}
@@ -1250,18 +1250,6 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
         <VStack spacing={8}>
           <NativeUndoBar />
 
-          {task && showSheetActions ? <HStack spacing={12} modifiers={[padding({ horizontal: 16, bottom: 8 })]}>
-            <Spacer />
-            <Button onPress={() => openContentReport('task', task.id)} modifiers={[...footerGlass, accessibilityLabel('Report task'), disabled(updateTask.isPending)]}>
-              <Image systemName="flag" size={19} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
-            </Button>
-            {!readOnly ? <Button onPress={handleDeleteTask} role="destructive" modifiers={[...footerGlass, accessibilityLabel('Delete task'), disabled(updateTask.isPending)]}>
-              <Image systemName="trash" size={19} color={DESTRUCTIVE_RED} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
-            </Button> : null}
-            {showCommentEntry ? <Button onPress={addComment} modifiers={[...footerGlass, accessibilityLabel('Write a comment…'), disabled(updateTask.isPending)]}>
-              <Image systemName="bubble.left" size={19} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
-            </Button> : null}
-          </HStack> : null}
           {fullPage && showCommentEntry ? (
             <Button onPress={addComment} modifiers={[buttonStyle('plain'), padding({ horizontal: 16 })]}>
               <HStack spacing={10} modifiers={[frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }), padding({ horizontal: 16 }), contentShape(shapes.rectangle()), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' })]}>
@@ -1276,6 +1264,18 @@ function TaskSheetLevel({ depth, fullPage = false, pageWidth = 0 }: { depth: num
           ) : null}
         </VStack>
       </ZStack>
+      {task && showSheetActions ? <HStack spacing={12} modifiers={[padding({ horizontal: 16, bottom: 8 })]}>
+        <Spacer />
+        <Button onPress={() => openContentReport('task', task.id)} modifiers={[...footerGlass, accessibilityLabel('Report task'), disabled(updateTask.isPending)]}>
+          <Image systemName="flag" size={19} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
+        </Button>
+        {!readOnly ? <Button onPress={handleDeleteTask} role="destructive" modifiers={[...footerGlass, accessibilityLabel('Delete task'), disabled(updateTask.isPending)]}>
+          <Image systemName="trash" size={19} color={DESTRUCTIVE_RED} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
+        </Button> : null}
+        {showCommentEntry ? <Button onPress={addComment} modifiers={[...footerGlass, accessibilityLabel('Write a comment…'), disabled(updateTask.isPending)]}>
+          <Image systemName="bubble.left" size={19} modifiers={[frame({ width: 48, height: 48 }), contentShape(shapes.circle())]} />
+        </Button> : null}
+      </HStack> : null}
       </VStack>
       {hasSidebar ? <>
         <Divider />

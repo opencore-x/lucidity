@@ -100,6 +100,9 @@ final class TaskSheetUITests: XCTestCase {
       XCTAssertTrue(report.waitForExistence(timeout: 15), app.debugDescription)
       XCTAssertTrue(report.isHittable)
       XCTAssertTrue(delete.isHittable)
+      let list = app.collectionViews.firstMatch
+      XCTAssertTrue(list.exists)
+      XCTAssertLessThanOrEqual(list.frame.maxY, report.frame.minY)
       for button in [report, delete] {
         XCTAssertEqual(button.frame.width, button.frame.height, accuracy: 2)
         XCTAssertGreaterThanOrEqual(button.frame.width, 44)
@@ -112,7 +115,8 @@ final class TaskSheetUITests: XCTestCase {
       XCTAssertTrue(comment.isHittable)
       XCTAssertEqual(comment.frame.width, comment.frame.height, accuracy: 2)
       XCTAssertLessThan(delete.frame.maxX, comment.frame.minX)
-      captureDevice("task-footer-icons-\(theme)")
+      XCTAssertLessThanOrEqual(list.frame.maxY, comment.frame.minY)
+      captureDevice("task-footer-fixed-\(theme)")
       dismissTask(app)
     }
     app.buttons["Read-only task"].tap()

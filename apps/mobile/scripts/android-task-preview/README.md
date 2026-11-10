@@ -76,3 +76,5 @@ passed. The normal route-type limitation above still applies. Android styling,
 large text, and physical-device visual acceptance were not exercised in this pass.
 
 `testTaskFooterIcons` verifies the circular footer controls on iPhone, their right alignment and measured touch targets, light/dark themes, read-only restrictions and comment-keyboard opening. It passed on 10 November 2026 with iPhone 17 Pro / iOS 26.5 and the existing development client. The fixture must use **Editable task** after **Read-only task**, which changes the synthetic project's access. Captures and scope are recorded in the [native UI reference](../../../../docs/design-references/lucidity-ui.md#task-footer-icons-10-november-2026).
+
+The fixed-footer follow-up also checks that the list viewport ends above the action buttons before and after scrolling. It passed in both themes on the same iPhone simulator on 10 November 2026; the latest captures supersede the earlier floating footer.
