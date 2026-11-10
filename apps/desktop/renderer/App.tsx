@@ -4,6 +4,7 @@ import { MarkdownCodeBlock } from './CodeBlock';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
+import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { ChatActivity } from './ChatActivity';
 import { toolLineLabel } from '@lucidity/shared/chat-activity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -274,6 +275,23 @@ export function App() {
   const [attachments, setAttachments] = useState<
     Record<string, SelectionContext | undefined>
   >({});
+  const [images, setImages] = useState<Record<string, ComposerImage[]>>({});
+  const [preparingImages, setPreparingImages] = useState<Record<string, boolean>>({});
+  const preparing = useRef(new Set<string>());
+  const sending = useRef(false);
+  const [dropTarget, setDropTarget] = useState<string>();
+  useEffect(() => {
+    // A missed drop must not navigate Electron away from the workbench.
+    const preventFileNavigation = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    };
+    window.addEventListener('dragover', preventFileNavigation);
+    window.addEventListener('drop', preventFileNavigation);
+    return () => {
+      window.removeEventListener('dragover', preventFileNavigation);
+      window.removeEventListener('drop', preventFileNavigation);
+    };
+  }, []);
   const buffers = useBuffers();
   const latestUI = useRef(ui);
   const navigationRestored = useRef(false);
@@ -574,19 +592,48 @@ export function App() {
       }));
     }
   }
+  async function attachImages(files: File[]) {
+    if (!wsId || !files.length) return;
+    const id = wsId;
+    if (sending.current || preparing.current.has(id)) {
+      setError('Wait for the current attachment or message to finish, then drop your images again.');
+      return;
+    }
+    if ((images[id]?.length ?? 0) + files.length > MAX_COMPOSER_IMAGES) {
+      setError(`Attach up to ${MAX_COMPOSER_IMAGES} images per message.`);
+      return;
+    }
+    preparing.current.add(id);
+    setPreparingImages(current => ({ ...current, [id]: true }));
+    try {
+      // Decode sequentially to avoid holding several full-resolution screenshots at once.
+      const prepared: ComposerImage[] = [];
+      for (const file of files) prepared.push(await prepareComposerImage(file));
+      setImages(current => ({ ...current, [id]: [...(current[id] ?? []), ...prepared] }));
+      setError('');
+      if (activeWorkspace.current === id) textarea.current?.focus();
+    } catch (cause) { setError(errorText(cause)); }
+    finally {
+      preparing.current.delete(id);
+      setPreparingImages(current => ({ ...current, [id]: false }));
+    }
+  }
   async function send() {
-    if (!wsId || busy || !ws?.canSend) return;
+    if (!wsId || busy || sending.current || preparing.current.has(wsId) || !ws?.canSend) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const attached = attachments[id];
-    if (!draft.trim()) return;
+    const attachedImages = images[id] ?? [];
+    if (!draft.trim() && !attachedImages.length) return;
     const text = attached
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
       : draft;
     followChat.current = true;
+    sending.current = true;
     setBusy(true);
     const state = await act(() =>
-      api.request('send', { workspaceId: id, text }),
+      api.request('send', { workspaceId: id, text,
+        images: attachedImages.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })) }),
     );
     if (state) {
       setSnapshot(state);
@@ -598,7 +645,9 @@ export function App() {
         },
       }));
       setAttachments((current) => ({ ...current, [id]: undefined }));
+      setImages(current => ({ ...current, [id]: (current[id] ?? []).filter(image => !attachedImages.includes(image)) }));
     }
+    sending.current = false;
     setBusy(false);
   }
   const approval = snapshot?.approvals.find((a) => a.workspaceId === wsId);
@@ -1209,8 +1258,33 @@ export function App() {
                     )}
                     {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
                   </div>}
-                  <div className="composer">
+                  <div className={`composer${dropTarget === ws.id ? ' composer-drop-target' : ''}`}
+                    onDragOver={event => {
+                      if (!event.dataTransfer.types.includes('Files')) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'copy';
+                      setDropTarget(ws.id);
+                    }}
+                    onDragLeave={event => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(undefined);
+                    }}
+                    onDrop={event => {
+                      if (!event.dataTransfer.types.includes('Files')) return;
+                      event.preventDefault();
+                      setDropTarget(undefined);
+                      void attachImages(Array.from(event.dataTransfer.files));
+                    }}>
                     <div className="composer-input">
+                      {!!images[ws.id]?.length && <div className="composer-images" aria-label="Attached images">
+                        {images[ws.id].map(image => <div className="composer-image" key={image.id}>
+                          <img src={`data:${image.mediaType};base64,${image.dataBase64}`} alt={image.name} />
+                          <span title={image.name}>{image.name}</span>
+                          <IconButton label={`Remove ${image.name}`} disabled={busy} onClick={() =>
+                            setImages(current => ({ ...current, [ws.id]: current[ws.id].filter(item => item.id !== image.id) }))}>
+                            <X size={12} />
+                          </IconButton>
+                        </div>)}
+                      </div>}
                       {attachment && (
                         <div className="attachment">
                           <FileCode2 size={12} />
@@ -1295,7 +1369,7 @@ export function App() {
                           aria-label={
                             working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || !ws.canSend || !(ui.drafts[ws.id] || '').trim()}
+                          disabled={busy || preparingImages[ws.id] || !ws.canSend || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
                           {working ? <Plus size={17} /> : <ArrowUp size={17} />}
@@ -1303,7 +1377,7 @@ export function App() {
                       </div>
                     </div>
                     <div className="composer-footnote" role="status">
-                      <span>{ws.composerNotice ?? (working ? 'Follow-ups wait for this turn to finish.' : '')}</span>
+                      <span>{preparingImages[ws.id] ? 'Preparing images…' : ws.composerNotice ?? (working ? 'Follow-ups wait for this turn to finish.' : '')}</span>
                     </div>
                   </div>
                 </div>

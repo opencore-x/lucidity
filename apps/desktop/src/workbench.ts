@@ -1,5 +1,5 @@
 import { uuidv7 } from 'uuidv7';
-import { sessionProvider, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
+import { sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand } from '@lucidity/shared';
 import type { RoomClient, RoomClientEvent, RoomFrame } from '@lucidity/shared/room-client';
@@ -346,8 +346,12 @@ export class RemoteWorkbench {
     this.receipts.delete(id); clearTimeout(receipt.timer);
     if (error) receipt.reject(error); else receipt.resolve();
   }
-  private async send(entry: Conversation, text: string): Promise<void> {
+  private async send(entry: Conversation, text: string, imageInput?: unknown): Promise<void> {
     this.requireControl(entry);
+    const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
+    if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
+    const images = parsed.data?.length ? parsed.data : undefined;
+    if (!text.trim() && images) text = 'Please look at the attached images.';
     if (!text.trim() || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
     await this.history(entry);
     this.requireControl(entry);
@@ -363,7 +367,7 @@ export class RemoteWorkbench {
     const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
-      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, queue: true,
+      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
       afterRequestId: previous?.requestId, ...(provider ? { provider, handoff } : {}) };
     entry.runs.set(id, { requestId: id, prompt: text, frames: [], terminated: false,
@@ -405,7 +409,7 @@ export class RemoteWorkbench {
     const entry = this.entry(args.workspaceId);
     if (method === 'activate') { this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.history(entry, false, true); }
     else if (method === 'olderHistory') await this.history(entry, true);
-    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text); }
+    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images); }
     else if (method === 'newTask') {
       this.requireControl();
       const workerId = uuidv7();
