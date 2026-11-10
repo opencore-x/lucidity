@@ -1179,14 +1179,14 @@ export function App() {
                     )}
                     {ws.queue.length > 0 && (
                       <div className="queue">
-                        <div>
-                          <span className="section-label">
+                        <div className="queue-heading">
+                          <span>
                             {ws.queuePaused ? 'Paused queue' : 'Up next'} ·{' '}
                             {ws.queue.length}
                           </span>
                         </div>
                         {ws.queue.map((prompt) => (
-                          <div key={prompt.id}>
+                          <div className="queue-message" key={prompt.id}>
                             <span>{prompt.text}</span>
                             <IconButton
                               label="Remove queued message"
@@ -1201,7 +1201,7 @@ export function App() {
                                 )
                               }
                             >
-                              <X size={12} />
+                              <Trash2 size={15} />
                             </IconButton>
                           </div>
                         ))}
