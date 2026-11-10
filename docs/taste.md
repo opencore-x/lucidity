@@ -179,3 +179,13 @@ Use mobile's thinking-orb animations and activity wording in desktop chat too. T
 ## Desktop typography, 10 November 2026
 
 Use Geist for the interface and Geist Mono for code, diffs, chat code and terminals. The owner approved this pair after comparing Conductor's live Geist Mono setting and its bundled Geist font. Brighten file-tree and tab labels and enlarge small supporting text while retaining charcoal surfaces, violet accents and the frosted sidebar. Compare both apps at 130% zoom before increasing overall sizes; keep the editor's 14px size and the compact header hierarchy. Bundle fonts locally, including real italics, so the appearance does not depend on installed fonts or an external font service.
+
+Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet and reveal secondary actions on hover or keyboard focus without moving the text or composer.
+
+Keep the header's repository/worktree breadcrumb in the center column, aligned with the work below it. The left header should contain a smaller Lucidity mark without the wordmark, with the worktree-sidebar toggle at its right edge. Preserve that alignment when resizing the sidebar and keep the toggle accessible when collapsed.
+
+Use brighter, semibold conversation names to signal work or attention in the left sidebar, following Conductor's quieter treatment. Replace status dots and the inline attention badge with that text emphasis, including collapsed repository groups. Keep the exact run state available in tooltips and accessible labels.
+
+Reserve header and tab highlights for actionable states. Routine execution should not show a “Working” label or yellow status dots in either header row; its progress already belongs in the conversation. Approval and failure indicators can remain, with a conversation-tab marker when that conversation is hidden behind a file.
+
+User prompts should be easy to distinguish from assistant replies. The owner highlighted Conductor's tinted user-message surface as effective, but requested Lucidity's own treatment instead of the brown palette. Keep the conversation minimal and use a distinct prompt surface within Lucidity's charcoal and violet palette, without restoring repeated author labels.

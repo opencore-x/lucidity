@@ -2,12 +2,14 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 export function IconButton({
   label,
+  title = label,
   children,
   onClick,
   active = false,
   disabled = false,
 }: {
   label: string;
+  title?: string;
   children: ReactNode;
   onClick: () => void;
   active?: boolean;
@@ -16,7 +18,7 @@ export function IconButton({
   return (
     <button
       className={`icon-button ${active ? 'active' : ''}`}
-      title={label}
+      title={title}
       aria-label={label}
       onClick={onClick}
       disabled={disabled}

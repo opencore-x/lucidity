@@ -1,0 +1,49 @@
+import { useRef, useState } from 'react';
+import { ArrowUp, LoaderCircle, Trash2 } from 'lucide-react';
+import type { Workspace } from '../src/protocol';
+import { IconButton } from './ui';
+
+type QueueAction = 'dropQueued' | 'steerQueued';
+
+export function QueuedMessages({ workspace, onAction }: {
+  workspace: Workspace;
+  onAction: (action: QueueAction, promptId: string) => Promise<void>;
+}) {
+  const busy = useRef(false);
+  const [pending, setPending] = useState<{ id: string; action: QueueAction }>();
+  const run = async (action: QueueAction, id: string) => {
+    if (busy.current) return;
+    busy.current = true;
+    setPending({ id, action });
+    try { await onAction(action, id); }
+    finally { busy.current = false; setPending(undefined); }
+  };
+  const steerHint = !workspace.writable ? 'Use on this device to send to the current turn.'
+    : workspace.queuePaused || workspace.reviewRequestId ? 'Review the interrupted turn before using this follow-up.'
+    : !workspace.canSteerQueued ? 'Steering needs a running turn and support from your paired computer.'
+    : 'Send to current turn';
+
+  return <div className="queue" aria-busy={!!pending}>
+    <div className="queue-heading"><span>{workspace.queuePaused ? 'Paused queue' : 'Up next'} · {workspace.queue.length}</span></div>
+    {workspace.queue.map(prompt => <div className="queue-message" data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
+      <span>{prompt.text}</span>
+      <div className="queue-actions">
+        <span className="queue-remove">
+          <IconButton label="Remove queued message" disabled={!!pending || !workspace.writable}
+            onClick={() => void run('dropQueued', prompt.id)}>
+            {pending?.id === prompt.id && pending.action === 'dropQueued'
+              ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Trash2 size={15} />}
+          </IconButton>
+        </span>
+        <span className="queue-send">
+          <IconButton label="Send to current turn" title={steerHint}
+            disabled={!!pending || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
+            onClick={() => void run('steerQueued', prompt.id)}>
+            {pending?.id === prompt.id && pending.action === 'steerQueued'
+              ? <LoaderCircle size={15} className="queue-action-spinner" /> : <ArrowUp size={15} />}
+          </IconButton>
+        </span>
+      </div>
+    </div>)}
+  </div>;
+}

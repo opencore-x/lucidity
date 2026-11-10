@@ -68,14 +68,9 @@ import { ConnectionBar } from './ConnectionBar';
 import { RunReview } from './RunReview';
 import { LegacyImport } from './LegacyImport';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
+import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
+import { QueuedMessages } from './QueuedMessages';
 
-const statusLabel: Record<Workspace['status'], string> = {
-  idle: 'Idle',
-  running: 'Working',
-  'needs-approval': 'Needs you',
-  interrupted: 'Stopped',
-  failed: 'Needs attention',
-};
 interface UIState {
   tabs: Record<string, string[]>;
   selected: Record<string, string>;
@@ -319,6 +314,7 @@ export function App() {
     wsId && splitPath ? getBuffer(bufferKey(wsId, splitPath)) : buffer;
   const attachment = wsId ? attachments[wsId] : undefined;
   const working = ws?.status === 'running' || ws?.status === 'needs-approval';
+  const needsAttention = ws?.status === 'needs-approval' || ws?.status === 'failed';
   const changed = useMemo(
     () => new Set(changes?.files.map((f) => f.path)),
     [changes],
@@ -673,20 +669,25 @@ export function App() {
           '--terminal-height': `${ui.terminalHeight}px`,
         } as React.CSSProperties
       }
-      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''}`}
+      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''} ${ui.left ? '' : 'sidebar-collapsed'}`}
     >
       <header className="titlebar">
-        <div className="brand" title="Lucidity Code"><BrandMark size={18} /><strong>Lucidity</strong></div>
+        <div className="titlebar-sidebar">
+          <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>
+          <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
+            {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+          </IconButton>
+        </div>
         <div className="titlebar-center">
-          {ws ? <>
+          {ws && <>
             <button className="breadcrumb-repository" title={repositoryId(ws)} onClick={() => void openRepo()}>{repositoryName(ws)}</button>
             <ChevronRight size={14} />
             <strong title={`${worktreeName(ws)} · ${changes?.branch || ws.branch}`}>{worktreeName(ws)}</strong>
-          </> : <span>Lucidity Code</span>}
+          </>}
         </div>
         <div className="window-actions">
           {ws && <>
-            {ws.status !== 'idle' && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
+            {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
             <IconButton label="Run project" disabled={!ws.toolsAvailable} onClick={() => {
               if (!ws.runCommand) setModal('settings');
               else void act(async () => {
@@ -697,9 +698,6 @@ export function App() {
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
           <ConnectionBar compact />
-          <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
-            {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-          </IconButton>
           <IconButton label="Toggle files · ⌘⌥B" onClick={() => updateUI({ right: !ui.right })}>
             {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
           </IconButton>
@@ -773,7 +771,7 @@ export function App() {
                   onClick={showConversation}
                 >
                   <MessageSquare size={13} /> Conversation
-                  {working && <span className={`workspace-dot ${ws.status}`} />}
+                  {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
                 </button>
                 {diff && (
                   <button
@@ -1226,36 +1224,10 @@ export function App() {
                         </div>
                       </div>
                     )}
-                    {ws.queue.length > 0 && (
-                      <div className="queue">
-                        <div>
-                          <span className="section-label">
-                            {ws.queuePaused ? 'Paused queue' : 'Up next'} ·{' '}
-                            {ws.queue.length}
-                          </span>
-                        </div>
-                        {ws.queue.map((prompt) => (
-                          <div key={prompt.id}>
-                            <span>{prompt.text}</span>
-                            <IconButton
-                              label="Remove queued message"
-                              onClick={() =>
-                                void act(async () =>
-                                  setSnapshot(
-                                    await api.request('dropQueued', {
-                                      workspaceId: ws.id,
-                                      promptId: prompt.id,
-                                    }),
-                                  ),
-                                )
-                              }
-                            >
-                              <X size={12} />
-                            </IconButton>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
+                      onAction={async (action, promptId) => {
+                        await act(async () => setSnapshot(await api.request(action, { workspaceId: ws.id, promptId })));
+                      }} />}
                     {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
                   </div>}
                   <div className={`composer${dropTarget === ws.id ? ' composer-drop-target' : ''}`}

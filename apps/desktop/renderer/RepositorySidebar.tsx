@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
+import { workspaceStatusLabel } from './workspaceStatus';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -36,12 +37,16 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
         const duplicate = names.filter(value => value === name).length > 1;
         const main = items.find(item => !item.isolated) || items[0];
         const expanded = !collapsed[id];
+        const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
+          .map(item => `${worktreeName(item)}: ${workspaceStatusLabel[item.status]}`).join('; ') : '';
         return <section className="repository-group" key={id}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
-            <button className="repository-toggle" title={id} aria-expanded={expanded} onClick={() => onToggle(id)}>
+            <button className={`repository-toggle ${statusSummary ? 'has-status' : ''}`}
+              title={statusSummary ? `${id}\n${statusSummary}` : id}
+              aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
+              aria-expanded={expanded} onClick={() => onToggle(id)}>
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               <span>{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
-              {!expanded && items.some(item => item.status !== 'idle') && <i className="workspace-dot running" aria-label="Work needs attention" />}
             </button>
             <IconButton label={`New worktree in ${name}`} disabled={!!creatingRepository} onClick={() => onNew(main)}>
               {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
@@ -49,12 +54,13 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
           </div>
           {expanded && <div className="repository-worktrees">
             {[...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item =>
-              <button key={item.id} className={`workspace-row ${item.id === selected ? 'selected' : ''}`}
-                title={`${id} / ${worktreeName(item)}\n${item.branch}`} aria-current={item.id === selected ? 'page' : undefined}
+              <button key={item.id} className={`workspace-row ${item.id === selected ? 'selected' : ''} ${item.status !== 'idle' ? 'has-status' : ''}`}
+                title={`${id} / ${worktreeName(item)}\n${item.branch}\n${workspaceStatusLabel[item.status]}`}
+                aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}`}
+                aria-current={item.id === selected ? 'page' : undefined}
                 onClick={() => onSelect(item)}>
-                {item.status === 'idle' ? <GitBranch size={14} /> : <span className={`workspace-dot ${item.status}`} aria-label={item.status} />}
+                <GitBranch size={14} aria-hidden="true" />
                 <span className="worktree-title">{worktreeName(item)}</span>
-                {item.status === 'needs-approval' && <small>Needs you</small>}
               </button>)}
           </div>}
         </section>;

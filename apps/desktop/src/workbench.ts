@@ -37,6 +37,7 @@ export class RemoteWorkbench {
   private entries = new Map<string, Conversation>();
   private runOwners = new Map<string, Conversation>();
   private receipts = new Map<string, Receipt>();
+  private queueControls = new Set<Conversation>();
   private watches = new Set<string>();
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
@@ -75,6 +76,8 @@ export class RemoteWorkbench {
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable,
         canSend: this.ready && control && entry.workspace.writable && entry.loaded && !view.reviewRequestId,
+        canSteerQueued: !!(this.ready && control && entry.workspace.writable && this.steeringAvailable &&
+          view.activeId && !view.queuePaused && !view.reviewRequestId),
         composerNotice: !this.online
           ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
           : !this.ready ? connection.message ?? 'Checking computer compatibility…'
@@ -159,6 +162,10 @@ export class RemoteWorkbench {
     if (!this.online || this.connection.view.presence?.readOnly !== false)
       throw new Error('Choose “Use on this device” before making changes.');
     if (entry && !entry.workspace.writable) throw new Error('This checkout is unavailable for changes. Create a worktree or enable Main checkout coding on your computer.');
+  }
+  private get steeringAvailable(): boolean {
+    const features = this.connection.view.presence?.runtime?.features;
+    return !!(features?.includes('queue-control') && features.includes('steer'));
   }
   async refresh(): Promise<void> {
     if (!this.ready) return;
@@ -450,16 +457,31 @@ export class RemoteWorkbench {
       const targetId = view.activeId;
       if (!targetId) throw new Error('No running turn. Remove a queued message to cancel it.');
       this.connection.client!.send({ id: uuidv7(), kind: 'cancel', targetId });
-    } else if (method === 'approve' || method === 'dropQueued') {
+    } else if (method === 'approve') {
       this.requireControl(entry);
       const view = this.project(entry);
-      if (method === 'approve' && (!view.activeId || !view.approvals.some((a) => a.id === args.approvalId))) throw new Error('This approval is no longer pending.');
-      if (method === 'dropQueued' && !view.queue.some((q) => q.id === args.promptId)) throw new Error('This message is no longer queued.');
-      const response = await this.request(method === 'approve'
-        ? { id: uuidv7(), kind: 'permission', targetId: view.activeId!, approvalId: String(args.approvalId), decision: args.allow === true ? 'allow' : 'deny' }
-        : { id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'cancel' });
+      if (!view.activeId || !view.approvals.some((a) => a.id === args.approvalId)) throw new Error('This approval is no longer pending.');
+      const response = await this.request({ id: uuidv7(), kind: 'permission', targetId: view.activeId, approvalId: String(args.approvalId), decision: args.allow === true ? 'allow' : 'deny' });
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
       await this.history(entry);
+    } else if (method === 'dropQueued' || method === 'steerQueued') {
+      this.requireControl(entry);
+      if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
+      const view = this.project(entry);
+      if (!view.queue.some((q) => q.id === args.promptId)) throw new Error('This message is no longer queued.');
+      if (method === 'steerQueued') {
+        if (!this.ready || !this.steeringAvailable) throw new Error('Steering is unavailable on your paired computer.');
+        if (view.queuePaused || view.reviewRequestId) throw new Error('Review the interrupted turn before using this follow-up.');
+        if (!view.activeId) throw new Error('This conversation has no running turn. The message is still queued.');
+        if (this.receipts.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
+      }
+      this.queueControls.add(entry);
+      try {
+        const response = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),
+          action: method === 'steerQueued' ? 'steer' : 'cancel', ...(method === 'steerQueued' ? { activeId: view.activeId } : {}) });
+        if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
+        await this.history(entry);
+      } finally { this.queueControls.delete(entry); }
     } else {
       if (method === 'imagePreview' && !this.connection.view.presence?.runtime?.features.includes('image-preview'))
         throw new Error('Image previews need an update on your paired computer.');
