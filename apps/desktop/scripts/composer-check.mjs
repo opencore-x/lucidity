@@ -102,11 +102,14 @@ try {
     const before = await measure(); assert.equal(before.disabled, false); assert.equal(before.focused, true);
     hold = true; release = undefined; const refreshing = workbench.refresh();
     await until(() => release); await new Promise(r => setTimeout(r, 100));
+    const pendingRefresh = await measure();
+    assert.deepEqual(pendingRefresh, before, 'refresh alone cannot move or disable the composer');
     await call('Input.insertText', { text: 'Still typing during refresh. ' });
     const during = await measure();
     assert.equal(during.disabled, false); assert.equal(during.visible, true); assert.equal(during.focused, true);
     assert.equal(during.draft, `${before.draft}Still typing during refresh. `);
-    assert.equal(during.notice, ''); assert.equal(during.top, before.top); assert.equal(during.sendTop, before.sendTop);
+    // Typing can legitimately add a wrapped line, especially with larger fonts at 130%.
+    assert.equal(during.notice, '');
     hold = false; release(); await refreshing; await new Promise(r => setTimeout(r, 100));
     const after = await measure(); assert.deepEqual(after, during);
     connection.view.presence.readOnly = true; workbench.reconcile();
@@ -114,7 +117,7 @@ try {
     const viewing = await measure(); assert.equal(viewing.disabled, true); assert.equal(viewing.top, after.top); assert.equal(viewing.sendTop, after.sendTop);
     connection.view.presence.readOnly = false; workbench.reconcile();
     await until(async () => !(await measure()).disabled);
-    results.push({ width, height, zoom, before, during, after, viewing });
+    results.push({ width, height, zoom, before, pendingRefresh, during, after, viewing });
   }
   // Exercise a native file drop through Chrome, then the renderer/IPC/workbench path.
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });

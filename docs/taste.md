@@ -175,3 +175,7 @@ After trying the app, the owner requested a floating composer with conversation 
 Desktop worktree creation should match mobile: one click on the repository's plus creates and opens the next automatically numbered Worktree, with no naming dialog. Use the paired computer's shared sequence. Main stays first within each opened repository and cannot be closed or archived; collapsing a repository only hides its rows.
 
 Use mobile's thinking-orb animations and activity wording in desktop chat too. The owner explicitly asked to preserve the mobile performance fix: animation frames must not trigger React renders.
+
+## Desktop typography, 10 November 2026
+
+Use Geist for the interface and Geist Mono for code, diffs, chat code and terminals. The owner approved this pair after comparing Conductor's live Geist Mono setting and its bundled Geist font. Brighten file-tree and tab labels and enlarge small supporting text while retaining charcoal surfaces, violet accents and the frosted sidebar. Compare both apps at 130% zoom before increasing overall sizes; keep the editor's 14px size and the compact header hierarchy. Bundle fonts locally, including real italics, so the appearance does not depend on installed fonts or an external font service.

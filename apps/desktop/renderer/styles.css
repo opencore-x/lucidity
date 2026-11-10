@@ -1,6 +1,35 @@
+@font-face {
+  font-family: 'Geist';
+  src: url('./assets/fonts/Geist.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist';
+  src: url('./assets/fonts/Geist-Italic.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./assets/fonts/GeistMono.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./assets/fonts/GeistMono-Italic.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  color: #e2e2e2;
+  --font-code: 'Geist Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--text);
   background: #151515;
   font-size: 14px;
   font-synthesis: none;
@@ -12,8 +41,8 @@
   --accent-foreground: #fff;
   --accent-soft: #a78bfa14;
   --accent-border: #a78bfa66;
-  --text: #e2e2e2;
-  --muted: #969696;
+  --text: #ededed;
+  --muted: #b0b0b0;
   --line: #303030;
   --canvas: #151515;
   --surface: #202020;
@@ -25,6 +54,10 @@
 body {
   margin: 0;
   overflow: hidden;
+}
+code,
+pre {
+  font-family: var(--font-code);
 }
 button,
 input,
@@ -217,8 +250,8 @@ kbd {
   padding: 8px 12px 8px 26px;
   margin: 2px 0;
   position: relative;
-  color: #c4c4c4;
-  font-size: 13px;
+  color: #d6d6d6;
+  font-size: 14px;
 }
 .workspace-row.selected {
   background: #ffffff0c;
@@ -277,9 +310,9 @@ kbd {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: 14px;
   padding: 12px 0;
-  color: #8c989f;
+  color: var(--muted);
   border-bottom: 1px solid transparent;
 }
 .explorer-heading button.active {
@@ -298,8 +331,9 @@ kbd {
   border: 0;
   padding: 5px 0;
   width: 100%;
-  font-size: 11px;
+  font-size: 12px;
 }
+.file-filter input::placeholder { color: var(--muted); }
 .file-filter kbd {
   font-size: 9px;
 }
@@ -311,14 +345,14 @@ kbd {
 }
 .tree-row {
   width: 100%;
-  height: 27px;
+  height: 29px;
   display: flex;
   align-items: center;
   gap: 6px;
   text-align: left;
-  font-size: 13px;
+  font-size: 14px;
   padding-right: 14px;
-  color: #abb5bb;
+  color: #d6d6d6;
 }
 .tree-row > span {
   white-space: nowrap;
@@ -327,10 +361,10 @@ kbd {
   flex: 1;
 }
 .tree-row > svg {
-  color: #70838e;
+  color: var(--muted);
 }
 .tree-row.folder {
-  color: #bdc7cc;
+  color: var(--text);
 }
 .tree-row.folder svg {
   color: #87999e;
@@ -361,8 +395,8 @@ kbd {
 }
 .change-row small {
   display: block;
-  color: #74818a;
-  font-size: 9px;
+  color: var(--muted);
+  font-size: 11px;
   margin-top: 3px;
 }
 .sidebar-empty {
@@ -421,7 +455,7 @@ kbd {
   margin-bottom: 8px;
 }
 .status-label {
-  font-size: 10px;
+  font-size: 11px;
   display: flex;
   gap: 6px;
   align-items: center;
@@ -501,7 +535,7 @@ kbd {
   border-right: 1px solid #ffffff05;
   border-top: 1px solid transparent;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
   flex-shrink: 0;
   padding: 0 8px 0 12px;
 }
@@ -509,7 +543,7 @@ kbd {
   background: var(--canvas);
   border-top-color: transparent;
   box-shadow: inset 0 -1px var(--accent);
-  color: #dce2e5;
+  color: var(--text);
 }
 .tab-select {
   display: flex;
@@ -520,7 +554,7 @@ kbd {
   padding: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: 14px;
 }
 .tab-close {
   padding: 4px;
@@ -538,9 +572,9 @@ kbd {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #73838d;
+  color: var(--muted);
   padding: 0 16px;
-  font-size: 10px;
+  font-size: 12px;
   border-bottom: 1px solid #ffffff04;
   white-space: nowrap;
   overflow: hidden;
@@ -550,7 +584,7 @@ kbd {
   text-overflow: ellipsis;
 }
 .breadcrumbs > span:nth-of-type(2) {
-  color: #9aabb5;
+  color: #c9c9c9;
 }
 .editor-surface {
   background: var(--canvas);
@@ -571,8 +605,8 @@ kbd {
   gap: 12px;
   align-items: center;
   padding: 0 10px;
-  font-size: 9px;
-  color: #8ea09e;
+  font-size: 11px;
+  color: var(--muted);
   border-top: 1px solid #ffffff04;
   white-space: nowrap;
   overflow: hidden;
@@ -676,7 +710,7 @@ kbd {
   padding: 22px 2px 4px;
   line-height: 1.75;
   font-size: 15px;
-  color: #d6d6d6;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 .message.user {
@@ -696,7 +730,7 @@ kbd {
 .message code {
   background: #ffffff08;
   padding: 2px 5px;
-  font: 12px/1.7 'SF Mono', Menlo, Consolas, monospace;
+  font: 13px/1.7 var(--font-code);
   border-radius: 4px;
 }
 .message pre {
@@ -709,7 +743,7 @@ kbd {
 }
 .message pre code {
   padding: 0;
-  font-size: 12px;
+  font-size: 13px;
   background: transparent;
 }
 .message a {
@@ -731,9 +765,9 @@ kbd {
 }
 .thinking-orb { display: block; width: 20px; height: 20px; flex-shrink: 0; }
 .chat-activity { display: flex; align-items: center; gap: 7px; min-height: 26px; color: var(--muted); font-size: 15px; }
-.tool-label, .tool-summary { font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; overflow-wrap: anywhere; color: var(--muted); }
+.tool-label, .tool-summary { font: 12px/1.6 var(--font-code); overflow-wrap: anywhere; color: var(--muted); }
 .tool-summary { margin-top: 8px; }
-.activity-elapsed { margin-left: auto; color: var(--muted); opacity: .5; font: 12px/1.6 'SF Mono', Menlo, Consolas, monospace; white-space: nowrap; }
+.activity-elapsed { margin-left: auto; color: var(--muted); font: 12px/1.6 var(--font-code); white-space: nowrap; }
 .activity {
   display: flex;
   align-items: center;
@@ -848,7 +882,7 @@ kbd {
   min-width: 0;
   align-items: center;
   color: #dedede;
-  font-size: 12px;
+  font-size: 13px;
   padding: 6px;
   border-radius: 5px;
 }
@@ -871,12 +905,12 @@ kbd {
   opacity: 1;
 }
 .composer-footnote {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   text-align: center;
   margin-top: 8px;
-  height: 14px;
-  line-height: 14px;
+  height: 16px;
+  line-height: 16px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1066,7 +1100,7 @@ kbd {
 .appearance-content { padding: 20px 22px; }
 .appearance-content h3 { font-size: 14px; font-weight: 550; margin: 0 0 20px; }
 .appearance-content .themed-code { padding: 16px; border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
-.appearance-content code { font: 12px/1.7 'SF Mono', Menlo, Consolas, monospace; }
+.appearance-content code { font: 13px/1.7 var(--font-code); }
 .modal p {
   font-size: 12px;
   color: #a0afb5;
@@ -1078,22 +1112,22 @@ kbd {
   flex: 1;
   flex-direction: column;
   gap: 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: #c5cecf;
   margin-bottom: 18px;
 }
 .modal input,
 .modal select {
   width: 100%;
-  font-size: 12px;
+  font-size: 13px;
 }
 .form-row {
   display: flex;
   gap: 13px;
 }
 .modal .field-hint {
-  font-size: 10px;
-  color: #899ba4;
+  font-size: 11px;
+  color: var(--muted);
   margin-top: -6px;
 }
 .modal footer {
@@ -1296,11 +1330,8 @@ kbd {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font:
-    10px/1.6 'SF Mono',
-    Menlo,
-    monospace;
-  color: #7c8d96;
+  font: 12px/1.6 var(--font-code);
+  color: var(--muted);
   margin-top: 4px;
 }
 .change-actions {
@@ -1586,7 +1617,7 @@ kbd {
 .titlebar-center strong, .breadcrumb-repository { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .titlebar-center strong { font-weight: 500; color: var(--text); }
 .breadcrumb-repository { max-width: 40%; padding: 5px 0; color: var(--muted); }
-.repository-heading { height: 42px; min-height: 42px; display: flex; align-items: center; padding: 0 14px; color: var(--muted); font-size: 12px; }
+.repository-heading { height: 42px; min-height: 42px; display: flex; align-items: center; padding: 0 14px; color: var(--muted); font-size: 13px; }
 .repository-group { margin-bottom: 16px; }
 .repository-row { display: flex; align-items: center; gap: 4px; }
 .repository-toggle { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 7px 5px; text-align: left; font-size: 14px; font-weight: 600; }
