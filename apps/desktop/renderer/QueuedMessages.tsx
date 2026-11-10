@@ -25,19 +25,20 @@ export function QueuedMessages({ workspace, onAction }: {
 
   return <div className="queue" aria-busy={!!pending}>
     <div className="queue-heading"><span>{workspace.queuePaused ? 'Paused queue' : 'Up next'} · {workspace.queue.length}</span></div>
-    {workspace.queue.map(prompt => <div className="queue-message" data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
+    {workspace.queue.map(prompt => <div className="queue-message" aria-busy={prompt.pending || pending?.id === prompt.id}
+      data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <span>{prompt.text}</span>
       <div className="queue-actions">
         <span className="queue-remove">
-          <IconButton label="Remove queued message" disabled={!!pending || !workspace.writable}
+          <IconButton label="Remove queued message" disabled={prompt.pending || !!pending || !workspace.writable}
             onClick={() => void run('dropQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'dropQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Trash2 size={15} />}
           </IconButton>
         </span>
         <span className="queue-send">
-          <IconButton label="Send to current turn" title={steerHint}
-            disabled={!!pending || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
+          <IconButton label="Send to current turn" title={prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
+            disabled={prompt.pending || !!pending || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <ArrowUp size={15} />}

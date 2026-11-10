@@ -196,6 +196,7 @@ test('initial history loads visibly but refreshing saved history keeps the compo
     release!();
     await until(() => !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
     release = undefined;
     f.holdHistory(value => { release = value; });
     const refreshing = d.workbench.call('chooseRepository');
@@ -270,7 +271,8 @@ test('composer notices distinguish a lost connection from another device owning 
     assert.equal(d.current().canSend, false);
     assert.equal(d.current().composerNotice, 'Checking computer compatibility…');
     d.setWorkReady(true);
-    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().canSend, false, 'reconnecting must refresh saved history before sending');
+    await until(() => !!d.current().canSend);
     f.daemonOffline();
     await until(() => !d.current().canSend);
     assert.equal(d.current().composerNotice, 'Your computer is offline.');
@@ -377,6 +379,52 @@ test('desktop delivers image bytes with text and image-only turns and rejects in
   } finally { await f.close(); }
 });
 
+test('send publishes the pending message without refreshing history or waiting for acceptance', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.holdAcceptance();
+    const before = f.requests.length;
+    let confirmed = false;
+    const sending = d.workbench.call('send', { workspaceId: d.current().id, text: 'Show this immediately' }).then(() => { confirmed = true; });
+    void sending.catch(() => {});
+    await until(() => f.requests.some(r => r.kind === 'code'));
+    assert.equal(f.requests.slice(before).some(r => r.kind === 'workspaces' || r.kind === 'workspace-io'), false);
+    await until(() => d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.queue.some(q => q.text === 'Show this immediately'))));
+    assert.equal(confirmed, false, 'a pending message is not a delivery confirmation');
+    const queued = d.current().queue[0];
+    assert.equal(queued.pending, true);
+    await assert.rejects(d.workbench.call('dropQueued', { workspaceId: d.current().id, promptId: queued.id }), /Waiting for the computer/);
+    f.accept(f.requests.find(r => r.kind === 'code')!); await sending;
+    assert.equal(d.current().queue.length, 0);
+    assert.equal(d.current().messages.filter(m => m.text === 'Show this immediately').length, 1);
+  } finally { await f.close(); }
+});
+
+test('sending during a slow background refresh preserves the pending message', async () => {
+  const f = await fixture(true);
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.holdHistory(value => { release = value; });
+    const refresh = d.workbench.refresh();
+    void refresh.catch(() => {});
+    await until(() => !!release);
+    f.holdAcceptance();
+    const sending = d.workbench.call('send', { workspaceId: d.current().id, text: 'Do not wait for refresh' });
+    void sending.catch(() => {});
+    await until(() => f.requests.some(r => r.kind === 'code'));
+    const request = f.requests.find(r => r.kind === 'code')!;
+    release!(); await refresh;
+    assert.equal(d.current().queue[0].id, request.id);
+    assert.equal(d.current().queue[0].pending, true);
+    f.accept(request); await sending;
+    assert.equal(d.current().messages.filter(m => m.text === 'Do not wait for refresh').length, 1);
+  } finally { release?.(); await f.close(); }
+});
+
 test('desktop restores mobile history, waits for durable acceptance, and never supplies a stale session', async () => {
   const f = await fixture();
   try {
@@ -407,6 +455,29 @@ test('desktop restores mobile history, waits for durable acceptance, and never s
     f.switchComputer(); await until(() => !!reopened.current() && !reopened.current().historyLoading && reopened.current().id !== originalId);
     assert.equal(reopened.current().messages.length, 0);
   } finally { await f.close(); }
+});
+
+test('fast sends still require reconnected history and interrupted-turn review', async () => {
+  const f = await fixture(true);
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const input = { workspaceId: d.current().id, text: 'Keep the safety checks' };
+    d.setWorkReady(false);
+    await assert.rejects(d.workbench.call('send', input), /reconnect/);
+    f.holdHistory(value => { release = value; });
+    d.setWorkReady(true);
+    await until(() => !!release);
+    await assert.rejects(d.workbench.call('send', input), /reconnect/);
+    release!(); await until(() => !!d.current().canSend);
+    const interrupted = uuidv7();
+    f.accept({ id: interrupted, prompt: 'Interrupted elsewhere' });
+    f.append(interrupted, { type: 'error', code: 'interrupted_unknown', message: 'Review this turn.' });
+    await until(() => !!d.current().reviewRequestId);
+    await assert.rejects(d.workbench.call('send', input), /Review the interrupted turn/);
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { release?.(); await f.close(); }
 });
 
 test('late history cannot rewind live output; approvals and queued cancellation target the original run', async () => {

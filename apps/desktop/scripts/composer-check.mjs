@@ -15,6 +15,7 @@ const profile = await mkdtemp(path.join(output, 'browser-'));
 const clients = new Set();
 let receive;
 let rejectSend = false;
+let holdAcceptance = false, confirmSend;
 const sent = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
@@ -24,8 +25,11 @@ let hold = false, release, historyReads = 0;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
-  receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
-  receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
+  const confirm = () => {
+    receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
+    receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Message received.' } });
+  };
+  if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
@@ -93,6 +97,7 @@ try {
     return { top: composer.getBoundingClientRect().top, height: composer.getBoundingClientRect().height, sendTop: send.getBoundingClientRect().top,
       disabled: send.disabled, visible: send.getBoundingClientRect().width > 0, draft: input.value, focused: document.activeElement === input,
       notice: document.querySelector('.composer-footnote').textContent }; })()`);
+  assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true);
   const results = [];
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -165,6 +170,41 @@ try {
   await drop([invalid]);
   await until(() => evaluate(`document.body.textContent.includes('Drop PNG, JPEG')`));
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
+  // Keep both a history response and acceptance outstanding: Enter must still
+  // publish the pending message, without acknowledging delivery or resending it.
+  hold = true; release = undefined;
+  const refresh = workbench.refresh(); await until(() => release);
+  holdAcceptance = true;
+  await evaluate(`document.querySelector('.composer textarea').focus()`);
+  await call('Input.insertText', { text: 'Show my message immediately' });
+  await evaluate(`(() => {
+    document.querySelector('.composer textarea').addEventListener('keydown', () => { window.sendStarted = performance.now(); }, { once: true });
+    const observer = new MutationObserver(() => {
+      if ([...document.querySelectorAll('.queue-message > span')].some(node => node.textContent === 'Show my message immediately')) {
+        window.sendVisibleMs = performance.now() - window.sendStarted;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.querySelector('.chat-dock'), { childList: true, subtree: true });
+  })()`);
+  const beforeSend = sent.length;
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => evaluate(`Number.isFinite(window.sendVisibleMs)`));
+  const sendVisibleMs = await evaluate(`window.sendVisibleMs`);
+  assert.ok(sendVisibleMs < 250, `pending message took ${sendVisibleMs}ms to appear`);
+  assert.equal(sent.length, beforeSend + 1);
+  assert.equal((await measure()).draft, 'Show my message immediately', 'retain the draft until delivery is confirmed');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true, 'follow-ups keep the send arrow');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Remove queued message"]').disabled`), true);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  assert.equal(sent.length, beforeSend + 1, 'repeated Enter must not duplicate a pending send');
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  hold = false; release(); await refresh;
+  assert.equal(await evaluate(`document.querySelector('.queue-message > span').textContent`), 'Show my message immediately');
+  holdAcceptance = false; confirmSend();
+  await until(() => evaluate(`!document.querySelector('.composer textarea').value && !document.querySelector('.queue-message')`));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].filter(node => node.textContent.includes('Show my message immediately')).length`), 1);
   // A large screenshot is prepared within the shared inline payload bounds.
   await evaluate(`(async () => {
     const canvas = document.createElement('canvas'); canvas.width = 3200; canvas.height = 1800;
@@ -175,9 +215,10 @@ try {
   })()`);
   await until(() => evaluate(`document.querySelector('.composer-image img')?.naturalWidth === 1568`));
   assert.ok(await evaluate(`document.querySelector('.composer-image img').src.length < 5000000`));
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.length }, null, 2));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: native screenshot drops, thumbnail removal, failed-send retention, text/image-only delivery, count/type limits, and resizing.');
+  console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
   await call('Browser.close');
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();
