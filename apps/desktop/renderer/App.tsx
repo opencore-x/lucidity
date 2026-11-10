@@ -624,16 +624,21 @@ export function App() {
           '--terminal-height': `${ui.terminalHeight}px`,
         } as React.CSSProperties
       }
-      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''}`}
+      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''} ${ui.left ? '' : 'sidebar-collapsed'}`}
     >
       <header className="titlebar">
-        <div className="brand" title="Lucidity Code"><BrandMark size={18} /><strong>Lucidity</strong></div>
+        <div className="titlebar-sidebar">
+          <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>
+          <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
+            {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+          </IconButton>
+        </div>
         <div className="titlebar-center">
-          {ws ? <>
+          {ws && <>
             <button className="breadcrumb-repository" title={repositoryId(ws)} onClick={() => void openRepo()}>{repositoryName(ws)}</button>
             <ChevronRight size={14} />
             <strong title={`${worktreeName(ws)} · ${changes?.branch || ws.branch}`}>{worktreeName(ws)}</strong>
-          </> : <span>Lucidity Code</span>}
+          </>}
         </div>
         <div className="window-actions">
           {ws && <>
@@ -648,9 +653,6 @@ export function App() {
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
           <ConnectionBar compact />
-          <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
-            {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-          </IconButton>
           <IconButton label="Toggle files · ⌘⌥B" onClick={() => updateUI({ right: !ui.right })}>
             {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
           </IconButton>
