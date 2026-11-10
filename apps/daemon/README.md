@@ -64,8 +64,15 @@ These are process-count limits, not byte limits; larger conversations and MCP se
 Live checks on 29 October 2026 sent two tool-free messages through one PID for each provider and verified that the second remembered the first. Claude SDK 0.3.287 (Haiku) setup measured 3825ms initially and 1ms on reuse; Codex 0.160.0 measured 6838ms and 24ms. These are single smoke checks, not throughput or memory benchmarks.
 
 API-key credentials are removed from child environments. Codex requires a ChatGPT login, and Claude
-uses its subscription login or the configured OAuth token. Authentication/quota failures are surfaced;
-there is no automatic switch to API billing or another provider.
+uses its subscription login or the configured OAuth token. Summaries, background jobs and safe new
+requests automatically try the other provider after authentication or quota failures. Fresh requests
+also fall back on recognized connection and service failures. There is at most one alternate attempt;
+provider-specific models and session IDs are not carried across. API-key billing is never a fallback.
+
+Existing conversations retain their provider and history. Cancellation, a partially executed turn,
+or a failure after output or a tool call does not trigger automatic replay. Saved summaries remain
+readable when both providers fail. The old `backgroundFallback` setting is retained for older clients
+but always reports `true`.
 
 Anthropic **paused** the planned June 15 separate Agent SDK credit change. Agent SDK and `claude -p`
 usage continue to count against included subscription limits, with no separate SDK charge within

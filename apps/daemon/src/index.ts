@@ -226,7 +226,7 @@ async function main(): Promise<void> {
   const movedJobs: MovedJobs = new Map();
   const fallback = new ProviderFallback({
     executor,
-    enabled: () => config.backgroundFallback === true,
+    enabled: () => true,
     provider: () => config.codeProvider ?? 'claude',
     health: (provider) => providers[provider].health(),
     onRun: (job, move) => {
@@ -302,7 +302,7 @@ async function main(): Promise<void> {
   // once; idempotent, so it writes at most once per upgrade.
   if (persistNormalizedConfig(config)) {
     console.error(
-      '[config] migrated to the two-model schema (chatModel/codeModel).',
+      '[config] normalized model settings and automatic provider fallback.',
     );
   }
 

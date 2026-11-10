@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { Stack, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -28,7 +28,6 @@ import { SURFACES } from '@/lib/androidTheme';
 import { ComputerSpeechSettings } from './ComputerSpeechSettings';
 import {
   FALLBACK_FOOTER,
-  FALLBACK_LABEL,
   MODELS_FOOTER,
   PROVIDERS,
   READ_ONLY_DETAIL,
@@ -82,8 +81,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
     providersFooter,
     usedFor,
     switchedJobs,
-    backgroundFallback,
-    setBackgroundFallback,
     phoneStatus,
     accountServices,
     aiConnection,
@@ -420,27 +417,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
                     ))}
                   </View>
                 ) : null}
-                {separator}
-                <View
-                  style={{
-                    minHeight: 56,
-                    paddingHorizontal: 16,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 12,
-                  }}>
-                  <Text style={{ flex: 1, color: s.foreground, fontSize: 16 }}>
-                    {FALLBACK_LABEL}
-                  </Text>
-                  <Switch
-                    accessibilityLabel={FALLBACK_LABEL}
-                    value={backgroundFallback}
-                    disabled={!configAvailability.canSend}
-                    onValueChange={setBackgroundFallback}
-                    trackColor={{ true: s.accent, false: s.outline }}
-                    thumbColor={backgroundFallback ? s.card : s.background}
-                  />
-                </View>
               </View>
               <Text style={{ ...mutedText, paddingHorizontal: 4, fontSize: 12, lineHeight: 18 }}>
                 {FALLBACK_FOOTER}

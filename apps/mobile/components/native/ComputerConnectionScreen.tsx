@@ -12,7 +12,6 @@ import {
   VStack,
   Spacer,
   Picker,
-  Toggle,
   ProgressView,
   DisclosureGroup,
 } from '@expo/ui/swift-ui';
@@ -25,7 +24,6 @@ import {
   font,
   foregroundStyle,
   frame,
-  labelsHidden,
   lineLimit,
   listSectionMargins,
   listStyle,
@@ -44,7 +42,6 @@ import { HeaderGlassButton } from './HeaderGlassButton';
 import { useComputerSpeech } from './ComputerSpeechSettings';
 import {
   FALLBACK_FOOTER,
-  FALLBACK_LABEL,
   MODELS_FOOTER,
   PROVIDERS,
   READ_ONLY_DETAIL,
@@ -195,8 +192,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
     providersFooter,
     usedFor,
     switchedJobs,
-    backgroundFallback,
-    setBackgroundFallback,
     phoneStatus,
     accountServices,
     aiConnection,
@@ -395,21 +390,6 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
                   />
                 ))}
               </DisclosureGroup>
-              <HStack spacing={12}>
-                <Image
-                  systemName="arrow.left.arrow.right"
-                  size={17}
-                  color={accent}
-                  modifiers={[frame({ width: 26, alignment: 'center' })]}
-                />
-                <Text>{FALLBACK_LABEL}</Text>
-                <Spacer />
-                <Toggle
-                  isOn={backgroundFallback}
-                  onIsOnChange={setBackgroundFallback}
-                  modifiers={[labelsHidden(), disabled(!configAvailability.canSend)]}
-                />
-              </HStack>
             </Section>
           ) : null}
 
