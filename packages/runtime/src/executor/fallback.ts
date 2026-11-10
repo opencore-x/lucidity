@@ -33,7 +33,7 @@ export class ProviderFallback {
 
   async run(job: string, input: ExecutorRunInput) {
     try {
-      const result = await this.deps.executor.run(input);
+      const result = await this.deps.executor.run({ ...input, automaticFallback: false });
       this.deps.onRun?.(job, null);
       return result;
     } catch (error) {
@@ -51,6 +51,7 @@ export class ProviderFallback {
       // Model names belong to one provider, so the other uses its own configured defaults.
       const result = await this.deps.executor.run({
         ...input,
+        automaticFallback: false,
         provider: to,
         model: undefined,
         effort: undefined,
