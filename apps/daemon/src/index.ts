@@ -12,7 +12,7 @@ import { DesktopImporter } from './editor/importer.js';
 import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
-import { WorkspaceOverviews } from './coding/workspaceOverview.js';
+import { WorkspaceOverviews, overviewGenerator } from './coding/workspaceOverview.js';
 import { join } from 'node:path';
 import {
   ClaudeAgentExecutor,
@@ -311,9 +311,14 @@ async function main(): Promise<void> {
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
+  const generateOverview = overviewGenerator({
+    executor: chatExecutor,
+    provider: () => config.chatProvider ?? 'claude',
+    health: (provider) => providers[provider].health(),
+  });
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
-      chatExecutor.run({ ...input, signal: roomController.signal }))));
+      generateOverview({ ...input, signal: roomController.signal }))));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
