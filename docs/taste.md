@@ -172,6 +172,8 @@ Group opened coding work into repository accordions. Use short repository names 
 
 After trying the app, the owner requested a floating composer with conversation text scrolling behind it, preferably frosted. Loading and follow-up hints must not move the input. Reduce the header mark and let more of the native material show through the left sidebar by lightening its dark tint. Preserve the solid Reduce Transparency/high contrast fallback.
 
+The 10 November refinement asks for a visibly frosted composer like the sidebar. Use a more translucent charcoal fill with soft surface highlights, keeping the text readable over scrolling content and retaining the solid accessibility fallback.
+
 Desktop worktree creation should match mobile: one click on the repository's plus creates and opens the next automatically numbered Worktree, with no naming dialog. Use the paired computer's shared sequence. Main stays first within each opened repository and cannot be closed or archived; collapsing a repository only hides its rows.
 
 Use mobile's thinking-orb animations and activity wording in desktop chat too. The owner explicitly asked to preserve the mobile performance fix: animation frames must not trigger React renders.
