@@ -69,7 +69,8 @@ requests automatically try the other provider after authentication or quota fail
 also fall back on recognized connection and service failures. There is at most one alternate attempt;
 provider-specific models and session IDs are not carried across. API-key billing is never a fallback.
 
-Existing conversations retain their provider and history. Cancellation, a partially executed turn,
+Existing phone conversations can move with their recorded history after a provider refuses a turn.
+Missing or incomplete history keeps the original session. Cancellation, a partially executed turn,
 or a failure after output or a tool call does not trigger automatic replay. Saved summaries remain
 readable when both providers fail. The old `backgroundFallback` setting is retained for older clients
 but always reports `true`.
@@ -241,7 +242,8 @@ These are **yours and local** — none of it is committed to the repo.
   `lucidity` in a terminal to host it in the foreground).
 - **Notification shows a generic icon** — `brew install terminal-notifier`, then `lucidity install`.
 - **Out of quota** — check the selected provider's subscription limits. Consider a smaller model or
-  `"reflect": false`. Start a new conversation to use another provider; old threads are never transferred automatically.
+  `"reflect": false`. Safe requests try the other provider. If the conversation history cannot be
+  reconstructed or the turn already started, preserve the work and use the explicit provider handoff.
 
 ## Not included
 

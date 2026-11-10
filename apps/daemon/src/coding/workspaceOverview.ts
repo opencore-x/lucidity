@@ -1,17 +1,10 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { ConversationOverview, ConversationOverviewState } from '@lucidity/shared';
-import { ProviderFallback, type ExecutorRunInput, type ExecutorResult } from '@lucidity/runtime';
+import type { ExecutorRunInput, ExecutorResult } from '@lucidity/runtime';
 import type { RuntimeStore } from '../runtimeStore.js';
 import { groundedOverview, overviewEvidence, OverviewGenerationSchema, type OverviewEntry } from './overviewSources.js';
 export type { OverviewEntry } from './overviewSources.js';
-
-export function overviewGenerator(deps: Pick<ConstructorParameters<typeof ProviderFallback>[0],
-  'executor' | 'provider' | 'health'>) {
-  // Summaries are isolated, tool-free requests and may use either signed-in provider.
-  const fallback = new ProviderFallback({ ...deps, enabled: () => true });
-  return (input: ExecutorRunInput) => fallback.run('conversation-overview', input);
-}
 
 interface SavedOverview {
   overview?: ConversationOverview;

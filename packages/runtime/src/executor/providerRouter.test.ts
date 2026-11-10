@@ -7,6 +7,20 @@ import {
 } from './providerRouter.js';
 import type { AgentExecutor, ExecutorRunInput } from './types.js';
 
+test('a lost connection after native acceptance is not replayed on another provider', async () => {
+  let alternateCalls = 0;
+  const primary: AgentExecutor = { name: 'primary', async run() { throw new Error('Expected streaming'); },
+    async *runStream(input) {
+      input.onRecovery?.({ sessionId: 'accepted', turnId: 'turn-1' });
+      throw new Error('ECONNRESET');
+    } };
+  const alternate: AgentExecutor = { name: 'alternate', async run() { return { text: '' }; },
+    async *runStream() { alternateCalls++; yield { type: 'done', text: 'replayed' }; } };
+  const router = new ProviderRouter({ claude: primary, codex: alternate }, () => ({ provider: 'claude' }));
+  await assert.rejects(router.run({ userPrompt: 'work' }), /ECONNRESET/);
+  assert.equal(alternateCalls, 0);
+});
+
 test('switching defaults never sends an old provider session or model to the new provider', async () => {
   const calls: Record<string, ExecutorRunInput[]> = { claude: [], codex: [] };
   const fake = (name: string): AgentExecutor => ({

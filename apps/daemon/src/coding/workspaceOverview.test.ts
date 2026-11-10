@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ProviderRouter, type ExecutorRunInput, type ExecutorResult } from '@lucidity/runtime';
-import { WorkspaceOverviews, overviewGenerator, type OverviewEntry } from './workspaceOverview.js';
+import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry } from './overviewSources.js';
 import { ConversationOverviewSchema } from '@lucidity/shared';
 
@@ -27,14 +27,12 @@ function fixture(wrap: (generate: (input: ExecutorRunInput) => Promise<ExecutorR
 }
 const entry = (text: string): OverviewEntry => overviewEntry({ conversationId: 'a', messageId: text, kind: 'prompt' }, 'user', text);
 
-test('summaries fall back from Claude login and allowance failures, then return to Claude', async () => {
-  for (const failure of ['Claude needs subscription authentication.', 'You have reached your usage limit.']) {
+test('summaries fall back from Claude login, allowance and service failures, then return to Claude', async () => {
+  for (const failure of ['Claude needs subscription authentication.', 'You have reached your usage limit.', '503 Service unavailable']) {
     let unavailable = true;
     const attempts: string[] = [];
-    const f = fixture(generate => overviewGenerator({
-      provider: () => 'claude',
-      health: () => ({ auth: 'authenticated', allowance: 'available' }),
-      executor: new ProviderRouter({
+    const f = fixture(generate => {
+      const router = new ProviderRouter({
         claude: { name: 'claude', async run(input) {
           attempts.push('claude');
           assert.equal(input.model, 'haiku');
@@ -50,8 +48,9 @@ test('summaries fall back from Claude login and allowance failures, then return 
           assert.ok(input.outputSchema);
           return generate(input);
         } },
-      }, () => ({ provider: 'claude', model: 'haiku' })),
-    }));
+      }, () => ({ provider: 'claude', model: 'haiku' }));
+      return input => router.run(input);
+    });
     const entries = [entry('Summarize this')];
     f.service.read('a', entries);
     await f.service.drain();
@@ -67,15 +66,15 @@ test('summaries fall back from Claude login and allowance failures, then return 
 test('both providers failing preserves the previous summary and stops automatic retries', async () => {
   let failing = false;
   let attempts = 0;
-  const f = fixture(generate => overviewGenerator({
-    provider: () => 'claude',
-    health: () => ({ auth: 'unknown', allowance: 'unknown' }),
-    executor: { async run(input) {
+  const f = fixture(generate => {
+    const executor = { name: 'fixture', async run(input: ExecutorRunInput) {
       attempts++;
       if (failing) throw new Error('You have reached your usage limit.');
       return generate(input);
-    } },
-  }));
+    } };
+    const router = new ProviderRouter({ claude: executor, codex: executor }, () => ({ provider: 'claude' }));
+    return input => router.run(input);
+  });
   const entries = [entry('Original')];
   f.service.read('a', entries);
   await f.service.drain();
