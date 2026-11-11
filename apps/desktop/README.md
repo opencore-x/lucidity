@@ -33,6 +33,14 @@ corepack pnpm --filter @lucidity/desktop build
 corepack pnpm --filter @lucidity/desktop start
 ```
 
+For active development, run `pnpm --filter @lucidity/desktop dev`. It starts a
+loopback Vite server with React/CSS hot reload and watches main/preload code,
+restarting Electron after a successful rebuild through the normal draft-saving
+close flow. Close an already-running desktop instance before starting this mode.
+`start` opens the last production bundle and does not watch source files.
+Development retains the `lucidity-code://app` origin and its saved drafts and
+preferences. Packaged builds ignore the development-server environment variable.
+
 Set `LUCIDITY_CODE_DATA` to an isolated directory under `.context/` for testing.
 `LUCIDITY_CODE_TEST_HIDE=1` hides its window. Unpackaged builds may use
 `LUCIDITY_CODE_API` and `LUCIDITY_CODE_WEB` with a loopback fixture. Packaged apps

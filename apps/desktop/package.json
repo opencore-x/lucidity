@@ -9,7 +9,7 @@
     "build:main": "node scripts/build-main.mjs",
     "build": "node scripts/build-main.mjs && vite build",
     "start": "electron .",
-    "dev": "pnpm build && electron .",
+    "dev": "node scripts/dev.mjs",
     "check-types": "tsc --noEmit",
     "test": "node --import tsx --test src/*.test.ts",
     "test:composer": "node --import tsx scripts/composer-check.mjs",
