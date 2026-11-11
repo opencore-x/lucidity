@@ -220,3 +220,5 @@ While a turn is active, Enter queues a follow-up and Cmd+Enter steers the curren
 The first glass preview was still too opaque. Reduce the dark tint and heavy blur so conversation shapes and colors remain visible behind the input, and carry that translucency into the queued-message panel above it.
 
 Use medium (500) Geist for composer input and queued-message text, one step heavier than regular, without increasing their sizes.
+
+Keep the composer's quiet rim unchanged when the input is active. The 11 November correction removes the surrounding focus outline; individual toolbar controls retain their keyboard focus indicators.
