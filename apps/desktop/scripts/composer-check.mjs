@@ -17,6 +17,24 @@ let receive;
 let rejectSend = false;
 let holdAcceptance = false, confirmSend;
 const sent = [];
+const tableFixture = [
+  'Markdown rendering fixture.',
+  '',
+  '| Area | What to bring to desktop |',
+  '| --- | --- |',
+  '| **Tasks** | Inbox, projects and milestones. |',
+  '| **Notes** | Markdown reading/editing, `search`, and [attachments](https://example.test/attachments). |',
+  '| **Code** | Preserve escaped pipes: left\\|right. |',
+  '',
+  '| Left | Center | Right | Column 4 | Column 5 | Column 6 | Column 7 | Column 8 |',
+  '| :--- | :---: | ---: | --- | --- | --- | --- | --- |',
+  '| A | B | 123 | D | E | F | G | H |',
+  '',
+  '```',
+  '| Keep | this as code |',
+  '| --- | --- |',
+  '```',
+].join('\n');
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
   subscribe(listener) { receive = listener; return () => {}; },
@@ -39,7 +57,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       if (hold) await new Promise(resolve => { release = resolve; });
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
         { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
-          frames: [{ seq: 1, type: 'done', text: 'Saved conversation.' }] },
+          frames: [{ seq: 1, type: 'done', text: tableFixture }] },
       ] } };
     }
     return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
@@ -93,6 +111,25 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer textarea'))`));
+  const markdown = await evaluate(`(() => {
+    const tables = [...document.querySelectorAll('.message table')];
+    return {
+      count: tables.length,
+      headers: [...(tables[0]?.querySelectorAll('th') ?? [])].map(cell => cell.textContent),
+      rows: tables[0]?.querySelectorAll('tbody tr').length,
+      strong: tables[0]?.querySelector('td strong')?.textContent,
+      code: tables[0]?.querySelector('td code')?.textContent,
+      link: tables[0]?.querySelector('td a')?.getAttribute('href'),
+      escapedPipe: tables[0]?.textContent.includes('left|right'),
+      alignment: [...(tables[1]?.querySelectorAll('tbody td') ?? [])].slice(0, 3).map(cell => getComputedStyle(cell).textAlign),
+      codeBlock: document.querySelector('.message pre code')?.textContent,
+    };
+  })()`);
+  assert.deepEqual(markdown, {
+    count: 2, headers: ['Area', 'What to bring to desktop'], rows: 3,
+    strong: 'Tasks', code: 'search', link: 'https://example.test/attachments', escapedPipe: true,
+    alignment: ['left', 'center', 'right'], codeBlock: '| Keep | this as code |\n| --- | --- |\n',
+  });
   const measure = () => evaluate(`(() => { const input = document.querySelector('.composer textarea'), send = document.querySelector('.send-button'), composer = document.querySelector('.composer-input');
     return { top: composer.getBoundingClientRect().top, height: composer.getBoundingClientRect().height, sendTop: send.getBoundingClientRect().top,
       disabled: send.disabled, visible: send.getBoundingClientRect().width > 0, draft: input.value, focused: document.activeElement === input,
@@ -101,7 +138,20 @@ try {
   const results = [];
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.composer textarea').focus()`);
+    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
+    assert.equal(await evaluate(`(() => {
+      const table = document.querySelectorAll('.markdown-table')[1], messages = document.querySelector('.messages');
+      return table.scrollWidth > table.clientWidth && messages.scrollWidth <= messages.clientWidth + 1
+        && document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+    })()`), true, 'wide tables scroll within the message without widening the chat');
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+    await until(() => evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft > 0`));
+    await evaluate(`document.querySelector('.messages').scrollTop = 0; document.querySelector('.composer textarea').focus()`);
+    if (zoom === 1) {
+      const capture = await call('Page.captureScreenshot', { format: 'png' });
+      await writeFile(path.join(output, 'markdown-tables.png'), Buffer.from(capture.data, 'base64'));
+    }
     await call('Input.insertText', { text: 'Typing a draft. ' });
     await new Promise(r => setTimeout(r, 100));
     const before = await measure(); assert.equal(before.disabled, false); assert.equal(before.focused, true);
@@ -217,12 +267,15 @@ try {
   assert.ok(await evaluate(`document.querySelector('.composer-image img').src.length < 5000000`));
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
+  console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');
   console.log('PASS: native screenshot drops, thumbnail removal, failed-send retention, text/image-only delivery, count/type limits, and resizing.');
   console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
-  await call('Browser.close');
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();
-  if (child && child.exitCode === null) { child.kill(); await new Promise(resolve => child.once('exit', resolve)); }
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    child.kill(); await exited;
+  }
   for (const response of clients) response.end();
   server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
