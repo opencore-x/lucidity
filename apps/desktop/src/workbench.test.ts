@@ -104,6 +104,11 @@ async function fixture(navigation = false, imagePreviews = false) {
       if (request.kind === 'permission') {
         append(request.targetId, { type: 'approval_resolved', id: request.approvalId }); reply({ kind: 'control', accepted: true });
       }
+      if (request.kind === 'steer') {
+        const run = runs.get(request.targetId);
+        if (run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt }];
+        reply({ kind: 'control', accepted: true });
+      }
       if (request.kind === 'queue-control') {
         if (request.action === 'draft') {
           const original = requests.find(r => r.kind === 'code' && r.id === request.targetId);
@@ -640,5 +645,30 @@ test('old computers cannot withdraw a queued message for editing', async () => {
     await until(() => !d.current().canEditQueued);
     await assert.rejects(d.workbench.call('editQueued', { workspaceId: d.current().id, promptId: d.current().queue[0].id }), /Update Lucidity/);
     assert.equal(f.requests.some(r => r.kind === 'queue-control'), false);
+  } finally { await f.close(); }
+});
+
+test('composer steering targets one active turn without adding executable work', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await assert.rejects(d.workbench.call('steer', { workspaceId, text: 'Correction' }), /no running turn/);
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const activeId = f.requests.find(r => r.kind === 'code')!.id;
+    await d.workbench.call('send', { workspaceId, text: 'Later work' });
+    const queue = structuredClone(d.current().queue);
+    await d.workbench.call('steer', { workspaceId, text: 'Use the existing component' });
+    assert.deepEqual(d.current().queue, queue);
+    const correction = f.requests.find(r => r.kind === 'steer')!;
+    assert.equal(correction.targetId, activeId);
+    assert.equal(correction.prompt, 'Use the existing component');
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 2);
+    await d.workbench.refresh();
+    assert.equal(d.current().messages.filter(m => m.text === correction.prompt).length, 1);
+    const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
+    assert.equal(second.current().messages.filter(m => m.text === correction.prompt).length, 1, 'another client recovers the accepted instruction');
+    await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /Use on this device/);
   } finally { await f.close(); }
 });

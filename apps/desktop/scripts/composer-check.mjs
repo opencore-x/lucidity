@@ -22,13 +22,18 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
 };
 let hold = false, release, historyReads = 0;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
-const queueActions = [];
+const queueActions = [], steers = [];
+let rejectSteer = false;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
   receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
   receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
 }, async request(request) {
+  if (request.kind === 'steer') {
+    steers.push(request);
+    return { kind: 'control', accepted: !rejectSteer, message: rejectSteer ? 'Fixture steering rejected' : undefined };
+  }
   if (request.kind === 'queue-control') {
     queueActions.push(request.action);
     const run = queuedRuns.find(run => run.requestId === request.targetId);
@@ -193,7 +198,7 @@ try {
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { features: ['queue-control', 'queue-draft'] };
+  connection.view.presence.runtime = { features: ['queue-control', 'queue-draft', 'steer'] };
   workbench.reconcile(); await workbench.refresh();
   const edit = `document.querySelector('[aria-label="Edit queued message"]')`;
   await until(() => evaluate(`Boolean(${edit})`));
@@ -229,6 +234,30 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 0);
   assert.deepEqual(queueActions, ['draft', 'cancel', 'draft', 'cancel']);
   assert.equal(sent.length, 2, 'editing cannot submit a turn');
+  const enter = async (modifiers = 0) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
+  };
+  await enter(4);
+  await until(() => evaluate(`document.body.textContent.includes('Images need a separate turn')`));
+  assert.equal(steers.length, 0, 'steering never discards attachments');
+  await evaluate(`document.querySelector('[aria-label="Remove Image 1"]').click(); document.querySelector('.composer textarea').focus()`);
+  rejectSteer = true;
+  await enter(4);
+  await until(() => evaluate(`document.body.textContent.includes('Fixture steering rejected')`));
+  assert.equal((await measure()).draft, 'Edit this follow-up with its image');
+  rejectSteer = false;
+  await enter(4);
+  await until(async () => !(await measure()).draft);
+  assert.equal(steers.length, 2);
+  assert.equal(steers[1].targetId, queuedRuns[0].requestId);
+  assert.equal(sent.length, 2, 'Cmd+Enter steers without queueing a new turn');
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].filter(m => m.textContent === 'Edit this follow-up with its image').length`), 1);
+  await call('Input.insertText', { text: 'A normal follow-up' });
+  await enter(); await until(() => sent.length === 3);
+  assert.equal(sent[2].prompt, 'A normal follow-up'); assert.equal(sent[2].queue, true);
+  assert.equal(steers.length, 2, 'plain Enter keeps queue semantics');
+  console.log('PASS: Cmd+Enter steers, Enter queues, image steering is rejected intact and rejected steering retains the draft.');
   const active = queuedRuns[0]; active.terminated = true;
   const done = { requestId: active.requestId, seq: 2, type: 'done', text: 'Finished' };
   active.frames.push(done); receive({ type: 'frame', frame: done });

@@ -89,6 +89,7 @@ const rendererMethods = new Set([
   'diff',
   'settings',
   'send',
+  'steer',
   'stop',
   'approve',
   'dropQueued',

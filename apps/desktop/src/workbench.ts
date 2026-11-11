@@ -455,6 +455,23 @@ export class RemoteWorkbench {
       this.requireControl(entry);
       await this.command({ action: 'continue-run', ...this.scope(entry), requestId: String(args.requestId), reviewId: String(args.reviewId), instruction: String(args.instruction) });
       await this.history(entry);
+    } else if (method === 'steer') {
+      this.requireControl(entry);
+      const view = this.project(entry), text = typeof args.text === 'string' ? args.text.trim() : '';
+      if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('steer'))
+        throw new Error('Steering is unavailable on your paired computer.');
+      if (!view.activeId || view.reviewRequestId) throw new Error('There is no running turn to steer. Press Enter to send a new message.');
+      if (!text || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
+      if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
+      const id = uuidv7(), targetId = view.activeId;
+      this.queueControls.add(entry);
+      try {
+        const response = await this.request({ id, kind: 'steer', targetId, prompt: text });
+        if (response.kind !== 'control' || !response.accepted)
+          throw new Error(response.kind === 'control' ? response.message ?? 'This turn cannot accept a correction now.' : 'Unexpected steering response.');
+        const run = entry.runs.get(targetId)!;
+        entry.runs.set(targetId, mergeRun(run, { ...run, steering: [{ id, prompt: text }] }));
+      } finally { this.queueControls.delete(entry); }
     } else if (method === 'stop') {
       this.requireControl(entry); const view = this.project(entry);
       const targetId = view.activeId;

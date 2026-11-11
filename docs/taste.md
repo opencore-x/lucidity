@@ -197,3 +197,5 @@ Use round glass icon buttons for Report and Delete at the end of the task bottom
 ## Desktop composer, 11 November 2026
 
 Give queued follow-ups a pencil action so they can return to the composer for editing. Preserve existing drafts and the message's image attachments. Strengthen the floating composer's Liquid Glass feel with translucency, rounded edges and a subtle rim, keeping readable text and the solid accessibility fallback. Always use a send arrow, including for follow-ups. Show Stop only while an agent turn is active, not merely because messages are waiting in the queue.
+
+While a turn is active, Enter queues a follow-up and Cmd+Enter steers the current turn, matching the iPad and Conductor behavior. Keep Shift+Enter for newlines and retain the draft when steering is rejected.
