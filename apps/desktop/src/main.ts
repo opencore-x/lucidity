@@ -87,6 +87,7 @@ const rendererMethods = new Set([
   'inspectRun',
   'continueRun',
   'newTask',
+  'archiveWorkspace',
   'files',
   'read',
   'imagePreview',

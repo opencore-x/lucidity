@@ -64,6 +64,7 @@ export interface Workspace {
   nextBefore?: string;
   historyLoading?: boolean;
   canSend?: boolean;
+  canArchive?: boolean;
   hasActiveTurn?: boolean;
   preparing?: boolean;
   preparationError?: string;
@@ -170,6 +171,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   inspectRun: { input: { workspaceId: string }; output: RunReview };
   continueRun: { input: { workspaceId: string; requestId: string; reviewId: string; instruction: string }; output: Snapshot };
   newTask: { input: { workspaceId: string }; output: Snapshot };
+  archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   files: { input: { workspaceId: string }; output: FileIndex };
   read: { input: { workspaceId: string; path: string }; output: FileContent };
   imagePreview: { input: { workspaceId: string; path: string }; output: ImagePreview };

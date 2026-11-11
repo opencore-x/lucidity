@@ -1,0 +1,208 @@
+/** Exercise the built renderer with the real workbench and an isolated sidebar fixture. */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { RemoteWorkbench } from '../src/workbench.ts';
+
+const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
+const output = fileURLToPath(new URL('../../../.context/sidebar-check', import.meta.url));
+await mkdir(output, { recursive: true });
+const profile = await mkdtemp(path.join(output, 'browser-'));
+const clients = new Set();
+let receive, finishArchive;
+let rejectArchive = true;
+const commands = [];
+const workers = [{ workerId: '01900000-0000-7000-8000-000000000001', repoId: 'fixture/lucidity',
+  title: 'Sidebar navigation and archive controls', brief: '', workspaceId: 'fixture-worker',
+  conversationId: 'worker:fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
+const repos = ['fixture/lucidity', 'fixture/journal'];
+const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
+  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
+  subscribe(listener) { receive = listener; return () => {}; },
+};
+connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
+  if (request.kind === 'repos') return { kind: 'repos', repos: repos.map(id => ({id, branch: 'main', allowInPlace: true})) };
+  if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude' } };
+  if (request.kind === 'workspaces') {
+    const command = request.command; commands.push(command);
+    if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
+      { requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
+        frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] },
+    ] } };
+    if (command.action === 'archive') {
+      await new Promise(resolve => { finishArchive = resolve; });
+      if (rejectArchive) throw Error('Exit this worktree’s terminal before archiving.');
+      workers.find(worker => worker.workerId === command.workerId).state = 'archived';
+    }
+    if (command.action === 'create') workers.push({ ...workers[0], workerId: command.workerId, repoId: command.repoId, title: 'Worktree 2', state: 'ready' });
+    return { kind: 'workspaces', snapshot: { workers: structuredClone(workers), openedCheckouts: repos } };
+  }
+  throw Error(`Unexpected fixture request: ${request.kind}`);
+} };
+const workbench = new RemoteWorkbench(connection, event => {
+  for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
+});
+const bridge = `const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
+window.lucidityCode = { platform: 'darwin', subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
+const result = await response.json(); if (!response.ok) throw Error(result.error); return result; } };
+if (!localStorage.getItem('workbench')) localStorage.setItem('workbench', JSON.stringify({ left: true, right: false }));`;
+const server = createServer(async (request, response) => {
+  try {
+    if (request.url === '/events') {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write(': ready\n\n');
+      clients.add(response); request.on('close', () => clients.delete(response)); return;
+    }
+    if (request.url === '/bridge') {
+      let body = ''; for await (const chunk of request) body += chunk;
+      const { method, input } = JSON.parse(body);
+      const result = method === 'connection' ? connection.view : await workbench.call(method, input);
+      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
+    }
+    if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
+    const file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
+    if (!file.startsWith(`${dist}${path.sep}`)) throw Error('Invalid fixture path');
+    const type = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' }[path.extname(file)];
+    response.setHeader('Content-Type', type ?? 'application/octet-stream');
+    const data = await readFile(file);
+    response.end(file.endsWith('/index.html') ? data.toString().replace('</head>', '<script src="/fixture.js"></script></head>') : data);
+  } catch (error) { response.writeHead(500); response.end(JSON.stringify({ error: String(error) })); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let child, socket;
+const pending = new Map(); let next = 0;
+const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
+try {
+  workbench.reconcile(); await workbench.refresh();
+  child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  child.on('error', error => { console.error(error); });
+  const port = await until(async () => { try { return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { return null; } });
+  const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page');
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  socket.onmessage = ({ data }) => { const result = JSON.parse(data), request = pending.get(result.id); if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); } };
+  const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
+  const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
+  await call('Page.navigate', { url: origin });
+  await until(() => evaluate(`Boolean(document.querySelector('.composer textarea'))`));
+  const click = async selector => {
+    const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
+    await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    await call('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', clickCount:1, ...point});
+    await call('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, ...point});
+  };
+  const hover = async selector => {
+    const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
+    await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  };
+  const action = label => `[aria-label="${label}"]`;
+  const archive = action('Archive Sidebar navigation and archive controls');
+  const row = '.repository-group:first-child .repository-row';
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in journal"]'))`), true);
+  await hover('.composer textarea');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '0');
+  const before = await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`);
+  await hover(row);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
+  assert.equal(await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`), before);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity']);
+  await hover(action('New worktree in lucidity'));
+  assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('${row}')).backgroundColor`), 'rgba(0, 0, 0, 0)', 'plus shares the full row hover');
+  for (const [width, zoom] of [[1280, 1], [1000, 1.3]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.workbench').style.setProperty('--sidebar-width', '180px')`);
+    await hover(row);
+    assert.equal(await evaluate(`(() => { const list=document.querySelector('.workspace-list'); return list.scrollWidth <= list.clientWidth; })()`), true, 'sidebar never overflows');
+    assert.equal(await evaluate(`(() => { const row=document.querySelector('${row}').getBoundingClientRect(); return [...document.querySelectorAll('${row} button')].every(button => {const box=button.getBoundingClientRect(); return box.x>=row.x && box.right<=row.right+1 && box.width>20;}); })()`), true);
+  }
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.body.style.zoom = 1; document.querySelector('.workbench').style.setProperty('--sidebar-width', '250px')`);
+  await hover('.composer textarea');
+  await evaluate(`document.querySelector('${row} .repository-toggle').focus()`);
+  await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
+  await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Close lucidity');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
+  const image = await call('Page.captureScreenshot', {format:'png'});
+  await writeFile(path.join(output, 'repository-hover.png'), Buffer.from(image.data, 'base64'));
+
+  // Closing a background project must not change the selected conversation or send a command.
+  await click('.composer textarea'); await call('Input.insertText', {text:'Retain this draft'});
+  const count = commands.length;
+  await click(action('Close Main in journal'));
+  await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 1`));
+  assert.equal(commands.length, count);
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Retain this draft');
+  await click(action('Close lucidity'));
+  await until(() => evaluate(`Boolean(document.querySelector('.welcome'))`));
+  await call('Page.reload');
+  await until(() => evaluate(`Boolean(document.querySelector('.welcome'))`));
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group').length`), 0, 'closed projects stay closed after reload');
+  await click(action('Open repository'));
+  await until(() => evaluate(`Boolean(document.querySelector('.repository-results button'))`));
+  await click('.repository-results button');
+  await until(() => evaluate(`Boolean(document.querySelector('.composer textarea'))`));
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Retain this draft');
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group').length`), 1);
+  assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true, 'close preserves worktrees');
+
+  // Archive from a background row must not select that worktree, even on failure.
+  await hover(archive);
+  const capture = await call('Page.captureScreenshot', {format:'png'});
+  await writeFile(path.join(output, 'worktree-hover.png'), Buffer.from(capture.data, 'base64'));
+  await click(archive);
+  await until(() => !!finishArchive);
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(archive)}).disabled`), true);
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Main');
+  assert.equal(await evaluate(`document.querySelector('.chat-aurora')?.dataset.variant ?? null`), null, 'background archive does not glow on Main');
+  finishArchive(); finishArchive = undefined;
+  await until(() => evaluate(`Boolean(document.querySelector('.error-toast'))`));
+  assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true);
+  await click(action('Dismiss message'));
+  await click(action('Sidebar navigation and archive controls, Idle'));
+  await until(() => evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent === 'Sidebar navigation and archive controls'`));
+  await click(archive); await until(() => !!finishArchive);
+  await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
+  const selected = workbench.snapshot.workspaces.find(workspace => workspace.id === workbench.snapshot.activeId);
+  assert.equal(selected.canSend, false);
+  await assert.rejects(workbench.call('send', { workspaceId: selected.id, text: 'Do not race archiving' }), /being archived/);
+  finishArchive(); finishArchive = undefined;
+  await until(() => evaluate(`Boolean(document.querySelector('.error-toast'))`));
+  await until(() => evaluate(`!document.querySelector('.chat-aurora')?.dataset.variant`));
+  await click(action('Dismiss message'));
+  rejectArchive = false;
+  await click(archive); await until(() => !!finishArchive);
+  await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
+  finishArchive(); finishArchive = undefined;
+  await until(() => evaluate(`!document.querySelector(${JSON.stringify(archive)})`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), true);
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Retain this draft');
+  await click(action('New worktree in lucidity'));
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Worktree 2"]'))`));
+  assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Worktree 2');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
+  connection.view.presence.readOnly = true; workbench.reconcile();
+  await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
+  connection.view.presence.daemonConnected = false; workbench.reconcile();
+  await until(() => evaluate(`document.querySelector('.composer-footnote').textContent.includes('offline')`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`), true);
+  console.log('PASS: whole-row hover, stable narrow layout, keyboard actions, Main close policy, persistent close/reopen with drafts, archive pending/failure/success and offline/observer guards.');
+} finally {
+  finishArchive?.(); workbench.close(); socket?.close();
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    child.kill(); await exited;
+  }
+  for (const response of clients) response.end();
+  server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
