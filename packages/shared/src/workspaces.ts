@@ -147,6 +147,7 @@ export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  steering: z.array(z.object({ id: z.string(), prompt: z.string() })).optional(),
   /** A reviewed continuation was durably accepted; the original is not replayable. */
   reviewedContinuationId: z.uuidv7().optional(),
   handoff: z.object({ from: z.enum(['claude', 'codex']), to: z.enum(['claude', 'codex']) }).optional(),

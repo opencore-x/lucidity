@@ -7,7 +7,8 @@ export function mergeRun(previous: WorkspaceRun | undefined, incoming: Workspace
   for (const frame of [...(previous?.frames ?? []), ...incoming.frames])
     if (Number.isSafeInteger(frame.seq) && Number(frame.seq) > 0) frames.set(Number(frame.seq), frame);
   const ordered = [...frames.entries()].sort(([a], [b]) => a - b).map(([, frame]) => frame);
-  return { ...previous, ...incoming, prompt: incoming.prompt || previous?.prompt || '', frames: ordered,
+  const steering = [...new Map([...(previous?.steering ?? []), ...(incoming.steering ?? [])].map(item => [item.id, item])).values()];
+  return { ...previous, ...incoming, ...(steering.length ? { steering } : {}), prompt: incoming.prompt || previous?.prompt || '', frames: ordered,
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
 }
 
@@ -78,6 +79,8 @@ export function conversationView(workspaceId: string, runs: WorkspaceRun[], lega
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
+      for (const instruction of run.steering ?? [])
+        messages.push({ id: `${instruction.id}:user`, role: 'user', text: instruction.prompt, at: timestamp(instruction.id) });
     }
     if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {
       if (state === 'running') { activeId = run.requestId; activity = progress; status = pending.size ? 'needs-approval' : 'running'; }

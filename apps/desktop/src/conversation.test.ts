@@ -70,3 +70,10 @@ test('provider identity comes from the saved session and queue cancellation remo
   assert.equal(view.messages.some((message) => message.text === 'Removed'), false);
   assert.ok(view.messages.every((message) => Number.isFinite(message.at)));
 });
+
+test('accepted steering survives stale history without duplicate user messages', () => {
+  const active = run([{ seq: 1, type: 'queue_state', state: 'running' }]);
+  const steered = { ...active, steering: [{ id: second, prompt: 'Keep the existing component' }] };
+  const merged = mergeRun(mergeRun(steered, active), steered);
+  assert.equal(conversationView('workspace', [merged]).messages.filter(m => m.text === 'Keep the existing component').length, 1);
+});

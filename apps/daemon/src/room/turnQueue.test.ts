@@ -416,3 +416,40 @@ test('a queued lane callback rechecks admission before marking a turn running', 
     assert.equal(f.calls.length, 1);
   } finally { occupied.resolve(); f.close(); }
 });
+
+test('preparing a queued draft preserves its images and leaves execution untouched', async () => {
+  const f = fixture();
+  const gate = deferred();
+  try {
+    const q = f.create(), a = request(), b = request(a.id);
+    b.images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.deepEqual(q.draft(b.id), { text: b.prompt, images: b.images });
+    assert.equal(f.logs.read(b.id).terminated, false);
+    assert.throws(() => q.draft(a.id), /already started/);
+    await q.control(b.id, 'cancel');
+    assert.throws(() => q.draft(b.id), /left the queue/);
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    assert.equal(f.calls.length, 1);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('a draft with document attachments remains queued for editing on mobile', async () => {
+  const f = fixture();
+  const gate = deferred();
+  try {
+    const q = f.create(), a = request(), b = request(a.id);
+    b.files = [{ name: 'note.txt', mediaType: 'text/plain', dataBase64: 'aGVsbG8=' }];
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.throws(() => q.draft(b.id), /mobile/);
+    assert.equal(f.logs.read(b.id).terminated, false);
+    await q.control(b.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+  } finally { gate.resolve(); f.close(); }
+});
