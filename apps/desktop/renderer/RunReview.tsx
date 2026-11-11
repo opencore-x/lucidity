@@ -18,7 +18,7 @@ export function RunReview({ workspace, onClose, onContinue }: {
       (cause) => { if (active) setError(errorText(cause)); });
     return () => { active = false; };
   }, [workspace.id]);
-  return <Modal title="Review interrupted work" onClose={onClose}>
+  return <Modal title="Review interrupted work" onClose={onClose} className="run-review">
     <p>The computer stopped before it could confirm the outcome. Review what happened and give a new instruction to continue.</p>
     {!review && !error && <p role="status">Inspecting saved output and file changes…</p>}
     {review && <>

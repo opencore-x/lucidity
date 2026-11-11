@@ -63,7 +63,7 @@ export function Modal({
           <X size={17} />
         </IconButton>
       </header>
-      {children}
+      <div className="modal-body">{children}</div>
     </dialog>
   );
 }
