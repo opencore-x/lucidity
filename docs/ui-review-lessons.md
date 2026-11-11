@@ -485,6 +485,8 @@ The 11 November More-menu check found that closing Settings left keyboard focus 
 
 React's `autoFocus` can run while a dialog is still hidden. For Quick Open, focus the intended input after `showModal()`, and refocus it when the shortcut is invoked again. Verify immediate typing, repeated invocation and Escape focus restoration without clicking the input.
 
+Backdrop dismissal must check both where the pointer press starts and where the click ends. A dialog's own padding is not backdrop, and dragging from its contents onto the backdrop must not close it. Exercise actual pointer input and verify that dismissal returns focus to the opener.
+
 ## Route desktop shortcuts through native menus
 
 Electron's `close` menu role binds ⌘W to the window, which reached Lucidity's quit path. Define Close Tab explicitly in the native menu and route it to the active view. Keep dialog dismissal ahead of workspace actions and retain unsaved buffers when closing files. Test both renderer key input and actual native menu actions in Electron; a browser-only check cannot detect a conflicting native menu role. Scope Save and Search to the visible Code, Tasks or Notes mode.

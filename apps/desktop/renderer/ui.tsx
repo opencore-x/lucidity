@@ -41,6 +41,11 @@ export function Modal({
   initialFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef(false);
+  const outside = (dialog: HTMLDialogElement, x: number, y: number) => {
+    const bounds = dialog.getBoundingClientRect();
+    return x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom;
+  };
   useEffect(() => {
     const dialog = ref.current;
     const opener = document.activeElement;
@@ -56,6 +61,17 @@ export function Modal({
     <dialog
       className={`modal ${className}`}
       ref={ref}
+      onPointerDown={event => {
+        backdropPress.current = event.button === 0 && event.target === event.currentTarget &&
+          outside(event.currentTarget, event.clientX, event.clientY);
+      }}
+      onPointerCancel={() => { backdropPress.current = false; }}
+      onClick={event => {
+        const dismiss = backdropPress.current && event.target === event.currentTarget &&
+          outside(event.currentTarget, event.clientX, event.clientY);
+        backdropPress.current = false;
+        if (dismiss) onClose();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         onClose();

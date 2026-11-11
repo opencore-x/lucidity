@@ -171,6 +171,19 @@ try {
     await until(() => evaluate(`!document.querySelector('dialog[open]')`));
     assert.equal((await measure()).focused, true, 'Escape returns focus to the composer');
   }
+  await quickOpenKey('p', 'KeyP', 80, 4);
+  await until(() => evaluate(`!!document.querySelector('dialog[open]')`));
+  const dialogBounds = await evaluate(`(() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+  const pointer = (type, point) => call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  const inside = { x: dialogBounds.x + 3, y: dialogBounds.y + dialogBounds.height / 2 };
+  const outside = { x: dialogBounds.x - 15, y: dialogBounds.y + dialogBounds.height / 2 };
+  await pointer('mousePressed', inside); await pointer('mouseReleased', inside);
+  assert.equal(await evaluate(`!!document.querySelector('dialog[open]')`), true, 'dialog padding is not backdrop');
+  await pointer('mousePressed', inside); await pointer('mouseReleased', outside);
+  assert.equal(await evaluate(`!!document.querySelector('dialog[open]')`), true, 'a drag beginning inside must not dismiss');
+  await pointer('mousePressed', outside); await pointer('mouseReleased', outside);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal((await measure()).focused, true, 'backdrop dismissal restores composer focus');
   const results = [];
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
