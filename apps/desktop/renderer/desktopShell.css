@@ -4,5 +4,6 @@
 .mode-switcher { display:flex; align-items:center; gap:2px; padding:3px; border:1px solid #ffffff0c; border-radius:10px; background:#17171780; -webkit-app-region:no-drag; }
 .mode-switcher button { display:flex; align-items:center; gap:6px; border:0; background:transparent; color:#a8a8a8; border-radius:7px; padding:5px 10px; font:500 12px 'Geist',sans-serif; cursor:pointer; }
 .mode-switcher button:hover { color:#eee; background:#ffffff09; }
-.mode-switcher button[aria-pressed=true] { background:#a78bfa; color:#20172e; box-shadow:0 1px 2px #0003; }
+.mode-switcher button[aria-pressed=true],
+.mode-switcher button[aria-pressed=true]:hover { background:#a78bfa; color:#20172e; box-shadow:0 1px 2px #0003; }
 .mode-switcher button:focus-visible { outline:2px solid #d8caff; outline-offset:1px; }

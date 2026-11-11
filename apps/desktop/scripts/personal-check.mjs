@@ -189,6 +189,14 @@ try {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.body.style.zoom = ${zoom}`);
     for (const name of ['Code', 'Tasks', 'Notes']) {
       await mode(name);
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 30, y: height - 30 });
+      const selectedStyle = () => evaluate(`(() => { const button = document.querySelector('.mode-switcher button[aria-pressed=true]'), style = getComputedStyle(button), rect = button.getBoundingClientRect(); return { background: style.backgroundColor, color: style.color, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()`);
+      const beforeHover = await selectedStyle();
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: beforeHover.x, y: beforeHover.y });
+      assert.equal(await evaluate(`document.querySelector('.mode-switcher button[aria-pressed=true]').matches(':hover')`), true);
+      const hovered = await selectedStyle();
+      assert.equal(hovered.background, beforeHover.background, `${name} keeps its selected background on hover at ${zoom * 100}%`);
+      assert.equal(hovered.color, beforeHover.color, `${name} keeps its selected text on hover`);
       const bounds = await evaluate(`(() => { const m=document.querySelector('.mode-switcher').getBoundingClientRect(), a=document.querySelector('.window-actions').getBoundingClientRect(); return {left:m.left,right:m.right, actions:a.left, width:innerWidth, overflow:document.documentElement.scrollWidth>innerWidth}; })()`);
       assert.ok(bounds.left >= 85 * zoom, 'native traffic lights have clearance'); assert.ok(bounds.right < bounds.actions, 'mode tabs do not overlap account controls'); assert.equal(bounds.overflow, false);
       await screenshot(`${name.toLowerCase()}-${width}-${zoom}`);

@@ -461,3 +461,7 @@ The 10 November mobile summary report exposed a retry button that disappeared du
 ## Measure circular targets in the presented sheet
 
 The 10 November task-footer check measured a declared 44-point circle at 42.25 points in the iPhone's medium sheet. Use 48-point footer circles and check their actual accessibility frames, along with right alignment, read-only actions and comment-keyboard transitions. A source-level frame size alone does not verify the presented touch target.
+
+## Check selected controls under real pointer hover
+
+The 11 November desktop review found that the shared button hover rule replaced a selected mode's violet background while leaving its dark text. Programmatic clicks did not expose the hover state. Keep the selected hover rule more specific than shared button rules, and move the browser pointer over each selected mode to verify its computed foreground and background at normal and 130% zoom.
