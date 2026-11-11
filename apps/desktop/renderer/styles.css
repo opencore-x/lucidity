@@ -822,10 +822,13 @@ kbd {
   border-radius: 10px;
   pointer-events: auto;
 }
+.composer-input,
+.queue {
+  background: linear-gradient(155deg, #ffffff08, #ffffff00 45%, #ffffff04), #25252530;
+  backdrop-filter: blur(12px) saturate(140%);
+}
 .composer-input {
   pointer-events: auto;
-  background: linear-gradient(155deg, #ffffff12, #ffffff02 45%, #ffffff08), #2525258c;
-  backdrop-filter: blur(24px) saturate(150%);
   border: 1px solid #ffffff24;
   border-top-color: #ffffff40;
   border-bottom-color: #ffffff18;
@@ -950,8 +953,7 @@ kbd {
   white-space: nowrap;
 }
 .queue {
-  background: var(--canvas);
-  border: 1px solid var(--line);
+  border: 1px solid #ffffff24;
   border-radius: 10px;
   max-height: 170px;
   overflow: auto;
@@ -1341,7 +1343,7 @@ kbd {
 .mac .sidebar { background: #20202040; border-right: 1px solid #ffffff08; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .mac .sidebar { background: #202020; }
-  .composer-input { background: #252525; backdrop-filter: none; border-color: #777; }
+  .composer-input, .queue { background: #252525; backdrop-filter: none; border-color: #777; }
   .composer-footnote span:not(:empty) { background: var(--canvas); }
 }
 .explorer-heading {
