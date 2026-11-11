@@ -193,3 +193,7 @@ User prompts should be easy to distinguish from assistant replies. The owner hig
 ## Task sheet footer, 10 November 2026
 
 Use round glass icon buttons for Report and Delete at the end of the task bottom sheet's scrolling content, aligned right on a transparent row. These occasional actions should scroll out of view, not stay pinned in front of the user. This supersedes the earlier floating and fixed footer layouts. Keep the comment shortcut available, icon actions accessible by name, and existing read-only and editing restrictions.
+
+## Desktop composer, 11 November 2026
+
+Give queued follow-ups a pencil action so they can return to the composer for editing. Preserve existing drafts and the message's image attachments. Strengthen the floating composer's Liquid Glass feel with translucency, rounded edges and a subtle rim, keeping readable text and the solid accessibility fallback. Always use a send arrow, including for follow-ups. Show Stop only while an agent turn is active, not merely because messages are waiting in the queue.

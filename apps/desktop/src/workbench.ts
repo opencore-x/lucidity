@@ -76,6 +76,9 @@ export class RemoteWorkbench {
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable,
         canSend: this.ready && control && entry.workspace.writable && entry.loaded && !view.reviewRequestId,
+        hasActiveTurn: !!view.activeId,
+        canEditQueued: !!(this.ready && control && entry.workspace.writable &&
+          connection.presence?.runtime?.features.includes('queue-draft')),
         canSteerQueued: !!(this.ready && control && entry.workspace.writable && this.steeringAvailable &&
           view.activeId && !view.queuePaused && !view.reviewRequestId),
         composerNotice: !this.online
@@ -464,7 +467,7 @@ export class RemoteWorkbench {
       const response = await this.request({ id: uuidv7(), kind: 'permission', targetId: view.activeId, approvalId: String(args.approvalId), decision: args.allow === true ? 'allow' : 'deny' });
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
       await this.history(entry);
-    } else if (method === 'dropQueued' || method === 'steerQueued') {
+    } else if (method === 'dropQueued' || method === 'steerQueued' || method === 'editQueued') {
       this.requireControl(entry);
       if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
       const view = this.project(entry);
@@ -477,9 +480,24 @@ export class RemoteWorkbench {
       }
       this.queueControls.add(entry);
       try {
+        let draft: Extract<HarnessResponse, { kind: 'control' }>['queuedDraft'];
+        if (method === 'editQueued') {
+          if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-draft'))
+            throw new Error('Update Lucidity on your paired computer to edit queued messages.');
+          const prepared = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'draft' });
+          if (prepared.kind !== 'control' || !prepared.accepted || !prepared.queuedDraft)
+            throw new Error(prepared.kind === 'control' ? prepared.message ?? 'The queued draft could not be restored.' : 'Unexpected draft response.');
+          draft = prepared.queuedDraft;
+          this.requireControl(entry);
+        }
         const response = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),
           action: method === 'steerQueued' ? 'steer' : 'cancel', ...(method === 'steerQueued' ? { activeId: view.activeId } : {}) });
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
+        if (draft) {
+          // An accepted withdrawal must return its draft even if history is unavailable.
+          this.scheduleHistory(entry);
+          return { snapshot: this.snapshot, ...draft };
+        }
         await this.history(entry);
       } finally { this.queueControls.delete(entry); }
     } else {

@@ -60,7 +60,9 @@ export interface Workspace {
   nextBefore?: string;
   historyLoading?: boolean;
   canSend?: boolean;
+  hasActiveTurn?: boolean;
   canSteerQueued?: boolean;
+  canEditQueued?: boolean;
   composerNotice?: string;
   toolsAvailable?: boolean;
   imagePreviewsAvailable?: boolean;
@@ -189,6 +191,10 @@ export interface Requests {
   dropQueued: {
     input: { workspaceId: string; promptId: string };
     output: Snapshot;
+  };
+  editQueued: {
+    input: { workspaceId: string; promptId: string };
+    output: { snapshot: Snapshot; text: string; images?: HarnessImage[] };
   };
   steerQueued: {
     input: { workspaceId: string; promptId: string };

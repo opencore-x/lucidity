@@ -21,12 +21,25 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0;
+let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
+const queueActions = [];
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
   receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
   receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
 }, async request(request) {
+  if (request.kind === 'queue-control') {
+    queueActions.push(request.action);
+    const run = queuedRuns.find(run => run.requestId === request.targetId);
+    if (request.action === 'draft') return { kind: 'control', accepted: true, queuedDraft: { text: run.prompt, images: queuedImages } };
+    await new Promise(resolve => { finishWithdrawal = resolve; });
+    if (rejectWithdrawal) return { kind: 'control', accepted: false, message: 'Fixture withdrawal rejected' };
+    run.terminated = true;
+    const frame = { requestId: run.requestId, seq: 2, type: 'cancelled', queueAction: 'cancel' };
+    run.frames.push(frame); receive({ type: 'frame', frame });
+    return { kind: 'control', accepted: true };
+  }
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
@@ -35,7 +48,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       if (hold) await new Promise(resolve => { release = resolve; });
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
         { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
-          frames: [{ seq: 1, type: 'done', text: 'Saved conversation.' }] },
+          frames: [{ seq: 1, type: 'done', text: 'Saved conversation.' }] }, ...queuedRuns,
       ] } };
     }
     return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
@@ -175,6 +188,53 @@ try {
   })()`);
   await until(() => evaluate(`document.querySelector('.composer-image img')?.naturalWidth === 1568`));
   assert.ok(await evaluate(`document.querySelector('.composer-image img').src.length < 5000000`));
+  await evaluate(`document.querySelector('[aria-label="Remove large.png"]').click()`);
+  queuedImages = [{ mediaType: 'image/png', dataBase64: fixturePng }];
+  queuedRuns = [
+    { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
+  ];
+  connection.view.presence.runtime = { features: ['queue-control', 'queue-draft'] };
+  workbench.reconcile(); await workbench.refresh();
+  const edit = `document.querySelector('[aria-label="Edit queued message"]')`;
+  await until(() => evaluate(`Boolean(${edit})`));
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), false, 'waiting follow-ups do not expose Stop');
+  assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true);
+  queuedRuns.unshift({ requestId: '01900000-0000-7000-8000-000000000010', prompt: 'Current work', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
+  await workbench.refresh();
+  await until(() => evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`));
+  assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true, 'running turns still use a send arrow');
+  await evaluate(`document.querySelector('.composer textarea').focus()`);
+  await call('Input.insertText', { text: 'Keep my existing draft' });
+  assert.equal(await evaluate(`${edit}.disabled`), true);
+  await evaluate(`document.querySelector('.composer textarea').select()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await until(() => evaluate(`!${edit}.disabled`));
+  rejectWithdrawal = true;
+  await evaluate(`${edit}.click()`);
+  await until(() => finishWithdrawal);
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').readOnly`), true);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.queue button')].every(b => b.disabled)`), true);
+  finishWithdrawal(); finishWithdrawal = undefined;
+  await until(() => evaluate(`document.body.textContent.includes('Fixture withdrawal rejected')`));
+  assert.equal((await measure()).draft, '');
+  assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 1);
+  rejectWithdrawal = false;
+  await evaluate(`${edit}.click()`);
+  await until(() => finishWithdrawal);
+  finishWithdrawal(); finishWithdrawal = undefined;
+  await until(() => evaluate(`document.querySelector('.composer textarea').value === 'Edit this follow-up with its image'`));
+  assert.equal((await measure()).focused, true);
+  assert.equal(await evaluate(`document.querySelector('.composer-image img').src.split(',')[1]`), fixturePng);
+  assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 0);
+  assert.deepEqual(queueActions, ['draft', 'cancel', 'draft', 'cancel']);
+  assert.equal(sent.length, 2, 'editing cannot submit a turn');
+  const active = queuedRuns[0]; active.terminated = true;
+  const done = { requestId: active.requestId, seq: 2, type: 'done', text: 'Finished' };
+  active.frames.push(done); receive({ type: 'frame', frame: done });
+  await until(() => evaluate(`!document.querySelector('[aria-label="Stop agent"]')`));
+  console.log('PASS: send arrow stays visible; Stop appears only for an active turn and disappears on completion.');
+  console.log('PASS: queued edit protects an existing draft, locks actions during withdrawal, retains rejected queues and restores exact text/image bytes with focus.');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.length }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: native screenshot drops, thumbnail removal, failed-send retention, text/image-only delivery, count/type limits, and resizing.');
