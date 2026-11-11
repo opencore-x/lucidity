@@ -1438,7 +1438,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       </div>
                     </div>
                     <div className="composer-footnote" role="status">
-                      <span>{preparingImages[ws.id] ? 'Preparing images…' : ws.composerNotice ?? (working ? 'Follow-ups wait for this turn to finish.' : '')}</span>
+                      <span>{preparingImages[ws.id] ? 'Preparing images…' : ws.composerNotice ?? ''}</span>
                     </div>
                   </div>
                 </div>
