@@ -1,11 +1,31 @@
-import { useEffect, useRef } from 'react';
-import { ArrowLeft, Palette } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Palette, Cpu, Mic, Clock, Monitor } from 'lucide-react';
 import { AppearanceSettings } from './AppearanceSettings';
+import { ComputerSettings, type ComputerPage } from './ComputerSettings';
+import { Modal } from './ui';
 import { api } from './api';
 import './settings.css';
 
+const pages = [
+  ['appearance', 'Appearance', Palette], ['models', 'Default models', Cpu],
+  ['voice', 'Voice', Mic], ['schedule', 'Schedule', Clock], ['computer', 'Computer', Monitor],
+] as const;
+type Page = typeof pages[number][0];
+
 export function SettingsPage({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null), headingRef = useRef<HTMLHeadingElement>(null);
+  const [page, setPage] = useState<Page>('appearance');
+  const [computerPage, setComputerPage] = useState<ComputerPage>('models');
+  const [visitedComputer, setVisitedComputer] = useState(false);
+  const [pending, setPending] = useState({ dirty: false, busy: false });
+  const [confirmClose, setConfirmClose] = useState(false);
+  const onPendingChange = useCallback((dirty: boolean, busy: boolean) => setPending({ dirty, busy }), []);
+  const close = () => { if (!pending.busy) { if (pending.dirty) setConfirmClose(true); else onClose(); } };
+  const select = (next: Page) => {
+    setPage(next);
+    if (next !== 'appearance') { setComputerPage(next); setVisitedComputer(true); }
+  };
   useEffect(() => {
     const dialog = dialogRef.current;
     const opener = document.activeElement;
@@ -15,27 +35,43 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
+  const previousPage = useRef(page);
+  useEffect(() => {
+    if (previousPage.current !== page) { scrollRef.current?.scrollTo(0, 0); headingRef.current?.focus(); }
+    previousPage.current = page;
+  }, [page]);
   return <dialog ref={dialogRef} aria-label="Settings" className={`settings-page ${api.platform === 'darwin' ? 'mac' : ''}`}
     onKeyDown={event => {
+      if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('dialog') === event.currentTarget) {
+        event.preventDefault(); event.stopPropagation(); close();
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') { event.preventDefault(); event.stopPropagation(); }
     }}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
+    onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }}>
     <aside className="settings-sidebar">
-      <header><button className="settings-back" onClick={onClose}><ArrowLeft size={16} />Back</button></header>
+      <header><button className="settings-back" disabled={pending.busy} onClick={close}><ArrowLeft size={16} />Back</button></header>
       <h1>Settings</h1>
       <nav aria-label="Settings categories">
         <p className="settings-group-label">Personal</p>
-        <button aria-current="page"><Palette size={17} />Appearance</button>
+        {pages.map(([id, label, Icon]) => <div key={id}>
+          {id === 'models' && <p className="settings-group-label">Lucid</p>}
+          <button aria-current={page === id ? 'page' : undefined} onClick={() => select(id)}><Icon size={17} />{label}</button>
+        </div>)}
       </nav>
       <p className="settings-sidebar-footer">Lucidity</p>
     </aside>
     <main className="settings-main">
       <div className="settings-titlebar" />
-      <div className="settings-scroll"><section className="settings-content" aria-labelledby="settings-heading">
-        <h2 id="settings-heading">Appearance</h2>
-        <p className="settings-intro">Choose how Lucidity looks. Saved on this desktop.</p>
-        <AppearanceSettings />
+      <div className="settings-scroll" ref={scrollRef}><section className="settings-content" aria-labelledby="settings-heading">
+        <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
+        <p className="settings-intro">{page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+        <div hidden={page !== 'appearance'}><AppearanceSettings /></div>
+        {visitedComputer && <div hidden={page === 'appearance'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
       </section></div>
     </main>
+    {confirmClose && <Modal title="Discard unsaved computer settings?" className="settings-confirm" onClose={() => setConfirmClose(false)}>
+      <div className="settings-confirm-body"><p>Your Appearance choices are saved. The unsaved changes to your computer settings will be discarded.</p></div>
+      <footer><button onClick={() => setConfirmClose(false)}>Keep editing</button><button className="primary-button" onClick={onClose}>Discard changes</button></footer>
+    </Modal>}
   </dialog>;
 }

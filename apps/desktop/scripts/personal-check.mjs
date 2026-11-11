@@ -9,6 +9,8 @@ import { RemoteWorkbench } from '../src/workbench.ts';
 import { TaskService } from '../src/taskService.ts';
 import { NotesService } from '../src/notesService.ts';
 import { uuidv7 } from 'uuidv7';
+import { settingsFixture } from './settings-fixture.mjs';
+import { checkSettings } from './settings-check.mjs';
 
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
@@ -24,14 +26,18 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0, showWorkspace = false;
+const settings = settingsFixture(connection, event => {
+  for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
+  workbench.reconcile();
+});
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
   receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
   receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
 }, async request(request) {
+  if (['getConfig', 'setConfig', 'models'].includes(request.kind)) return settings.request(request);
   if (request.kind === 'repos') return { kind: 'repos', repos: showWorkspace ? [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] : [] };
-  if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
     if (request.command.action === 'history') {
       historyReads++;
@@ -102,7 +108,9 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'connection' ? connection.view : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
+      const result = method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
+        : settings.methods.has(method) ? await settings.service.call(method, input)
+        : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result ?? null)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -131,7 +139,11 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const text = (selector, value) => evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true})); })()`);
-  const button = label => evaluate(`([...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}&&b.getBoundingClientRect().width)).click()`);
+  const button = async label => {
+    const match = `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}&&b.getBoundingClientRect().width&&!b.matches(':disabled'))`;
+    await until(() => evaluate(`Boolean(${match})`));
+    await evaluate(`(${match}).click()`);
+  };
   const mode = label => evaluate(`([...document.querySelectorAll('.mode-switcher button')].find(b=>b.textContent===${JSON.stringify(label)})).click()`);
   const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
   const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
@@ -190,6 +202,7 @@ try {
   await until(() => rows.some(t => t.title === 'Plan the desktop release' && t.status === 'completed'));
   await click('[aria-label="Close task"]'); await mode('Notes');
   await button('Preview');
+  await checkSettings({ fixture: settings, evaluate, click, text, button, waitFor, until, screenshot, call });
   for (const [width, height, zoom] of [[1480, 960, 1], [1000, 650, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.body.style.zoom = ${zoom}`);
     for (const name of ['Code', 'Tasks', 'Notes']) {

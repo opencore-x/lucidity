@@ -52,8 +52,16 @@ export function Modal({
     <dialog
       className={`modal ${className}`}
       ref={ref}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('dialog') === event.currentTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
       }}
     >
