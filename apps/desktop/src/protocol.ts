@@ -56,6 +56,7 @@ export interface Workspace {
   activity?: string;
   error?: string;
   repoId?: string;
+  repoHtmlUrl?: string;
   workerId?: string;
   mode?: 'in-place' | 'worktree';
   effort?: string;

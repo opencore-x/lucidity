@@ -20,12 +20,15 @@ const workers = [{ workerId: '01900000-0000-7000-8000-000000000001', repoId: 'fi
   title: 'Sidebar navigation and archive controls', brief: '', workspaceId: 'fixture-worker',
   conversationId: 'worker:fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
 const repos = ['fixture/lucidity', 'fixture/journal'];
+let avatarUnavailable = false;
+const avatarRequests = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
   subscribe(listener) { receive = listener; return () => {}; },
 };
 connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
-  if (request.kind === 'repos') return { kind: 'repos', repos: repos.map(id => ({id, branch: 'main', allowInPlace: true})) };
+  if (request.kind === 'repos') return { kind: 'repos', repos: repos.map(id => ({id, branch: 'main', allowInPlace: true,
+    htmlUrl: id === repos[0] ? 'https://github.com/example-owner/lucidity' : undefined })) };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude' } };
   if (request.kind === 'workspaces') {
     const command = request.command; commands.push(command);
@@ -85,9 +88,24 @@ try {
   const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page');
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-  socket.onmessage = ({ data }) => { const result = JSON.parse(data), request = pending.get(result.id); if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); } };
+  socket.onmessage = ({ data }) => {
+    const result = JSON.parse(data), request = pending.get(result.id);
+    if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); }
+    if (result.method === 'Fetch.requestPaused') {
+      const { requestId, request: image } = result.params;
+      avatarRequests.push(image);
+      const response = avatarUnavailable
+        ? call('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' })
+        : image.url.startsWith('https://github.com/')
+          ? call('Fetch.fulfillRequest', { requestId, responseCode: 302, responseHeaders: [{name: 'Location', value: 'https://avatars.githubusercontent.com/u/123?s=40'}] })
+          : call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{name: 'Content-Type', value: 'image/png'}],
+            body: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' });
+      response.catch(error => console.error(error));
+    }
+  };
   const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
+  await call('Fetch.enable', {patterns: [{urlPattern: 'https://github.com/*', resourceType: 'Image'}, {urlPattern: 'https://avatars.githubusercontent.com/*', resourceType: 'Image'}]});
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer textarea'))`));
   const click = async selector => {
@@ -105,6 +123,10 @@ try {
   const row = '.repository-group:first-child .repository-row';
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
+  await until(() => evaluate(`document.querySelector('.repository-avatar img')?.naturalWidth > 0`));
+  assert.equal(avatarRequests[0].url, 'https://github.com/example-owner.png?size=40', 'avatar follows the actual remote owner, not the configured repository label');
+  assert.equal(avatarRequests.some(request => Object.keys(request.headers).some(key => key.toLowerCase() === 'referer')), false, 'avatar requests do not disclose the app or repository URL');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.repository-group:nth-child(2) .repository-avatar svg'))`), true, 'local repository keeps its folder icon');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in journal"]'))`), true);
   await hover('.composer textarea');
@@ -182,7 +204,12 @@ try {
   connection.view.presence.daemonConnected = false; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('.composer-footnote').textContent.includes('offline')`));
   assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`), true);
-  console.log('PASS: whole-row hover, stable narrow layout, keyboard actions, Main close policy, persistent close/reopen with drafts, archive pending/failure/success and offline/observer guards.');
+  avatarUnavailable = true;
+  await call('Network.setCacheDisabled', {cacheDisabled: true});
+  await call('Page.reload');
+  await until(() => evaluate(`Boolean(document.querySelector('.repository-group:first-child .repository-avatar svg'))`));
+  assert.equal(await evaluate(`document.querySelector('.repository-avatar').getBoundingClientRect().width`), 18, 'failed avatar keeps its space');
+  console.log('PASS: remote owner avatars and offline/local fallbacks, whole-row hover, stable narrow layout, keyboard actions, Main close policy, persistent close/reopen with drafts, archive pending/failure/success and offline/observer guards.');
 } finally {
   finishArchive?.(); workbench.close(); socket?.close();
   if (child && child.exitCode === null && child.signalCode === null) {

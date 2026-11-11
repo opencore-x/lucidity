@@ -178,6 +178,8 @@ Desktop worktree creation should match mobile: one click on the repository's plu
 
 The 11 November sidebar refinement places Close immediately before plus inside the repository row, sharing its hover background. Show worktree Archive and repository Close on hover or keyboard focus. Main offers Close only when no worktrees are open in that repository. Closing a repository hides it locally and preserves its conversations, running work and drafts; Open repository brings it back.
 
+Show the GitHub organization or owner's avatar beside each repository name, following the 11 November Conductor sidebar reference. Use the repository's actual GitHub remote, since configured repository labels can differ from the owner. Keep a folder fallback when no avatar is available.
+
 Use mobile's thinking-orb animations and activity wording in desktop chat too. The owner explicitly asked to preserve the mobile performance fix: animation frames must not trigger React renders.
 
 ## Desktop typography, 10 November 2026

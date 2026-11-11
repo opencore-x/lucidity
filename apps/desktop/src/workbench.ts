@@ -238,6 +238,7 @@ export class RemoteWorkbench {
         provider: sessionProvider(worker?.resume) ?? this.config?.codeProvider ?? 'claude', permissionMode: 'auto',
         model: '', effort: this.config?.codeEffort, runCommand: '', sessions: {}, messages: [], queue: [], queuePaused: false, status: 'idle',
         ...old?.workspace,
+        repoHtmlUrl: repo.htmlUrl,
         opened: !!worker || !!old?.workspace.opened || !!saved.openedCheckouts?.includes(repo.id),
         writable: worker ? worker.state === 'ready' && !worker.setup : !!repo.allowInPlace,
       };
