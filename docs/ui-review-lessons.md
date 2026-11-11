@@ -465,3 +465,7 @@ The 10 November task-footer check measured a declared 44-point circle at 42.25 p
 ## Check selected controls under real pointer hover
 
 The 11 November desktop review found that the shared button hover rule replaced a selected mode's violet background while leaving its dark text. Programmatic clicks did not expose the hover state. Keep the selected hover rule more specific than shared button rules, and move the browser pointer over each selected mode to verify its computed foreground and background at normal and 130% zoom.
+
+## Restore focus when dialogs unmount
+
+The 11 November More-menu check found that closing Settings left keyboard focus on the document. Removing an open dialog did not restore its opener. Capture the focused element before showing a modal, close it during cleanup and restore focus to the connected opener. Exercise opening the dropdown, selecting an action and closing its dialog entirely from the keyboard.

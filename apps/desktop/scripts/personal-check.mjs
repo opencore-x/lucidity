@@ -202,9 +202,30 @@ try {
       const hovered = await selectedStyle();
       assert.equal(hovered.background, beforeHover.background, `${name} keeps its selected background on hover at ${zoom * 100}%`);
       assert.equal(hovered.color, beforeHover.color, `${name} keeps its selected text on hover`);
-      const bounds = await evaluate(`(() => { const m=document.querySelector('.mode-switcher').getBoundingClientRect(), a=document.querySelector('.window-actions').getBoundingClientRect(); return {left:m.left,right:m.right, actions:a.left, width:innerWidth, overflow:document.documentElement.scrollWidth>innerWidth}; })()`);
+      const bounds = await evaluate(`(() => { const m=document.querySelector('.mode-navigation').getBoundingClientRect(), a=document.querySelector('.window-actions').getBoundingClientRect(); return {left:m.left,right:m.right, actions:a.left, width:innerWidth, overflow:document.documentElement.scrollWidth>innerWidth}; })()`);
       assert.ok(bounds.left >= 85 * zoom, 'native traffic lights have clearance'); assert.ok(bounds.right < bounds.actions, 'mode tabs do not overlap account controls'); assert.equal(bounds.overflow, false);
       if (name === 'Code') {
+        const more = '.mode-more .popover-trigger';
+        const key = async (key, code, windowsVirtualKeyCode) => {
+          for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, ...(type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}) });
+        };
+        await evaluate(`document.querySelector(${JSON.stringify(more)}).focus()`);
+        assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
+        await key('Enter', 'Enter', 13); await waitFor('.mode-more .popover-content');
+        assert.equal(await evaluate(`document.querySelector(${JSON.stringify(more)}).getAttribute('aria-expanded')`), 'true');
+        await screenshot(`more-menu-${width}-${zoom}`);
+        await key('Escape', 'Escape', 27);
+        assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null && document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
+        await key('Enter', 'Enter', 13); await key('Tab', 'Tab', 9);
+        assert.equal(await evaluate(`document.activeElement.classList.contains('mode-menu-item')`), true);
+        await key('Enter', 'Enter', 13); await waitFor('.appearance-settings[open]');
+        assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null`), true);
+        await key('Escape', 'Escape', 27);
+        await until(() => evaluate(`document.querySelector('.appearance-settings') === null`));
+        assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
+        await click(more); await waitFor('.mode-more .popover-content');
+        for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: width - 150, y: 15, button: 'left', clickCount: 1 });
+        assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null`), true);
         assert.equal(await evaluate(`Boolean(document.querySelector('.titlebar [aria-label^="Toggle"], .breadcrumb-repository'))`), false);
         for (const [toggle, left, right] of [[leftToggle, false, true], [rightToggle, false, false], [leftToggle, true, false], [rightToggle, true, true]]) {
           await click(toggle);

@@ -183,6 +183,8 @@ rounded Code / Tasks / Notes switcher. This supersedes the header-mark preferenc
 below, while retaining the application icon. Do not add Teams to desktop. Removing
 Teams from mobile is a proposal, not approved implementation.
 
+Use a distinctly darker inset background behind the mode buttons, following the Affinity reference. Keep an even inset and rounded outer and button corners. Add vertical three dots just outside the group for a dropdown that can grow with future options.
+
 Use Geist for the interface and Geist Mono for code, diffs, chat code and terminals. The owner approved this pair after comparing Conductor's live Geist Mono setting and its bundled Geist font. Brighten file-tree and tab labels and enlarge small supporting text while retaining charcoal surfaces, violet accents and the frosted sidebar. Compare both apps at 130% zoom before increasing overall sizes; keep the editor's 14px size and the compact header hierarchy. Bundle fonts locally, including real italics, so the appearance does not depend on installed fonts or an external font service.
 
 Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet and reveal secondary actions on hover or keyboard focus without moving the text or composer.
