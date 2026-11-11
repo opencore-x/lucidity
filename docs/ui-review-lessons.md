@@ -445,6 +445,8 @@ The 30 October shelf review found that GitHub's graph derived its width from the
 
 The 8 November desktop review found that adding and removing the loading/follow-up footnote moved the input. Keep a fixed status slot, even when empty. A floating input also needs measured end clearance as drafts, selection attachments and approval controls change height. Let the transcript fill the panel behind the input, keep its outer backing transparent, and make overflowing approval/queue controls scroll independently. Check idle/loading/running/read-only transitions without moving the input, the final message at the bottom, reading older messages during new arrivals, and long drafts with the terminal open at minimum window size and 130% zoom.
 
+The 11 November screenshot review found the same jump from an extra thumbnail row. Fit image chips into the existing toolbar height and scroll them horizontally. Measure one and six attachments against the empty composer at normal and 130% zoom; verify that Send stays reachable, keyboard focus scrolls the last removal control into view, and removing a chip returns focus to the draft. Simulate desktop zoom with a smaller CSS viewport and increased device scale; applying body zoom stretches viewport-height containers below the window and does not reproduce Electron zoom.
+
 ## Verify transparent desktop windows with native captures
 
 The 9 November review found old sidebar selections and dismissed banner text persisting in the frosted Mac sidebar. Chromium screenshots showed the correct DOM while native window captures revealed the stale pixels. Create the Mac window with transparency enabled before applying vibrancy; changing its background alpha after creation is insufficient. Check repeated repository switches, error dismissal, window resizing and Reduce Transparency with native captures. Keep file errors in their tabs and global notices outside the layout flow so neither moves the navigation. Background history refresh must also preserve loaded content and composer availability.
@@ -494,3 +496,15 @@ Electron's `close` menu role binds ⌘W to the window, which reached Lucidity's 
 ## Distinguish an active turn from a waiting queue
 
 The 11 November desktop composer review found that the projected `running` status also covers a queue waiting for its first turn. Using that status for Stop exposed a control with no running target. Project the active turn explicitly and test waiting-only, active and completed states. Keep the send arrow in all three states. Queue editing must retrieve the original attachments before withdrawing the message; history's text-only projection is insufficient.
+
+The subsequent queue-flash report showed the other side of that distinction: an idle send was rendered in Up next until its first running frame. Preserve its local chat placement through acceptance, queued startup frames and stale history, while retaining the daemon's actual execution state. An explicit hold overrides that placement. Browser checks must observe intermediate queue mounts while acceptance and startup are delayed, rather than checking only the final chat.
+
+## Fit full-page settings at app zoom
+
+The 11 November settings check found that a full-page dialog sized with `100vw` and `100vh` exceeded the window at 130% zoom. Fixed positioning with all four insets and automatic dimensions kept its scroll area inside the window. The desktop `test:personal` check measures those bounds, verifies DM Sans and code-font separation, and checks returning focus and preserving drafts after Settings closes. Keep underlying work mounted, and prevent its Save shortcut from running while Settings has focus.
+
+The shared-settings check also produced native dialog `cancel` events with `cancelable: false`. Opening a discard confirmation from that event closed the settings page underneath it despite `preventDefault()`, and a subsequent Escape cancelled both nested dialogs. Intercept Escape in each dialog before the native close action, stopping propagation and closing only that dialog. Verify both cancelling the discard and retaining the typed draft.
+
+## Preserve worktree lifecycle state in desktop views
+
+The 11 November aurora review found that desktop discarded worker creation/setup states and durable archive operations when projecting daemon snapshots. Carry those fields through to the selected conversation. A waiting archive receipt is not an active archive, and a queued prompt is not an executing turn. Keep partial snapshots from clearing lifecycle state, but clear the glow on failure, completion, or navigation. Setup must publish when its running flag is added or cleared, so both success and failure reach connected apps. Animate the decorative columns with transforms and opacity, without React updates per frame; pause hidden views and honor Reduced Motion.

@@ -432,6 +432,32 @@ test('each worktree keeps its own block of ports, and its turns and setup comman
 });
 
 
+test('setup pushes running and settled snapshots on success and failure', async () => {
+  const f = fixture();
+  try {
+    for (const failed of [false, true]) {
+      f.store.set('repo-settings', 'repo', { copy: [], setup: failed ? 'echo fixture-setup-failed >&2; exit 1' : 'echo ready > setup-result' });
+      const workerId = uuidv7();
+      const updates: Array<{ revision: number; setup?: string; error?: string }> = [];
+      const unsubscribe = f.registry.subscribe(() => {
+        const snapshot = f.registry.snapshot();
+        const worker = snapshot.workers.find(w => w.workerId === workerId);
+        if (worker) updates.push({ revision: snapshot.scope!.revision, setup: worker.setup, error: worker.error });
+      });
+      try {
+        await f.registry.create('repo', workerId);
+        await f.registry.prepare({ id: uuidv7(), repoId: 'repo', workerId, prompt: 'work' });
+        const running = updates.find(update => update.setup === 'running');
+        assert.ok(running, 'subscribers see setup start without another request');
+        const settled = updates.at(-1)!;
+        assert.equal(settled.setup, failed ? 'failed' : undefined);
+        assert.ok(settled.revision > running.revision, 'the final push supersedes the running state');
+        if (failed) assert.match(settled.error!, /fixture-setup-failed/);
+      } finally { unsubscribe(); }
+    }
+  } finally { f.close(); }
+});
+
 test('repository verification defers copying and setup across restarts until execution', async () => {
   const f = fixture();
   try {

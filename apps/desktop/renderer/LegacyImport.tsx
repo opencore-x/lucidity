@@ -22,16 +22,16 @@ export function LegacyImport({ onClose, hasDrafts, onImported }: {
     return () => { active = false; };
   }, []);
   return <Modal title="Import old desktop work" onClose={onClose} className="legacy-import">
-    <p>Recover work from the older Lucidity Code profile on your paired computer. Its profile, working folders and branches stay in place.</p>
-    {loading ? <p role="status">Reading existing profiles…</p> : !candidates.length && <p>No saved work from the older desktop app was found on the paired computer.</p>}
-    <div className="legacy-candidates">
+    <p>Bring saved conversations from the older desktop app into Lucidity. Original profiles, folders and branches stay in place.</p>
+    {loading ? <p role="status">Reading existing profiles…</p> : !candidates.length && !errors.length && <div className="legacy-empty" role="status"><strong>No saved work found</strong><p>There’s nothing to import from your paired computer.</p></div>}
+    {!!candidates.length && <div className="legacy-candidates">
       {candidates.map((candidate) => <button key={`${candidate.profile}:${candidate.sourceId}`} className={`legacy-candidate ${candidate === selected ? 'selected' : ''}`} disabled={busy || candidate.state === 'unavailable'} onClick={() => {
         setSelected(candidate); setPolicy(candidate.session === 'recorded' ? 'resume' : ''); setStopped(false); setCopyDrafts(false);
       }}>
         <strong>{candidate.title}</strong><span>{candidate.profile} · {candidate.messageCount} messages{candidate.state === 'imported' ? ' · Already imported' : ''}</span>
         <code>{candidate.path}</code>{candidate.reason && <span>{candidate.reason}</span>}
       </button>)}
-    </div>
+    </div>}
     {selected && <form onSubmit={(event) => {
       event.preventDefault(); if (!policy) return; setBusy(true); setErrors([]);
       void api.request('legacyImport', { profile: selected.profile, sourceId: selected.sourceId, version: selected.version, sessionPolicy: policy, confirmStopped: stopped })
@@ -46,5 +46,6 @@ export function LegacyImport({ onClose, hasDrafts, onImported }: {
       <footer><button type="button" className="quiet-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={busy || !policy || selected.state === 'busy' && !stopped}>{busy ? 'Importing…' : 'Import saved work'}</button></footer>
     </form>}
     {errors.map((error, index) => <p className="form-error" role="alert" key={index}>{error}</p>)}
+    {!selected && <footer><button className="quiet-button" onClick={onClose}>Close</button></footer>}
   </Modal>;
 }

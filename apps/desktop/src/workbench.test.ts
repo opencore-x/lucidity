@@ -4,7 +4,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
-import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace } from '@lucidity/shared';
+import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation } from '@lucidity/shared';
+import { workspaceAurora } from '../renderer/workspaceStatus';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
@@ -37,6 +38,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
+  let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
   let steeringAvailable = true, draftsAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
@@ -50,11 +52,11 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     run.frames.push(frame); run.terminated ||= ['done', 'error', 'cancelled'].includes(String(event.type));
     broadcast(frame); return frame;
   };
-  const accept = (request: RoomFrame) => {
+  const accept = (request: RoomFrame, state = request.afterRequestId ? 'queued' : 'running') => {
     const id = String(request.id);
     runs.set(id, { requestId: id, prompt: String(request.prompt), frames: [], terminated: false });
     append(id, { type: 'accepted', scope: { kind: 'code', repoId: 'repo', mode: 'in-place' } });
-    append(id, { type: 'queue_state', state: request.afterRequestId ? 'queued' : 'running' });
+    append(id, { type: 'queue_state', state });
   };
   const initial = uuidv7();
   accept({ id: initial, prompt: 'Started on my phone' });
@@ -91,7 +93,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
             createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-          reply({ kind: 'workspaces', snapshot: { workers } });
+          if (holdCreate) {
+            workers.at(-1)!.state = 'creating';
+            broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers } });
+            const hold = holdCreate; holdCreate = undefined;
+            hold(() => reply({ kind: 'workspaces', snapshot: { workers } }));
+          } else reply({ kind: 'workspaces', snapshot: { workers } });
         } else if (command.action === 'archive') {
           if (archiveError) { reply({ type: 'error', message: archiveError }); return; }
           const worker = workers.find(worker => worker.workerId === command.workerId && worker.repoId === command.repoId)!;
@@ -157,7 +164,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
-  return { desktop, requests, runs, append, accept, initial,
+  return { desktop, requests, runs, append, accept, initial, workers,
+    holdCreate: (callback: (release: () => void) => void) => { holdCreate = callback; },
+    workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
     yieldControl: () => broadcast(presence(true)),
@@ -313,7 +322,9 @@ test('composer notices distinguish a lost connection from another device owning 
     assert.equal(d.current().composerNotice, 'Viewing. Use on this device to make changes.');
     d.client.takeControl(); await until(() => !!d.current().canSend);
     assert.equal(d.current().composerNotice, undefined);
+    assert.equal(d.workbench.snapshot.workReady, true);
     d.setWorkReady(false);
+    assert.equal(d.workbench.snapshot.workReady, false);
     assert.equal(d.current().canSend, false);
     assert.equal(d.current().composerNotice, 'Checking computer compatibility…');
     d.setWorkReady(true);
@@ -321,6 +332,7 @@ test('composer notices distinguish a lost connection from another device owning 
     await until(() => !!d.current().canSend);
     f.daemonOffline();
     await until(() => !d.current().canSend);
+    assert.equal(d.workbench.snapshot.workReady, false);
     assert.equal(d.current().composerNotice, 'Your computer is offline.');
     d.client.close();
     assert.equal(d.current().canSend, false);
@@ -387,6 +399,83 @@ test('new worktrees use the paired computer sequence and preserve Main without r
     assert.equal(d.workbench.snapshot.activeId, main.id);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
   } finally { await f.close(); }
+});
+
+test('worktree preparation and archive updates drive only the affected conversation aurora', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const main = d.current();
+    let release!: () => void;
+    f.holdCreate(done => { release = done; });
+    const creating = d.workbench.call('newTask', { workspaceId: main.id });
+    const selected = () => d.workbench.snapshot.workspaces.find(w => w.id === d.workbench.snapshot.activeId)!;
+    await until(() => !!selected()?.preparing);
+    const worker = f.workers[0];
+    assert.equal(selected().workerId, worker.workerId, 'creation opens before the slow create request finishes');
+    assert.equal(workspaceAurora(selected()), 'create');
+    assert.equal(selected().canSend, false);
+    assert.equal(selected().toolsAvailable, false);
+    worker.state = 'ready'; worker.setup = 'running'; release(); await creating;
+    assert.equal(workspaceAurora(selected()), 'create', 'setup retains the gold aurora');
+    assert.equal(selected().path, '', 'setup does not read a checkout that is still being prepared');
+    worker.setup = undefined; f.workspaceUpdate({ workers: f.workers });
+    await until(() => selected().path === '/fixture/repo');
+    assert.equal(workspaceAurora(selected()), null);
+    assert.equal(selected().canSend, true);
+    worker.setup = 'failed'; worker.error = 'Setup command failed';
+    f.workspaceUpdate({ workers: f.workers });
+    await until(() => !!selected().preparationError);
+    assert.equal(workspaceAurora(selected()), null);
+    worker.setup = undefined; worker.error = undefined;
+    const operation: WorktreeOperation = { id: uuidv7(), repoId: worker.repoId, workerId: worker.workerId,
+      title: worker.title, action: 'archive', state: 'waiting', message: 'Waiting for work to finish', updatedAt: new Date().toISOString() };
+    f.workspaceUpdate({ workers: f.workers, operations: [operation] });
+    await until(() => selected().lifecycle?.state === 'waiting');
+    assert.equal(workspaceAurora(selected()), null, 'a waiting receipt is not archiving');
+    operation.state = 'running'; operation.message = 'Archiving worktree…';
+    f.workspaceUpdate({ workers: f.workers, operations: [operation] });
+    await until(() => workspaceAurora(selected()) === 'archive');
+    assert.equal(selected().canSend, false, 'archive in progress cannot accept another coding turn');
+    f.workspaceUpdate({ workers: f.workers });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(workspaceAurora(selected()), 'archive', 'partial updates retain lifecycle state');
+    await d.workbench.call('activate', { workspaceId: main.id });
+    assert.equal(workspaceAurora(selected()), null, 'another conversation does not inherit the glow');
+    await d.workbench.call('activate', { workspaceId: d.workbench.snapshot.workspaces.find(w => w.workerId === worker.workerId)!.id });
+    operation.state = 'blocked'; f.workspaceUpdate({ workers: f.workers, operations: [operation] });
+    await until(() => workspaceAurora(selected()) === null);
+    operation.state = 'running'; f.workspaceUpdate({ workers: f.workers, operations: [operation] });
+    await until(() => workspaceAurora(selected()) === 'archive');
+    worker.state = 'archived'; operation.state = 'done';
+    f.workspaceUpdate({ workers: f.workers, operations: [operation], scope: { repoIds: ['repo', 'unused'], revision: 1 } });
+    await until(() => selected().id === main.id);
+    assert.equal(workspaceAurora(selected()), null);
+  } finally { await f.close(); }
+});
+
+test('slow creation does not take selection back after the user navigates away', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const main = d.current(); let release!: () => void;
+    f.holdCreate(done => { release = done; });
+    const creating = d.workbench.call('newTask', { workspaceId: main.id });
+    await until(() => d.workbench.snapshot.activeId !== main.id);
+    await d.workbench.call('activate', { workspaceId: main.id });
+    f.workers[0].state = 'ready'; release(); await creating;
+    assert.equal(d.workbench.snapshot.activeId, main.id);
+  } finally { await f.close(); }
+});
+
+test('working aurora requires an executing turn and yields to lifecycle progress', () => {
+  assert.equal(workspaceAurora({ status: 'running', hasActiveTurn: false }), null);
+  assert.equal(workspaceAurora({ status: 'running', hasActiveTurn: true }), 'work');
+  assert.equal(workspaceAurora({ status: 'needs-approval', hasActiveTurn: true }), null);
+  assert.equal(workspaceAurora({ status: 'failed', hasActiveTurn: false }), null);
+  assert.equal(workspaceAurora({ status: 'running', hasActiveTurn: true, preparing: true }), 'create');
 });
 
 test('one unreadable legacy conversation cannot hide the rest of the computer', async () => {
@@ -535,7 +624,7 @@ test('provider recovery never sends after control, computer or compatibility cha
   }
 });
 
-test('send publishes the pending message without refreshing history or waiting for acceptance', async () => {
+test('idle send publishes directly in chat before acceptance and stays there through queued receipts', async () => {
   const f = await fixture(true);
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
@@ -549,14 +638,41 @@ test('send publishes the pending message without refreshing history or waiting f
     await until(() => f.requests.some(r => r.kind === 'code'));
     assert.equal(f.requests.slice(before).some(r => r.kind === 'workspaces' || r.kind === 'workspace-io'), false);
     assert.equal(f.requests.slice(before).some(r => r.kind === 'models'), false, 'healthy providers need no extra check');
-    await until(() => d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.queue.some(q => q.text === 'Show this immediately'))));
+    await until(() => d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.messages.some(m => m.text === 'Show this immediately'))));
     assert.equal(confirmed, false, 'a pending message is not a delivery confirmation');
-    const queued = d.current().queue[0];
-    assert.equal(queued.pending, true);
-    await assert.rejects(d.workbench.call('dropQueued', { workspaceId: d.current().id, promptId: queued.id }), /Waiting for the computer/);
-    f.accept(f.requests.find(r => r.kind === 'code')!); await sending;
+    assert.equal(d.current().hasActiveTurn, false, 'sending is not execution');
+    assert.equal(d.current().queue.length, 0);
+    const request = f.requests.find(r => r.kind === 'code')!;
+    f.accept(request, 'queued'); await sending;
+    await d.workbench.refresh();
     assert.equal(d.current().queue.length, 0);
     assert.equal(d.current().messages.filter(m => m.text === 'Show this immediately').length, 1);
+    assert.equal(d.current().hasActiveTurn, false);
+    f.append(String(request.id), { type: 'queue_state', state: 'running' });
+    await until(() => !!d.current().hasActiveTurn);
+    assert.equal(d.current().messages.filter(m => m.text === 'Show this immediately').length, 1);
+    assert.equal(d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.queue.some(q => q.id === request.id))), false, 'no intermediate snapshot flashes the queue');
+  } finally { await f.close(); }
+});
+
+test('follow-ups still enter the queue immediately and cannot be removed before acceptance', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'First turn' });
+    f.holdAcceptance();
+    const sending = d.workbench.call('send', { workspaceId: d.current().id, text: 'Follow up' });
+    void sending.catch(() => {});
+    await until(() => d.current().queue.length === 1);
+    const queued = d.current().queue[0];
+    assert.equal(queued.text, 'Follow up');
+    assert.equal(queued.pending, true);
+    assert.equal(d.current().messages.some(message => message.text === 'Follow up'), false);
+    await assert.rejects(d.workbench.call('dropQueued', { workspaceId: d.current().id, promptId: queued.id }), /Waiting for the computer/);
+    await until(() => f.requests.some(request => request.id === queued.id));
+    f.accept(f.requests.find(request => request.id === queued.id)!); await sending;
+    assert.equal(d.current().queue[0].pending, false);
   } finally { await f.close(); }
 });
 
@@ -578,8 +694,9 @@ test('sending during a slow background refresh preserves the pending message', a
     await until(() => f.requests.some(r => r.kind === 'code'));
     const request = f.requests.find(r => r.kind === 'code')!;
     release!(); await refresh;
-    assert.equal(d.current().queue[0].id, request.id);
-    assert.equal(d.current().queue[0].pending, true);
+    assert.equal(d.current().queue.length, 0);
+    assert.equal(d.current().messages.filter(message => message.id === `${request.id}:user`).length, 1);
+    assert.equal(d.current().hasActiveTurn, false);
     f.accept(request); await sending;
     assert.equal(d.current().messages.filter(m => m.text === 'Do not wait for refresh').length, 1);
   } finally { release?.(); await f.close(); }

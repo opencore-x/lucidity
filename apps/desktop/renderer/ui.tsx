@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 import { X } from 'lucide-react';
 export function IconButton({
   label,
@@ -41,6 +41,7 @@ export function Modal({
   initialFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const backdropPress = useRef(false);
   const outside = (dialog: HTMLDialogElement, x: number, y: number) => {
     const bounds = dialog.getBoundingClientRect();
@@ -60,7 +61,15 @@ export function Modal({
   return (
     <dialog
       className={`modal ${className}`}
+      aria-labelledby={titleId}
       ref={ref}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('dialog') === event.currentTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       onPointerDown={event => {
         backdropPress.current = event.button === 0 && event.target === event.currentTarget &&
           outside(event.currentTarget, event.clientX, event.clientY);
@@ -74,11 +83,12 @@ export function Modal({
       }}
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
       }}
     >
       <header>
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <IconButton label="Close dialog" onClick={onClose}>
           <X size={17} />
         </IconButton>
