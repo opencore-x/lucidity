@@ -30,6 +30,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Enforce local-only Mac runners before scheduling native checks
+        run: node --test .github/runner-policy.test.mjs
       - id: plan
         run: node .github/prerelease-policy.mjs
 

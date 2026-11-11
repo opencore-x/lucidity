@@ -2,6 +2,11 @@
 
 ## Development and release workflow
 
+Do not use GitHub-hosted macOS runners. Mac builds run locally on the Mac mini;
+Actions jobs target only `[self-hosted, macOS, ARM64, lucidity-mac-mini]`, with no
+hosted fallback. Keep required native checks intact. See the runner policy in
+[docs/development-workflow.md](docs/development-workflow.md).
+
 Read [docs/development-workflow.md](docs/development-workflow.md) before PRs,
 merges, CI changes or releases. Feature branches start from `origin/dev` and PRs
 explicitly target `dev`. `main` accepts reviewed release batches or hotfixes after

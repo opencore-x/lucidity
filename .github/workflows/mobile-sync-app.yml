@@ -1,7 +1,6 @@
 name: Local-first full app builds
 
-# Manual only. This compiles the whole native app on a macOS and a Linux runner, up to
-# 90 minutes each, which is too much to spend on every mobile pull request.
+# Manual only. iOS builds run on the local Mac mini; Android uses Linux.
 on:
   workflow_dispatch:
     inputs:
@@ -14,11 +13,6 @@ on:
         description: Optional public Clerk key, otherwise uses MOBILE_SYNC_CLERK_PUBLISHABLE_KEY
         type: string
         required: false
-      ios_runner:
-        description: Standard host used to compile the arm64 Simulator app
-        type: choice
-        options: [macos-26-intel, macos-26]
-        default: macos-26-intel
       android_abis:
         description: ARM64 for local acceptance; include x86_64 for Linux emulators when needed
         type: choice
@@ -48,8 +42,7 @@ jobs:
   ios:
     name: Compile full Lucidity Dev / iOS simulator
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
-    # This job compiles arm64 but does not run the app; an Intel host is sufficient.
-    runs-on: ${{ inputs.ios_runner || 'macos-26-intel' }}
+    runs-on: [self-hosted, macOS, ARM64, lucidity-mac-mini]
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
