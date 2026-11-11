@@ -483,6 +483,8 @@ The 11 November desktop review found that the shared button hover rule replaced 
 
 The 11 November More-menu check found that closing Settings left keyboard focus on the document. Removing an open dialog did not restore its opener. Capture the focused element before showing a modal, close it during cleanup and restore focus to the connected opener. Exercise opening the dropdown, selecting an action and closing its dialog entirely from the keyboard.
 
+React's `autoFocus` can run while a dialog is still hidden. For Quick Open, focus the intended input after `showModal()`, and refocus it when the shortcut is invoked again. Verify immediate typing, repeated invocation and Escape focus restoration without clicking the input.
+
 ## Distinguish an active turn from a waiting queue
 
 The 11 November desktop composer review found that the projected `running` status also covers a queue waiting for its first turn. Using that status for Stop exposed a control with no running target. Project the active turn explicitly and test waiting-only, active and completed states. Keep the send arrow in all three states. Queue editing must retrieve the original attachments before withdrawing the message; history's text-only projection is insufficient.

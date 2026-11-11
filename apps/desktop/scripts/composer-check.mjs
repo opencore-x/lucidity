@@ -153,6 +153,24 @@ try {
       disabled: send.disabled, visible: send.getBoundingClientRect().width > 0, draft: input.value, focused: document.activeElement === input,
       notice: document.querySelector('.composer-footnote').textContent }; })()`);
   assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true);
+  const quickOpenKey = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, modifiers });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers });
+  };
+  // A mounted dialog isn't enough: typing must reach its field without a click.
+  await evaluate(`document.querySelector('.composer textarea').focus()`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await quickOpenKey('p', 'KeyP', 80, 4);
+    await until(() => evaluate(`!!document.querySelector('.quick-input input') && document.activeElement === document.querySelector('.quick-input input')`));
+    await call('Input.insertText', { text: 'typed immediately' });
+    assert.equal(await evaluate(`document.querySelector('.quick-input input').value`), 'typed immediately');
+    await evaluate(`document.querySelector('.quick-open [aria-label="Close dialog"]').focus()`);
+    await quickOpenKey('p', 'KeyP', 80, 4);
+    await until(() => evaluate(`!!document.querySelector('.quick-input input') && document.activeElement === document.querySelector('.quick-input input')`));
+    await quickOpenKey('Escape', 'Escape', 27);
+    await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+    assert.equal((await measure()).focused, true, 'Escape returns focus to the composer');
+  }
   const results = [];
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });

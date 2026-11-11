@@ -256,6 +256,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [filter, setFilter] = useState('');
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
+  const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
     'settings' | 'appearance' | 'review' | 'import' | 'repositories' | null
   >(null);
@@ -473,6 +474,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           event.preventDefault();
           setQuick(true);
           setQuickQuery('');
+          quickInput.current?.focus();
         }
         if (event.key.toLowerCase() === 's' && buffer) {
           event.preventDefault();
@@ -1686,11 +1688,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           title="Open a file"
           onClose={() => setQuick(false)}
           className="quick-open"
+          initialFocus={quickInput}
         >
           <div className="quick-input">
             <Search size={16} />
             <input
-              autoFocus
+              ref={quickInput}
+              aria-label="Search files by name"
               placeholder="Search by name or path…"
               value={quickQuery}
               onChange={(event) => setQuickQuery(event.target.value)}
