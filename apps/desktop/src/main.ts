@@ -19,8 +19,10 @@ import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
 import { NotesService, noteMethods } from './notesService.js';
+import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
+import { applicationMenu } from './menu.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
 app.setName('Lucidity Code');
@@ -48,6 +50,7 @@ let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
 let tasks: TaskService;
 let notes: NotesService;
+let computerSettings: ComputerSettingsService;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -244,40 +247,20 @@ app.whenReady().then(async () => {
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
       if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
+      if (typeof method === 'string' && computerSettingsMethods.has(method)) {
+        const result = await computerSettings.call(method, input);
+        if (method === 'saveComputerSettings' && !(result as { restarting?: boolean }).restarting)
+          void workbench.refresh().catch(() => {});
+        return result;
+      }
       if (typeof method !== 'string' || !rendererMethods.has(method))
         throw new Error('Unsupported desktop operation.');
       return callHost(method, input);
     },
   );
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
-      {
-        label: 'File',
-        submenu: [
-          {
-            label: 'Open Repository…',
-            accelerator: 'CmdOrCtrl+O',
-            click: () => broadcast({ type: 'openRepository' }),
-          },
-          { type: 'separator' },
-          { role: 'close' },
-        ],
-      },
-      { role: 'editMenu' },
-      {
-        label: 'View',
-        submenu: [
-          { role: 'toggleDevTools' },
-          { role: 'resetZoom' },
-          { role: 'zoomIn' },
-          { role: 'zoomOut' },
-          { role: 'togglefullscreen' },
-        ],
-      },
-      { role: 'windowMenu' },
-    ]),
-  );
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
+    command => broadcast({ type: 'command', command }),
+  )));
   if (process.platform === 'darwin')
     app.dock?.setIcon(nativeImage.createFromPath(icon));
   try {
@@ -300,6 +283,7 @@ app.whenReady().then(async () => {
     });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized());
+    computerSettings = new ComputerSettingsService(connection);
     tasks = new TaskService({
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
       session: () => {

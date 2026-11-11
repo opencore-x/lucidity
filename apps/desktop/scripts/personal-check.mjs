@@ -9,6 +9,8 @@ import { RemoteWorkbench } from '../src/workbench.ts';
 import { TaskService } from '../src/taskService.ts';
 import { NotesService } from '../src/notesService.ts';
 import { uuidv7 } from 'uuidv7';
+import { settingsFixture } from './settings-fixture.mjs';
+import { checkSettings } from './settings-check.mjs';
 
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
@@ -24,14 +26,18 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0, showWorkspace = false;
+const settings = settingsFixture(connection, event => {
+  for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
+  workbench.reconcile();
+});
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
   receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
   receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
 }, async request(request) {
+  if (['getConfig', 'setConfig', 'models'].includes(request.kind)) return settings.request(request);
   if (request.kind === 'repos') return { kind: 'repos', repos: showWorkspace ? [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] : [] };
-  if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
     if (request.command.action === 'history') {
       historyReads++;
@@ -102,7 +108,9 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'connection' ? connection.view : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
+      const result = method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
+        : settings.methods.has(method) ? await settings.service.call(method, input)
+        : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result ?? null)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -135,9 +143,8 @@ try {
     return evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true})); })()`);
   };
   const button = async label => {
-    const target = `([...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}&&b.getBoundingClientRect().width))`;
-    await until(() => evaluate(`Boolean(${target}?.matches(':enabled'))`));
-    return evaluate(`${target}.click()`);
+    const match = `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}&&b.getBoundingClientRect().width&&!b.matches(':disabled'))`;
+    await until(() => evaluate(`(() => { const button = ${match}; if (!button) return false; button.click(); return true; })()`));
   };
   const mode = label => evaluate(`([...document.querySelectorAll('.mode-switcher button')].find(b=>b.textContent===${JSON.stringify(label)})).click()`);
   const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
@@ -197,6 +204,7 @@ try {
   await until(() => rows.some(t => t.title === 'Plan the desktop release' && t.status === 'completed'));
   await click('[aria-label="Close task"]'); await mode('Notes');
   await button('Preview');
+  await checkSettings({ fixture: settings, evaluate, click, text, button, waitFor, until, screenshot, call });
   for (const [width, height, zoom] of [[1480, 960, 1], [1000, 650, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.body.style.zoom = ${zoom}`);
     for (const name of ['Code', 'Tasks', 'Notes']) {
@@ -225,10 +233,23 @@ try {
         assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null && document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
         await key('Enter', 'Enter', 13); await key('Tab', 'Tab', 9);
         assert.equal(await evaluate(`document.activeElement.classList.contains('mode-menu-item')`), true);
-        await key('Enter', 'Enter', 13); await waitFor('.appearance-settings[open]');
+        await key('Enter', 'Enter', 13); await waitFor('.settings-page[open]');
         assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null`), true);
+        const choose = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await choose('#interface-font', 'dm-sans');
+        await evaluate(`document.fonts.load('14px "DM Sans"')`);
+        await evaluate(`document.fonts.load('italic 14px "DM Sans"')`);
+        assert.match(await evaluate(`getComputedStyle(document.querySelector('.font-preview')).fontFamily`), /DM Sans/);
+        assert.match(await evaluate(`getComputedStyle(document.querySelector('.mode-switcher button')).fontFamily`), /DM Sans/);
+        assert.match(await evaluate(`getComputedStyle(document.querySelector('.settings-code-preview code')).fontFamily`), /Geist Mono/);
+        assert.equal(await evaluate(`document.fonts.check('italic 14px "DM Sans"')`), true);
+        await choose('#code-theme', 'dracula');
+        assert.equal(await evaluate(`localStorage.getItem('lucidity.code-theme.v1')`), 'dracula');
+        const settingsBounds = await evaluate(`(() => { const r = document.querySelector('.settings-page').getBoundingClientRect(); return { right:r.right, bottom:r.bottom, width:innerWidth, height:innerHeight }; })()`);
+        assert.ok(settingsBounds.right <= settingsBounds.width + 1 && settingsBounds.bottom <= settingsBounds.height + 1, 'Settings fits at app zoom');
+        await screenshot(`settings-appearance-${width}-${zoom}`);
         await key('Escape', 'Escape', 27);
-        await until(() => evaluate(`document.querySelector('.appearance-settings') === null`));
+        await until(() => evaluate(`document.querySelector('.settings-page') === null`));
         assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
         await click(more); await waitFor('.mode-more .popover-content');
         for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: width - 150, y: 15, button: 'left', clickCount: 1 });
@@ -253,6 +274,8 @@ try {
       await screenshot(`${name.toLowerCase()}-${width}-${zoom}`);
     }
   }
+  await call('Page.reload'); await waitFor('.mode-switcher');
+  assert.match(await evaluate(`getComputedStyle(document.querySelector('.mode-switcher button')).fontFamily`), /DM Sans/);
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, modes: 3, taskCreates: rows.length - 2, comments: comments.length, conflictProtected: true, draftRestart: true }, null, 2));
   console.log(`Personal workspace acceptance passed: ${output}`);
 } finally {

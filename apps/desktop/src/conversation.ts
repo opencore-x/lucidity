@@ -2,7 +2,11 @@ import { sessionProvider, type WorkspaceRun, type WorkspaceSnapshot } from '@luc
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
 
-export function mergeRun(previous: WorkspaceRun | undefined, incoming: WorkspaceRun): WorkspaceRun {
+export interface ConversationRun extends WorkspaceRun {
+  submittedWhileIdle?: boolean;
+}
+
+export function mergeRun(previous: ConversationRun | undefined, incoming: WorkspaceRun): ConversationRun {
   const frames = new Map<number, Record<string, unknown>>();
   for (const frame of [...(previous?.frames ?? []), ...incoming.frames])
     if (Number.isSafeInteger(frame.seq) && Number(frame.seq) > 0) frames.set(Number(frame.seq), frame);
@@ -18,7 +22,7 @@ function timestamp(id: string): number | undefined {
 
 /** Render durable history and live events identically. The daemon owns the
  * conversation; this projection contains no executor or executable queue. */
-export function conversationView(workspaceId: string, runs: WorkspaceRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
+export function conversationView(workspaceId: string, runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
   const messages: Message[] = legacy.map((message) => ({ id: message.id,
     role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text,
     provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
@@ -73,13 +77,14 @@ export function conversationView(workspaceId: string, runs: WorkspaceRun[], lega
     if (queueAction === 'cancel') continue;
     const at = timestamp(run.requestId);
     if (run.handoff) messages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at });
-    if (state === 'queued' && !run.terminated) {
+    const waiting = state === 'queued' && !run.terminated;
+    if (waiting) activity = progress ?? 'Waiting for computer…';
+    if (waiting && (!run.submittedWhileIdle || blocked)) {
       if (run.prompt) queue.push({ id: run.requestId, text: run.prompt });
       queuePaused ||= blocked;
-      activity = progress ?? 'Waiting for computer…';
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', text: run.prompt, at });
-      if (queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at,
+      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });

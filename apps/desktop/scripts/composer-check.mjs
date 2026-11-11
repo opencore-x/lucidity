@@ -16,6 +16,7 @@ const clients = new Set();
 let receive;
 let rejectSend = false;
 let holdAcceptance = false, confirmSend;
+let holdStartup = false, startSend;
 const sent = [];
 const tableFixture = [
   'Markdown rendering fixture.',
@@ -48,7 +49,12 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   sent.push(request);
   const confirm = () => {
     receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
-    receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Message received.' } });
+    receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'queue_state', state: 'queued' } });
+    const start = () => {
+      receive({ type: 'frame', frame: { requestId: request.id, seq: 3, type: 'queue_state', state: 'running' } });
+      receive({ type: 'frame', frame: { requestId: request.id, seq: 4, type: 'done', text: 'Message received.' } });
+    };
+    if (holdStartup) startSend = start; else start();
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
@@ -153,10 +159,42 @@ try {
       disabled: send.disabled, visible: send.getBoundingClientRect().width > 0, draft: input.value, focused: document.activeElement === input,
       notice: document.querySelector('.composer-footnote').textContent }; })()`);
   assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true);
+  const quickOpenKey = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, modifiers });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers });
+  };
+  // A mounted dialog isn't enough: typing must reach its field without a click.
+  await evaluate(`document.querySelector('.composer textarea').focus()`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await quickOpenKey('p', 'KeyP', 80, 4);
+    await until(() => evaluate(`!!document.querySelector('.quick-input input') && document.activeElement === document.querySelector('.quick-input input')`));
+    await call('Input.insertText', { text: 'typed immediately' });
+    assert.equal(await evaluate(`document.querySelector('.quick-input input').value`), 'typed immediately');
+    await evaluate(`document.querySelector('.quick-open [aria-label="Close dialog"]').focus()`);
+    await quickOpenKey('p', 'KeyP', 80, 4);
+    await until(() => evaluate(`!!document.querySelector('.quick-input input') && document.activeElement === document.querySelector('.quick-input input')`));
+    await quickOpenKey('Escape', 'Escape', 27);
+    await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+    assert.equal((await measure()).focused, true, 'Escape returns focus to the composer');
+  }
+  await quickOpenKey('p', 'KeyP', 80, 4);
+  await until(() => evaluate(`!!document.querySelector('dialog[open]')`));
+  const dialogBounds = await evaluate(`(() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+  const pointer = (type, point) => call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  const inside = { x: dialogBounds.x + 3, y: dialogBounds.y + dialogBounds.height / 2 };
+  const outside = { x: dialogBounds.x - 15, y: dialogBounds.y + dialogBounds.height / 2 };
+  await pointer('mousePressed', inside); await pointer('mouseReleased', inside);
+  assert.equal(await evaluate(`!!document.querySelector('dialog[open]')`), true, 'dialog padding is not backdrop');
+  await pointer('mousePressed', inside); await pointer('mouseReleased', outside);
+  assert.equal(await evaluate(`!!document.querySelector('dialog[open]')`), true, 'a drag beginning inside must not dismiss');
+  await pointer('mousePressed', outside); await pointer('mouseReleased', outside);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal((await measure()).focused, true, 'backdrop dismissal restores composer focus');
   const results = [];
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
-    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
+    // Electron zoom reduces the CSS viewport; body zoom instead stretches 100dvh below the window.
+    await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
+    await evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
     assert.equal(await evaluate(`(() => {
       const table = document.querySelectorAll('.markdown-table')[1], messages = document.querySelector('.messages');
       return table.scrollWidth > table.clientWidth && messages.scrollWidth <= messages.clientWidth + 1
@@ -197,12 +235,68 @@ try {
   await evaluate(`document.body.style.zoom = 1; document.querySelector('.composer textarea').focus()`);
   const draft = (await measure()).draft;
   const screenshot = path.join(output, 'drop-fixture.png');
-  const fixturePng = await evaluate(`(() => { const canvas = document.createElement('canvas'); canvas.width = 10; canvas.height = 10; canvas.getContext('2d').fillRect(0, 0, 10, 10); return canvas.toDataURL().split(',')[1]; })()`);
+  const fixturePng = (await call('Page.captureScreenshot', { format: 'png', clip: { x: 250, y: 100, width: 780, height: 400, scale: 1 } })).data;
   await writeFile(screenshot, Buffer.from(fixturePng, 'base64'));
   const drop = async files => {
     const { x, y } = await evaluate(`(() => { const r = document.querySelector('.composer textarea').getBoundingClientRect(); return {x: r.x + 30, y: r.y + 20}; })()`);
     for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
   };
+  const geometry = async () => { const { top, height, sendTop } = await measure(); return { top, height, sendTop }; };
+  const attachmentLayouts = [];
+  for (const [width, height, zoom, sidebars] of [[1280, 800, 1, false], [1000, 680, 1.3, false], [1000, 680, 1.3, true]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
+    if (sidebars) {
+      await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click(); document.querySelector('[aria-label^="Toggle files"]').click()`);
+      await until(() => evaluate(`Boolean(document.querySelector('.sidebar') && document.querySelector('.explorer-sidebar'))`));
+    }
+    const empty = await geometry();
+    await drop([screenshot]);
+    await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1 && !document.querySelector('.send-button').disabled`));
+    assert.deepEqual(await geometry(), empty, 'one screenshot does not move or grow the composer');
+    if (zoom === 1) {
+      const capture = await call('Page.captureScreenshot', { format: 'png' });
+      await writeFile(path.join(output, 'inline-screenshot.png'), Buffer.from(capture.data, 'base64'));
+    }
+    await drop(Array(5).fill(screenshot));
+    await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 6 && !document.querySelector('.send-button').disabled`));
+    assert.deepEqual(await geometry(), empty, 'six screenshots stay within the existing toolbar height');
+    const sendLayout = await evaluate(`(() => {
+      const send = document.querySelector('.send-button'), rect = send.getBoundingClientRect();
+      return { reachable: send.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight };
+    })()`);
+    const capture = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, `inline-screenshots-${width}-${zoom}${sidebars ? '-sidebars' : ''}.png`), Buffer.from(capture.data, 'base64'));
+    assert.ok(sendLayout.reachable && sendLayout.overflow <= 0, `attachments keep Send reachable without widening the window: ${JSON.stringify({ width, height, zoom, sidebars, ...sendLayout })}`);
+    await evaluate(`document.querySelector('.composer textarea').focus()`);
+    for (let index = 0; index < 7; index++) {
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    }
+    assert.equal(await evaluate(`(() => {
+      const button = document.querySelector('.composer-image:last-child button'), rect = button.getBoundingClientRect();
+      const strip = document.querySelector('.composer-images').getBoundingClientRect();
+      return document.activeElement === button && rect.left >= strip.left && rect.right <= strip.right + 1;
+    })()`), true, 'keyboard focus scrolls the last removal control into view');
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 5`));
+    assert.equal((await measure()).focused, true, 'removing a screenshot returns focus to the draft');
+    for (let remaining = 4; remaining >= 0; remaining--) {
+      await evaluate(`document.querySelector('.composer-image button').click()`);
+      await until(() => evaluate(`document.querySelectorAll('.composer-image').length === ${remaining}`));
+    }
+    assert.deepEqual(await geometry(), empty, 'removing all screenshots preserves composer geometry');
+    assert.equal((await measure()).draft, draft);
+    attachmentLayouts.push({ width, height, zoom, sidebars, geometry: empty });
+    if (sidebars) {
+      await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click(); document.querySelector('[aria-label^="Toggle files"]').click()`);
+      await until(() => evaluate(`!document.querySelector('.sidebar') && !document.querySelector('.explorer-sidebar')`));
+    }
+  }
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.body.style.zoom = 1`);
   await drop([screenshot]);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
   assert.equal((await measure()).draft, draft);
@@ -247,13 +341,15 @@ try {
   await call('Input.insertText', { text: 'Show my message immediately' });
   await evaluate(`(() => {
     document.querySelector('.composer textarea').addEventListener('keydown', () => { window.sendStarted = performance.now(); }, { once: true });
-    const observer = new MutationObserver(() => {
-      if ([...document.querySelectorAll('.queue-message > span')].some(node => node.textContent === 'Show my message immediately')) {
+    window.queueFlashes = 0;
+    window.sendObserver = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes)
+        if (node instanceof Element && (node.matches('.queue') || node.querySelector('.queue'))) window.queueFlashes++;
+      if (window.sendVisibleMs === undefined && [...document.querySelectorAll('.message.user')].some(node => node.textContent === 'Show my message immediately')) {
         window.sendVisibleMs = performance.now() - window.sendStarted;
-        observer.disconnect();
       }
     });
-    observer.observe(document.querySelector('.chat-dock'), { childList: true, subtree: true });
+    window.sendObserver.observe(document.querySelector('.chat-panel'), { childList: true, subtree: true });
   })()`);
   const beforeSend = sent.length;
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
@@ -264,14 +360,23 @@ try {
   assert.equal(sent.length, beforeSend + 1);
   assert.equal((await measure()).draft, 'Show my message immediately', 'retain the draft until delivery is confirmed');
   assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true, 'follow-ups keep the send arrow');
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Remove queued message"]').disabled`), true);
+  assert.equal(await evaluate(`Boolean(document.querySelector('.queue'))`), false);
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Stop agent"]'))`), false, 'sending does not expose Stop');
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   assert.equal(sent.length, beforeSend + 1, 'repeated Enter must not duplicate a pending send');
   await new Promise(resolve => setTimeout(resolve, 1200));
   hold = false; release(); await refresh;
-  assert.equal(await evaluate(`document.querySelector('.queue-message > span').textContent`), 'Show my message immediately');
-  holdAcceptance = false; confirmSend();
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].filter(node => node.textContent === 'Show my message immediately').length`), 1);
+  holdAcceptance = false; holdStartup = true; confirmSend();
   await until(() => evaluate(`!document.querySelector('.composer textarea').value && !document.querySelector('.queue-message')`));
+  await workbench.refresh();
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.queue'))`), false, 'the queued receipt does not move an idle send out of chat');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Stop agent"]'))`), false);
+  holdStartup = false; startSend();
+  await until(() => evaluate(`[...document.querySelectorAll('.message.assistant')].filter(node => node.textContent === 'Message received.').length === 3`));
+  assert.equal(await evaluate(`window.queueFlashes`), 0, 'the queue never mounts for the idle send');
+  await evaluate(`window.sendObserver.disconnect()`);
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].filter(node => node.textContent.includes('Show my message immediately')).length`), 1);
   // A large screenshot is prepared within the shared inline payload bounds.
   await evaluate(`(async () => {
@@ -289,7 +394,10 @@ try {
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { features: ['queue-control', 'queue-draft', 'steer'] };
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'steer'],
+    permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } };
   workbench.reconcile(); await workbench.refresh();
   const edit = `document.querySelector('[aria-label="Edit queued message"]')`;
   await until(() => evaluate(`Boolean(${edit})`));
@@ -355,10 +463,12 @@ try {
   await until(() => evaluate(`!document.querySelector('[aria-label="Stop agent"]')`));
   console.log('PASS: send arrow stays visible; Stop appears only for an active turn and disappears on completion.');
   console.log('PASS: queued edit protects an existing draft, locks actions during withdrawal, retains rejected queues and restores exact text/image bytes with focus.');
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, attachmentLayouts, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');
   console.log('PASS: native screenshot drops, thumbnail removal, failed-send retention, text/image-only delivery, count/type limits, and resizing.');
+  console.log('PASS: one/six inline screenshots preserve composer geometry at normal/130% zoom, with keyboard removal and reachable Send.');
+  console.log('PASS: idle sends stay in chat through delayed acceptance, history refresh and queued startup receipts without mounting the queue.');
   console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();

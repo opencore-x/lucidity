@@ -64,6 +64,32 @@ Draft recovery stays local and is scoped to the account and vault. External edit
 produce a conflict with a Save copy option. Imports never replace an existing file.
 Teams is excluded from desktop. Broader parity and web retirement remain #573.
 
+Open **Settings** from the mode switcher's More menu, the sidebar gear, or
+`Cmd/Ctrl+,` in any mode. Appearance keeps the desktop's interface font (Geist or
+DM Sans) and code theme on this device; editors and terminals retain Geist Mono.
+Both font families are bundled locally with their licenses.
+
+The selected conversation uses the mobile aurora colors for executing turns,
+archiving, and worktree creation/setup. It follows daemon lifecycle updates,
+including operations started on another device. Waiting archive receipts and
+queued-only turns do not trigger it. Hidden views pause the animation, Reduced
+Motion keeps static columns, and higher contrast hides the decorative layer.
+
+Default models, Voice, Schedule and Computer use the same redacted daemon config
+as iPhone. Viewing is available without taking control; edits require **Use on this
+device**. Model, speech, reflection and checkout-access changes apply live.
+Schedules, delivery, identity and capabilities stay in a draft until **Save &
+restart Lucid**, which confirms that running coding turns will be cancelled.
+Only edited fields are sent, and a fresh read rejects conflicting changes from
+another device. Closing Settings preserves the underlying work and asks before
+discarding a computer-settings draft. Settings refresh while open and on focus
+when there are no unsaved changes.
+
+`test:personal` also exercises shared settings with a simulated computer: observer
+access, failed saves, stale edits, restart recovery, model discovery, nested
+confirmation dismissal and layout at normal and 130% zoom. These checks do not
+restart the user's daemon or establish native Windows or physical-iPhone parity.
+
 The sandboxed renderer has no Node, provider credentials or direct filesystem
 access. Main encrypts browser-approved credentials with OS storage. Scoped daemon
 operations enforce the repository allowlist, controller ownership and file-version

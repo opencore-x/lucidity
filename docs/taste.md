@@ -193,6 +193,12 @@ Use a distinctly darker inset background behind the mode buttons, following the 
 
 Use Geist for the interface and Geist Mono for code, diffs, chat code and terminals. The owner approved this pair after comparing Conductor's live Geist Mono setting and its bundled Geist font. Brighten file-tree and tab labels and enlarge small supporting text while retaining charcoal surfaces, violet accents and the frosted sidebar. Compare both apps at 130% zoom before increasing overall sizes; keep the editor's 14px size and the compact header hierarchy. Bundle fonts locally, including real italics, so the appearance does not depend on installed fonts or an external font service.
 
+**11 November settings:** offer DM Sans as another desktop interface font alongside Geist, with the choice beside themes in Appearance. Use Conductor's category sidebar and aligned settings rows for the full settings page, and expose the shared iPhone Computer settings through the same daemon configuration.
+
+**11 November popup correction:** the owner rejected the old desktop import dialog's design and requested Conductor's popup treatment across Lucidity Code. Use the captured Conductor dialogs and menus as the reference for these secondary surfaces too. The shared implementation uses solid charcoal, quiet borders, compact headings and neutral actions, while keeping violet for focus and selection.
+
+**11 November desktop aurora:** bring the mobile coding aurora to desktop for active work, archiving, and new-worktree creation/setup. Keep the mobile green/teal/indigo, red, and gold variants, scoped to the selected conversation and its actual operation state.
+
 Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet and reveal secondary actions on hover or keyboard focus without moving the text or composer.
 
 **11 November header simplification:** move both sidebar toggles to the right edge of the middle section's toolbar. The owner flagged the repository/worktree breadcrumb as clutter and asked whether it is needed. The implementation removes it from the top bar and shows the worktree name in the conversation tab when the left sidebar is hidden, with repository and branch details in its tooltip. This supersedes the earlier breadcrumb and header-toggle placement.
@@ -217,6 +223,11 @@ The first glass preview was still too opaque. Reduce the dark tint and heavy blu
 
 Use medium (500) Geist for composer input and queued-message text, one step heavier than regular, without increasing their sizes.
 
+Keep the composer's quiet rim unchanged when the input is active. The 11 November correction removes the surrounding focus outline; individual toolbar controls retain their keyboard focus indicators.
+
+Show attached screenshots as compact inline chips in the existing composer toolbar. Adding or removing images must not change the composer's height. Keep thumbnails, names and removal accessible, with horizontal overflow for multiple attachments.
+
+Messages sent while the conversation is idle go straight into chat, without briefly appearing in Up next during delivery or startup. Keep the queue for follow-ups behind unfinished work and messages explicitly held by the computer.
 
 ## Desktop interruption recovery, 11 November 2026
 

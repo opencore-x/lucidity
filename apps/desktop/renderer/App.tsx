@@ -1,12 +1,15 @@
+import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
-import { AppearanceSettings } from './AppearanceSettings';
+import { SettingsPage } from './SettingsPage';
 import { MarkdownCodeBlock } from './CodeBlock';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { ChatActivity } from './ChatActivity';
+import { ChatAurora } from './ChatAurora';
+import { workspaceAurora } from './workspaceStatus';
 import { toolLineLabel } from '@lucidity/shared/chat-activity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -253,8 +256,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [diff, setDiff] = useState<FileDiff>();
   const [compare, setCompare] = useState(false);
   const [filter, setFilter] = useState('');
+  const [searchFocus, setSearchFocus] = useState(0);
+  const closedTabs = useRef<Record<string, string[]>>({});
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
+  const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
     'settings' | 'appearance' | 'import' | 'repositories' | null
   >(null);
@@ -322,6 +328,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
+  const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
   const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
@@ -371,7 +379,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     const unsubscribe = api.subscribe((event) => {
       if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
-      if (event.type === 'openRepository') { activateCode.current?.(); void openRepo(); }
       if (event.type === 'hostError') setError(event.message);
       if (event.type === 'prepareClose')
         void (async () => {
@@ -455,45 +462,51 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (content === 'conversation' && followChat.current)
       messagesEnd.current?.scrollIntoView({ block: 'end' });
   }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
-  useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      if (!active) return;
-      if (event.metaKey || event.ctrlKey) {
-        if (event.key === ',' && !event.shiftKey && !event.altKey) {
-          event.preventDefault();
-          setModal('appearance');
-        }
-        if (event.shiftKey && event.key.toLowerCase() === 'f') {
-          event.preventDefault();
-          setView('search');
-          setUI((current) => ({ ...current, right: true }));
-        }
-        if (event.key.toLowerCase() === 'p') {
-          event.preventDefault();
-          setQuick(true);
-          setQuickQuery('');
-        }
-        if (event.key.toLowerCase() === 's' && buffer) {
-          event.preventDefault();
+  useDesktopCommands(command => {
+    if (command === 'settings') { setModal('appearance'); return true; }
+    if (command === 'openRepository') { activateCode.current?.(); void openRepo(); return true; }
+    if (!active) return false;
+    switch (command) {
+      case 'quickOpen':
+        setQuick(true); setQuickQuery(''); quickInput.current?.focus(); break;
+      case 'search':
+        setView('search'); setUI(current => ({ ...current, right: true }));
+        setSearchFocus(value => value + 1); break;
+      case 'save':
+        if (content === 'editor' && editorView === 'files' && buffer && ws?.writable && ws.toolsAvailable)
           void act(() => saveBuffer((focusedBuffer() || buffer).key));
-        }
-        if (event.key === '`') {
-          event.preventDefault();
-          setUI((current) => ({ ...current, terminal: !current.terminal }));
-        }
-        if (event.code === 'KeyB' || event.key.toLowerCase() === 'b') {
-          event.preventDefault();
-          setUI((current) =>
-            event.altKey
-              ? { ...current, right: !current.right }
-              : { ...current, left: !current.left },
-          );
-        }
+        break;
+      case 'closeTab':
+        if (content !== 'editor') break; // The conversation is the workspace's pinned home.
+        if (editorView === 'changes') {
+          setDiff(undefined); setEditorView('files');
+          if (!selected) showConversation();
+        } else if (selected) closeTab(selected);
+        break;
+      case 'reopenTab': {
+        const file = wsId && closedTabs.current[wsId]?.pop();
+        if (file) openFile(file);
+        break;
       }
-    };
-    window.addEventListener('keydown', keydown);
-    return () => window.removeEventListener('keydown', keydown);
-  }, [buffer, active]);
+      case 'nextTab': case 'previousTab': {
+        const fileOffset = diff ? 2 : 1;
+        const count = fileOffset + tabs.length;
+        const index = content === 'conversation' ? 0 : editorView === 'changes' ? 1 : fileOffset + tabs.indexOf(selected || '');
+        const next = (index + (command === 'nextTab' ? 1 : count - 1)) % count;
+        if (next === 0) showConversation();
+        else if (diff && next === 1) {
+          setEditorView('changes');
+          if (wsId) setUI(current => ({ ...current, content: { ...current.content, [wsId]: 'editor' } }));
+        } else openFile(tabs[next - fileOffset]);
+        break;
+      }
+      case 'toggleTerminal': setUI(current => ({ ...current, terminal: !current.terminal })); break;
+      case 'toggleSidebar': setUI(current => ({ ...current, left: !current.left })); break;
+      case 'toggleInspector': setUI(current => ({ ...current, right: !current.right })); break;
+      default: return false;
+    }
+    return true;
+  });
   useEffect(() => {
     if (!wsId || editorView !== 'changes' || !diff) return;
     let stale = false;
@@ -518,6 +531,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [wsId, editorView, diff?.path]);
   function openFile(file: string) {
     if (!wsId) return;
+    closedTabs.current[wsId] = (closedTabs.current[wsId] || []).filter(path => path !== file);
     setUI((current) => ({
       ...current,
       tabs: {
@@ -532,7 +546,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setQuick(false);
   }
   function closeTab(file: string) {
-    if (!wsId) return;
+    if (!wsId || !tabs.includes(file)) return;
+    closedTabs.current[wsId] = [...(closedTabs.current[wsId] || []).filter(path => path !== file), file].slice(-20);
     closeBuffer(bufferKey(wsId, file));
     setUI((current) => {
       const remaining = (current.tabs[wsId] || []).filter((f) => f !== file);
@@ -1035,12 +1050,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       <div className="editor-empty">
                         <GitCompareArrows size={28} />
                         <h2>
-                          {!ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changes.files.length
+                          {ws.preparing ? 'Preparing worktree…' : !ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changes.files.length
                             ? 'See what changed.'
                             : 'A clean working tree.'}
                         </h2>
                         <p>
-                          {!ws.toolsAvailable ? 'Update Lucidity on your paired computer to use files, Git and terminals.' : !changes ? 'Waiting for your paired computer to report changes.' : changes.files.length
+                          {!ws.toolsAvailable ? unavailableTools : !changes ? 'Waiting for your paired computer to report changes.' : changes.files.length
                             ? 'Choose a file in Changes to review its diff.'
                             : 'Your edits and the agent’s changes will appear here.'}
                         </p>
@@ -1056,6 +1071,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     <div className="editor-pane">
                       <CodeEditor
                         buffer={buffer}
+                        active={active && content === 'editor' && !quick && !modal}
                         location={
                           location?.path === buffer.path ? location : undefined
                         }
@@ -1113,6 +1129,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       <div className="split-code">
                         <CodeEditor
                           buffer={splitBuffer || buffer}
+                          active={active && content === 'editor' && !quick && !modal}
                           onPosition={setPosition}
                           onSelection={(context) => {
                             setAttachments((current) => ({
@@ -1179,7 +1196,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 aria-label="Conversation"
                 hidden={content !== 'conversation'}
               >
-
+                <ChatAurora key={ws.id} variant={archiving.has(ws.id) ? 'archive' : workspaceAurora(ws)} active={active && ready && snapshot?.workReady !== false && content === 'conversation'} />
                 <div
                   className={`messages ${!ws.messages.length ? 'is-empty' : ''}`}
                   style={{ paddingBottom: chatDockHeight + 24 }}
@@ -1196,7 +1213,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   {!ws.messages.length && (
                     <div className="chat-empty">
                       <BrandMark size={66} />
-                      <p>{ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.'}</p>
+                      <p role="status">{worktreeActivity || ws.preparationError || (ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.')}</p>
                     </div>
                   )}
                   {ws.messages.map((message) => (
@@ -1242,6 +1259,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                     </article>
                   ))}
+                  {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
+                  {!!ws.messages.length && ws.preparationError && <p className="turn-error" role="status">{ws.preparationError}</p>}
                   {ws.activity && !ws.messages.some(message => message.live) && (
                     <div className="activity">
                       {ws.activity}
@@ -1342,16 +1361,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       void attachImages(Array.from(event.dataTransfer.files));
                     }}>
                     <div className="composer-input">
-                      {!!images[ws.id]?.length && <div className="composer-images" aria-label="Attached images">
-                        {images[ws.id].map(image => <div className="composer-image" key={image.id}>
-                          <img src={`data:${image.mediaType};base64,${image.dataBase64}`} alt={image.name} />
-                          <span title={image.name}>{image.name}</span>
-                          <IconButton label={`Remove ${image.name}`} disabled={busy} onClick={() =>
-                            setImages(current => ({ ...current, [ws.id]: current[ws.id].filter(item => item.id !== image.id) }))}>
-                            <X size={12} />
-                          </IconButton>
-                        </div>)}
-                      </div>}
                       {attachment && (
                         <div className="attachment">
                           <FileCode2 size={12} />
@@ -1413,7 +1422,18 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
                           <ChevronDown size={11} />
                         </button>
-                        <div className="spacer" />
+                        {!!images[ws.id]?.length ? <div className="composer-images" role="group" aria-label="Attached images">
+                          {images[ws.id].map(image => <div className="composer-image" key={image.id} title={image.name}>
+                            <img src={`data:${image.mediaType};base64,${image.dataBase64}`} alt={image.name} />
+                            <span>{image.name}</span>
+                            <IconButton label={`Remove ${image.name}`} disabled={busy} onClick={() => {
+                              setImages(current => ({ ...current, [ws.id]: current[ws.id].filter(item => item.id !== image.id) }));
+                              textarea.current?.focus();
+                            }}>
+                              <X size={12} />
+                            </IconButton>
+                          </div>)}
+                        </div> : <div className="spacer" />}
                         {ws.hasActiveTurn && (
                           <IconButton
                             label="Stop agent"
@@ -1534,13 +1554,14 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               <div className="file-list">
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
-                {!ws.toolsAvailable ? <p className="sidebar-empty" role="status">Update Lucidity on your paired computer to use files, Git and terminals.</p>
+                {!ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
                 : view === 'files' && fileStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading files…</p>
                 : view === 'changes' && gitStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading changes…</p>
                 : view === 'search' && wsId ? (
                   <SearchPanel
                     key={wsId}
                     workspaceId={wsId}
+                    focusRequest={searchFocus}
                     onOpen={(file, line, column) => {
                       openFile(file);
                       setLocation({ path: file, line, column, key: Date.now() });
@@ -1684,11 +1705,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           title="Open a file"
           onClose={() => setQuick(false)}
           className="quick-open"
+          initialFocus={quickInput}
         >
           <div className="quick-input">
             <Search size={16} />
             <input
-              autoFocus
+              ref={quickInput}
+              aria-label="Search files by name"
               placeholder="Search by name or path…"
               value={quickQuery}
               onChange={(event) => setQuickQuery(event.target.value)}
@@ -1719,7 +1742,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
-      {modal === 'appearance' && <AppearanceSettings onClose={() => setModal(null)} />}
+      {modal === 'appearance' && <SettingsPage onClose={() => setModal(null)} />}
       {modal === 'settings' && ws && (
         <SettingsModal
           workspace={ws}

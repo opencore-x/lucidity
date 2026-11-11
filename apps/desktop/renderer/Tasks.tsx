@@ -1,3 +1,4 @@
+import { useDesktopCommands } from './useDesktopCommands';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
@@ -28,6 +29,13 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
   const [newGroup, setNewGroup] = useState<'project' | 'milestone'>(), [groupName, setGroupName] = useState('');
   const [capture, setCapture, draftError] = useDraft(`${accountId}:capture`, emptyCapture(), captureSchema.parse);
   const request = useRef(0), mutation = useRef(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useDesktopCommands(command => {
+    if (!active) return false;
+    if (command === 'closeTab') { setSelected(''); searchInput.current?.focus(); return true; }
+    if (command === 'search' || command === 'quickOpen') { searchInput.current?.focus(); searchInput.current?.select(); return true; }
+    return false;
+  });
   const project = projects.find(p => p.id === view);
   const writable = !project || ['owner', 'edit'].includes(project.userAccess ?? '');
   const end = new Date(); end.setHours(23, 59, 59, 999);
@@ -77,7 +85,7 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
     </aside>
     <main className="personal-main task-list-panel">
       <div className="personal-toolbar"><h1>{search ? 'Search results' : project?.name ?? ({ inbox: 'Inbox', today: 'Today', all: 'All tasks' }[view] ?? 'Tasks')}</h1><button aria-label="Refresh tasks" disabled={loading} onClick={refreshList}><RefreshCw size={16} /></button></div>
-      <label className="personal-search"><Search size={16} /><input aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      <label className="personal-search"><Search size={16} /><input ref={searchInput} aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={e => setQuery(e.target.value)} /></label>
       <div className="personal-filters">
         {project && <><select aria-label="Milestone" value={milestone} onChange={e => setMilestone(e.target.value)}><option value="">All milestones</option>{milestones.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>{writable && <button aria-label="New milestone" onClick={() => { setNewGroup('milestone'); setGroupName(''); }}><Plus size={15} /></button>}</>}
         {!search && <label><input type="checkbox" checked={showCompleted} onChange={e => setShowCompleted(e.target.checked)} /> Show completed</label>}

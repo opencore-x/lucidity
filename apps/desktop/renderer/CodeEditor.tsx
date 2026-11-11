@@ -11,11 +11,13 @@ export interface SelectionContext {
 }
 export function CodeEditor({
   buffer,
+  active = true,
   location,
   onSelection,
   onPosition,
 }: {
   buffer: BufferRecord;
+  active?: boolean;
   location?: { line: number; column: number; key: number };
   onSelection: (context: SelectionContext) => void;
   onPosition: (value: string) => void;
@@ -77,11 +79,11 @@ export function CodeEditor({
     const instance = editor.current!;
     instance.setModel(modelFor(buffer));
     if (buffer.view) instance.restoreViewState(buffer.view);
-    instance.focus();
     return () => {
       buffer.view = instance.saveViewState();
     };
   }, [buffer.key]);
+  useEffect(() => { if (active && !document.querySelector('dialog[open]')) editor.current?.focus(); }, [active, buffer.key]);
   useEffect(() => {
     if (!location || !editor.current) return;
     editor.current.setPosition({
@@ -89,7 +91,7 @@ export function CodeEditor({
       column: location.column,
     });
     editor.current.revealLineInCenter(location.line);
-    editor.current.focus();
+    if (active && !document.querySelector('dialog[open]')) editor.current.focus();
   }, [buffer.key, location?.key]);
   return (
     <div
