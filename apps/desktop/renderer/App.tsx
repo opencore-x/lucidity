@@ -67,7 +67,6 @@ import { CodeEditor, DiffEditor, type SelectionContext } from './CodeEditor';
 import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
-import { RunReview } from './RunReview';
 import { LegacyImport } from './LegacyImport';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
@@ -257,7 +256,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
   const [modal, setModal] = useState<
-    'settings' | 'appearance' | 'review' | 'import' | 'repositories' | null
+    'settings' | 'appearance' | 'import' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
   const [creatingRepository, setCreatingRepository] = useState<string>();
@@ -417,7 +416,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setFileAction(undefined);
     setSplitPath(undefined);
     setDelivery(false);
-    setModal((current) => current === 'settings' || current === 'review' ? null : current);
+    setModal((current) => current === 'settings' ? null : current);
     setDiff(undefined);
     setEditorView('files');
     setFilter('');
@@ -1256,7 +1255,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   <div ref={messagesEnd} style={{ scrollMarginBottom: chatDockHeight + 24 }} />
                 </div>
                 <div className="chat-dock" ref={chatDock}>
-                  {(approval || ws.queue.length > 0 || ws.reviewRequestId) && <div className="conversation-controls">
+                  {(approval || ws.queue.length > 0) && <div className="conversation-controls">
                     {approval && (
                       <div className="approval">
                         <strong>Permission needed · {approval.toolName}</strong>
@@ -1325,7 +1324,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         }
                         await act(async () => setSnapshot(await api.request(action, { workspaceId: ws.id, promptId })));
                       }} />}
-                    {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
                   </div>}
                   <div className={`composer${dropTarget === ws.id ? ' composer-drop-target' : ''}`}
                     onDragOver={event => {
@@ -1734,7 +1732,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           }}
         />
       )}
-      {modal === 'review' && ws && <RunReview workspace={ws} onClose={() => setModal(null)} onContinue={(state) => { setSnapshot(state); setModal(null); }} />}
       {modal === 'import' && <LegacyImport onClose={() => setModal(null)} hasDrafts={(id) => buffers.some((buffer) => buffer.workspaceId === id && dirty(buffer)) || !!ui.drafts[id]} onImported={async (result, copyDrafts) => {
         let conflicts = 0;
         if (copyDrafts) {

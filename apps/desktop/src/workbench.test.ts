@@ -29,6 +29,9 @@ async function fixture(navigation = false, imagePreviews = false) {
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
   let archiveError: string | undefined;
+  let inspectError: string | undefined;
+  let holdInspection: ((release: () => void) => void) | undefined;
+  const recoveries = new Map<string, { reviewId: string; continuationId: string; continuedAt?: string }>();
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
@@ -49,6 +52,10 @@ async function fixture(navigation = false, imagePreviews = false) {
   const accept = (request: RoomFrame) => {
     const id = String(request.id);
     runs.set(id, { requestId: id, prompt: String(request.prompt), frames: [], terminated: false });
+    if (request.recoveryOf) {
+      runs.get(String(request.recoveryOf))!.reviewedContinuationId = id;
+      recoveries.get(String(request.recoveryOf))!.continuedAt = new Date().toISOString();
+    }
     append(id, { type: 'accepted', scope: { kind: 'code', repoId: 'repo', mode: 'in-place' } });
     append(id, { type: 'queue_state', state: request.afterRequestId ? 'queued' : 'running' });
   };
@@ -69,6 +76,15 @@ async function fixture(navigation = false, imagePreviews = false) {
         const command = request.command;
         if (command.action === 'desktop-import-list') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImports: [], desktopImportErrors: [] } });
         else if (command.action === 'desktop-import') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImportResult: { sourceId: command.desktopImport.sourceId, repoId: 'repo', checkout: true, notices: ['Original files preserved'] } } });
+        else if (command.action === 'inspect-run') {
+          const release = () => {
+            if (inspectError) { reply({ type: 'error', message: inspectError }); return; }
+            let recovery = recoveries.get(command.requestId);
+            if (!recovery) { recovery = { reviewId: uuidv7(), continuationId: uuidv7() }; recoveries.set(command.requestId, recovery); }
+            reply({ kind: 'workspaces', snapshot: { workers: [], review: { ...recovery, requestId: command.requestId, prompt: runs.get(command.requestId)?.prompt, changes: '', diff: '', progress: '', evidence: 'Incomplete outcome', tools: [], unresolved: [], inspectedAt: new Date().toISOString(), workspace: '/fixture/repo' } } });
+          };
+          if (holdInspection) { const hold = holdInspection; holdInspection = undefined; hold(release); } else release();
+        }
         else if (command.action === 'history') {
           if (failUnusedHistory && command.repoId === 'unused') { reply({ type: 'error', message: 'History unavailable' }); return; }
           if (navigation && command.open) openedCheckouts.add(command.repoId);
@@ -142,6 +158,8 @@ async function fixture(navigation = false, imagePreviews = false) {
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial,
+    setInspectError: (message?: string) => { inspectError = message; },
+    holdInspection: (callback: (release: () => void) => void) => { holdInspection = callback; },
     setArchiveError: (message?: string) => { archiveError = message; },
     archiveRemotely: (workerId: string) => {
       workers.find(worker => worker.workerId === workerId)!.state = 'archived';
@@ -425,6 +443,7 @@ test('send publishes the pending message without refreshing history or waiting f
     assert.equal(queued.pending, true);
     await assert.rejects(d.workbench.call('dropQueued', { workspaceId: d.current().id, promptId: queued.id }), /Waiting for the computer/);
     f.accept(f.requests.find(r => r.kind === 'code')!); await sending;
+    await until(() => d.current().queue.length === 0);
     assert.equal(d.current().queue.length, 0);
     assert.equal(d.current().messages.filter(m => m.text === 'Show this immediately').length, 1);
   } finally { await f.close(); }
@@ -451,6 +470,7 @@ test('sending during a slow background refresh preserves the pending message', a
     assert.equal(d.current().queue[0].id, request.id);
     assert.equal(d.current().queue[0].pending, true);
     f.accept(request); await sending;
+    await until(() => d.current().messages.some(m => m.text === 'Do not wait for refresh'));
     assert.equal(d.current().messages.filter(m => m.text === 'Do not wait for refresh').length, 1);
   } finally { release?.(); await f.close(); }
 });
@@ -487,7 +507,7 @@ test('desktop restores mobile history, waits for durable acceptance, and never s
   } finally { await f.close(); }
 });
 
-test('fast sends still require reconnected history and interrupted-turn review', async () => {
+test('sends wait for reconnect, then automatically inspect an interrupted run', async () => {
   const f = await fixture(true);
   let release: (() => void) | undefined;
   try {
@@ -505,8 +525,26 @@ test('fast sends still require reconnected history and interrupted-turn review',
     f.accept({ id: interrupted, prompt: 'Interrupted elsewhere' });
     f.append(interrupted, { type: 'error', code: 'interrupted_unknown', message: 'Review this turn.' });
     await until(() => !!d.current().reviewRequestId);
-    await assert.rejects(d.workbench.call('send', input), /Review the interrupted turn/);
-    assert.equal(f.requests.some(request => request.kind === 'code'), false);
+    assert.equal(d.current().canSend, true);
+    assert.equal(f.requests.some(request => request.kind === 'code'), false, 'loading an interruption never starts execution');
+    const held = uuidv7(); f.accept({ id: held, prompt: 'Old queued follow-up' });
+    f.append(held, { type: 'queue_state', state: 'queued', blockedBy: interrupted });
+    await until(() => d.current().queue.some(prompt => prompt.id === held));
+    const image = { dataBase64: 'aGVsbG8=', mediaType: 'image/png' };
+    await d.workbench.call('send', { ...input, images: [image] });
+    const sent = f.requests.find(request => request.kind === 'code')!;
+    assert.equal(sent.prompt, input.text);
+    assert.deepEqual(sent.images, [image]);
+    assert.equal(sent.recoveryOf, interrupted);
+    assert.ok(sent.recoveryReviewId);
+    assert.notEqual(sent.id, interrupted);
+    assert.equal(sent.afterRequestId, undefined);
+    assert.equal(d.current().reviewRequestId, undefined);
+    f.append(String(sent.id), { type: 'done', text: 'Verified', sessionId: 'canonical-phone-session' });
+    await until(() => d.current().messages.some(m => m.text === 'Verified'));
+    await d.workbench.call('send', { ...input, text: 'A separate next message' });
+    assert.equal(f.requests.filter(request => request.kind === 'code').at(-1)?.afterRequestId, undefined);
+    assert.ok(d.current().queue.some(prompt => prompt.id === held), 'held follow-ups are not silently released');
   } finally { release?.(); await f.close(); }
 });
 
@@ -814,4 +852,32 @@ test('an archive push loads an unopened Main before or without an archive reply'
       assert.equal(d.workbench.snapshot.workspaces.some(workspace => workspace.id === worker.id), false);
     } finally { await f.close(); }
   }
+});
+
+for (const disconnect of [false, true]) test(`automatic recovery preserves an unsent message when ${disconnect ? 'the connection changes' : 'inspection fails'}`, async () => {
+  const f = await fixture(true);
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const id = uuidv7(); f.accept({ id, prompt: 'An uncertain external action' });
+    f.append(id, { type: 'error', code: 'interrupted_unknown' });
+    await until(() => !!d.current().reviewRequestId);
+    f.holdInspection(value => { release = value; });
+    const input = { workspaceId: d.current().id, text: 'Continue with the remaining work' };
+    const sending = d.workbench.call('send', input);
+    const rejected = assert.rejects(sending);
+    await until(() => !!release);
+    assert.equal(d.current().canSend, false);
+    await assert.rejects(d.workbench.call('send', input), /still being sent/);
+    if (disconnect) f.switchComputer(); else f.setInspectError('Inspection unavailable');
+    release!(); await rejected;
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, 0);
+    if (!disconnect) {
+      assert.equal(d.current().canSend, true);
+      assert.equal(d.current().reviewRequestId, id);
+      f.setInspectError(); await d.workbench.call('send', input);
+      assert.equal(f.requests.filter(request => request.kind === 'code').length, 1);
+    }
+  } finally { release?.(); await f.close(); }
 });

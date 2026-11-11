@@ -1,5 +1,5 @@
 /** The renderer never receives filesystem or process handles. */
-import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -163,8 +163,6 @@ export interface Requests extends TaskRequests, NotesRequests {
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };
   olderHistory: { input: { workspaceId: string }; output: Snapshot };
-  inspectRun: { input: { workspaceId: string }; output: RunReview };
-  continueRun: { input: { workspaceId: string; requestId: string; reviewId: string; instruction: string }; output: Snapshot };
   newTask: { input: { workspaceId: string }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   files: { input: { workspaceId: string }; output: FileIndex };

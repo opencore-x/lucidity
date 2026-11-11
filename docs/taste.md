@@ -214,3 +214,8 @@ While a turn is active, Enter queues a follow-up and Cmd+Enter steers the curren
 The first glass preview was still too opaque. Reduce the dark tint and heavy blur so conversation shapes and colors remain visible behind the input, and carry that translucency into the queued-message panel above it.
 
 Use medium (500) Geist for composer input and queued-message text, one step heavier than regular, without increasing their sizes.
+
+
+## Desktop interruption recovery, 11 November 2026
+
+Do not require a review popup or a special recovery instruction after a coding run is interrupted. Let the user send normally; attach the saved interruption context to the next turn and instruct the agent to check what already completed before acting. Keep one quiet history notice. Do not automatically replay the original request or release held follow-ups.

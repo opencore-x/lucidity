@@ -7,7 +7,10 @@ this device** transfers control through the existing relay rules.
 
 The paired daemon owns worktrees, provider sessions, approvals, queues, files
 and terminal processes. Closing a client leaves that work running. Reconnecting
-loads saved history and output without replaying prompts. Editor buffers and
+loads saved history and output without replaying prompts. After an interrupted turn,
+the next message automatically inspects saved progress and asks the agent to verify
+what completed before acting. No manual review dialog is required; held follow-ups
+remain paused until explicitly edited or removed. Editor buffers and
 unsent chat drafts stay in the desktop profile; save files before changing devices.
 
 Use the mobile Code vocabulary in the UI: **Repositories**, **Main**, **Worktrees**

@@ -38,6 +38,7 @@ export class RemoteWorkbench {
   private runOwners = new Map<string, Conversation>();
   private receipts = new Map<string, Receipt>();
   private queueControls = new Set<Conversation>();
+  private sending = new Set<Conversation>();
   private archiving = new Set<Conversation>();
   private watches = new Set<string>();
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
@@ -77,7 +78,7 @@ export class RemoteWorkbench {
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable,
-        canSend: this.ready && control && entry.workspace.writable && entry.loaded && !view.reviewRequestId,
+        canSend: this.ready && control && entry.workspace.writable && entry.loaded && !this.sending.has(entry),
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry),
         hasActiveTurn: !!view.activeId,
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
@@ -90,7 +91,7 @@ export class RemoteWorkbench {
           : !control ? 'Viewing. Use on this device to make changes.'
           : !entry.workspace.writable ? 'This checkout is unavailable for changes.'
           : !entry.loaded ? 'Loading saved conversation…'
-          : view.reviewRequestId ? 'Review the interrupted turn before continuing.' : undefined,
+          : this.sending.has(entry) ? 'Sending…' : undefined,
         historyLoading: !!entry.loading && !entry.loaded };
     });
     return { version: 1, revision: this.revision, activeId: this.activeId, workspaces, approvals };
@@ -377,6 +378,12 @@ export class RemoteWorkbench {
     if (error) receipt.reject(error); else receipt.resolve();
   }
   private async send(entry: Conversation, text: string, imageInput?: unknown): Promise<void> {
+    if (this.sending.has(entry)) throw new Error('This message is still being sent.');
+    this.sending.add(entry); this.publish();
+    try { await this.sendTurn(entry, text, imageInput); }
+    finally { this.sending.delete(entry); this.publish(); }
+  }
+  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown): Promise<void> {
     this.requireControl(entry);
     if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
@@ -393,9 +400,22 @@ export class RemoteWorkbench {
         throw new Error('The connection changed. Reopen the conversation.');
     }
     const view = this.project(entry);
-    if (view.reviewRequestId) throw new Error('Review the interrupted turn before continuing.');
-    const id = uuidv7();
-    const previous = [...entry.runs.values()].filter((run) => !run.terminated).sort((a, b) => a.requestId.localeCompare(b.requestId)).at(-1);
+    const interrupted = view.reviewRequestId;
+    const recovery = interrupted ? (await this.command({ action: 'inspect-run', ...this.scope(entry), requestId: interrupted })).review : undefined;
+    if (interrupted) {
+      this.requireControl(entry);
+      if (!this.ready || !entry.loaded || this.entries.get(entry.workspace.id) !== entry)
+        throw new Error('The connection changed. Your message has not been sent.');
+      if (!recovery || recovery.requestId !== interrupted) throw new Error('Could not load the interrupted run. Try sending again.');
+      if (recovery.continuedAt) {
+        await this.history(entry);
+        throw new Error('This conversation already continued on another device. Check the latest reply before sending.');
+      }
+      if (text.trim().startsWith('/')) throw new Error('Send a normal message to resume after the interruption, then use commands.');
+    }
+    const id = recovery?.continuationId ?? uuidv7();
+    const previous = [...entry.runs.values()].filter((run) => !run.terminated &&
+      typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort((a, b) => a.requestId.localeCompare(b.requestId)).at(-1);
     const from = sessionProvider(entry.resume) ?? entry.workspace.provider;
     const provider = entry.providerChoice;
     // Switching providers is explicit. Normal continuation leaves session selection
@@ -406,7 +426,8 @@ export class RemoteWorkbench {
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
       workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
-      afterRequestId: previous?.requestId, ...(provider ? { provider, handoff } : {}) };
+      afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
+      ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
     entry.runs.set(id, { requestId: id, prompt: text, frames: [], terminated: false,
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
@@ -419,7 +440,11 @@ export class RemoteWorkbench {
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
       this.connection.client!.send(request);
     } catch (error) { this.finishReceipt(id, error instanceof Error ? error : new Error(String(error))); }
-    try { await receipt; entry.providerChoice = undefined; }
+    try {
+      await receipt; entry.providerChoice = undefined;
+      if (interrupted && entry.runs.has(interrupted))
+        entry.runs.set(interrupted, { ...entry.runs.get(interrupted)!, reviewedContinuationId: id });
+    }
     catch (error) {
       if (!entry.runs.get(id)?.frames.length) { entry.runs.delete(id); this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
       throw error;
@@ -485,17 +510,6 @@ export class RemoteWorkbench {
         await this.io(entry, { action: 'runSettings', command: values.runCommand });
         entry.workspace.runCommand = values.runCommand;
       }
-    } else if (method === 'inspectRun') {
-      this.requireControl(entry);
-      const requestId = this.project(entry).reviewRequestId;
-      if (!requestId) throw new Error('There is no interrupted turn to review.');
-      const saved = await this.command({ action: 'inspect-run', ...this.scope(entry), requestId });
-      if (!saved.review) throw new Error('The computer could not inspect this turn.');
-      return saved.review;
-    } else if (method === 'continueRun') {
-      this.requireControl(entry);
-      await this.command({ action: 'continue-run', ...this.scope(entry), requestId: String(args.requestId), reviewId: String(args.reviewId), instruction: String(args.instruction) });
-      await this.history(entry);
     } else if (method === 'steer') {
       this.requireControl(entry);
       const view = this.project(entry), text = typeof args.text === 'string' ? args.text.trim() : '';

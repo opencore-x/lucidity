@@ -832,3 +832,26 @@ test('a turn never indexes files or writes snapshot objects before or after infe
     assert.equal(execFileSync('git', ['count-objects', '-v'], { cwd: repo, encoding: 'utf8' }), before);
   } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
 });
+
+
+for (const handoff of [false, true]) test(`recovery context reaches the executor with ${handoff ? 'a provider handoff' : 'retained memory'}`, async () => {
+  const repo = initRepo();
+  try {
+    const executor = fakeExecutor([[{ type: 'done', text: 'Checked existing PR; nothing was repeated.', sessionId: 'sid' }]]);
+    const image = { mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' };
+    const request = { id: UUID, repoId: 'repo', mode: 'in-place' as const, recoveryOf: UUID,
+      prompt: 'Continue', images: [image], ...(handoff ? { handoff: { from: 'claude' as const, transcript: 'Prior conversation' } } : { resume: 'sid' }) };
+    await runCodeTurn(request, { repos: [{ id: 'repo', path: repo }], executor, allowInPlace: true, send: () => {},
+      recoveryContext: () => ({ requestId: UUID, reviewId: UUID, continuationId: UUID, inspectedAt: new Date().toISOString(),
+        prompt: 'Merge the PR', progress: 'PR creation started', evidence: 'No completion receipt', changes: '', diff: '',
+        tools: [], unresolved: ['External action may have completed'] }) });
+    assert.equal(executor.calls.length, 1);
+    assert.match(executor.calls[0]!.userPrompt, /First check what already completed/);
+    assert.match(executor.calls[0]!.userPrompt, /PR creation started/);
+    assert.match(executor.calls[0]!.userPrompt, /do not repeat completed work/);
+    assert.match(executor.calls[0]!.userPrompt, /have not manually reviewed/);
+    assert.deepEqual(executor.calls[0]!.images, [image]);
+    assert.equal(executor.calls[0]!.resume, handoff ? undefined : 'sid');
+    assert.equal(request.prompt, 'Continue');
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});

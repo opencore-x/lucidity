@@ -56,7 +56,8 @@ test('pending approvals and held follow-ups survive history restoration without 
   assert.equal(view.approvals.length, 0);
   assert.equal(view.reviewRequestId, first);
   assert.equal(view.queuePaused, true);
-  assert.ok(view.messages.some((message) => message.text === 'Review the interrupted work'));
+  assert.equal(view.error, undefined);
+  assert.ok(view.messages.some((message) => message.text.includes('Some changes may already be complete')));
   const continued = { ...mergeRun(active, run([{ seq: 2, type: 'error', code: 'interrupted_unknown' }], true)), reviewedContinuationId: second };
   assert.equal(conversationView('workspace', [continued]).reviewRequestId, undefined);
 });
