@@ -1,4 +1,5 @@
 import { BrandMark } from './BrandMark';
+import { flushPersonalDrafts } from './personalDrafts';
 import { AppearanceSettings } from './AppearanceSettings';
 import { MarkdownCodeBlock } from './CodeBlock';
 import { ImagePreview, isImage } from './ImagePreview';
@@ -223,7 +224,8 @@ function FileTree({
   );
 }
 
-export function App() {
+export function App({ active = true, modeSwitcher, personalContent, onActivateCode }: { active?: boolean; modeSwitcher?: ReactNode; personalContent?: ReactNode; onActivateCode?: () => void } = {}) {
+  const activateCode = useRef(onActivateCode); activateCode.current = onActivateCode;
   const [snapshot, commitSnapshot] = useState<Snapshot>();
   const setSnapshot = (next: Snapshot) =>
     commitSnapshot((current) =>
@@ -351,12 +353,13 @@ export function App() {
     const unsubscribe = api.subscribe((event) => {
       if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
-      if (event.type === 'openRepository') void openRepo();
+      if (event.type === 'openRepository') { activateCode.current?.(); void openRepo(); }
       if (event.type === 'hostError') setError(event.message);
       if (event.type === 'prepareClose')
         void (async () => {
           try {
             localStorage.setItem('workbench', JSON.stringify(latestUI.current));
+            flushPersonalDrafts();
             await flushBuffers();
             await api.request('confirmClose', { saved: true });
           } catch {
@@ -436,6 +439,7 @@ export function App() {
   }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      if (!active) return;
       if (event.metaKey || event.ctrlKey) {
         if (event.key === ',' && !event.shiftKey && !event.altKey) {
           event.preventDefault();
@@ -471,7 +475,7 @@ export function App() {
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [buffer]);
+  }, [buffer, active]);
   useEffect(() => {
     if (!wsId || editorView !== 'changes' || !diff) return;
     let stale = false;
@@ -673,20 +677,20 @@ export function App() {
     >
       <header className="titlebar">
         <div className="titlebar-sidebar">
-          <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>
-          <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
-            {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-          </IconButton>
+          {modeSwitcher ?? <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>}
         </div>
         <div className="titlebar-center">
-          {ws && <>
+          {active && <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
+            {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+          </IconButton>}
+          {active && ws && <>
             <button className="breadcrumb-repository" title={repositoryId(ws)} onClick={() => void openRepo()}>{repositoryName(ws)}</button>
             <ChevronRight size={14} />
             <strong title={`${worktreeName(ws)} · ${changes?.branch || ws.branch}`}>{worktreeName(ws)}</strong>
           </>}
         </div>
         <div className="window-actions">
-          {ws && <>
+          {active && ws && <>
             {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
             <IconButton label="Run project" disabled={!ws.toolsAvailable} onClick={() => {
               if (!ws.runCommand) setModal('settings');
@@ -698,12 +702,13 @@ export function App() {
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
           <ConnectionBar compact />
-          <IconButton label="Toggle files · ⌘⌥B" onClick={() => updateUI({ right: !ui.right })}>
+          {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
+          {active && <IconButton label="Toggle files · ⌘⌥B" onClick={() => updateUI({ right: !ui.right })}>
             {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
-          </IconButton>
+          </IconButton>}
         </div>
       </header>
-      {error && (
+      {active && error && (
         <div className="error-toast" role="alert">
           <span>{error}</span>
           <IconButton label="Dismiss message" onClick={() => setError('')}>
@@ -711,7 +716,8 @@ export function App() {
           </IconButton>
         </div>
       )}
-      <div className="workspace-layout">
+      {personalContent}
+      <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
           <aside className="sidebar">
             <RepositorySidebar
