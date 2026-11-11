@@ -1,5 +1,5 @@
 /** The renderer never receives filesystem or process handles. */
-import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage, WorktreeOperation } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -65,6 +65,9 @@ export interface Workspace {
   historyLoading?: boolean;
   canSend?: boolean;
   hasActiveTurn?: boolean;
+  preparing?: boolean;
+  preparationError?: string;
+  lifecycle?: WorktreeOperation;
   canSteerQueued?: boolean;
   canEditQueued?: boolean;
   composerNotice?: string;
@@ -83,6 +86,7 @@ export interface Approval {
 export interface Snapshot {
   version: 1;
   revision?: number;
+  workReady?: boolean;
   workspaces: Workspace[];
   activeId?: string;
   approvals: Approval[];

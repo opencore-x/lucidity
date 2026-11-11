@@ -4,7 +4,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
-import type { WorkspaceRun, WorkspaceModelPreferences, WorkerWorkspace } from '@lucidity/shared';
+import type { WorkspaceRun, WorkspaceModelPreferences, WorkerWorkspace, WorkspaceSnapshot, WorktreeOperation } from '@lucidity/shared';
+import { workspaceAurora } from '../renderer/workspaceStatus';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
@@ -32,6 +33,7 @@ async function fixture(navigation = false, imagePreviews = false) {
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
+  let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
   let steeringAvailable = true, draftsAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
@@ -78,7 +80,12 @@ async function fixture(navigation = false, imagePreviews = false) {
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
             createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-          reply({ kind: 'workspaces', snapshot: { workers } });
+          if (holdCreate) {
+            workers.at(-1)!.state = 'creating';
+            broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers } });
+            const hold = holdCreate; holdCreate = undefined;
+            hold(() => reply({ kind: 'workspaces', snapshot: { workers } }));
+          } else reply({ kind: 'workspaces', snapshot: { workers } });
         } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 }, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
@@ -134,7 +141,9 @@ async function fixture(navigation = false, imagePreviews = false) {
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
-  return { desktop, requests, runs, append, accept, initial,
+  return { desktop, requests, runs, append, accept, initial, workers,
+    holdCreate: (callback: (release: () => void) => void) => { holdCreate = callback; },
+    workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
     setSteeringAvailable: (value: boolean) => { steeringAvailable = value; broadcast(presence(false)); },
@@ -282,7 +291,9 @@ test('composer notices distinguish a lost connection from another device owning 
     assert.equal(d.current().composerNotice, 'Viewing. Use on this device to make changes.');
     d.client.takeControl(); await until(() => !!d.current().canSend);
     assert.equal(d.current().composerNotice, undefined);
+    assert.equal(d.workbench.snapshot.workReady, true);
     d.setWorkReady(false);
+    assert.equal(d.workbench.snapshot.workReady, false);
     assert.equal(d.current().canSend, false);
     assert.equal(d.current().composerNotice, 'Checking computer compatibility…');
     d.setWorkReady(true);
@@ -290,6 +301,7 @@ test('composer notices distinguish a lost connection from another device owning 
     await until(() => !!d.current().canSend);
     f.daemonOffline();
     await until(() => !d.current().canSend);
+    assert.equal(d.workbench.snapshot.workReady, false);
     assert.equal(d.current().composerNotice, 'Your computer is offline.');
     d.client.close();
     assert.equal(d.current().canSend, false);
@@ -356,6 +368,83 @@ test('new worktrees use the paired computer sequence and preserve Main without r
     assert.equal(d.workbench.snapshot.activeId, main.id);
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
   } finally { await f.close(); }
+});
+
+test('worktree preparation and archive updates drive only the affected conversation aurora', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const main = d.current();
+    let release!: () => void;
+    f.holdCreate(done => { release = done; });
+    const creating = d.workbench.call('newTask', { workspaceId: main.id });
+    const selected = () => d.workbench.snapshot.workspaces.find(w => w.id === d.workbench.snapshot.activeId)!;
+    await until(() => !!selected()?.preparing);
+    const worker = f.workers[0];
+    assert.equal(selected().workerId, worker.workerId, 'creation opens before the slow create request finishes');
+    assert.equal(workspaceAurora(selected()), 'create');
+    assert.equal(selected().canSend, false);
+    assert.equal(selected().toolsAvailable, false);
+    worker.state = 'ready'; worker.setup = 'running'; release(); await creating;
+    assert.equal(workspaceAurora(selected()), 'create', 'setup retains the gold aurora');
+    assert.equal(selected().path, '', 'setup does not read a checkout that is still being prepared');
+    worker.setup = undefined; f.workspaceUpdate({ workers: f.workers });
+    await until(() => selected().path === '/fixture/repo');
+    assert.equal(workspaceAurora(selected()), null);
+    assert.equal(selected().canSend, true);
+    worker.setup = 'failed'; worker.error = 'Setup command failed';
+    f.workspaceUpdate({ workers: f.workers });
+    await until(() => !!selected().preparationError);
+    assert.equal(workspaceAurora(selected()), null);
+    worker.setup = undefined; worker.error = undefined;
+    const operation: WorktreeOperation = { id: uuidv7(), repoId: worker.repoId, workerId: worker.workerId,
+      title: worker.title, action: 'archive', state: 'waiting', message: 'Waiting for work to finish', updatedAt: new Date().toISOString() };
+    f.workspaceUpdate({ workers: f.workers, operations: [operation] });
+    await until(() => selected().lifecycle?.state === 'waiting');
+    assert.equal(workspaceAurora(selected()), null, 'a waiting receipt is not archiving');
+    operation.state = 'running'; operation.message = 'Archiving worktree…';
+    f.workspaceUpdate({ workers: f.workers, operations: [operation] });
+    await until(() => workspaceAurora(selected()) === 'archive');
+    assert.equal(selected().canSend, false, 'archive in progress cannot accept another coding turn');
+    f.workspaceUpdate({ workers: f.workers });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(workspaceAurora(selected()), 'archive', 'partial updates retain lifecycle state');
+    await d.workbench.call('activate', { workspaceId: main.id });
+    assert.equal(workspaceAurora(selected()), null, 'another conversation does not inherit the glow');
+    await d.workbench.call('activate', { workspaceId: d.workbench.snapshot.workspaces.find(w => w.workerId === worker.workerId)!.id });
+    operation.state = 'blocked'; f.workspaceUpdate({ workers: f.workers, operations: [operation] });
+    await until(() => workspaceAurora(selected()) === null);
+    operation.state = 'running'; f.workspaceUpdate({ workers: f.workers, operations: [operation] });
+    await until(() => workspaceAurora(selected()) === 'archive');
+    worker.state = 'archived'; operation.state = 'done';
+    f.workspaceUpdate({ workers: f.workers, operations: [operation], scope: { repoIds: ['repo', 'unused'], revision: 1 } });
+    await until(() => selected().id === main.id);
+    assert.equal(workspaceAurora(selected()), null);
+  } finally { await f.close(); }
+});
+
+test('slow creation does not take selection back after the user navigates away', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const main = d.current(); let release!: () => void;
+    f.holdCreate(done => { release = done; });
+    const creating = d.workbench.call('newTask', { workspaceId: main.id });
+    await until(() => d.workbench.snapshot.activeId !== main.id);
+    await d.workbench.call('activate', { workspaceId: main.id });
+    f.workers[0].state = 'ready'; release(); await creating;
+    assert.equal(d.workbench.snapshot.activeId, main.id);
+  } finally { await f.close(); }
+});
+
+test('working aurora requires an executing turn and yields to lifecycle progress', () => {
+  assert.equal(workspaceAurora({ status: 'running', hasActiveTurn: false }), null);
+  assert.equal(workspaceAurora({ status: 'running', hasActiveTurn: true }), 'work');
+  assert.equal(workspaceAurora({ status: 'needs-approval', hasActiveTurn: true }), null);
+  assert.equal(workspaceAurora({ status: 'failed', hasActiveTurn: false }), null);
+  assert.equal(workspaceAurora({ status: 'running', hasActiveTurn: true, preparing: true }), 'create');
 });
 
 test('one unreadable legacy conversation cannot hide the rest of the computer', async () => {

@@ -193,6 +193,8 @@ Use Geist for the interface and Geist Mono for code, diffs, chat code and termin
 
 **11 November popup correction:** the owner rejected the old desktop import dialog's design and requested Conductor's popup treatment across Lucidity Code. Use the captured Conductor dialogs and menus as the reference for these secondary surfaces too. The shared implementation uses solid charcoal, quiet borders, compact headings and neutral actions, while keeping violet for focus and selection.
 
+**11 November desktop aurora:** bring the mobile coding aurora to desktop for active work, archiving, and new-worktree creation/setup. Keep the mobile green/teal/indigo, red, and gold variants, scoped to the selected conversation and its actual operation state.
+
 Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet and reveal secondary actions on hover or keyboard focus without moving the text or composer.
 
 **11 November header simplification:** move both sidebar toggles to the right edge of the middle section's toolbar. The owner flagged the repository/worktree breadcrumb as clutter and asked whether it is needed. The implementation removes it from the top bar and shows the worktree name in the conversation tab when the left sidebar is hidden, with repository and branch details in its tooltip. This supersedes the earlier breadcrumb and header-toggle placement.

@@ -66,6 +66,12 @@ Open **Settings** from the mode switcher's More menu, the sidebar gear, or
 DM Sans) and code theme on this device; editors and terminals retain Geist Mono.
 Both font families are bundled locally with their licenses.
 
+The selected conversation uses the mobile aurora colors for executing turns,
+archiving, and worktree creation/setup. It follows daemon lifecycle updates,
+including operations started on another device. Waiting archive receipts and
+queued-only turns do not trigger it. Hidden views pause the animation, Reduced
+Motion keeps static columns, and higher contrast hides the decorative layer.
+
 Default models, Voice, Schedule and Computer use the same redacted daemon config
 as iPhone. Viewing is available without taking control; edits require **Use on this
 device**. Model, speech, reflection and checkout-access changes apply live.

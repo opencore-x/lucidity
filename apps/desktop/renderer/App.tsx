@@ -7,6 +7,8 @@ import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { ChatActivity } from './ChatActivity';
+import { ChatAurora } from './ChatAurora';
+import { workspaceAurora } from './workspaceStatus';
 import { toolLineLabel } from '@lucidity/shared/chat-activity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -315,6 +317,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     snapshot?.workspaces.find((w) => w.id === snapshot.activeId) ||
     snapshot?.workspaces.find((w) => w.opened !== false);
   const wsId = ws?.id;
+  const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
   const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
@@ -992,12 +995,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       <div className="editor-empty">
                         <GitCompareArrows size={28} />
                         <h2>
-                          {!ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changes.files.length
+                          {ws.preparing ? 'Preparing worktree…' : !ws.toolsAvailable ? 'File tools need an update.' : !changes ? 'Git status unavailable.' : changes.files.length
                             ? 'See what changed.'
                             : 'A clean working tree.'}
                         </h2>
                         <p>
-                          {!ws.toolsAvailable ? 'Update Lucidity on your paired computer to use files, Git and terminals.' : !changes ? 'Waiting for your paired computer to report changes.' : changes.files.length
+                          {!ws.toolsAvailable ? unavailableTools : !changes ? 'Waiting for your paired computer to report changes.' : changes.files.length
                             ? 'Choose a file in Changes to review its diff.'
                             : 'Your edits and the agent’s changes will appear here.'}
                         </p>
@@ -1136,7 +1139,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 aria-label="Conversation"
                 hidden={content !== 'conversation'}
               >
-
+                <ChatAurora key={ws.id} variant={workspaceAurora(ws)} active={active && ready && snapshot?.workReady !== false && content === 'conversation'} />
                 <div
                   className={`messages ${!ws.messages.length ? 'is-empty' : ''}`}
                   style={{ paddingBottom: chatDockHeight + 24 }}
@@ -1153,7 +1156,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   {!ws.messages.length && (
                     <div className="chat-empty">
                       <BrandMark size={66} />
-                      <p>{ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.'}</p>
+                      <p role="status">{ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : ws.preparationError || (ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.')}</p>
                     </div>
                   )}
                   {ws.messages.map((message) => (
@@ -1199,6 +1202,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                     </article>
                   ))}
+                  {!!ws.messages.length && (ws.preparing || ws.lifecycle?.state === 'running') && <p className="activity" role="status">{ws.lifecycle?.state === 'running' ? ws.lifecycle.message : 'Preparing worktree…'}</p>}
+                  {!!ws.messages.length && ws.preparationError && <p className="turn-error" role="status">{ws.preparationError}</p>}
                   {ws.activity && !ws.messages.some(message => message.live) && (
                     <div className="activity">
                       {ws.activity}
@@ -1492,7 +1497,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               <div className="file-list">
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
-                {!ws.toolsAvailable ? <p className="sidebar-empty" role="status">Update Lucidity on your paired computer to use files, Git and terminals.</p>
+                {!ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
                 : view === 'files' && fileStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading files…</p>
                 : view === 'changes' && gitStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading changes…</p>
                 : view === 'search' && wsId ? (

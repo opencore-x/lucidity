@@ -1,0 +1,16 @@
+.chat-aurora { position:absolute; inset:0; overflow:hidden; pointer-events:none; opacity:0; transition:opacity 900ms ease; }
+.chat-aurora[data-active=true] { opacity:1; transition-duration:700ms; }
+.aurora-curtain { position:absolute; top:-60%; height:140%; opacity:.6;
+  background:radial-gradient(ellipse closest-side, color-mix(in srgb, var(--aurora-color) 50%, transparent), color-mix(in srgb, var(--aurora-color) 22.5%, transparent) 50%, transparent);
+  animation:aurora-sway linear infinite alternate; will-change:transform, opacity; }
+.chat-aurora[data-paused=true] .aurora-curtain { animation-play-state:paused; }
+.chat-panel > .messages { position:relative; }
+@keyframes aurora-sway {
+  from { transform:translateX(calc(-1 * var(--aurora-sway))) rotate(calc(-1 * var(--aurora-tilt))) scaleY(var(--aurora-breath)); opacity:.6; }
+  to { transform:translateX(var(--aurora-sway)) rotate(var(--aurora-tilt)) scaleY(1); opacity:1; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .chat-aurora { transition:none; }
+  .aurora-curtain { animation:none; will-change:auto; }
+}
+@media (prefers-contrast:more) { .chat-aurora { display:none; } }
