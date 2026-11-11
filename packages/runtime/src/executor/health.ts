@@ -120,10 +120,10 @@ export class HealthAwareExecutor implements AgentExecutor {
       throw error;
     }
   }
-  steer(requestId: string, text: string) {
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     if (!this.executor.steer)
       return Promise.reject(new Error('Steering is unavailable.'));
-    return this.executor.steer(requestId, text);
+    return this.executor.steer(requestId, text, images);
   }
   async interrupt(requestId: string) {
     return (await this.executor.interrupt?.(requestId)) ?? false;

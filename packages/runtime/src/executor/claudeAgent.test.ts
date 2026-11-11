@@ -193,9 +193,13 @@ test('Claude live input stays open and a late correction is drained before compl
     requestId: 'turn',
   })) {
     events.push(event);
-    if (event.type === 'delta') await executor.steer('turn', 'use SwiftUI');
+    if (event.type === 'delta') await executor.steer('turn', 'use SwiftUI', [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }]);
   }
   assert.equal(received?.priority, 'now');
+  assert.deepEqual(received?.message.content, [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+    { type: 'text', text: 'use SwiftUI' },
+  ]);
   assert.deepEqual(
     events.filter((event) => event.type === 'done').map((event) => event.text),
     ['corrected'],

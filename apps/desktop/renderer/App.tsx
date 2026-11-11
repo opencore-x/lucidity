@@ -699,10 +699,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     const draft = ui.drafts[id] || '';
     const attached = attachments[id];
     const attachedImages = images[id] ?? [];
-    if (steer && attachedImages.length) {
-      setError('Images need a separate turn. Press Enter to queue this message with its images.');
-      return;
-    }
     if (!draft.trim() && !attachedImages.length) return;
     const text = attached
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
@@ -710,10 +706,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     followChat.current = true;
     sending.current = true;
     setBusy(true);
-    const state = await act(() =>
-      steer ? api.request('steer', { workspaceId: id, text }) : api.request('send', { workspaceId: id, text,
-        images: attachedImages.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })) }),
-    );
+    const input = { workspaceId: id, text,
+      images: attachedImages.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })) };
+    const state = await act(() => steer ? api.request('steer', input) : api.request('send', input));
     if (state) {
       setSnapshot(state);
       setUI((current) => ({
@@ -724,7 +719,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         },
       }));
       setAttachments((current) => ({ ...current, [id]: undefined }));
-      setImages(current => ({ ...current, [id]: (current[id] ?? []).filter(image => !attachedImages.includes(image)) }));
+      setImages(current => ({ ...current, [id]: (current[id] ?? []).filter(image => !attachedImages.some(sent => sent.id === image.id)) }));
     }
     sending.current = false;
     setBusy(false);

@@ -13,10 +13,10 @@ export class LiveTurns {
   private disposed = false;
   private turns = new Map<
     string,
-    { abort: () => void; steer: (text: string) => Promise<void>; settled: Promise<void> }
+    { abort: () => void; steer: (text: string, images?: ExecutorRunInput['images']) => Promise<void>; settled: Promise<void> }
   >();
 
-  open(input: ExecutorRunInput, steer: (text: string) => Promise<void>) {
+  open(input: ExecutorRunInput, steer: (text: string, images?: ExecutorRunInput['images']) => Promise<void>) {
     if (this.disposed) throw new Error('The provider is shutting down.');
     const id = input.requestId ?? randomUUID();
     if (id && this.turns.has(id))
@@ -49,7 +49,7 @@ export class LiveTurns {
     };
   }
 
-  async steer(id: string, text: string): Promise<void> {
+  async steer(id: string, text: string, images?: ExecutorRunInput['images']): Promise<void> {
     const turn = this.turns.get(id);
     if (!turn)
       throw new Error(
@@ -58,7 +58,7 @@ export class LiveTurns {
     if (!text.trim()) throw new Error('A correction cannot be empty.');
     if (parseAgentCommand(text))
       throw new Error('Send commands after the current response finishes.');
-    await turn.steer(text);
+    await turn.steer(text, images);
   }
 
   interrupt(id: string): boolean {

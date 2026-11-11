@@ -57,7 +57,7 @@ const HarnessRequestBase = z.object({
   stream: z.boolean().optional(),
 });
 
-// A photo attached to an ask/code turn — a base64 vision input sent inline through
+// A photo attached to an ask/code message or steering input, sent inline through
 // the (opaque) room, then handed to the model as a content block. Capped hard: the
 // room buffers each frame in memory for replay, so an unbounded payload is a memory
 // risk. The phone downscales well under these ceilings (≈1568px long edge, JPEG)
@@ -426,6 +426,7 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('steer'),
   targetId: z.uuidv7(),
   prompt: z.string().trim().min(1).max(8000),
+  images: harnessImagesField,
 });
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),

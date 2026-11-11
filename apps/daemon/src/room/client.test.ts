@@ -1412,3 +1412,21 @@ test('room cancellation remains available while an update waits for turn teardow
   assert.equal(sent.some((frame: any) => frame.type === 'cancelled' && frame.requestId === id), true);
   assert.equal(admission.activeCount, 0);
 });
+
+
+test('image steering survives wire parsing and delivery retries without duplicate input', async () => {
+  const { deps, sent } = harness({});
+  const calls: unknown[] = [];
+  deps.controls = new AgentControls([{ name: 'fixture', run: async () => assert.fail('Must steer the active turn'),
+    steer: async (...args) => { calls.push(args); },
+  }]);
+  const images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+  const request = { id: rid(1500), kind: 'steer', targetId: rid(1499), prompt: 'Look here', images };
+  await dispatchRequest(JSON.stringify(request), deps);
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.deepEqual(calls, [[request.targetId, request.prompt, images]]);
+  assert.equal((sent.at(-1) as any).accepted, true);
+  await dispatchRequest(JSON.stringify({ ...request, images: [{ ...images[0], dataBase64: 'changed' }] }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  assert.equal(calls.length, 1);
+});

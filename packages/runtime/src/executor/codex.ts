@@ -237,8 +237,8 @@ export class CodexExecutor implements AgentExecutor {
       await rpc.close();
     }
   }
-  steer(requestId: string, text: string) {
-    return this.turns.steer(requestId, text);
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
+    return this.turns.steer(requestId, text, images);
   }
   async interrupt(requestId: string) {
     return this.turns.interrupt(requestId);
@@ -405,7 +405,7 @@ export class CodexExecutor implements AgentExecutor {
     let thread: CodexThread | undefined;
     let fingerprint = '';
     let reusable = false;
-    const owner = this.turns.open(input, async (text) => {
+    const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
           'Wait for the command to finish before sending a message.',
@@ -415,7 +415,7 @@ export class CodexExecutor implements AgentExecutor {
       const params: TurnSteerParams = {
         threadId,
         expectedTurnId: turnId,
-        input: userInput({ userPrompt: text }),
+        input: userInput({ userPrompt: text, images }),
       };
       await rpc.request('turn/steer', params);
     });

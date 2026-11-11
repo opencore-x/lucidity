@@ -121,7 +121,7 @@ export interface AgentExecutor {
   readonly recoveryCapability?: 'native-turn' | 'completion-receipt';
   inspect?(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection>;
   /** Resolves once input is accepted by the provider transport. */
-  steer?(requestId: string, text: string): Promise<void>;
+  steer?(requestId: string, text: string, images?: ExecutorImage[]): Promise<void>;
   /** Interrupt a turn owned by this adapter, including conductor workers. */
   interrupt?(requestId: string): Promise<boolean>;
   models?(): Promise<ExecutorModel[]>;

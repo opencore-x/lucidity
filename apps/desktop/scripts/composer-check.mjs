@@ -43,6 +43,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
 let hold = false, release, historyReads = 0;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
 const queueActions = [], steers = [];
+let holdSteer = false, confirmSteer;
 let rejectSteer = false;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   attempted.push(request);
@@ -61,6 +62,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
 }, async request(request) {
   if (request.kind === 'steer') {
     steers.push(request);
+    if (holdSteer) await new Promise(resolve => { confirmSteer = resolve; });
     return { kind: 'control', accepted: !rejectSteer, message: rejectSteer ? 'Fixture steering rejected' : undefined };
   }
   if (request.kind === 'queue-control') {
@@ -427,7 +429,7 @@ try {
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'steer'],
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'steer', 'steer-images'],
     permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
       claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
     } };
@@ -470,26 +472,40 @@ try {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
   };
-  await enter(4);
-  await until(() => evaluate(`document.body.textContent.includes('Images need a separate turn')`));
-  assert.equal(steers.length, 0, 'steering never discards attachments');
-  await evaluate(`document.querySelector('[aria-label="Remove Image 1"]').click(); document.querySelector('.composer-editor').focus()`);
   rejectSteer = true;
   await enter(4);
   await until(() => evaluate(`document.body.textContent.includes('Fixture steering rejected')`));
   assert.equal((await measure()).draft, 'Edit this follow-up with its image');
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1);
+  assert.deepEqual(steers[0].images, queuedImages);
   rejectSteer = false;
   await enter(4);
   await until(async () => !(await measure()).draft);
   assert.equal(steers.length, 2);
   assert.equal(steers[1].targetId, queuedRuns[0].requestId);
+  assert.deepEqual(steers[1].images, queuedImages);
+  await until(() => evaluate(`!document.querySelector('.composer-image')`));
   assert.equal(sent.length, beforeQueueEdits, 'Cmd+Enter steers without queueing a new turn');
   assert.equal(await evaluate(`[...document.querySelectorAll('.message')].filter(m => m.textContent === 'Edit this follow-up with its image').length`), 1);
+  await drop([screenshot]);
+  await until(() => evaluate(`!!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
+  holdSteer = true;
+  await enter(4);
+  await until(() => confirmSteer);
   await call('Input.insertText', { text: 'A normal follow-up' });
+  holdSteer = false; confirmSteer();
+  await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
+  assert.equal((await measure()).draft, 'A normal follow-up', 'typing during delivery retains the new draft but removes sent image IDs');
+  await quickOpenKey('z', 'KeyZ', 90, 4);
+  assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'undo cannot restore images already delivered while typing');
+  assert.equal((await measure()).draft, 'A normal follow-up');
+  assert.equal(steers[2].prompt, 'Please look at the attached images.');
+  assert.deepEqual(steers[2].images, sent[0].images);
+  assert.equal(sent.length, beforeQueueEdits, 'image-only steering does not enqueue a new turn');
   await enter(); await until(() => sent.length === beforeQueueEdits + 1);
   assert.equal(sent.at(-1).prompt, 'A normal follow-up'); assert.equal(sent.at(-1).queue, true);
-  assert.equal(steers.length, 2, 'plain Enter keeps queue semantics');
-  console.log('PASS: Cmd+Enter steers, Enter queues, image steering is rejected intact and rejected steering retains the draft.');
+  assert.equal(steers.length, 3, 'plain Enter keeps queue semantics');
+  console.log('PASS: Cmd+Enter sends images to the active turn, Enter queues, rejected steering retains text/images and typing during delivery preserves the new draft.');
   const active = queuedRuns[0]; active.terminated = true;
   const done = { requestId: active.requestId, seq: 2, type: 'done', text: 'Finished' };
   active.frames.push(done); receive({ type: 'frame', frame: done });

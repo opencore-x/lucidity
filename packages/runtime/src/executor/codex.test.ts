@@ -267,7 +267,7 @@ test('Codex resumes the requested thread, steers the expected turn, and uses the
     model: 'gpt-6-astra',
   })) {
     events.push(event);
-    if (event.type === 'delta') await executor.steer('request', 'correct it');
+    if (event.type === 'delta') await executor.steer('request', 'correct it', [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }]);
   }
   assert.equal(
     connection.calls.find((c) => c.method === 'thread/resume')?.params.threadId,
@@ -278,6 +278,10 @@ test('Codex resumes the requested thread, steers the expected turn, and uses the
       .expectedTurnId,
     'turn',
   );
+  assert.deepEqual(connection.calls.find(c => c.method === 'turn/steer')?.params.input, [
+    { type: 'image', url: 'data:image/png;base64,aGVsbG8=' },
+    { type: 'text', text: 'correct it', text_elements: [] },
+  ]);
   assert.equal(events.at(-1)?.type, 'done');
   assert.equal((events.at(-1) as { text: string }).text, 'corrected');
   assert.ok(connection.closed);

@@ -469,7 +469,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     const result = deps.controls
       ? await deps.controls.once(req.id, JSON.stringify(req), async () => {
           if (control.kind === 'steer')
-            await deps.controls!.steer(control.targetId, control.prompt);
+            await deps.controls!.steer(control.targetId, control.prompt, control.images);
           else
             deps.controls!.approve(
               control.targetId,
@@ -1325,7 +1325,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         queue: undefined,
       }),
     steer: opts.controls
-      ? (targetId, prompt) => opts.controls!.steer(targetId, prompt)
+      ? (targetId, prompt, images) => opts.controls!.steer(targetId, prompt, images)
       : undefined,
   });
   turnLogs.reconcile((id) => durableQueue!.owns(id));

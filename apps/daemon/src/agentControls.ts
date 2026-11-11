@@ -1,5 +1,6 @@
 import { uuidv7 } from 'uuidv7';
-import type { AgentExecutor, ExecutorApproval } from '@lucidity/runtime';
+import { createHash } from 'node:crypto';
+import type { AgentExecutor, ExecutorApproval, ExecutorImage } from '@lucidity/runtime';
 
 /** Human decisions are scoped to an active request and expire when it ends. */
 export class AgentControls {
@@ -10,19 +11,19 @@ export class AgentControls {
   private receipts = new Map<
     string,
     {
-      payload: string;
+      fingerprint: string;
       result: Promise<{ accepted: boolean; message?: string }>;
     }
   >();
   constructor(private readonly providers: AgentExecutor[]) {}
 
-  async steer(requestId: string, prompt: string): Promise<void> {
+  async steer(requestId: string, prompt: string, images?: ExecutorImage[]): Promise<void> {
     // The two providers own disjoint request maps. A missing request is rejected;
     // it is never converted into a fresh task.
     const outcomes = await Promise.allSettled(
       this.providers.map(
         (p) =>
-          p.steer?.(requestId, prompt) ??
+          p.steer?.(requestId, prompt, images) ??
           Promise.reject(new Error('Unsupported provider.')),
       ),
     );
@@ -97,9 +98,11 @@ export class AgentControls {
     payload: string,
     action: () => Promise<void>,
   ): Promise<{ accepted: boolean; message?: string }> {
+    // Image controls can be large; retain only their identity for retry checks.
+    const fingerprint = createHash('sha256').update(payload).digest('hex');
     const old = this.receipts.get(id);
     if (old)
-      return old.payload === payload
+      return old.fingerprint === fingerprint
         ? old.result
         : Promise.resolve({
             accepted: false,
@@ -115,7 +118,7 @@ export class AgentControls {
             error instanceof Error ? error.message : 'Control request failed.',
         }),
       );
-    this.receipts.set(id, { payload, result });
+    this.receipts.set(id, { fingerprint, result });
     if (this.receipts.size > 1000)
       this.receipts.delete(this.receipts.keys().next().value!);
     return result;

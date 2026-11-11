@@ -227,8 +227,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     this.sessions = new RetainedSessions((s) => s.close(), (s) => s.isConnected, options.sessionRetention, options.onSessionEvent);
   }
 
-  steer(requestId: string, text: string) {
-    return this.turns.steer(requestId, text);
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
+    return this.turns.steer(requestId, text, images);
   }
   async interrupt(requestId: string) {
     return this.turns.interrupt(requestId);
@@ -373,14 +373,14 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const carried: string[] = [];
     let carriedSession = '';
     let grace: ReturnType<typeof setTimeout> | undefined;
-    const owner = this.turns.open(input, async (text) => {
+    const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
           'Wait for the command to finish before sending a message.',
         );
       if (ended || !active || !ready)
         throw new Error('Claude has no active turn to steer.');
-      const update = message({ userPrompt: text }, 'now');
+      const update = message({ userPrompt: text, images }, 'now');
       pending.add(update.uuid!);
       session!.send(update);
     });

@@ -111,6 +111,7 @@ function Sync({ ref, value, images, readOnly, onChange, onSend }: Props) {
     const current = editor.getEditorState().read(readDraft);
     if (current.text === value && current.images.length === images.length && current.images.every((image, index) => image.id === images[index].id)) return;
     const replace = current.text !== value;
+    const removed = current.images.some(image => !images.some(next => next.id === image.id));
     editor.update(() => {
       if (replace) {
         replaceDraft(value, images);
@@ -125,7 +126,7 @@ function Sync({ ref, value, images, readOnly, onChange, onSend }: Props) {
         }
       }
     }, { tag: HISTORY_PUSH_TAG });
-    if (replace || (!value && !images.length)) editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+    if (replace || removed) editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
   }, [editor, value, images]);
   return <OnChangePlugin ignoreSelectionChange onChange={(state: EditorState) => {
     const draft = state.read(readDraft);
