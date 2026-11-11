@@ -856,7 +856,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     title={`${repositoryName(ws)} / ${worktreeName(ws)} · ${changes?.branch || ws.branch}`}
                     onClick={showConversation}
                   >
-                    <MessageSquare size={13} /><span>{ui.left ? 'Conversation' : worktreeName(ws)}</span>
+                    <MessageSquare size={13} /><span>{repositoryName(ws)} / {worktreeName(ws)}</span>
                     {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
                   </button>
                   {diff && (
