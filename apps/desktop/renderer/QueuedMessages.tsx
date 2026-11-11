@@ -20,7 +20,7 @@ export function QueuedMessages({ workspace, onAction, editBlocked }: {
     finally { busy.current = false; setPending(undefined); }
   };
   const steerHint = !workspace.writable ? 'Use on this device to send to the current turn.'
-    : workspace.queuePaused || workspace.reviewRequestId ? 'Review the interrupted turn before using this follow-up.'
+    : workspace.queuePaused || workspace.reviewRequestId ? 'Send a new message to continue after the interruption.'
     : !workspace.canSteerQueued ? 'Steering needs a running turn and support from your paired computer.'
     : 'Send to current turn';
 

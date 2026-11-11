@@ -3,6 +3,7 @@ import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
 import { workspaceStatusLabel } from './workspaceStatus';
+import { RepositoryAvatar } from './RepositoryAvatar';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -50,7 +51,8 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <span>{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
+              <RepositoryAvatar repoUrl={main.repoHtmlUrl} />
+              <span className="repository-name">{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
             </button>
             <div className="sidebar-row-actions">
               <IconButton label={`Close ${name}`} title={`Close ${name} in this sidebar. Saved work is kept.`} disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>
@@ -96,7 +98,7 @@ export function RepositoryPicker({ workspaces, onSelect, onClose }: {
   return <Modal title="Open repository" onClose={onClose} className="repository-picker">
     <label className="repository-search"><Search size={17} /><input autoFocus aria-label="Find repository" placeholder="Find a repository…" value={query} onChange={event => setQuery(event.target.value)} /></label>
     <div className="repository-results">
-      {repos.map(repo => <button key={repo.id} onClick={() => onSelect(repo)}><FolderOpen size={18} /><span>{repositoryName(repo)}<small>{repositoryId(repo)}</small></span><ChevronRight size={15} /></button>)}
+      {repos.map(repo => <button key={repo.id} onClick={() => onSelect(repo)}><RepositoryAvatar repoUrl={repo.repoHtmlUrl} /><span className="repository-name">{repositoryName(repo)}<small>{repositoryId(repo)}</small></span><ChevronRight size={15} /></button>)}
       {!repos.length && <p className="sidebar-empty">{query ? 'No matching repositories.' : 'No repositories available. Check your paired computer connection.'}</p>}
     </div>
   </Modal>;

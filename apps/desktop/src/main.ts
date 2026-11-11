@@ -89,8 +89,6 @@ const rendererMethods = new Set([
   'snapshot',
   'activate',
   'olderHistory',
-  'inspectRun',
-  'continueRun',
   'newTask',
   'archiveWorkspace',
   'files',

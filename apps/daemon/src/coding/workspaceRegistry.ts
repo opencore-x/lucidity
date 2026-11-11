@@ -747,6 +747,9 @@ export class WorkspaceRegistry {
     this.checkRecoveryWorkspace(request);
     return request;
   }
+  recoveryContext(requestId: string): RunReview | undefined {
+    return this.store.get<RunReview>('run-reviews', requestId);
+  }
   private checkRecoveryWorkspace(request: CodeTurnRequest) {
     if (!request.recoveryOf) return;
     const review = this.store.get<RunReview>('run-reviews', request.recoveryOf);

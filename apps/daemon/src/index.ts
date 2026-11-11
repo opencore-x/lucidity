@@ -588,6 +588,7 @@ async function main(): Promise<void> {
               progress: progressChecks,
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
+              recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
               repos: listAllowlist(config),
               executor,
               mcp: codingMcp,
