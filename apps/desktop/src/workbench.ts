@@ -265,6 +265,9 @@ export class RemoteWorkbench {
       const main = previous ? [...this.entries.values()].find(entry => entry.workspace.repoId === previous.repoId && !entry.workspace.isolated) : undefined;
       if (main) main.workspace.opened = true;
       this.activeId = main?.workspace.id ?? [...this.entries.values()].find(entry => entry.workspace.opened)?.workspace.id;
+      // The workspace push can arrive before the archive reply, including when
+      // another device archives the selected worktree. Load the fallback here.
+      if (previous && this.activeId) this.background(this.history(this.entry(this.activeId)));
     }
     this.publish();
   }
@@ -455,9 +458,7 @@ export class RemoteWorkbench {
         const saved = await this.command({ action: 'archive', ...this.scope(entry) });
         if (!saved.workers.some(worker => worker.repoId === entry.workspace.repoId && worker.workerId === entry.workspace.workerId && worker.state === 'archived'))
           throw new Error('The computer did not confirm the archive. Refresh repositories before trying again.');
-        const previous = this.activeId;
         this.applyList(saved);
-        if (this.activeId && this.activeId !== previous) this.background(this.history(this.entry(this.activeId)));
       } finally { this.archiving.delete(entry); this.publish(); }
     }
     else if (method === 'newTask') {
