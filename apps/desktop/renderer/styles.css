@@ -1245,17 +1245,21 @@ kbd {
   font-size: 14px;
   font-weight: 600;
 }
-.modal form {
+.modal-body {
+  display: flow-root;
   padding: 16px;
+  overflow-wrap: anywhere;
 }
+.modal form { padding: 0; }
+.modal-body > :last-child { margin-bottom: 0; }
+.quick-open > .modal-body, .repository-picker > .modal-body, .delivery-modal > .modal-body { padding: 0; }
+.delivery-modal form { padding: 16px; }
 .modal p {
   font-size: 13px;
   color: var(--muted);
   line-height: 1.6;
   margin-bottom: 16px;
 }
-.modal > p, .modal > details { margin: 16px; }
-.modal > details summary { cursor: pointer; font-size: 13px; }
 .modal .icon-button { color: var(--muted); }
 .modal label {
   display: flex;
@@ -1285,8 +1289,8 @@ kbd {
 }
 .modal footer {
   display: flex;
-  justify-content: flex-end;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   margin-top: 20px;
 }
@@ -1758,15 +1762,14 @@ kbd {
 .connection-description > span { color: var(--muted); }
 .connection-description .connection-error { color: #e2a39a; }
 .connection-bar button { flex-shrink: 0; }
-.run-review-output { max-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
 .terminal-connection { padding: 6px 12px; color: var(--accent); font-size: 12px; }
 .modal.legacy-import { width: 520px; }
-.legacy-candidates { max-height: 250px; overflow: auto; display: grid; gap: 4px; margin: 0 8px 16px; }
+.legacy-candidates { max-height: 250px; overflow: auto; display: grid; gap: 4px; margin: 0 0 16px; }
 .legacy-candidate { display: grid; gap: 5px; text-align: left; padding: 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; }
 .legacy-candidate strong { font-size: 13px; font-weight: 500; }
 .legacy-candidate.selected, .legacy-candidate.selected:hover { background: #ffffff0b; border-color: var(--accent-border); }
 .legacy-candidate span, .legacy-candidate code { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.legacy-empty { margin: 24px 16px; }
+.legacy-empty { margin: 24px 0; }
 .legacy-empty strong { font-size: 13px; font-weight: 500; }
 .legacy-empty p { margin: 6px 0 0; }
 .modal .import-choice { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; margin: 14px 0; }
@@ -1791,7 +1794,9 @@ kbd {
 .repository-toggle:hover:not(:disabled), .workspace-select:hover:not(:disabled) { background: transparent; }
 .repository-toggle { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 7px 5px; text-align: left; font-size: 14px; font-weight: 600; }
 .repository-toggle > svg { flex-shrink: 0; }
-.repository-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-toggle > .repository-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-avatar { display: inline-flex; width: 18px; height: 18px; flex: 0 0 18px; align-items: center; justify-content: center; color: var(--muted); }
+.repository-avatar img { display: block; width: 100%; height: 100%; border-radius: 4px; object-fit: cover; }
 .repository-toggle[aria-expanded='false'] { color: #d6d6d6; font-weight: 500; }
 .repository-toggle.has-status,
 .workspace-row.has-status .worktree-title { color: #f5f5f5; font-weight: 600; }
@@ -1816,7 +1821,7 @@ kbd {
 .repository-search input { flex: 1; width: 0; }
 .repository-results { overflow: auto; max-height: min(420px, 60vh); padding: 0 12px 12px; }
 .repository-results > button { display: flex; align-items: center; gap: 14px; padding: 12px; width: 100%; text-align: left; border-radius: 6px; }
-.repository-results > button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 15px; }
+.repository-results > button > .repository-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 15px; }
 .repository-results small { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .popover { position: relative; -webkit-app-region: no-drag; }
 .popover-trigger { display: flex; gap: 8px; align-items: center; min-height: 30px; padding: 6px; border-radius: 5px; color: var(--muted); }

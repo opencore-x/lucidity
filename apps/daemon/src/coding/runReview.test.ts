@@ -108,3 +108,17 @@ test('continuation rejects stale reviews, wrong workspaces and wholesale replay'
   rmSync(f.repo, { recursive: true });
   assert.throws(() => continuationRequest(f.store, command), /unavailable/);
 });
+
+
+test('a new user message may repeat the text without replaying the old execution', async t => {
+  const f = fixture(t);
+  f.store.reconcile(() => false);
+  const review = await inspectRun(f.store, f.command);
+  const request = { ...f.request, id: review.continuationId, recoveryOf: f.request.id, recoveryReviewId: review.reviewId, queue: true };
+  assert.throws(() => f.store.accept({ ...request, prompt: '/approve' }), /current review/);
+  assert.throws(() => f.store.accept({ ...request, repoId: 'other' }), /current review/);
+  assert.equal(f.store.accept(request).duplicate, false);
+  assert.equal(f.store.accept(request).duplicate, true);
+  assert.equal(f.store.commands(conversationKey(request)).length, 2);
+  assert.equal(f.store.read(f.request.id).frames.at(-1)?.code, 'interrupted_unknown');
+});

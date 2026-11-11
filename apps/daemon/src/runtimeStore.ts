@@ -107,7 +107,7 @@ export class RuntimeStore {
         if (!review || review.reviewId !== request.recoveryReviewId || review.continuationId !== request.id ||
             source?.kind !== 'code' || conversationKey(source) !== conversationKey(request) ||
             this.read(source.id).frames.at(-1)?.code !== 'interrupted_unknown' ||
-            review.continuedAt || !request.prompt.trim() || request.prompt.trim().startsWith('/') || request.prompt.trim() === source.prompt.trim())
+            review.continuedAt || !request.prompt.trim() || request.prompt.trim().startsWith('/'))
           throw new Error('A current review is required before continuing this interrupted turn.');
         this.set('run-reviews', source.id, { ...review, continuedAt: new Date().toISOString(), instruction: request.prompt });
       }

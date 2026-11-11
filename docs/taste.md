@@ -178,6 +178,8 @@ Desktop worktree creation should match mobile: one click on the repository's plu
 
 The 11 November sidebar refinement places Close immediately before plus inside the repository row, sharing its hover background. Show worktree Archive and repository Close on hover or keyboard focus. Main offers Close only when no worktrees are open in that repository. Closing a repository hides it locally and preserves its conversations, running work and drafts; Open repository brings it back.
 
+Show the GitHub organization or owner's avatar beside each repository name, following the 11 November Conductor sidebar reference. Use the repository's actual GitHub remote, since configured repository labels can differ from the owner. Keep a folder fallback when no avatar is available.
+
 Use mobile's thinking-orb animations and activity wording in desktop chat too. The owner explicitly asked to preserve the mobile performance fix: animation frames must not trigger React renders.
 
 ## Desktop typography, 10 November 2026
@@ -226,3 +228,7 @@ Keep the composer's quiet rim unchanged when the input is active. The 11 Novembe
 Show attached screenshots as compact inline chips in the existing composer toolbar. Adding or removing images must not change the composer's height. Keep thumbnails, names and removal accessible, with horizontal overflow for multiple attachments.
 
 Messages sent while the conversation is idle go straight into chat, without briefly appearing in Up next during delivery or startup. Keep the queue for follow-ups behind unfinished work and messages explicitly held by the computer.
+
+## Desktop interruption recovery, 11 November 2026
+
+Do not require a review popup or a special recovery instruction after a coding run is interrupted. Let the user send normally; attach the saved interruption context to the next turn and instruct the agent to check what already completed before acting. Keep one quiet history notice. Do not automatically replay the original request or release held follow-ups.

@@ -33,7 +33,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false;
-    let queueAction: unknown, freshStart = false;
+    let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
     const tools: ToolMark[] = [];
     let provider = run.handoff?.to ?? fallback;
@@ -62,7 +62,11 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (frame.type === 'done') { text = typeof frame.text === 'string' ? frame.text : text; state = 'done'; freshStart = frame.freshStart === true; pending.clear(); }
       if (frame.type === 'error') {
         state = 'failed'; failure = typeof frame.message === 'string' ? frame.message : 'This turn could not finish.';
-        if (frame.code === 'interrupted_unknown' && !run.reviewedContinuationId) reviewRequestId = run.requestId;
+        if (frame.code === 'interrupted_unknown') {
+          interrupted = true;
+          failure = 'This run was interrupted. Some changes may already be complete.';
+          if (!run.reviewedContinuationId) reviewRequestId = run.requestId;
+        }
         pending.clear();
       }
       if (frame.type === 'cancelled') { state = 'cancelled'; queueAction = frame.queueAction; pending.clear(); }
@@ -91,8 +95,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (state === 'running') { activeId = run.requestId; activity = progress; status = pending.size ? 'needs-approval' : 'running'; }
       approvals.push(...pending.values());
     } else if (!activeId) {
-      status = state === 'failed' ? 'failed' : state === 'cancelled' ? 'interrupted' : 'idle';
-      error = failure;
+      status = interrupted || state === 'cancelled' ? 'interrupted' : state === 'failed' ? 'failed' : 'idle';
+      error = interrupted ? undefined : failure;
     }
   }
   if (queue.length && !activeId && !queuePaused) status = 'running';
