@@ -81,6 +81,44 @@ test('a turn can add variables to the agent environment without replacing it', (
   assert.equal(options.env?.PATH, process.env.PATH);
 });
 
+test('coding loads inherited MCP alongside Lucidity without auto-approving third-party tools', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-claude-coding-mcp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, 'mcp.json');
+  const lucidity = { command: process.execPath, args: ['/fixture/mcp.js'] };
+  writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity } }));
+  for (const permissionMode of ['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const) {
+    const options = claudeAgentOptions({ userPrompt: 'Use my connectors', permissionMode,
+      mcp: { configPath, allowedTools: ['mcp__lucidity__*'] } });
+    assert.equal(options.strictMcpConfig, false);
+    assert.deepEqual(options.settingSources, ['user', 'project', 'local']);
+    assert.deepEqual(options.mcpServers, { lucidity });
+    assert.deepEqual(options.allowedTools, ['mcp__lucidity__*']);
+  }
+  for (const approved of [false, true]) {
+    let tool: string | undefined;
+    const options = claudeAgentOptions({ userPrompt: 'Use connector', permissionMode: 'default',
+      onApproval: async request => { tool = request.toolName; return approved; } });
+    const decision = await options.canUseTool!('mcp__figma__edit', { file: 'fixture' }, {
+      signal: new AbortController().signal, toolUseID: 'connector-tool', requestId: 'connector-approval',
+    });
+    assert.equal(tool, 'mcp__figma__edit');
+    assert.equal(decision?.behavior, approved ? 'allow' : 'deny');
+  }
+});
+
+test('Claude keeps inherited connectors isolated outside writable coding', () => {
+  for (const policy of [
+    {},
+    { permissionMode: 'plan' as const },
+    { permissionMode: 'auto' as const, readTools: [] },
+    { permissionMode: 'auto' as const, noTools: true },
+    { isolateContext: true, noTools: true },
+  ]) {
+    assert.equal(claudeAgentOptions({ userPrompt: 'Scoped request', ...policy }).strictMcpConfig, true);
+  }
+});
+
 test('companion policy cannot regain shell or subagents, and approvals default to deny', async () => {
   const options = claudeAgentOptions({ userPrompt: 'hello' });
   assert.deepEqual(options.settingSources, []);

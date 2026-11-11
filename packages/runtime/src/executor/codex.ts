@@ -16,6 +16,7 @@ import {
   type RpcMessage,
 } from './codexRpc.js';
 import { LiveTurns, abortError } from './liveTurns.js';
+import { inheritsCodingIntegrations } from './integrations.js';
 import {
   CodexSessions,
   codexBindingFingerprint,
@@ -61,18 +62,18 @@ function userInput(
   ];
 }
 
-/** Override inherited tool integrations before starting any thread. */
+/** Keep coding integrations; isolate companion and scoped runs. */
 export function codexRunConfig(
   input: ExecutorRunInput,
   inherited: Record<string, unknown>,
 ): NonNullable<ThreadStartParams['config']> {
+  const inheritIntegrations = inheritsCodingIntegrations(input);
   const config: NonNullable<ThreadStartParams['config']> = {
     'features.shell_tool': !!input.permissionMode && !input.noTools,
-    'features.apps': false,
+    ...(!inheritIntegrations ? { 'features.apps': false, 'features.plugins': false } : {}),
     'features.multi_agent': false,
     'features.multi_agent_v2': false,
-    // Keep inherited integrations outside Lucidity's permission surface disabled.
-    'features.plugins': false,
+    // These native capabilities still need their own Lucidity interaction support.
     'features.browser_use': false,
     'features.browser_use_external': false,
     'features.browser_use_full_cdp_access': false,
@@ -91,7 +92,7 @@ export function codexRunConfig(
     model_provider: 'openai',
   };
   // config/read expands optional fields to null; those cannot round-trip to TOML.
-  // Disable inherited entries with their transport only, without copying defaults.
+  // Preserve coding server policy and transport, omitting absent optional fields.
   const serversConfig: Record<
     string,
     {
@@ -103,8 +104,9 @@ export function codexRunConfig(
   for (const [name, raw] of Object.entries(
     (inherited.mcp_servers ?? {}) as Record<string, Record<string, unknown>>,
   )) {
-    serversConfig[name] =
-      typeof raw.url === 'string'
+    serversConfig[name] = inheritIntegrations
+      ? JSON.parse(JSON.stringify(raw, (_key, value) => value ?? undefined))
+      : typeof raw.url === 'string'
         ? { url: raw.url, enabled: false }
         : {
             command:
@@ -117,12 +119,14 @@ export function codexRunConfig(
     config.web_search = input.readTools.includes('WebSearch')
       ? 'live'
       : 'disabled';
-  config.plugins = Object.fromEntries(
-    Object.keys((inherited.plugins ?? {}) as object).map((name) => [
-      name,
-      { enabled: false },
-    ]),
-  );
+  if (!inheritIntegrations) {
+    config.plugins = Object.fromEntries(
+      Object.keys((inherited.plugins ?? {}) as object).map((name) => [
+        name,
+        { enabled: false },
+      ]),
+    );
+  }
   if (input.noTools) config.web_search = 'disabled';
   if (input.isolateContext) {
     if (input.resume || input.permissionMode || input.readTools?.length || input.allowedTools?.length || (!input.noTools && !input.mcp))

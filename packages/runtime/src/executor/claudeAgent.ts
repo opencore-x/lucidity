@@ -19,6 +19,7 @@ import {
 import { stripUnsafeEnv } from './claudeCode.js';
 import { AsyncQueue } from './asyncQueue.js';
 import { LiveTurns } from './liveTurns.js';
+import { inheritsCodingIntegrations } from './integrations.js';
 import type {
   AgentExecutor,
   ExecutorRunInput,
@@ -109,7 +110,7 @@ export function claudeAgentOptions(
       input.permissionMode && !input.readTools
         ? ['user', 'project', 'local']
         : [],
-    strictMcpConfig: true,
+    strictMcpConfig: !inheritsCodingIntegrations(input),
     mcpServers,
     permissionMode: input.permissionMode ?? 'default',
     allowDangerouslySkipPermissions:
