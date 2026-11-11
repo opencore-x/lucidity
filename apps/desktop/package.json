@@ -15,6 +15,7 @@
     "test:composer": "node --import tsx scripts/composer-check.mjs",
     "test:sidebar": "node --import tsx scripts/sidebar-check.mjs",
     "test:personal": "node --import tsx scripts/personal-check.mjs",
+    "test:keyboard": "node scripts/keyboard-check.mjs",
     "package": "node scripts/package.mjs"
   },
   "devDependencies": {
