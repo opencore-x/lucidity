@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { hostname } from 'node:os';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
+import { TaskService, taskMethods } from './taskService.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 
@@ -44,6 +45,7 @@ const icon = path.join(__dirname, process.platform === 'win32' ? '../assets/icon
 let window: BrowserWindow | undefined;
 let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
+let tasks: TaskService;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -237,6 +239,7 @@ app.whenReady().then(async () => {
       if (method === 'chooseRepository') return openRepository();
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
+      if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
       if (typeof method !== 'string' || !rendererMethods.has(method))
         throw new Error('Unsupported desktop operation.');
       return callHost(method, input);
@@ -293,6 +296,13 @@ app.whenReady().then(async () => {
     });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized());
+    tasks = new TaskService({
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      session: () => {
+        const accountId = connection.view.account?.id, credential = connection.auth.credential;
+        return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
+      },
+    });
     await connection.start();
     await createWindow();
   } catch (error) {
