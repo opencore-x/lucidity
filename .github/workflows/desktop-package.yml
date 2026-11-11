@@ -9,11 +9,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   package:
+    # Never execute fork PR code on the local build machine.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, windows-latest]
-    runs-on: ${{ matrix.os }}
+        os: [mac-mini, windows-latest]
+    runs-on: ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted","macOS","ARM64","lucidity-mac-mini"]') || matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

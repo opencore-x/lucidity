@@ -556,16 +556,23 @@ export class RemoteWorkbench {
       }
     } else if (method === 'steer') {
       this.requireControl(entry);
-      const view = this.project(entry), text = typeof args.text === 'string' ? args.text.trim() : '';
+      const view = this.project(entry);
+      let text = typeof args.text === 'string' ? args.text.trim() : '';
+      const parsed = CodeRequestSchema.shape.images.safeParse(args.images);
+      if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
+      const images = parsed.data?.length ? parsed.data : undefined;
       if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('steer'))
         throw new Error('Steering is unavailable on your paired computer.');
+      if (images && !this.connection.view.presence?.runtime?.features.includes('steer-images'))
+        throw new Error('Update Lucidity on your paired computer to send images to a running turn. Press Enter to queue them meanwhile.');
       if (!view.activeId || view.reviewRequestId) throw new Error('There is no running turn to steer. Press Enter to send a new message.');
+      if (!text && images) text = 'Please look at the attached images.';
       if (!text || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
       if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
       const id = uuidv7(), targetId = view.activeId;
       this.queueControls.add(entry);
       try {
-        const response = await this.request({ id, kind: 'steer', targetId, prompt: text });
+        const response = await this.request({ id, kind: 'steer', targetId, prompt: text, ...(images ? { images } : {}) });
         if (response.kind !== 'control' || !response.accepted)
           throw new Error(response.kind === 'control' ? response.message ?? 'This turn cannot accept a correction now.' : 'Unexpected steering response.');
         const run = entry.runs.get(targetId)!;
@@ -609,6 +616,11 @@ export class RemoteWorkbench {
         const response = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),
           action: method === 'steerQueued' ? 'steer' : 'cancel', ...(method === 'steerQueued' ? { activeId: view.activeId } : {}) });
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
+        if (method === 'steerQueued' && view.activeId) {
+          const run = entry.runs.get(view.activeId);
+          const prompt = view.queue.find(item => item.id === args.promptId);
+          if (run && prompt) entry.runs.set(view.activeId, mergeRun(run, { ...run, steering: [{ id: prompt.id, prompt: prompt.text }] }));
+        }
         if (draft) {
           // An accepted withdrawal must return its draft even if history is unavailable.
           this.scheduleHistory(entry);

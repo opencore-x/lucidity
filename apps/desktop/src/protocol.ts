@@ -123,6 +123,7 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
+  windowState: { input: void; output: { fullscreen: boolean } };
   legacyList: { input: void; output: { candidates: DesktopImportCandidate[]; errors: string[] } };
   legacyImport: { input: NonNullable<WorkspaceCommand['desktopImport']>; output: { snapshot: Snapshot; workspaceId: string; sourceId: string; notices: string[] } };
   connection: { input: void; output: ConnectionView };
@@ -193,7 +194,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     output: Snapshot;
   };
   send: { input: { workspaceId: string; text: string; images?: HarnessImage[] }; output: Snapshot };
-  steer: { input: { workspaceId: string; text: string }; output: Snapshot };
+  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[] }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
   approve: {
     input: { workspaceId: string; approvalId: string; allow: boolean };
@@ -248,6 +249,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
 }
 export type RequestMethod = keyof Requests;
 export type HostEvent =
+  | { type: 'windowState'; fullscreen: boolean }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'prepareClose' }

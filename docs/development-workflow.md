@@ -38,6 +38,42 @@ base or a release-version/config change require a new candidate run. Never
 substitute old feature-PR results. Retarget any pre-existing feature PRs from
 `main` to `dev` and confirm their diff before merging.
 
+## Mac builds: local Mac mini only
+
+GitHub-hosted macOS runners are prohibited. All Mac jobs (desktop packaging,
+watch, keyboard, sync pilots/full app, npm speech packaging and install checks)
+target `[self-hosted, macOS, ARM64, lucidity-mac-mini]`. Linux and Windows jobs
+retain their existing runners. There is no hosted Mac fallback or runner-choice
+input. `.github/runner-policy.test.mjs` checks for hosted Mac labels in workflows.
+
+The labels describe the required local runner, not proof it has been installed.
+Registering a runner is a separate setup operation. Until a matching runner is
+online, Mac jobs wait and cannot satisfy the release gate. Use a dedicated build
+account and checkout on the Mac mini; do not attach an unattended runner to the
+interactive development account with its personal credentials. Reusable Mac
+jobs reject fork PRs. Review same-repository code before sending it to the runner.
+GitHub documents [self-hosted runner routing and queueing](https://docs.github.com/en/actions/reference/runners/self-hosted-runners).
+
+For local diagnostics, run the existing recipes on the Mac mini:
+
+- Desktop: `pnpm --filter @lucidity/shared build`, then
+  `pnpm --filter @lucidity/desktop check-types`, `test` and `package`.
+  `.github/workflows/desktop-package.yml` also contains the packaged-launch and
+  OS credential-encryption checks.
+- Watch: `swift test --package-path apps/mobile/watch` and
+  `swift test --package-path apps/mobile/modules/quick-capture`, followed by the
+  watch simulator typecheck in `.github/workflows/watch-capture.yml`.
+- iOS keyboard, sync pilot and full app: use their workflow build/simulator
+  commands in a disposable checkout; they generate native projects and fixtures.
+- npm: follow [the local package recipe](../npm/README.md#building-a-release),
+  including the Apple Silicon speech helper for publication.
+
+These commands do not publish or replace exact-candidate prerelease evidence.
+Keep required checks and receipts intact; offline runners or exhausted Actions
+credits must block promotion rather than turn required Mac checks into skips.
+Existing remote branches keep their old workflows until this change reaches
+those refs. Do not dispatch or rerun an older revision with hosted Mac labels.
+
 ## Promotion commands for humans and AI agents
 
 After permission to publish/merge, first merge the reviewed feature PRs into

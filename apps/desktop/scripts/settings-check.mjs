@@ -84,5 +84,5 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
     await button('Discard'); await confirm('Discard changes'); await until(() => evaluate(`!document.querySelector('.settings-save-bar')`));
   }
   await click('.settings-back'); await until(() => evaluate(`!document.querySelector('.settings-page')`));
-  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Keep this Code draft');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
 }

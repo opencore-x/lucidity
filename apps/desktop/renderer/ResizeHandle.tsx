@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useRef, type PointerEvent } from 'react';
 export function ResizeHandle({
   direction,
   label,
@@ -16,7 +16,14 @@ export function ResizeHandle({
   onChange: (value: number) => void;
   reverse?: boolean;
 }) {
+  const drag = useRef<{ pointerId: number; origin: number; value: number } | undefined>(undefined);
   const clamp = (next: number) => Math.min(max, Math.max(min, next));
+  const finish = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointerId !== event.pointerId) return;
+    drag.current = undefined;
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+  };
   return (
     <div
       role="separator"
@@ -28,25 +35,25 @@ export function ResizeHandle({
       aria-valuenow={value}
       className={`resize-handle ${direction}`}
       onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary || drag.current) return;
         event.preventDefault();
-        const target = event.currentTarget;
-        target.setPointerCapture(event.pointerId);
-        const origin =
-          direction === 'horizontal' ? event.clientX : event.clientY;
-        const move = (next: PointerEvent) => {
-          const point =
-            direction === 'horizontal' ? next.clientX : next.clientY;
-          onChange(clamp(value + (point - origin) * (reverse ? -1 : 1)));
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = {
+          pointerId: event.pointerId,
+          origin: direction === 'horizontal' ? event.clientX : event.clientY,
+          value,
         };
-        const done = () => {
-          target.removeEventListener('pointermove', move);
-          target.removeEventListener('pointerup', done);
-          target.removeEventListener('pointercancel', done);
-        };
-        target.addEventListener('pointermove', move);
-        target.addEventListener('pointerup', done);
-        target.addEventListener('pointercancel', done);
       }}
+      onPointerMove={(event) => {
+        const active = drag.current;
+        if (!active || active.pointerId !== event.pointerId) return;
+        if (!(event.buttons & 1)) { finish(event); return; }
+        const point = direction === 'horizontal' ? event.clientX : event.clientY;
+        onChange(clamp(active.value + (point - active.origin) * (reverse ? -1 : 1)));
+      }}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+      onLostPointerCapture={finish}
       onKeyDown={(event) => {
         if (
           !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(

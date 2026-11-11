@@ -111,3 +111,50 @@ test('accepted steering survives stale history without duplicate user messages',
   const merged = mergeRun(mergeRun(steered, active), steered);
   assert.equal(conversationView('workspace', [merged]).messages.filter(m => m.text === 'Keep the existing component').length, 1);
 });
+
+test('accepted steering freezes prior output and streams below the instruction through refresh and completion', () => {
+  let current = mergeRun(undefined, run([
+    { seq: 1, type: 'delta', text: 'Before correction.' },
+    { seq: 2, type: 'tool_call', phase: 'start', name: 'Read' },
+  ]));
+  current = mergeRun(current, { ...current, steering: [{ id: second, prompt: 'Use blue' }] });
+  const before = conversationView('workspace', [current]).messages;
+  assert.deepEqual(before.map(m => m.text), ['Started on mobile', 'Before correction.', 'Use blue', '']);
+  assert.equal(before[1].live, false);
+  assert.equal(before.at(-1)?.live, true);
+  current = mergeRun(current, run([
+    { seq: 3, type: 'delta', text: 'Applying blue.' },
+    { seq: 4, type: 'tool_call', phase: 'start', name: 'Edit' },
+  ]));
+  const view = conversationView('workspace', [current]);
+  assert.deepEqual(view.messages.map(m => m.text), ['Started on mobile', 'Before correction.', 'Use blue', 'Applying blue.']);
+  assert.deepEqual(view.messages.at(-1)?.tools, [{ name: 'Edit', afterChars: 'Applying blue.'.length }]);
+  const stale = { ...run([{ seq: 1, type: 'delta', text: 'Before correction.' }]), steering: [{ id: second, prompt: 'Use blue' }] };
+  assert.deepEqual(conversationView('workspace', [mergeRun(current, stale)]).messages, view.messages);
+  current = mergeRun(current, run([{ seq: 5, type: 'done', text: 'Blue is ready.' }], true));
+  assert.deepEqual(conversationView('workspace', [current]).messages.map(m => m.text),
+    ['Started on mobile', 'Before correction.', 'Use blue', 'Blue is ready.']);
+  assert.equal(conversationView('workspace', [current]).messages.some(m => m.live), false);
+});
+
+test('durable boundaries restore multiple instructions and remove the steered queue copy', () => {
+  const third = '01900000-0000-7000-8000-000000000003';
+  const current = { ...run([
+    { seq: 1, type: 'delta', text: 'One' }, { seq: 2, type: 'delta', text: 'Two' },
+    { seq: 3, type: 'delta', text: 'Three' },
+  ]), steering: [{ id: second, prompt: 'First correction', afterSeq: 1 }, { id: third, prompt: 'Second correction', afterSeq: 2 }] };
+  const queued = { ...run([{ seq: 1, type: 'cancelled', queueAction: 'steer' }], true), requestId: second, prompt: 'First correction' };
+  const view = conversationView('workspace', [queued, current]);
+  assert.deepEqual(view.messages.map(m => m.text), ['Started on mobile', 'One', 'First correction', 'Two', 'Second correction', 'Three']);
+  assert.equal(view.messages.filter(m => m.live).length, 1);
+  assert.equal(new Set(view.messages.map(m => m.id)).size, view.messages.length);
+});
+
+test('steering before output and multiple instructions at one boundary produce no empty old replies', () => {
+  const current = { ...run([{ seq: 1, type: 'delta', text: 'Response' }]), steering: [
+    { id: 'a', prompt: 'First', afterSeq: 0 }, { id: 'b', prompt: 'Second', afterSeq: 0 },
+  ] };
+  assert.deepEqual(conversationView('workspace', [current]).messages.map(m => m.text), ['Started on mobile', 'First', 'Second', 'Response']);
+  const failed = mergeRun(current, run([{ seq: 2, type: 'error', message: 'Failed' }], true));
+  assert.equal(conversationView('workspace', [failed]).messages.some(m => m.live), false);
+});

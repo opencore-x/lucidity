@@ -120,3 +120,14 @@ test('failed initial evidence write prevents provider execution', async (t) => {
   f.logs.runtime.set = () => { throw new Error('disk full'); };
   await assert.rejects(async () => { for await (const _ of executor.runStream({ requestId: f.request.id, userPrompt: 'edit' })) {} }, /disk full/);
 });
+
+
+test('image steering reaches the provider through every production wrapper', async () => {
+  const calls: unknown[] = [];
+  const executor = new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor({
+    ...neverRun, steer: async (...args) => { calls.push(args); },
+  }, 'codex'), 'codex', new ExecutionOwnership()));
+  const images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+  await executor.steer('active', 'Look here', images);
+  assert.deepEqual(calls, [['active', 'Look here', images]]);
+});

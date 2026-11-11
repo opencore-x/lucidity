@@ -191,6 +191,8 @@ Teams from mobile is a proposal, not approved implementation.
 
 Use a distinctly darker inset background behind the mode buttons, following the Affinity reference. Keep an even inset and rounded outer and button corners. Add vertical three dots just outside the group for a dropdown that can grow with future options.
 
+In macOS fullscreen, keep the Code / Tasks / Notes switcher at the left edge with the normal toolbar inset. Reserve space for the window controls only outside fullscreen.
+
 Use Geist for the interface and Geist Mono for code, diffs, chat code and terminals. The owner approved this pair after comparing Conductor's live Geist Mono setting and its bundled Geist font. Brighten file-tree and tab labels and enlarge small supporting text while retaining charcoal surfaces, violet accents and the frosted sidebar. Compare both apps at 130% zoom before increasing overall sizes; keep the editor's 14px size and the compact header hierarchy. Bundle fonts locally, including real italics, so the appearance does not depend on installed fonts or an external font service.
 
 **11 November settings:** offer DM Sans as another desktop interface font alongside Geist, with the choice beside themes in Appearance. Use Conductor's category sidebar and aligned settings rows for the full settings page, and expose the shared iPhone Computer settings through the same daemon configuration.
@@ -199,9 +201,11 @@ Use Geist for the interface and Geist Mono for code, diffs, chat code and termin
 
 **11 November desktop aurora:** bring the mobile coding aurora to desktop for active work, archiving, and new-worktree creation/setup. Keep the mobile green/teal/indigo, red, and gold variants, scoped to the selected conversation and its actual operation state.
 
-Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet and reveal secondary actions on hover or keyboard focus without moving the text or composer.
+**11 November user messages:** use the supplied iOS chat screenshot as the desktop user-bubble reference. Remove the light left accent edge. Use left-aligned, rounded translucent bubbles with a quiet surrounding rim; short messages fit their text and longer messages wrap within the conversation width. Keep assistant replies unboxed and retain a solid accessibility fallback.
 
-**11 November header simplification:** move both sidebar toggles to the right edge of the middle section's toolbar. The owner flagged the repository/worktree breadcrumb as clutter and asked whether it is needed. The implementation removes it from the top bar and shows the worktree name in the conversation tab when the left sidebar is hidden, with repository and branch details in its tooltip. This supersedes the earlier breadcrumb and header-toggle placement.
+Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet. The first queued message retains the hover background, including when it is the only message. The later 11 November correction hides actions on every row until hover or keyboard focus, without moving the text or composer. Add a thin, subtle separator between messages, with no extra separator for a single message. Limit each message preview to two lines.
+
+**11 November header simplification:** move both sidebar toggles to the right edge of the middle section's toolbar. The owner flagged the repository/worktree breadcrumb as clutter and asked whether it is needed. The implementation removes it from the top bar. The conversation tab now shows the repository and Main/worktree name whether the sidebar is open or hidden, with branch details in its tooltip. This replaces the unhelpful “Conversation” label and supersedes the earlier breadcrumb and header-toggle placement.
 
 Use brighter, semibold conversation names to signal work or attention in the left sidebar, following Conductor's quieter treatment. Replace status dots and the inline attention badge with that text emphasis, including collapsed repository groups. Keep the exact run state available in tooltips and accessible labels.
 
@@ -225,7 +229,7 @@ Use medium (500) Geist for composer input and queued-message text, one step heav
 
 Keep the composer's quiet rim unchanged when the input is active. The 11 November correction removes the surrounding focus outline; individual toolbar controls retain their keyboard focus indicators.
 
-Show attached screenshots as compact inline chips in the existing composer toolbar. Adding or removing images must not change the composer's height. Keep thumbnails, names and removal accessible, with horizontal overflow for multiple attachments.
+Show attached screenshots as boxy chips inline at the cursor in the message text, following the 11 November Conductor screenshot. Use a file-image icon and the full filename, without thumbnails or filename truncation. Text can appear before and after each chip. Keep the model controls below; let chips wrap with the text inside the bounded input instead of adding a separate attachment row. Keep removal and keyboard editing accessible.
 
 Messages sent while the conversation is idle go straight into chat, without briefly appearing in Up next during delivery or startup. Keep the queue for follow-ups behind unfinished work and messages explicitly held by the computer.
 

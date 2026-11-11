@@ -47,7 +47,7 @@ test('overviews use completed history, accepted corrections and the current Main
     registry.recordOverviewSteering(request.id, 'correction', 'Keep the height');
     const history = await registry.command({ action: 'history', repoId: 'repo', checkout: true });
     assert.deepEqual(history.runs?.find(run => run.requestId === request.id)?.steering,
-      [{ id: 'correction', prompt: 'Keep the height' }]);
+      [{ id: 'correction', prompt: 'Keep the height', afterSeq: f.store.status(request.id).maxSeq }]);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
     f.store.append(request.id, { type: 'done', text: 'Spacing changed.' });
     f.store.accept({ ...request, id: uuidv7(), workerId: uuidv7(), prompt: 'Other worktree' });
@@ -571,5 +571,30 @@ test('a long follow-up queue cannot hide the active turn and its pending approva
     assert.ok(history.nextBefore);
     const older = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true, before: history.nextBefore });
     assert.equal(older.runs?.length, 6, 'older pagination retains its existing boundary');
+  } finally { f.close(); }
+});
+
+test('steering history retains acknowledgement boundaries across later output and retries', async () => {
+  const f = fixture();
+  try {
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
+      repoId: 'repo', prompt: 'Start', stream: true };
+    f.store.accept(request);
+    const before = f.store.append(request.id, { type: 'delta', text: 'Before' });
+    f.registry.recordOverviewSteering(request.id, 'correction', 'Change it');
+    f.store.append(request.id, { type: 'delta', text: 'After' });
+    f.registry.recordOverviewSteering(request.id, 'correction', 'Change it');
+    const queued = { ...request, id: uuidv7(), prompt: 'Queued correction' };
+    f.store.accept(queued);
+    const boundary = f.store.status(request.id).maxSeq;
+    f.registry.recordQueuedSteering(request.id, queued.id);
+    f.store.append(request.id, { type: 'done', text: 'Finished' });
+    f.registry.recordQueuedSteering(request.id, queued.id);
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
+    const history = await restored.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.deepEqual(history.runs?.find(run => run.requestId === request.id)?.steering, [
+      { id: 'correction', prompt: 'Change it', afterSeq: before.seq },
+      { id: queued.id, prompt: 'Queued correction', afterSeq: boundary },
+    ]);
   } finally { f.close(); }
 });

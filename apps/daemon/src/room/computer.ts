@@ -61,7 +61,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.models ? ['models'] : []),
       ...(opts.usage ? ['usage'] : []),
       ...(opts.commands ? ['commands'] : []),
-      ...(opts.controls ? ['permission', 'steer'] : []),
+      ...(opts.controls ? ['permission', 'steer', 'steer-images'] : []),
       ...(opts.codeHandler ? ['code', 'file-attachments', 'coding-activity'] : []),
       ...(opts.progressChecks ? ['progress-check'] : []),
       ...(opts.workspaces ? ['workspaces', 'checkout-history', 'repo-settings', 'worktree-delete', 'workspace-models'] : []),

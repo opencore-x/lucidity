@@ -42,7 +42,7 @@ export class DurableTurnQueue {
       admission?: WorkAdmission;
       sendRaw: (frame: unknown) => void;
       execute: (request: Request) => Promise<void>;
-      steer?: (targetId: string, prompt: string) => Promise<void>;
+      steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
     },
   ) {
     this.unsubscribeResume = deps.admission?.onResume(() => this.wake());
@@ -339,7 +339,7 @@ export class DurableTurnQueue {
       throw new Error('This message has already started or left the queue.');
     if (action === 'steer') {
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');
-      if (entry.request.images?.length || (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length)))
+      if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length))
         throw new Error('Attachments must run as a separate turn.');
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');
@@ -355,7 +355,7 @@ export class DurableTurnQueue {
         );
       this.save({ ...entry, state: 'steering' });
       try {
-        await this.deps.steer(activeId, entry.request.prompt);
+        await this.deps.steer(activeId, entry.request.prompt, entry.request.images);
       } catch (error) {
         this.save(entry);
         this.wake();

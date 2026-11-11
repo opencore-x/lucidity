@@ -45,6 +45,7 @@ import remarkGfm from 'remark-gfm';
 import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
+import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
 import { SearchPanel } from './SearchPanel';
@@ -248,6 +249,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         : current,
     );
   const [ready, setReady] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
   const [error, setError] = useState('');
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
@@ -314,7 +316,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const latestUI = useRef(ui);
   const navigationRestored = useRef(false);
   latestUI.current = ui;
-  const textarea = useRef<HTMLTextAreaElement>(null);
+  const textarea = useRef<ComposerEditorHandle>(null);
   const messagesEnd = useRef<HTMLDivElement>(null);
   const chatDock = useRef<HTMLDivElement>(null);
   const [chatDockHeight, setChatDockHeight] = useState(0);
@@ -376,7 +378,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       );
       return;
     }
+    let windowStateChanged = false;
     const unsubscribe = api.subscribe((event) => {
+      if (event.type === 'windowState') { windowStateChanged = true; setFullscreen(event.fullscreen); }
       if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
       if (event.type === 'hostError') setError(event.message);
@@ -395,13 +399,16 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           }
         })();
     });
+    void api.request('windowState', undefined).then(state => {
+      if (!windowStateChanged) setFullscreen(state.fullscreen);
+    }).catch(() => {});
     void act(async () => {
       await initializeBuffers(setError);
       const state = await api.request('snapshot', undefined);
       setSnapshot(state);
       setReady(true);
     });
-    return unsubscribe;
+    return () => { windowStateChanged = true; unsubscribe(); };
   }, []);
   useEffect(() => {
     if (!ready || !snapshot?.workspaces.length || navigationRestored.current) return;
@@ -692,10 +699,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     const draft = ui.drafts[id] || '';
     const attached = attachments[id];
     const attachedImages = images[id] ?? [];
-    if (steer && attachedImages.length) {
-      setError('Images need a separate turn. Press Enter to queue this message with its images.');
-      return;
-    }
     if (!draft.trim() && !attachedImages.length) return;
     const text = attached
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
@@ -703,10 +706,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     followChat.current = true;
     sending.current = true;
     setBusy(true);
-    const state = await act(() =>
-      steer ? api.request('steer', { workspaceId: id, text }) : api.request('send', { workspaceId: id, text,
-        images: attachedImages.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })) }),
-    );
+    const input = { workspaceId: id, text,
+      images: attachedImages.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })) };
+    const state = await act(() => steer ? api.request('steer', input) : api.request('send', input));
     if (state) {
       setSnapshot(state);
       setUI((current) => ({
@@ -717,7 +719,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         },
       }));
       setAttachments((current) => ({ ...current, [id]: undefined }));
-      setImages(current => ({ ...current, [id]: (current[id] ?? []).filter(image => !attachedImages.includes(image)) }));
+      setImages(current => ({ ...current, [id]: (current[id] ?? []).filter(image => !attachedImages.some(sent => sent.id === image.id)) }));
     }
     sending.current = false;
     setBusy(false);
@@ -754,7 +756,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           '--terminal-height': `${ui.terminalHeight}px`,
         } as React.CSSProperties
       }
-      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''} ${ui.left ? '' : 'sidebar-collapsed'}`}
+      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''} ${fullscreen ? 'fullscreen' : ''} ${ui.left ? '' : 'sidebar-collapsed'}`}
     >
       <header className="titlebar">
         <div className="titlebar-sidebar">
@@ -855,7 +857,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     title={`${repositoryName(ws)} / ${worktreeName(ws)} · ${changes?.branch || ws.branch}`}
                     onClick={showConversation}
                   >
-                    <MessageSquare size={13} /><span>{ui.left ? 'Conversation' : worktreeName(ws)}</span>
+                    <MessageSquare size={13} /><span>{repositoryName(ws)} / {worktreeName(ws)}</span>
                     {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
                   </button>
                   {diff && (
@@ -1381,35 +1383,17 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           </IconButton>
                         </div>
                       )}
-                      <textarea
-                        ref={textarea}
-                        readOnly={editingQueueWorkspace === ws.id}
-                        aria-label="Message the agent"
-                        placeholder={
-                          working
-                            ? 'Add a follow-up…'
-                            : 'Ask, build, or explore…'
-                        }
-                        value={ui.drafts[ws.id] || ''}
-                        onChange={(event) =>
-                          setUI((current) => ({
-                            ...current,
-                            drafts: {
-                              ...current.drafts,
-                              [ws.id]: event.target.value,
-                            },
-                          }))
-                        }
-                        onKeyDown={(event) => {
-                          if (
-                            event.key === 'Enter' &&
-                            !event.shiftKey &&
-                            !event.nativeEvent.isComposing
-                          ) {
-                            event.preventDefault();
-                            void send((event.metaKey || event.ctrlKey) && !!ws.hasActiveTurn);
-                          }
+                      <ComposerEditor key={ws.id} ref={textarea}
+                        value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
+                        readOnly={editingQueueWorkspace === ws.id} busy={busy}
+                        placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
+                        onChange={(text, nextImages) => {
+                          setUI(current => current.drafts[ws.id] === text ? current : {
+                            ...current, drafts: { ...current.drafts, [ws.id]: text },
+                          });
+                          setImages(current => ({ ...current, [ws.id]: nextImages }));
                         }}
+                        onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
                       <div className="composer-actions">
                         <button
@@ -1422,18 +1406,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
                           <ChevronDown size={11} />
                         </button>
-                        {!!images[ws.id]?.length ? <div className="composer-images" role="group" aria-label="Attached images">
-                          {images[ws.id].map(image => <div className="composer-image" key={image.id} title={image.name}>
-                            <img src={`data:${image.mediaType};base64,${image.dataBase64}`} alt={image.name} />
-                            <span>{image.name}</span>
-                            <IconButton label={`Remove ${image.name}`} disabled={busy} onClick={() => {
-                              setImages(current => ({ ...current, [ws.id]: current[ws.id].filter(item => item.id !== image.id) }));
-                              textarea.current?.focus();
-                            }}>
-                              <X size={12} />
-                            </IconButton>
-                          </div>)}
-                        </div> : <div className="spacer" />}
+                        <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton
                             label="Stop agent"
@@ -1465,7 +1438,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       </div>
                     </div>
                     <div className="composer-footnote" role="status">
-                      <span>{preparingImages[ws.id] ? 'Preparing images…' : ws.composerNotice ?? (working ? 'Follow-ups wait for this turn to finish.' : '')}</span>
+                      <span>{preparingImages[ws.id] ? 'Preparing images…' : ws.composerNotice ?? ''}</span>
                     </div>
                   </div>
                 </div>

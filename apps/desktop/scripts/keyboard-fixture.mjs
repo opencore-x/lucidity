@@ -37,6 +37,7 @@ async function run() {
     ipcMain.handle('code:request', (_event, method, input) => {
       calls.push({ method, input });
       switch (method) {
+        case 'windowState': return { fullscreen: false };
         case 'connection': return connection;
         case 'snapshot': return snapshot;
         case 'files': return { paths: [...files.keys()], truncated: false };
@@ -70,9 +71,9 @@ async function run() {
       dispatched.push(command); window.webContents.send('code:event', { type: 'command', command });
     })));
     await window.loadURL(`http://127.0.0.1:${server.address().port}`);
-    await until(`!!document.querySelector('.composer textarea')`);
+    await until(`!!document.querySelector('.composer-editor')`);
     await until(`!!document.querySelector('.file-tree') || document.body.textContent.includes('a.txt')`);
-    await evaluate(`document.querySelector('.composer textarea').focus()`);
+    await evaluate(`document.querySelector('.composer-editor').focus()`);
     await window.webContents.insertText('chat draft');
     const open = async name => {
       menu('quickOpen');
@@ -100,7 +101,7 @@ async function run() {
     assert.equal(dispatched.filter(command => command === 'closeTab').length, 1, 'native Close Tab dispatches exactly once');
     menu('closeTab'); // Pinned conversation stays available; it does not quit or stop a turn.
     assert.equal(closed, false);
-    assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'chat draft');
+    assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'chat draft');
     menu('reopenTab');
     await until(`document.querySelector('.file-tab.active').title === 'a.txt' && !!document.querySelector('.file-tab.active .modified-dot')`);
     menu('save');
@@ -120,7 +121,7 @@ async function run() {
       menu('search');
       await until(`document.activeElement?.getAttribute('aria-label') === 'Search project contents'`);
       await window.webContents.insertText('needle');
-      await evaluate(`document.querySelector('.composer textarea').focus()`);
+      await evaluate(`document.querySelector('.composer-editor').focus()`);
     }
     await click('.mode-switcher button:nth-child(3)');
     await until(`!!document.querySelector('.note-list-item')`);

@@ -11,7 +11,13 @@ export function mergeRun(previous: ConversationRun | undefined, incoming: Worksp
   for (const frame of [...(previous?.frames ?? []), ...incoming.frames])
     if (Number.isSafeInteger(frame.seq) && Number(frame.seq) > 0) frames.set(Number(frame.seq), frame);
   const ordered = [...frames.entries()].sort(([a], [b]) => a - b).map(([, frame]) => frame);
-  const steering = [...new Map([...(previous?.steering ?? []), ...(incoming.steering ?? [])].map(item => [item.id, item])).values()];
+  const instructions = new Map((previous?.steering ?? []).map(item => [item.id, item]));
+  for (const item of incoming.steering ?? []) instructions.set(item.id, {
+    ...instructions.get(item.id), ...item,
+    afterSeq: item.afterSeq ?? instructions.get(item.id)?.afterSeq ??
+      Number(ordered.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0),
+  });
+  const steering = [...instructions.values()];
   return { ...previous, ...incoming, ...(steering.length ? { steering } : {}), prompt: incoming.prompt || previous?.prompt || '', frames: ordered,
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
 }
@@ -30,14 +36,29 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
   let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false;
+  const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false;
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
-    const tools: ToolMark[] = [];
+    let tools: ToolMark[] = [];
+    const segments: Message[] = [];
+    const fallbackSeq = Number(run.frames.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0);
+    const instructions = [...(run.steering ?? [])].sort((a, b) => (a.afterSeq ?? fallbackSeq) - (b.afterSeq ?? fallbackSeq));
+    let nextInstruction = 0;
     let provider = run.handoff?.to ?? fallback;
+    const splitBefore = (seq: number) => {
+      while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
+        const instruction = instructions[nextInstruction++];
+        if (text || tools.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
+          text, tools, provider, at: timestamp(run.requestId), live: false });
+        segments.push({ id: `${instruction.id}:user`, role: 'user', text: instruction.prompt, at: timestamp(instruction.id) });
+        text = ''; tools = [];
+      }
+    };
     for (const frame of run.frames) {
+      splitBefore(Number(frame.seq));
       if (typeof frame.sessionId === 'string') {
         resume = frame.sessionId;
         provider = sessionProvider(resume) ?? provider;
@@ -71,10 +92,11 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       }
       if (frame.type === 'cancelled') { state = 'cancelled'; queueAction = frame.queueAction; pending.clear(); }
     }
+    splitBefore(Infinity);
     if (run.terminated && (state === 'queued' || state === 'running')) {
       state = 'failed'; failure = 'This turn ended without a saved result. Review its work before continuing.';
     }
-    if (queueAction === 'cancel') continue;
+    if (queueAction === 'cancel' || (queueAction === 'steer' && anchored.has(run.requestId))) continue;
     const at = timestamp(run.requestId);
     if (run.handoff) messages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at });
     const waiting = state === 'queued' && !run.terminated;
@@ -84,12 +106,11 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       queuePaused ||= blocked;
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', text: run.prompt, at });
+      messages.push(...segments);
       if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
-      for (const instruction of run.steering ?? [])
-        messages.push({ id: `${instruction.id}:user`, role: 'user', text: instruction.prompt, at: timestamp(instruction.id) });
     }
     if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {
       if (state === 'running') { activeId = run.requestId; activity = progress; status = pending.size ? 'needs-approval' : 'running'; }

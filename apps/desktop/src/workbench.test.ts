@@ -43,10 +43,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdHistory: ((release: () => void) => void) | undefined;
   let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
-  let steeringAvailable = true, draftsAvailable = true;
+  let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', 'models', 'workspace-io', 'desktop-import', 'queue-control', ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', 'models', 'workspace-io', 'desktop-import', 'queue-control', ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -152,7 +152,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       }
       if (request.kind === 'steer') {
         const run = runs.get(request.targetId);
-        if (run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt }];
+        if (run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt, afterSeq: Number(run.frames.at(-1)?.seq ?? 0) }];
         reply({ kind: 'control', accepted: true });
       }
       if (request.kind === 'queue-control') {
@@ -195,6 +195,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     },
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
+    setImageSteeringAvailable: (value: boolean) => { imageSteeringAvailable = value; broadcast(presence(false)); },
     setSteeringAvailable: (value: boolean) => { steeringAvailable = value; broadcast(presence(false)); },
     failUnusedHistory: () => { failUnusedHistory = true; },
     holdAcceptance: () => { holdAcceptance = true; },
@@ -1033,7 +1034,11 @@ test('composer steering targets one active turn without adding executable work',
     const activeId = f.requests.find(r => r.kind === 'code')!.id;
     await d.workbench.call('send', { workspaceId, text: 'Later work' });
     const queue = structuredClone(d.current().queue);
+    f.append(String(activeId), { type: 'delta', text: 'Original progress' });
+    await until(() => d.current().messages.some(m => m.text === 'Original progress'));
     await d.workbench.call('steer', { workspaceId, text: 'Use the existing component' });
+    f.append(String(activeId), { type: 'delta', text: 'Corrected progress' });
+    await until(() => d.current().messages.some(m => m.text === 'Corrected progress'));
     assert.deepEqual(d.current().queue, queue);
     const correction = f.requests.find(r => r.kind === 'steer')!;
     assert.equal(correction.targetId, activeId);
@@ -1043,6 +1048,7 @@ test('composer steering targets one active turn without adding executable work',
     assert.equal(d.current().messages.filter(m => m.text === correction.prompt).length, 1);
     const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
     assert.equal(second.current().messages.filter(m => m.text === correction.prompt).length, 1, 'another client recovers the accepted instruction');
+    assert.deepEqual(second.current().messages.slice(-4).map(m => m.text), ['Current work', 'Original progress', correction.prompt, 'Corrected progress']);
     await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /Use on this device/);
   } finally { await f.close(); }
 });
@@ -1126,4 +1132,29 @@ for (const disconnect of [false, true]) test(`automatic recovery preserves an un
       assert.equal(f.requests.filter(request => request.kind === 'code').length, 1);
     }
   } finally { release?.(); await f.close(); }
+});
+
+
+test('composer image steering validates the host and preserves images including image-only input', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+    f.setImageSteeringAvailable(false);
+    await until(() => !d.client.presence?.runtime?.features.includes('steer-images'));
+    await assert.rejects(d.workbench.call('steer', { workspaceId, text: 'Look here', images }), /Update Lucidity/);
+    assert.equal(f.requests.filter(r => r.kind === 'steer').length, 0);
+    f.setImageSteeringAvailable(true);
+    await until(() => !!d.client.presence?.runtime?.features.includes('steer-images'));
+    await assert.rejects(d.workbench.call('steer', { workspaceId, text: 'Look here', images: Array(7).fill(images[0]) }), /6 supported images/);
+    for (const text of ['Look here', '']) await d.workbench.call('steer', { workspaceId, text, images });
+    const corrections = f.requests.filter(r => r.kind === 'steer');
+    assert.equal(corrections.length, 2);
+    assert.deepEqual(corrections.map(r => r.images), [images, images]);
+    assert.deepEqual(corrections.map(r => r.prompt), ['Look here', 'Please look at the attached images.']);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
+  } finally { await f.close(); }
 });

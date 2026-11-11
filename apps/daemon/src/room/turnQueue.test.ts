@@ -46,7 +46,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
   let phoneConnected = true;
   const gates = new Map<string, ReturnType<typeof deferred>>();
   const queues: DurableTurnQueue[] = [];
-  const create = (steer?: (id: string, prompt: string) => Promise<void>) => {
+  const create = (steer?: (id: string, prompt: string, images?: CodeRequest['images']) => Promise<void>) => {
     const queue = new DurableTurnQueue({
       dir: logs.queueDirectory(),
       logs,
@@ -257,13 +257,18 @@ test('steering owns the queued message even when the active turn finishes before
   try {
     const ack = deferred();
     let steeringCalls = 0;
-    const q = f.create(async () => {
+    const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+    const q = f.create(async (id, prompt, attached) => {
+      assert.equal(id, a.id);
+      assert.equal(prompt, b.prompt);
+      assert.deepEqual(attached, images);
       steeringCalls++;
       await ack.promise;
     });
     const a = request(),
       b = request(a.id),
       c = request(b.id);
+    b.images = images;
     const gate = deferred();
     f.gates.set(a.id, gate);
     q.enqueue(a);
@@ -294,7 +299,7 @@ test('steering owns the queued message even when the active turn finishes before
   }
 });
 
-test('rejected steering leaves the message queued in its original position', async () => {
+test('rejected image steering leaves the message and images queued in their original position', async () => {
   const f = fixture();
   try {
     const q = f.create(async () => {
@@ -302,12 +307,14 @@ test('rejected steering leaves the message queued in its original position', asy
     });
     const a = request(),
       b = request(a.id);
+    b.images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
     const gate = deferred();
     f.gates.set(a.id, gate);
     q.enqueue(a);
     q.enqueue(b);
     await until(() => f.calls.length === 1);
     await assert.rejects(q.control(b.id, 'steer', a.id), /turn ended/);
+    assert.deepEqual(q.draft(b.id).images, b.images);
     gate.resolve();
     await until(() => f.logs.read(b.id).terminated);
     assert.deepEqual(

@@ -107,7 +107,7 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Fetch.enable', {patterns: [{urlPattern: 'https://github.com/*', resourceType: 'Image'}, {urlPattern: 'https://avatars.githubusercontent.com/*', resourceType: 'Image'}]});
   await call('Page.navigate', { url: origin });
-  await until(() => evaluate(`Boolean(document.querySelector('.composer textarea'))`));
+  await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
   const click = async selector => {
     const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
     await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
@@ -129,7 +129,7 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.repository-group:nth-child(2) .repository-avatar svg'))`), true, 'local repository keeps its folder icon');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in journal"]'))`), true);
-  await hover('.composer textarea');
+  await hover('.composer-editor');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '0');
   const before = await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`);
   await hover(row);
@@ -147,7 +147,7 @@ try {
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await evaluate(`document.body.style.zoom = 1; document.querySelector('.workbench').style.setProperty('--sidebar-width', '250px')`);
-  await hover('.composer textarea');
+  await hover('.composer-editor');
   await evaluate(`document.querySelector('${row} .repository-toggle').focus()`);
   await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
   await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
@@ -157,12 +157,12 @@ try {
   await writeFile(path.join(output, 'repository-hover.png'), Buffer.from(image.data, 'base64'));
 
   // Closing a background project must not change the selected conversation or send a command.
-  await click('.composer textarea'); await call('Input.insertText', {text:'Retain this draft'});
+  await click('.composer-editor'); await call('Input.insertText', {text:'Retain this draft'});
   const count = commands.length;
   await click(action('Close Main in journal'));
   await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 1`));
   assert.equal(commands.length, count);
-  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Retain this draft');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
   await click(action('Close lucidity'));
   await until(() => evaluate(`Boolean(document.querySelector('.welcome'))`));
   await call('Page.reload');
@@ -171,8 +171,8 @@ try {
   await click(action('Open repository'));
   await until(() => evaluate(`Boolean(document.querySelector('.repository-results button'))`));
   await click('.repository-results button');
-  await until(() => evaluate(`Boolean(document.querySelector('.composer textarea'))`));
-  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Retain this draft');
+  await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
   assert.equal(await evaluate(`document.querySelectorAll('.repository-group').length`), 1);
   assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true, 'close preserves worktrees');
 
@@ -206,7 +206,7 @@ try {
   finishArchive(); finishArchive = undefined;
   await until(() => evaluate(`!document.querySelector(${JSON.stringify(archive)})`));
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), true);
-  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Retain this draft');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
   await click(action('New worktree in lucidity'));
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Worktree 2"]'))`));
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');

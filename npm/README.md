@@ -168,7 +168,7 @@ To publish an approved stable version from `main`, set its exact version explici
 gh workflow run npm-package.yml --ref main -f publish=true -f version=0.9.6
 ```
 
-Replace the example version with the new version in `npm/package.json`. Publication builds on Apple Silicon macOS so the archive includes speech support, checks global and local installs on all three platforms, then publishes that same archive from a separate job. The job rejects mismatched versions, changed archive bytes and missing speech files. Ordinary check runs and tag pushes do not publish. Merging the workflow does not release anything.
+Replace the example version with the new version in `npm/package.json`. Publication builds on the local Apple Silicon Mac mini (`self-hosted`, `macOS`, `ARM64`, `lucidity-mac-mini`) so the archive includes speech support, checks global and local installs on all three platforms, then publishes that same archive from a separate job. The job rejects mismatched versions, changed archive bytes and missing speech files. Ordinary check runs and tag pushes do not publish. Merging the workflow does not release anything.
 
 **One-time npm setup:** [trusted publishing](https://docs.npmjs.com/trusted-publishers/) authenticates the GitHub job using OIDC. In the package settings, trust `opencore-x/lucidity`, workflow `npm-package.yml`, with direct publishing allowed and no environment name. No npm token is needed in GitHub. The equivalent [npm CLI setup](https://docs.npmjs.com/cli/v12/commands/npm-trust/) requires npm 11.15+ and an authenticated account with package write access and 2FA:
 
@@ -181,7 +181,7 @@ Inspect any existing trust before adding another; do not revoke unrelated publis
 
 Run `node --test scripts/check-npm-release.test.mjs` to check the archive guards without publishing.
 
-The workflow globally and locally installs the same archive on Windows, macOS, and Linux using
+The workflow globally and locally installs the same archive on Windows, the local Mac mini, and Linux using
 Node.js 22. It verifies CLI/imports, platform-specific provider binaries (and absence
 of foreign-platform binaries), Codex
 app-server initialization, and both MCP entry points without running inference.

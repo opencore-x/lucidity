@@ -23,6 +23,7 @@ import { ComputerSettingsService, computerSettingsMethods } from './computerSett
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 import { applicationMenu } from './menu.js';
+import { developmentOrigin } from './development.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
 app.setName('Lucidity Code');
@@ -43,6 +44,7 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 const APP_URL = 'lucidity-code://app/index.html';
+const DEV_ORIGIN = developmentOrigin(app.isPackaged, process.env.LUCIDITY_CODE_DEV_ORIGIN);
 const DIST = path.resolve(__dirname, '../dist');
 const icon = path.join(__dirname, process.platform === 'win32' ? '../assets/icon.ico' : '../assets/icon.png');
 let window: BrowserWindow | undefined;
@@ -54,6 +56,8 @@ let computerSettings: ComputerSettingsService;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
+let devRendererReady = false;
+let devClosePending = false;
 function diagnostic(event: string, details: Record<string, unknown> = {}) {
   const directory = app.getPath('userData');
   void mkdir(directory, { recursive: true })
@@ -71,6 +75,7 @@ app.on('second-instance', () => {
   window?.focus();
 });
 const rendererMethods = new Set([
+  'windowState',
   'legacyList',
   'legacyImport',
   'commit',
@@ -156,6 +161,9 @@ async function createWindow() {
     },
   });
   const currentWindow = window;
+  const updateWindowState = () => broadcast({ type: 'windowState', fullscreen: currentWindow.isFullScreen() });
+  currentWindow.on('enter-full-screen', updateWindowState);
+  currentWindow.on('leave-full-screen', updateWindowState);
   const updateAppearance = () => applyWindowAppearance(currentWindow, nativeTheme);
   updateAppearance();
   nativeTheme.on('updated', updateAppearance);
@@ -211,6 +219,11 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark';
   protocol.handle('lucidity-code', async (request) => {
     const url = new URL(request.url);
+    if (DEV_ORIGIN) {
+      if (url.hostname !== 'app' || request.method !== 'GET')
+        return new Response('Not found', { status: 404 });
+      return net.fetch(`${DEV_ORIGIN}${url.pathname}${url.search}`);
+    }
     const pathname = decodeURIComponent(url.pathname);
     const target = path.resolve(DIST, `.${pathname}`);
     if (
@@ -238,7 +251,12 @@ app.whenReady().then(async () => {
         else closeRequested = false;
         return;
       }
-      if (method === 'connection') return connection.view;
+      if (method === 'windowState') return { fullscreen: window?.isFullScreen() ?? false };
+      if (method === 'connection') {
+        devRendererReady = true;
+        if (devClosePending) setImmediate(requestClose);
+        return connection.view;
+      }
       if (method === 'signIn') return connection.signIn();
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
@@ -341,6 +359,14 @@ function requestClose() {
         else closeRequested = false;
       });
   }, 8000);
+}
+if (DEV_ORIGIN) {
+  process.on('message', (message) => {
+    if (message !== 'lucidity:dev-close') return;
+    devClosePending = true;
+    // React subscribes to prepareClose before requesting its initial connection.
+    if (devRendererReady) requestClose();
+  });
 }
 app.on('before-quit', (event) => {
   if (quitting) return;

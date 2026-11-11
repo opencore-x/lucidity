@@ -65,7 +65,7 @@ test('a coding MCP wildcard exposes the full server catalog without inheriting i
     const mcp = { configPath, allowedTools: ['mcp__lucidity__*'] };
     const config = codexRunConfig({ userPrompt: 'Create a follow-up task', permissionMode: 'auto', mcp }, inherited);
     assert.deepEqual(config.mcp_servers, {
-      personal: { command: 'other-server', enabled: false },
+      personal: { command: 'other-server' },
       lucidity: {
         command: process.execPath, args: ['/fixture/mcp.js'], env: { LUCIDITY_API_KEY: 'test' },
         enabled: true, required: true, default_tools_approval_mode: 'approve',
@@ -75,6 +75,58 @@ test('a coding MCP wildcard exposes the full server catalog without inheriting i
     assert.equal((noTools.mcp_servers as Record<string, { enabled: boolean }>).lucidity!.enabled, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('coding retains inherited connector transport, tool policy and disabled entries without null TOML fields', () => {
+  const inherited = {
+    mcp_servers: {
+      'figma.remote': {
+        url: 'https://mcp.example.test/mcp', bearer_token_env_var: 'FIGMA_TOKEN',
+        http_headers: { 'X-Region': 'test' }, env_http_headers: { Authorization: 'AUTH_HEADER' },
+        enabled_tools: ['read', 'edit'], disabled_tools: ['edit'],
+        default_tools_approval_mode: 'prompt',
+        tools: { read: { approval_mode: 'approve', enabled: true, output_token_limit: null } },
+        tool_timeout_sec: null,
+      },
+      local: { command: 'fixture-server', args: ['--read'], cwd: '/fixture', env: { MODE: 'read' }, enabled: true },
+      disabled: { command: 'disabled-server', enabled: false },
+    },
+    features: { apps: true, plugins: true },
+    plugins: { personal: { enabled: true }, disabled: { enabled: false } },
+  };
+  const original = structuredClone(inherited);
+  for (const permissionMode of ['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const) {
+    const config = codexRunConfig({ userPrompt: 'Use my connector', permissionMode }, inherited);
+    const expected = structuredClone(inherited.mcp_servers);
+    const { tool_timeout_sec: _timeout, ...remote } = expected['figma.remote'];
+    assert.deepEqual(config.mcp_servers, {
+      ...expected,
+      'figma.remote': { ...remote, tools: { read: { approval_mode: 'approve', enabled: true } } },
+    });
+    assert.equal(Object.hasOwn(config, 'features.apps'), false);
+    assert.equal(Object.hasOwn(config, 'features.plugins'), false);
+    assert.equal(Object.hasOwn(config, 'plugins'), false);
+  }
+  assert.deepEqual(inherited, original);
+});
+
+test('read-only, scoped and tool-free runs do not inherit coding connectors', () => {
+  for (const policy of [
+    {},
+    { permissionMode: 'plan' as const },
+    { permissionMode: 'auto' as const, readTools: [] },
+    { permissionMode: 'auto' as const, noTools: true },
+    { isolateContext: true, noTools: true },
+  ]) {
+    const config = codexRunConfig({ userPrompt: 'Scoped request', ...policy }, {
+      mcp_servers: { personal: { url: 'https://mcp.example.test/mcp', enabled: true } },
+      plugins: { personal: { enabled: true } },
+    });
+    assert.deepEqual(config.mcp_servers, { personal: { url: 'https://mcp.example.test/mcp', enabled: false } });
+    assert.equal(config['features.apps'], false);
+    assert.equal(config['features.plugins'], false);
+    assert.deepEqual(config.plugins, { personal: { enabled: false } });
   }
 });
 
@@ -215,7 +267,7 @@ test('Codex resumes the requested thread, steers the expected turn, and uses the
     model: 'gpt-6-astra',
   })) {
     events.push(event);
-    if (event.type === 'delta') await executor.steer('request', 'correct it');
+    if (event.type === 'delta') await executor.steer('request', 'correct it', [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }]);
   }
   assert.equal(
     connection.calls.find((c) => c.method === 'thread/resume')?.params.threadId,
@@ -226,6 +278,10 @@ test('Codex resumes the requested thread, steers the expected turn, and uses the
       .expectedTurnId,
     'turn',
   );
+  assert.deepEqual(connection.calls.find(c => c.method === 'turn/steer')?.params.input, [
+    { type: 'image', url: 'data:image/png;base64,aGVsbG8=' },
+    { type: 'text', text: 'correct it', text_elements: [] },
+  ]);
   assert.equal(events.at(-1)?.type, 'done');
   assert.equal((events.at(-1) as { text: string }).text, 'corrected');
   assert.ok(connection.closed);

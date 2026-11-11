@@ -460,6 +460,16 @@ version for conflict checks, and include drafts whose files were deleted in the
 recovery browser after restart. A switch-away/back test alone misses that last
 case; the `test:personal` fixture deletes a temporary note before reloading.
 
+## Wait for the renderer before a development restart
+
+The 11 November hot-reload check caught a second main-process rebuild requesting
+closure before React subscribed to `prepareClose`. The new window then waited
+for a draft acknowledgement it could never receive. Defer development closure
+until the renderer's initial connection request. Keep the normal app origin when
+proxying Vite assets so local drafts and preferences survive development mode.
+The isolated Electron check exercised CSS/React updates without page reload,
+successive main-process restarts, retained local storage and the IPC bridge.
+
 ## Keep file browsing independent of Git latency
 
 The 9 November file-loading review found that the desktop cleared its tree on every repository switch and waited for Git status before showing files. Keep a bounded cache scoped to the account, computer and repository, render cached content on the first frame, and refresh files and Git independently. Test with deliberately unequal response times and failed Git requests. Reopening an image should reuse its bytes while preserving a way to refresh external changes. Coalesce overlapping reads, retain unsaved drafts and reject late responses from a previous repository or account.
