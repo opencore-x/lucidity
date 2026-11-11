@@ -201,3 +201,5 @@ Give queued follow-ups a pencil action so they can return to the composer for ed
 While a turn is active, Enter queues a follow-up and Cmd+Enter steers the current turn, matching the iPad and Conductor behavior. Keep Shift+Enter for newlines and retain the draft when steering is rejected.
 
 The first glass preview was still too opaque. Reduce the dark tint and heavy blur so conversation shapes and colors remain visible behind the input, and carry that translucency into the queued-message panel above it.
+
+Use medium (500) Geist for composer input and queued-message text, one step heavier than regular, without increasing their sizes.

@@ -881,6 +881,7 @@ kbd {
   padding: 18px 18px 10px;
   color: var(--text);
   font-size: 16px;
+  font-weight: 500;
   line-height: 1.6;
   outline: none;
 }
@@ -973,6 +974,7 @@ kbd {
   padding: 8px 10px;
   border-radius: 6px;
   font-size: 15px;
+  font-weight: 500;
   line-height: 1.55;
   color: var(--text);
 }
