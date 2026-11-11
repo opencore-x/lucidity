@@ -1,6 +1,38 @@
 # Lucidity Code continuity
 
-Updated 10 November 2026. Live task status belongs to Lucidity parent **#550**.
+Updated 11 November 2026. Live task status belongs to the Lucidity task service.
+
+## Code, Tasks and Notes checkpoint
+
+The owner approved replacing the top-left header mark with a compact, rounded
+**Code / Tasks / Notes** switcher, inspired by Affinity. Keep the application icon,
+existing Code sessions, drafts, terminals and workspaces. Teams is excluded from
+desktop. Removing Teams on mobile is still a proposal; do not change mobile here.
+Dashboard, Messages, Journal and Automations are outside this first increment.
+
+Milestone **Desktop: Code, Tasks and Notes** is
+`01a1c96f-f651-72f7-8cc9-c16999bb4a5d`, project
+`019c3705-bee7-7d39-aed8-18bfd0344ae1`. Its work is split into scope **#568**,
+Tasks **#569**, Notes **#570**, switcher **#571**, local acceptance **#572** and
+later parity/web retirement **#573**. Read live fields before updating status.
+
+Source: branch `wt/opencore-lucidity/01a1c49a-7472-7476-9ddf-3d76a902273c`,
+starting at `8e198d6207e8536f9b4184c62a2f9b4e01494565`. No implementation is
+verified yet. Next: add typed account API operations, a native existing-vault
+browser/editor, then connect both to the persistent workbench shell. Keep
+credentials in the main process. Use isolated API fixtures and temporary vaults
+for writes; never use personal tasks or notes as disposable test data.
+
+Check off tasks only after their checks pass. The earlier local rebuild verified
+screenshot drag-and-drop and relaunched the Mac app. Its broader test run exposed
+history timing and composer geometry failures; it is not a clean acceptance
+baseline. Native Windows/provider/mobile acceptance remains in **#557**.
+
+The web application stays available. **#573** must audit remaining Board, goals,
+attachments, settings, offline, notifications and sharing coverage before any
+retirement. Preserve browser sign-in/pairing, public shares and invitations.
+There is no authorization to deploy or shut down the web application in this
+increment.
 
 ## Latest desktop checkpoint
 
