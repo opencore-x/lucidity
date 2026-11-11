@@ -191,6 +191,8 @@ Teams from mobile is a proposal, not approved implementation.
 
 Use a distinctly darker inset background behind the mode buttons, following the Affinity reference. Keep an even inset and rounded outer and button corners. Add vertical three dots just outside the group for a dropdown that can grow with future options.
 
+In macOS fullscreen, keep the Code / Tasks / Notes switcher at the left edge with the normal toolbar inset. Reserve space for the window controls only outside fullscreen.
+
 Use Geist for the interface and Geist Mono for code, diffs, chat code and terminals. The owner approved this pair after comparing Conductor's live Geist Mono setting and its bundled Geist font. Brighten file-tree and tab labels and enlarge small supporting text while retaining charcoal surfaces, violet accents and the frosted sidebar. Compare both apps at 130% zoom before increasing overall sizes; keep the editor's 14px size and the compact header hierarchy. Bundle fonts locally, including real italics, so the appearance does not depend on installed fonts or an external font service.
 
 **11 November settings:** offer DM Sans as another desktop interface font alongside Geist, with the choice beside themes in Appearance. Use Conductor's category sidebar and aligned settings rows for the full settings page, and expose the shared iPhone Computer settings through the same daemon configuration.

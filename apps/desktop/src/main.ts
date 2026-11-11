@@ -75,6 +75,7 @@ app.on('second-instance', () => {
   window?.focus();
 });
 const rendererMethods = new Set([
+  'windowState',
   'legacyList',
   'legacyImport',
   'commit',
@@ -160,6 +161,9 @@ async function createWindow() {
     },
   });
   const currentWindow = window;
+  const updateWindowState = () => broadcast({ type: 'windowState', fullscreen: currentWindow.isFullScreen() });
+  currentWindow.on('enter-full-screen', updateWindowState);
+  currentWindow.on('leave-full-screen', updateWindowState);
   const updateAppearance = () => applyWindowAppearance(currentWindow, nativeTheme);
   updateAppearance();
   nativeTheme.on('updated', updateAppearance);
@@ -247,6 +251,7 @@ app.whenReady().then(async () => {
         else closeRequested = false;
         return;
       }
+      if (method === 'windowState') return { fullscreen: window?.isFullScreen() ?? false };
       if (method === 'connection') {
         devRendererReady = true;
         if (devClosePending) setImmediate(requestClose);

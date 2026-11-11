@@ -217,7 +217,7 @@ kbd {
 .titlebar-sidebar > .icon-button {
   margin-left: auto;
 }
-.mac .titlebar-sidebar {
+.mac:not(.fullscreen) .titlebar-sidebar {
   padding-left: 90px;
 }
 .sidebar-collapsed .titlebar-sidebar {

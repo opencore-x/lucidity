@@ -248,6 +248,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         : current,
     );
   const [ready, setReady] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
   const [error, setError] = useState('');
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
@@ -376,7 +377,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       );
       return;
     }
+    let windowStateChanged = false;
     const unsubscribe = api.subscribe((event) => {
+      if (event.type === 'windowState') { windowStateChanged = true; setFullscreen(event.fullscreen); }
       if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
       if (event.type === 'hostError') setError(event.message);
@@ -395,13 +398,16 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           }
         })();
     });
+    void api.request('windowState', undefined).then(state => {
+      if (!windowStateChanged) setFullscreen(state.fullscreen);
+    }).catch(() => {});
     void act(async () => {
       await initializeBuffers(setError);
       const state = await api.request('snapshot', undefined);
       setSnapshot(state);
       setReady(true);
     });
-    return unsubscribe;
+    return () => { windowStateChanged = true; unsubscribe(); };
   }, []);
   useEffect(() => {
     if (!ready || !snapshot?.workspaces.length || navigationRestored.current) return;
@@ -754,7 +760,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           '--terminal-height': `${ui.terminalHeight}px`,
         } as React.CSSProperties
       }
-      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''} ${ui.left ? '' : 'sidebar-collapsed'}`}
+      className={`workbench ${api?.platform === 'darwin' ? 'mac' : ''} ${fullscreen ? 'fullscreen' : ''} ${ui.left ? '' : 'sidebar-collapsed'}`}
     >
       <header className="titlebar">
         <div className="titlebar-sidebar">
