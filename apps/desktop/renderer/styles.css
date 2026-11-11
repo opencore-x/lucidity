@@ -1066,6 +1066,7 @@ kbd {
   line-height: 1.55;
   color: var(--text);
 }
+.queue-heading + .queue-message,
 .queue-message:hover,
 .queue-message:focus-within {
   background: #ffffff08;
@@ -1073,6 +1074,10 @@ kbd {
 .queue-message > span {
   flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1088,6 +1093,7 @@ kbd {
   opacity: 0;
   pointer-events: none;
 }
+.queue-heading + .queue-message .queue-actions,
 .queue-message:hover .queue-actions,
 .queue-message:focus-within .queue-actions,
 .queue-message[data-pending] .queue-actions {
