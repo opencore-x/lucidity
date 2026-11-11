@@ -1818,7 +1818,7 @@ kbd {
   left: 5px;
   right: 5px;
   height: 1px;
-  background: var(--line);
+  background: #ffffff24;
   pointer-events: none;
 }
 .repository-row { display: flex; align-items: center; padding-right: 4px; border-radius: 6px; }
