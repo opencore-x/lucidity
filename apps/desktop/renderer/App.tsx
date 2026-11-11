@@ -37,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
@@ -220,6 +221,14 @@ function FileTree({
         ),
       )}
     </>
+  );
+}
+
+function MarkdownTable({ children }: { children?: ReactNode }) {
+  return (
+    <div className="markdown-table" role="region" aria-label="Table" tabIndex={0}>
+      <table>{children}</table>
+    </div>
   );
 }
 
@@ -1141,8 +1150,10 @@ export function App() {
                     >
                       {message.text ? (
                         <Markdown
+                          remarkPlugins={[remarkGfm]}
                           components={{
                             pre: MarkdownCodeBlock,
+                            table: MarkdownTable,
                             a: ({ href, children }) => (
                               <a
                                 href={href}

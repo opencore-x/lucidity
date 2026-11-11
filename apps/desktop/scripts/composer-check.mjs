@@ -15,7 +15,26 @@ const profile = await mkdtemp(path.join(output, 'browser-'));
 const clients = new Set();
 let receive;
 let rejectSend = false;
+let holdAcceptance = false, confirmSend;
 const sent = [];
+const tableFixture = [
+  'Markdown rendering fixture.',
+  '',
+  '| Area | What to bring to desktop |',
+  '| --- | --- |',
+  '| **Tasks** | Inbox, projects and milestones. |',
+  '| **Notes** | Markdown reading/editing, `search`, and [attachments](https://example.test/attachments). |',
+  '| **Code** | Preserve escaped pipes: left\\|right. |',
+  '',
+  '| Left | Center | Right | Column 4 | Column 5 | Column 6 | Column 7 | Column 8 |',
+  '| :--- | :---: | ---: | --- | --- | --- | --- | --- |',
+  '| A | B | 123 | D | E | F | G | H |',
+  '',
+  '```',
+  '| Keep | this as code |',
+  '| --- | --- |',
+  '```',
+].join('\n');
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
   subscribe(listener) { receive = listener; return () => {}; },
@@ -27,8 +46,11 @@ let rejectSteer = false;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
-  receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
-  receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
+  const confirm = () => {
+    receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
+    receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Message received.' } });
+  };
+  if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
   if (request.kind === 'steer') {
     steers.push(request);
@@ -53,7 +75,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       if (hold) await new Promise(resolve => { release = resolve; });
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
         { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
-          frames: [{ seq: 1, type: 'done', text: 'Saved conversation.' }] }, ...queuedRuns,
+          frames: [{ seq: 1, type: 'done', text: tableFixture }] }, ...queuedRuns,
       ] } };
     }
     return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
@@ -107,14 +129,47 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer textarea'))`));
+  const markdown = await evaluate(`(() => {
+    const tables = [...document.querySelectorAll('.message table')];
+    return {
+      count: tables.length,
+      headers: [...(tables[0]?.querySelectorAll('th') ?? [])].map(cell => cell.textContent),
+      rows: tables[0]?.querySelectorAll('tbody tr').length,
+      strong: tables[0]?.querySelector('td strong')?.textContent,
+      code: tables[0]?.querySelector('td code')?.textContent,
+      link: tables[0]?.querySelector('td a')?.getAttribute('href'),
+      escapedPipe: tables[0]?.textContent.includes('left|right'),
+      alignment: [...(tables[1]?.querySelectorAll('tbody td') ?? [])].slice(0, 3).map(cell => getComputedStyle(cell).textAlign),
+      codeBlock: document.querySelector('.message pre code')?.textContent,
+    };
+  })()`);
+  assert.deepEqual(markdown, {
+    count: 2, headers: ['Area', 'What to bring to desktop'], rows: 3,
+    strong: 'Tasks', code: 'search', link: 'https://example.test/attachments', escapedPipe: true,
+    alignment: ['left', 'center', 'right'], codeBlock: '| Keep | this as code |\n| --- | --- |\n',
+  });
   const measure = () => evaluate(`(() => { const input = document.querySelector('.composer textarea'), send = document.querySelector('.send-button'), composer = document.querySelector('.composer-input');
     return { top: composer.getBoundingClientRect().top, height: composer.getBoundingClientRect().height, sendTop: send.getBoundingClientRect().top,
       disabled: send.disabled, visible: send.getBoundingClientRect().width > 0, draft: input.value, focused: document.activeElement === input,
       notice: document.querySelector('.composer-footnote').textContent }; })()`);
+  assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true);
   const results = [];
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.composer textarea').focus()`);
+    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
+    assert.equal(await evaluate(`(() => {
+      const table = document.querySelectorAll('.markdown-table')[1], messages = document.querySelector('.messages');
+      return table.scrollWidth > table.clientWidth && messages.scrollWidth <= messages.clientWidth + 1
+        && document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+    })()`), true, 'wide tables scroll within the message without widening the chat');
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+    await until(() => evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft > 0`));
+    await evaluate(`document.querySelector('.messages').scrollTop = 0; document.querySelector('.composer textarea').focus()`);
+    if (zoom === 1) {
+      const capture = await call('Page.captureScreenshot', { format: 'png' });
+      await writeFile(path.join(output, 'markdown-tables.png'), Buffer.from(capture.data, 'base64'));
+    }
     await call('Input.insertText', { text: 'Typing a draft. ' });
     await new Promise(r => setTimeout(r, 100));
     const before = await measure(); assert.equal(before.disabled, false); assert.equal(before.focused, true);
@@ -183,6 +238,41 @@ try {
   await drop([invalid]);
   await until(() => evaluate(`document.body.textContent.includes('Drop PNG, JPEG')`));
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
+  // Keep both a history response and acceptance outstanding: Enter must still
+  // publish the pending message, without acknowledging delivery or resending it.
+  hold = true; release = undefined;
+  const refresh = workbench.refresh(); await until(() => release);
+  holdAcceptance = true;
+  await evaluate(`document.querySelector('.composer textarea').focus()`);
+  await call('Input.insertText', { text: 'Show my message immediately' });
+  await evaluate(`(() => {
+    document.querySelector('.composer textarea').addEventListener('keydown', () => { window.sendStarted = performance.now(); }, { once: true });
+    const observer = new MutationObserver(() => {
+      if ([...document.querySelectorAll('.queue-message > span')].some(node => node.textContent === 'Show my message immediately')) {
+        window.sendVisibleMs = performance.now() - window.sendStarted;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.querySelector('.chat-dock'), { childList: true, subtree: true });
+  })()`);
+  const beforeSend = sent.length;
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => evaluate(`Number.isFinite(window.sendVisibleMs)`));
+  const sendVisibleMs = await evaluate(`window.sendVisibleMs`);
+  assert.ok(sendVisibleMs < 250, `pending message took ${sendVisibleMs}ms to appear`);
+  assert.equal(sent.length, beforeSend + 1);
+  assert.equal((await measure()).draft, 'Show my message immediately', 'retain the draft until delivery is confirmed');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true, 'follow-ups keep the send arrow');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Remove queued message"]').disabled`), true);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  assert.equal(sent.length, beforeSend + 1, 'repeated Enter must not duplicate a pending send');
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  hold = false; release(); await refresh;
+  assert.equal(await evaluate(`document.querySelector('.queue-message > span').textContent`), 'Show my message immediately');
+  holdAcceptance = false; confirmSend();
+  await until(() => evaluate(`!document.querySelector('.composer textarea').value && !document.querySelector('.queue-message')`));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].filter(node => node.textContent.includes('Show my message immediately')).length`), 1);
   // A large screenshot is prepared within the shared inline payload bounds.
   await evaluate(`(async () => {
     const canvas = document.createElement('canvas'); canvas.width = 3200; canvas.height = 1800;
@@ -194,6 +284,7 @@ try {
   await until(() => evaluate(`document.querySelector('.composer-image img')?.naturalWidth === 1568`));
   assert.ok(await evaluate(`document.querySelector('.composer-image img').src.length < 5000000`));
   await evaluate(`document.querySelector('[aria-label="Remove large.png"]').click()`);
+  const beforeQueueEdits = sent.length;
   queuedImages = [{ mediaType: 'image/png', dataBase64: fixturePng }];
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
@@ -233,7 +324,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('.composer-image img').src.split(',')[1]`), fixturePng);
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 0);
   assert.deepEqual(queueActions, ['draft', 'cancel', 'draft', 'cancel']);
-  assert.equal(sent.length, 2, 'editing cannot submit a turn');
+  assert.equal(sent.length, beforeQueueEdits, 'editing cannot submit a turn');
   const enter = async (modifiers = 0) => {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
@@ -251,11 +342,11 @@ try {
   await until(async () => !(await measure()).draft);
   assert.equal(steers.length, 2);
   assert.equal(steers[1].targetId, queuedRuns[0].requestId);
-  assert.equal(sent.length, 2, 'Cmd+Enter steers without queueing a new turn');
+  assert.equal(sent.length, beforeQueueEdits, 'Cmd+Enter steers without queueing a new turn');
   assert.equal(await evaluate(`[...document.querySelectorAll('.message')].filter(m => m.textContent === 'Edit this follow-up with its image').length`), 1);
   await call('Input.insertText', { text: 'A normal follow-up' });
-  await enter(); await until(() => sent.length === 3);
-  assert.equal(sent[2].prompt, 'A normal follow-up'); assert.equal(sent[2].queue, true);
+  await enter(); await until(() => sent.length === beforeQueueEdits + 1);
+  assert.equal(sent.at(-1).prompt, 'A normal follow-up'); assert.equal(sent.at(-1).queue, true);
   assert.equal(steers.length, 2, 'plain Enter keeps queue semantics');
   console.log('PASS: Cmd+Enter steers, Enter queues, image steering is rejected intact and rejected steering retains the draft.');
   const active = queuedRuns[0]; active.terminated = true;
@@ -264,13 +355,17 @@ try {
   await until(() => evaluate(`!document.querySelector('[aria-label="Stop agent"]')`));
   console.log('PASS: send arrow stays visible; Stop appears only for an active turn and disappears on completion.');
   console.log('PASS: queued edit protects an existing draft, locks actions during withdrawal, retains rejected queues and restores exact text/image bytes with focus.');
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.length }, null, 2));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
+  console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');
   console.log('PASS: native screenshot drops, thumbnail removal, failed-send retention, text/image-only delivery, count/type limits, and resizing.');
-  await call('Browser.close');
+  console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();
-  if (child && child.exitCode === null) { child.kill(); await new Promise(resolve => child.once('exit', resolve)); }
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    child.kill(); await exited;
+  }
   for (const response of clients) response.end();
   server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

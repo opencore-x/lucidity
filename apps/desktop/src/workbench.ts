@@ -71,6 +71,7 @@ export class RemoteWorkbench {
       approvals.push(...view.approvals);
       const provider = entry.providerChoice ?? sessionProvider(entry.resume ?? view.resume) ?? entry.workspace.provider;
       return { ...entry.workspace, ...view, provider,
+        queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false,
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
@@ -107,10 +108,15 @@ export class RemoteWorkbench {
     const online = !!identity && view.connected && !!view.presence?.daemonConnected;
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
+    if (!ready) for (const entry of this.entries.values()) entry.loaded = false;
     this.ready = ready;
     this.online = online;
     this.publish();
-    if (cameOnline || (ready && !this.entries.size && !this.listing)) this.background(this.refresh());
+    if (cameOnline) {
+      // A pre-disconnect refresh cannot establish that the reconnected history is current.
+      const previous = this.listing;
+      this.background(previous ? previous.catch(() => {}).then(() => this.refresh()) : this.refresh());
+    } else if (ready && !this.entries.size && !this.listing) this.background(this.refresh());
   }
   private publish(): void {
     this.revision++;
@@ -358,13 +364,20 @@ export class RemoteWorkbench {
   }
   private async send(entry: Conversation, text: string, imageInput?: unknown): Promise<void> {
     this.requireControl(entry);
+    if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
     if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
     const images = parsed.data?.length ? parsed.data : undefined;
     if (!text.trim() && images) text = 'Please look at the attached images.';
     if (!text.trim() || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
-    await this.history(entry);
-    this.requireControl(entry);
+    // Ordinary turns use the live conversation and the daemon's canonical session.
+    // Only an explicit provider handoff needs a fresh transcript before sending.
+    if (entry.providerChoice) {
+      await this.history(entry);
+      this.requireControl(entry);
+      if (!this.ready || !entry.loaded || this.entries.get(entry.workspace.id) !== entry)
+        throw new Error('The connection changed. Reopen the conversation.');
+    }
     const view = this.project(entry);
     if (view.reviewRequestId) throw new Error('Review the interrupted turn before continuing.');
     const id = uuidv7();
@@ -387,6 +400,7 @@ export class RemoteWorkbench {
       const timer = setTimeout(() => this.finishReceipt(id, new Error('No acceptance confirmation received. Check saved history before sending again.')), 30_000);
       this.receipts.set(id, { resolve, reject, timer });
     });
+    this.publish();
     try {
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
       this.connection.client!.send(request);
@@ -489,11 +503,11 @@ export class RemoteWorkbench {
       if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
       const view = this.project(entry);
       if (!view.queue.some((q) => q.id === args.promptId)) throw new Error('This message is no longer queued.');
+      if (this.receipts.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
       if (method === 'steerQueued') {
         if (!this.ready || !this.steeringAvailable) throw new Error('Steering is unavailable on your paired computer.');
         if (view.queuePaused || view.reviewRequestId) throw new Error('Review the interrupted turn before using this follow-up.');
         if (!view.activeId) throw new Error('This conversation has no running turn. The message is still queued.');
-        if (this.receipts.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
       }
       this.queueControls.add(entry);
       try {
