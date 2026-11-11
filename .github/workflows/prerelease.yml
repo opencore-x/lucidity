@@ -24,6 +24,7 @@ jobs:
       pilot: ${{ steps.plan.outputs.pilot }}
       watch: ${{ steps.plan.outputs.watch }}
       keyboard: ${{ steps.plan.outputs.keyboard }}
+      desktop: ${{ steps.plan.outputs.desktop }}
     steps:
       # The default PR checkout is the candidate merged with its current base.
       - uses: actions/checkout@v4
@@ -55,11 +56,15 @@ jobs:
     needs: plan
     if: needs.plan.outputs.keyboard == 'true'
     uses: ./.github/workflows/code-keyboard.yml
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop-package.yml
 
   approval:
     name: Prerelease approval
     if: always()
-    needs: [plan, verify, api, sync, pilot, watch, keyboard]
+    needs: [plan, verify, api, sync, pilot, watch, keyboard, desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

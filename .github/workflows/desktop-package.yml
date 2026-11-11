@@ -1,13 +1,7 @@
 name: Desktop package acceptance
 on:
-  pull_request:
-    branches: [dev]
-    paths:
-      - 'apps/desktop/**'
-      - 'packages/shared/**'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/desktop-package.yml'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:

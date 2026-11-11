@@ -8,13 +8,13 @@ function plan(packages, feature, database = '') {
     encoding: 'utf8', env: { ...process.env, CI_PACKAGES: JSON.stringify(packages), CI_FEATURE: String(feature), TEST_DATABASE_URL: database },
   });
 }
-test('mobile feature PRs run focused units without accidentally selecting every Turbo package', () => {
+test('local mobile feature checks run focused units without selecting every Turbo package', () => {
   const output = plan(['@lucidity/mobile'], true);
   assert.match(output, /check-types lint --filter=@lucidity\/mobile/);
   assert.match(output, /@lucidity\/mobile test:unit/);
   assert.doesNotMatch(output, /turbo run test|test:sync|task-api/);
 });
-test('mixed feature PRs retain API units and promotion retains integration checks', () => {
+test('local feature checks retain API units and promotion retains integration checks', () => {
   const feature = plan(['@lucidity/api', '@lucidity/mobile'], true);
   assert.match(feature, /turbo run test --filter=@lucidity\/api --concurrency=2\n/);
   assert.match(feature, /@lucidity\/mobile test:unit/);
@@ -24,19 +24,20 @@ test('mixed feature PRs retain API units and promotion retains integration check
   assert.match(promotion, /task-api.test.mts/);
   assert.doesNotMatch(promotion, /test:unit/);
 });
-test('expensive workflows have no feature PR trigger; promotion always reports an aggregate', () => {
-  for (const file of ['api-package', 'powersync', 'mobile-sync-pilot', 'watch-capture', 'code-keyboard']) {
+test('dev runs no automatic CI; promotion retains package and native gates', () => {
+  for (const file of ['ci', 'api-package', 'powersync', 'mobile-sync-pilot', 'watch-capture', 'code-keyboard', 'desktop-package']) {
     const workflow = readFileSync(`.github/workflows/${file}.yml`, 'utf8');
     assert.match(workflow, /  workflow_call:/);
     assert.match(workflow, /  workflow_dispatch:/);
     assert.doesNotMatch(workflow, /  pull_request:|  push:/);
   }
-  const feature = readFileSync('.github/workflows/ci.yml', 'utf8');
-  assert.match(feature, /pull_request:\n    branches: \[dev\]/);
   const release = readFileSync('.github/workflows/prerelease.yml', 'utf8');
   assert.match(release, /pull_request:\n    branches: \[main\]/);
   assert.match(release, /ready_for_review/);
   assert.doesNotMatch(release, /    paths:|    paths-ignore:/);
   assert.match(release, /name: Prerelease approval\n    if: always\(\)/);
+  assert.match(release, /uses: \.\/\.github\/workflows\/ci.yml/);
+  assert.match(release, /desktop:\n    needs: plan\n    if: needs.plan.outputs.desktop == 'true'\n    uses: \.\/\.github\/workflows\/desktop-package.yml/);
+  assert.match(release, /needs: \[plan, verify, api, sync, pilot, watch, keyboard, desktop\]/);
   assert.doesNotMatch(readFileSync('.github/workflows/api-deploy.yml', 'utf8'), /  pull_request:|build-release.sh/);
 });
