@@ -564,8 +564,9 @@ export class WorkspaceRegistry {
       console.error(`[workspaces] setup failed for ${worker.workerId}: ${detail}`);
       const current = this.store.get<SavedWorker>('workers', worker.workerId);
       if (current?.state === 'ready') this.save({ ...current, setup: 'failed', error: detail });
-    }).finally(() => this.setups.delete(worker.workerId));
+    }).finally(() => { this.setups.delete(worker.workerId); this.changed(); });
     this.setups.set(worker.workerId, run);
+    this.changed();
   }
 
   async prepare(request: CodeTurnRequest, options: { deferSetup?: boolean; signal?: AbortSignal } = {}): Promise<Workspace> {
