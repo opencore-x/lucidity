@@ -19,6 +19,7 @@ import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
 import { NotesService, noteMethods } from './notesService.js';
+import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 
@@ -48,6 +49,7 @@ let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
 let tasks: TaskService;
 let notes: NotesService;
+let computerSettings: ComputerSettingsService;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -245,6 +247,12 @@ app.whenReady().then(async () => {
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
       if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
+      if (typeof method === 'string' && computerSettingsMethods.has(method)) {
+        const result = await computerSettings.call(method, input);
+        if (method === 'saveComputerSettings' && !(result as { restarting?: boolean }).restarting)
+          void workbench.refresh().catch(() => {});
+        return result;
+      }
       if (typeof method !== 'string' || !rendererMethods.has(method))
         throw new Error('Unsupported desktop operation.');
       return callHost(method, input);
@@ -301,6 +309,7 @@ app.whenReady().then(async () => {
     });
     workbench = new RemoteWorkbench(connection, broadcast,
       () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized());
+    computerSettings = new ComputerSettingsService(connection);
     tasks = new TaskService({
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
       session: () => {
