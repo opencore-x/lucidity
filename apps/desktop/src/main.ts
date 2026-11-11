@@ -18,6 +18,7 @@ import { hostname } from 'node:os';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
+import { NotesService, noteMethods } from './notesService.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 
@@ -46,6 +47,7 @@ let window: BrowserWindow | undefined;
 let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
 let tasks: TaskService;
+let notes: NotesService;
 let quitting = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
@@ -240,6 +242,7 @@ app.whenReady().then(async () => {
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
+      if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
       if (typeof method !== 'string' || !rendererMethods.has(method))
         throw new Error('Unsupported desktop operation.');
       return callHost(method, input);
@@ -304,6 +307,14 @@ app.whenReady().then(async () => {
       },
     });
     await connection.start();
+    notes = new NotesService({
+      directory: app.getPath('userData'), account: () => connection.view.auth === 'signed-in' ? connection.view.account?.id : undefined,
+      chooseDirectory: async () => (await dialog.showOpenDialog(window!, { title: 'Open your Lucidity Notes vault', properties: ['openDirectory'] })).filePaths[0],
+      chooseImport: async attachment => (await dialog.showOpenDialog(window!, { title: attachment ? 'Add attachment' : 'Import Markdown note', properties: ['openFile'],
+        filters: [{ name: attachment ? 'Attachments' : 'Markdown', extensions: attachment ? ['png', 'jpg', 'jpeg', 'gif', 'webp', 'pdf', 'txt', 'csv'] : ['md'] }] })).filePaths[0],
+      chooseExport: async name => (await dialog.showSaveDialog(window!, { title: 'Export note', defaultPath: name, filters: [{ name: 'Markdown', extensions: ['md'] }] })).filePath,
+      openAttachment: async file => { const error = await shell.openPath(file); if (error) throw Error(error); },
+    });
     await createWindow();
   } catch (error) {
     dialog.showErrorBox('Lucidity Code could not start', String(error));

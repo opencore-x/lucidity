@@ -2,6 +2,7 @@
 import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
+import type { NotesRequests } from './notesService.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string };
@@ -110,7 +111,7 @@ export interface FileDiff {
 export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
-export interface Requests extends TaskRequests {
+export interface Requests extends TaskRequests, NotesRequests {
   legacyList: { input: void; output: { candidates: DesktopImportCandidate[]; errors: string[] } };
   legacyImport: { input: NonNullable<WorkspaceCommand['desktopImport']>; output: { snapshot: Snapshot; workspaceId: string; sourceId: string; notices: string[] } };
   connection: { input: void; output: ConnectionView };
