@@ -127,6 +127,35 @@ test('removeWorktree tears down the dir and (by default) the branch', async () =
 
 // ---- in-place mode (#121) --------------------------------------------------
 
+test('in-place: an unborn branch opens without creating commits or changing staged files', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'lucid-unborn-'));
+  try {
+    git(repo, ['init', '-q', '-b', 'feature/start']);
+    writeFileSync(join(repo, 'staged.txt'), 'staged work\n');
+    git(repo, ['add', 'staged.txt']);
+    writeFileSync(join(repo, 'staged.txt'), 'unstaged work\n');
+    writeFileSync(join(repo, 'notes.txt'), 'untracked notes\n');
+    const index = readFileSync(join(repo, '.git', 'index'));
+    const status = git(repo, ['status', '--porcelain']);
+
+    const ws = await ensureWorkspace(repo, 'new', { mode: 'in-place' });
+    assert.deepEqual(ws, { path: repo, branch: 'feature/start', mode: 'in-place' });
+    assert.equal(git(repo, ['rev-list', '--all', '--count']).trim(), '0');
+    assert.equal(git(repo, ['for-each-ref']).trim(), '');
+    assert.deepEqual(readFileSync(join(repo, '.git', 'index')), index);
+    assert.equal(git(repo, ['status', '--porcelain']), status);
+    assert.equal(readFileSync(join(repo, 'staged.txt'), 'utf8'), 'unstaged work\n');
+    assert.equal(readFileSync(join(repo, 'notes.txt'), 'utf8'), 'untracked notes\n');
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('in-place: a directory without Git still fails workspace preparation', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'lucid-not-repo-'));
+  try {
+    await assert.rejects(ensureWorkspace(repo, 'missing', { mode: 'in-place' }), /not a git repository/);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
 test('in-place: workspace is the checkout on its live branch, and fresh resets nothing', async () => {
   const repo = initRepo();
   try {
