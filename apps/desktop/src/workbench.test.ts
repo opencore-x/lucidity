@@ -48,11 +48,11 @@ async function fixture(navigation = false, imagePreviews = false) {
     run.frames.push(frame); run.terminated ||= ['done', 'error', 'cancelled'].includes(String(event.type));
     broadcast(frame); return frame;
   };
-  const accept = (request: RoomFrame) => {
+  const accept = (request: RoomFrame, state = request.afterRequestId ? 'queued' : 'running') => {
     const id = String(request.id);
     runs.set(id, { requestId: id, prompt: String(request.prompt), frames: [], terminated: false });
     append(id, { type: 'accepted', scope: { kind: 'code', repoId: 'repo', mode: 'in-place' } });
-    append(id, { type: 'queue_state', state: request.afterRequestId ? 'queued' : 'running' });
+    append(id, { type: 'queue_state', state });
   };
   const initial = uuidv7();
   accept({ id: initial, prompt: 'Started on my phone' });
@@ -495,7 +495,7 @@ test('desktop delivers image bytes with text and image-only turns and rejects in
   } finally { await f.close(); }
 });
 
-test('send publishes the pending message without refreshing history or waiting for acceptance', async () => {
+test('idle send publishes directly in chat before acceptance and stays there through queued receipts', async () => {
   const f = await fixture(true);
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
@@ -508,14 +508,41 @@ test('send publishes the pending message without refreshing history or waiting f
     void sending.catch(() => {});
     await until(() => f.requests.some(r => r.kind === 'code'));
     assert.equal(f.requests.slice(before).some(r => r.kind === 'workspaces' || r.kind === 'workspace-io'), false);
-    await until(() => d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.queue.some(q => q.text === 'Show this immediately'))));
+    await until(() => d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.messages.some(m => m.text === 'Show this immediately'))));
     assert.equal(confirmed, false, 'a pending message is not a delivery confirmation');
-    const queued = d.current().queue[0];
-    assert.equal(queued.pending, true);
-    await assert.rejects(d.workbench.call('dropQueued', { workspaceId: d.current().id, promptId: queued.id }), /Waiting for the computer/);
-    f.accept(f.requests.find(r => r.kind === 'code')!); await sending;
+    assert.equal(d.current().hasActiveTurn, false, 'sending is not execution');
+    assert.equal(d.current().queue.length, 0);
+    const request = f.requests.find(r => r.kind === 'code')!;
+    f.accept(request, 'queued'); await sending;
+    await d.workbench.refresh();
     assert.equal(d.current().queue.length, 0);
     assert.equal(d.current().messages.filter(m => m.text === 'Show this immediately').length, 1);
+    assert.equal(d.current().hasActiveTurn, false);
+    f.append(String(request.id), { type: 'queue_state', state: 'running' });
+    await until(() => !!d.current().hasActiveTurn);
+    assert.equal(d.current().messages.filter(m => m.text === 'Show this immediately').length, 1);
+    assert.equal(d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.queue.some(q => q.id === request.id))), false, 'no intermediate snapshot flashes the queue');
+  } finally { await f.close(); }
+});
+
+test('follow-ups still enter the queue immediately and cannot be removed before acceptance', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'First turn' });
+    f.holdAcceptance();
+    const sending = d.workbench.call('send', { workspaceId: d.current().id, text: 'Follow up' });
+    void sending.catch(() => {});
+    await until(() => d.current().queue.length === 1);
+    const queued = d.current().queue[0];
+    assert.equal(queued.text, 'Follow up');
+    assert.equal(queued.pending, true);
+    assert.equal(d.current().messages.some(message => message.text === 'Follow up'), false);
+    await assert.rejects(d.workbench.call('dropQueued', { workspaceId: d.current().id, promptId: queued.id }), /Waiting for the computer/);
+    await until(() => f.requests.some(request => request.id === queued.id));
+    f.accept(f.requests.find(request => request.id === queued.id)!); await sending;
+    assert.equal(d.current().queue[0].pending, false);
   } finally { await f.close(); }
 });
 
@@ -537,8 +564,9 @@ test('sending during a slow background refresh preserves the pending message', a
     await until(() => f.requests.some(r => r.kind === 'code'));
     const request = f.requests.find(r => r.kind === 'code')!;
     release!(); await refresh;
-    assert.equal(d.current().queue[0].id, request.id);
-    assert.equal(d.current().queue[0].pending, true);
+    assert.equal(d.current().queue.length, 0);
+    assert.equal(d.current().messages.filter(message => message.id === `${request.id}:user`).length, 1);
+    assert.equal(d.current().hasActiveTurn, false);
     f.accept(request); await sending;
     assert.equal(d.current().messages.filter(m => m.text === 'Do not wait for refresh').length, 1);
   } finally { release?.(); await f.close(); }

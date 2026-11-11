@@ -224,3 +224,5 @@ Use medium (500) Geist for composer input and queued-message text, one step heav
 Keep the composer's quiet rim unchanged when the input is active. The 11 November correction removes the surrounding focus outline; individual toolbar controls retain their keyboard focus indicators.
 
 Show attached screenshots as compact inline chips in the existing composer toolbar. Adding or removing images must not change the composer's height. Keep thumbnails, names and removal accessible, with horizontal overflow for multiple attachments.
+
+Messages sent while the conversation is idle go straight into chat, without briefly appearing in Up next during delivery or startup. Keep the queue for follow-ups behind unfinished work and messages explicitly held by the computer.

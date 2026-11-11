@@ -3,7 +3,7 @@ import { sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, Wo
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand } from '@lucidity/shared';
 import type { RoomClient, RoomClientEvent, RoomFrame } from '@lucidity/shared/room-client';
-import { conversationView, mergeRun } from './conversation.js';
+import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
 export interface WorkbenchConnection {
@@ -14,7 +14,7 @@ export interface WorkbenchConnection {
 }
 interface Conversation {
   workspace: Workspace;
-  runs: Map<string, WorkspaceRun>;
+  runs: Map<string, ConversationRun>;
   legacy: SavedWorkspace['legacyMessages'];
   revision?: string;
   resume?: string;
@@ -421,7 +421,7 @@ export class RemoteWorkbench {
       workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
       afterRequestId: previous?.requestId, ...(provider ? { provider, handoff } : {}) };
-    entry.runs.set(id, { requestId: id, prompt: text, frames: [], terminated: false,
+    entry.runs.set(id, { requestId: id, prompt: text, frames: [], terminated: false, submittedWhileIdle: !previous,
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
     const receipt = new Promise<void>((resolve, reject) => {

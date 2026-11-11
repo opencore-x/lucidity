@@ -1,11 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
-import { conversationView, mergeRun } from './conversation.js';
+import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('idle sends stay in chat through acceptance and startup without claiming to be running', () => {
+  let current: ConversationRun = { ...run([]), submittedWhileIdle: true };
+  for (const frames of [[], [{ seq: 1, type: 'accepted' }], [{ seq: 2, type: 'queue_state', state: 'queued' }]]) {
+    current = mergeRun(current, run(frames));
+    const view = conversationView('workspace', [current]);
+    assert.deepEqual(view.queue, []);
+    assert.equal(view.messages.length, 1);
+    assert.equal(view.messages[0].id, `${first}:user`);
+    assert.equal(view.activeId, undefined);
+    assert.equal(view.status, 'idle');
+    assert.equal(view.activity, 'Waiting for computer…');
+  }
+  current = mergeRun(current, run([{ seq: 3, type: 'queue_state', state: 'running' }]));
+  const view = conversationView('workspace', [current]);
+  assert.equal(view.activeId, first);
+  assert.equal(view.messages.filter(message => message.role === 'user').length, 1);
+  assert.equal(view.messages.at(-1)?.live, true);
+});
+
+test('explicit holds override idle placement while follow-ups and remote waiting turns stay queued', () => {
+  const waiting = run([{ seq: 1, type: 'queue_state', state: 'queued' }]);
+  for (const submittedWhileIdle of [false, undefined])
+    assert.equal(conversationView('workspace', [{ ...waiting, submittedWhileIdle }]).queue[0]?.id, first);
+  const idle = { ...waiting, submittedWhileIdle: true };
+  const held = mergeRun(idle, run([{ seq: 2, type: 'queue_state', state: 'queued', blockedBy: second }]));
+  const view = conversationView('workspace', [held]);
+  assert.equal(view.queuePaused, true);
+  assert.equal(view.queue[0]?.id, first);
+  assert.deepEqual(view.messages, []);
+  const released = mergeRun(held, run([{ seq: 3, type: 'queue_state', state: 'queued' }]));
+  assert.equal(conversationView('workspace', [released]).messages[0]?.id, `${first}:user`);
+});
 
 test('only the live reply animates, and tool labels share the mobile state mapping', () => {
   const old = run([{ seq: 1, type: 'cancelled' }], true);

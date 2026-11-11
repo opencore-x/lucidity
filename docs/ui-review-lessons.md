@@ -489,6 +489,8 @@ The 11 November More-menu check found that closing Settings left keyboard focus 
 
 The 11 November desktop composer review found that the projected `running` status also covers a queue waiting for its first turn. Using that status for Stop exposed a control with no running target. Project the active turn explicitly and test waiting-only, active and completed states. Keep the send arrow in all three states. Queue editing must retrieve the original attachments before withdrawing the message; history's text-only projection is insufficient.
 
+The subsequent queue-flash report showed the other side of that distinction: an idle send was rendered in Up next until its first running frame. Preserve its local chat placement through acceptance, queued startup frames and stale history, while retaining the daemon's actual execution state. An explicit hold overrides that placement. Browser checks must observe intermediate queue mounts while acceptance and startup are delayed, rather than checking only the final chat.
+
 ## Fit full-page settings at app zoom
 
 The 11 November settings check found that a full-page dialog sized with `100vw` and `100vh` exceeded the window at 130% zoom. Fixed positioning with all four insets and automatic dimensions kept its scroll area inside the window. The desktop `test:personal` check measures those bounds, verifies DM Sans and code-font separation, and checks returning focus and preserving drafts after Settings closes. Keep underlying work mounted, and prevent its Save shortcut from running while Settings has focus.
