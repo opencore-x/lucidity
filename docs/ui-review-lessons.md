@@ -486,3 +486,7 @@ The 11 November More-menu check found that closing Settings left keyboard focus 
 ## Distinguish an active turn from a waiting queue
 
 The 11 November desktop composer review found that the projected `running` status also covers a queue waiting for its first turn. Using that status for Stop exposed a control with no running target. Project the active turn explicitly and test waiting-only, active and completed states. Keep the send arrow in all three states. Queue editing must retrieve the original attachments before withdrawing the message; history's text-only projection is insufficient.
+
+## Fit full-page settings at app zoom
+
+The 11 November settings check found that a full-page dialog sized with `100vw` and `100vh` exceeded the window at 130% zoom. Fixed positioning with all four insets and automatic dimensions kept its scroll area inside the window. The desktop `test:personal` check measures those bounds, verifies DM Sans and code-font separation, and checks returning focus and preserving drafts after Settings closes. Keep underlying work mounted, and prevent its Save shortcut from running while Settings has focus.

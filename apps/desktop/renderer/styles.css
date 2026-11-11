@@ -26,6 +26,20 @@
   font-style: italic;
   font-display: swap;
 }
+@font-face {
+  font-family: 'DM Sans';
+  src: url('./assets/fonts/DMSans.ttf') format('truetype');
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'DM Sans';
+  src: url('./assets/fonts/DMSans-Italic.ttf') format('truetype');
+  font-weight: 100 1000;
+  font-style: italic;
+  font-display: swap;
+}
 :root {
   --font-code: 'Geist Mono', 'SF Mono', Menlo, Consolas, monospace;
   font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -49,6 +63,13 @@
   --surface-raised: #292929;
   --prompt-surface: #25232d;
   --prompt-edge: #bda7ff66;
+}
+.desktop-appearance {
+  --font-interface: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-interface);
+}
+.desktop-appearance[data-interface-font='dm-sans'] {
+  --font-interface: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 * {
   box-sizing: border-box;
@@ -1198,11 +1219,6 @@ kbd {
 .modal form {
   padding: 19px 22px;
 }
-.appearance-settings { width: 520px; max-width: calc(100vw - 40px); background: #252525; }
-.appearance-content { padding: 20px 22px; }
-.appearance-content h3 { font-size: 14px; font-weight: 550; margin: 0 0 20px; }
-.appearance-content .themed-code { padding: 16px; border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
-.appearance-content code { font: 13px/1.7 var(--font-code); }
 .modal p {
   font-size: 12px;
   color: #a0afb5;

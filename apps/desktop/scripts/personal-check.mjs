@@ -218,10 +218,23 @@ try {
         assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null && document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
         await key('Enter', 'Enter', 13); await key('Tab', 'Tab', 9);
         assert.equal(await evaluate(`document.activeElement.classList.contains('mode-menu-item')`), true);
-        await key('Enter', 'Enter', 13); await waitFor('.appearance-settings[open]');
+        await key('Enter', 'Enter', 13); await waitFor('.settings-page[open]');
         assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null`), true);
+        const choose = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await choose('#interface-font', 'dm-sans');
+        await evaluate(`document.fonts.load('14px "DM Sans"')`);
+        await evaluate(`document.fonts.load('italic 14px "DM Sans"')`);
+        assert.match(await evaluate(`getComputedStyle(document.querySelector('.font-preview')).fontFamily`), /DM Sans/);
+        assert.match(await evaluate(`getComputedStyle(document.querySelector('.mode-switcher button')).fontFamily`), /DM Sans/);
+        assert.match(await evaluate(`getComputedStyle(document.querySelector('.settings-code-preview code')).fontFamily`), /Geist Mono/);
+        assert.equal(await evaluate(`document.fonts.check('italic 14px "DM Sans"')`), true);
+        await choose('#code-theme', 'dracula');
+        assert.equal(await evaluate(`localStorage.getItem('lucidity.code-theme.v1')`), 'dracula');
+        const settingsBounds = await evaluate(`(() => { const r = document.querySelector('.settings-page').getBoundingClientRect(); return { right:r.right, bottom:r.bottom, width:innerWidth, height:innerHeight }; })()`);
+        assert.ok(settingsBounds.right <= settingsBounds.width + 1 && settingsBounds.bottom <= settingsBounds.height + 1, 'Settings fits at app zoom');
+        await screenshot(`settings-appearance-${width}-${zoom}`);
         await key('Escape', 'Escape', 27);
-        await until(() => evaluate(`document.querySelector('.appearance-settings') === null`));
+        await until(() => evaluate(`document.querySelector('.settings-page') === null`));
         assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
         await click(more); await waitFor('.mode-more .popover-content');
         for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: width - 150, y: 15, button: 'left', clickCount: 1 });
@@ -246,6 +259,8 @@ try {
       await screenshot(`${name.toLowerCase()}-${width}-${zoom}`);
     }
   }
+  await call('Page.reload'); await waitFor('.mode-switcher');
+  assert.match(await evaluate(`getComputedStyle(document.querySelector('.mode-switcher button')).fontFamily`), /DM Sans/);
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, modes: 3, taskCreates: rows.length - 2, comments: comments.length, conflictProtected: true, draftRestart: true }, null, 2));
   console.log(`Personal workspace acceptance passed: ${output}`);
 } finally {

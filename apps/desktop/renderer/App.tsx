@@ -1,6 +1,6 @@
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
-import { AppearanceSettings } from './AppearanceSettings';
+import { SettingsPage } from './SettingsPage';
 import { MarkdownCodeBlock } from './CodeBlock';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
@@ -450,12 +450,14 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (!active) return;
+      if (event.defaultPrevented) return;
+      if ((event.metaKey || event.ctrlKey) && event.key === ',' && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        setModal('appearance');
+        return;
+      }
+      if (!active || document.querySelector('dialog[open]')) return;
       if (event.metaKey || event.ctrlKey) {
-        if (event.key === ',' && !event.shiftKey && !event.altKey) {
-          event.preventDefault();
-          setModal('appearance');
-        }
         if (event.shiftKey && event.key.toLowerCase() === 'f') {
           event.preventDefault();
           setView('search');
@@ -1675,7 +1677,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
-      {modal === 'appearance' && <AppearanceSettings onClose={() => setModal(null)} />}
+      {modal === 'appearance' && <SettingsPage onClose={() => setModal(null)} />}
       {modal === 'settings' && ws && (
         <SettingsModal
           workspace={ws}
