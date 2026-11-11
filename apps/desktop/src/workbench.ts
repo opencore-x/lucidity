@@ -38,6 +38,7 @@ export class RemoteWorkbench {
   private runOwners = new Map<string, Conversation>();
   private receipts = new Map<string, Receipt>();
   private queueControls = new Set<Conversation>();
+  private archiving = new Set<Conversation>();
   private watches = new Set<string>();
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
@@ -77,6 +78,7 @@ export class RemoteWorkbench {
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable,
         canSend: this.ready && control && entry.workspace.writable && entry.loaded && !view.reviewRequestId,
+        canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry),
         hasActiveTurn: !!view.activeId,
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
@@ -248,13 +250,25 @@ export class RemoteWorkbench {
       const repo = this.repos.find((r) => r.id === worker.repoId);
       if (repo && worker.state !== 'archived') add(repo, worker);
     }
-    if (saved.scope) for (const [id, entry] of this.entries) {
-      if (!retained.has(id)) {
+    // Archive replies contain only one repository. Remove explicitly archived
+    // worktrees without treating the other repositories as deleted.
+    const archived = new Set(saved.workers.filter(worker => worker.state === 'archived')
+      .map(worker => this.workspaceId(worker.repoId, worker.workerId)));
+    const previous = this.activeId ? this.entries.get(this.activeId)?.workspace : undefined;
+    for (const [id, entry] of this.entries) {
+      if (archived.has(id) || (saved.scope && !retained.has(id))) {
         for (const runId of entry.runs.keys()) { this.connection.client?.unwatchTurn(runId); this.watches.delete(runId); this.runOwners.delete(runId); }
         this.entries.delete(id);
       }
     }
-    if (!this.activeId || !this.entries.has(this.activeId)) this.activeId = [...this.entries.values()].find(entry => entry.workspace.opened)?.workspace.id;
+    if (!this.activeId || !this.entries.has(this.activeId)) {
+      const main = previous ? [...this.entries.values()].find(entry => entry.workspace.repoId === previous.repoId && !entry.workspace.isolated) : undefined;
+      if (main) main.workspace.opened = true;
+      this.activeId = main?.workspace.id ?? [...this.entries.values()].find(entry => entry.workspace.opened)?.workspace.id;
+      // The workspace push can arrive before the archive reply, including when
+      // another device archives the selected worktree. Load the fallback here.
+      if (previous && this.activeId) this.background(this.history(this.entry(this.activeId)));
+    }
     this.publish();
   }
   private async history(entry: Conversation, older = false, open = false): Promise<void> {
@@ -434,6 +448,19 @@ export class RemoteWorkbench {
     if (method === 'activate') { this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.history(entry, false, true); }
     else if (method === 'olderHistory') await this.history(entry, true);
     else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images); }
+    else if (method === 'archiveWorkspace') {
+      this.requireControl();
+      if (!this.ready) throw new Error('Wait for your computer to reconnect before archiving.');
+      if (!entry.workspace.isolated || !entry.workspace.workerId) throw new Error('Main cannot be archived.');
+      if (this.archiving.has(entry)) throw new Error('This worktree is already being archived.');
+      this.archiving.add(entry); this.publish();
+      try {
+        const saved = await this.command({ action: 'archive', ...this.scope(entry) });
+        if (!saved.workers.some(worker => worker.repoId === entry.workspace.repoId && worker.workerId === entry.workspace.workerId && worker.state === 'archived'))
+          throw new Error('The computer did not confirm the archive. Refresh repositories before trying again.');
+        this.applyList(saved);
+      } finally { this.archiving.delete(entry); this.publish(); }
+    }
     else if (method === 'newTask') {
       this.requireControl();
       const workerId = uuidv7();

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
 import { workspaceStatusLabel } from './workspaceStatus';
@@ -12,11 +12,13 @@ export function worktreeName(workspace: Workspace) {
   return workspace.name.startsWith(prefix) ? workspace.name.slice(prefix.length) : workspace.name;
 }
 
-export function RepositorySidebar({ workspaces, selected, collapsed, creatingRepository, onToggle, onSelect, onNew, onBrowse }: {
+export function RepositorySidebar({ workspaces, selected, collapsed, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onClose, onArchive }: {
   workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
   creatingRepository?: string;
+  archiving: ReadonlySet<string>;
   onToggle: (repo: string) => void; onSelect: (workspace: Workspace) => void;
   onNew: (workspace: Workspace) => void; onBrowse: () => void;
+  onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
 }) {
   const groups = useMemo(() => {
     const repos = new Map<string, Workspace[]>();
@@ -36,6 +38,8 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
         const name = repositoryName(items[0]);
         const duplicate = names.filter(value => value === name).length > 1;
         const main = items.find(item => !item.isolated) || items[0];
+        const hasWorktrees = items.some(item => item.isolated);
+        const pending = creatingRepository === id || items.some(item => archiving.has(item.id));
         const expanded = !collapsed[id];
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${workspaceStatusLabel[item.status]}`).join('; ') : '';
@@ -48,20 +52,34 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               <span>{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
             </button>
-            <IconButton label={`New worktree in ${name}`} disabled={!!creatingRepository} onClick={() => onNew(main)}>
-              {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
-            </IconButton>
+            <div className="sidebar-row-actions">
+              <IconButton label={`Close ${name}`} title={`Close ${name} in this sidebar. Saved work is kept.`} disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>
+              <IconButton label={`New worktree in ${name}`} disabled={!!creatingRepository || pending} onClick={() => onNew(main)}>
+                {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
+              </IconButton>
+            </div>
           </div>
           {expanded && <div className="repository-worktrees">
             {[...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item =>
-              <button key={item.id} className={`workspace-row ${item.id === selected ? 'selected' : ''} ${item.status !== 'idle' ? 'has-status' : ''}`}
-                title={`${id} / ${worktreeName(item)}\n${item.branch}\n${workspaceStatusLabel[item.status]}`}
-                aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}`}
-                aria-current={item.id === selected ? 'page' : undefined}
-                onClick={() => onSelect(item)}>
-                <GitBranch size={14} aria-hidden="true" />
-                <span className="worktree-title">{worktreeName(item)}</span>
-              </button>)}
+              <div key={item.id} className={`workspace-row ${item.id === selected ? 'selected' : ''} ${item.status !== 'idle' ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}>
+                <button className="workspace-select"
+                  title={`${id} / ${worktreeName(item)}\n${item.branch}\n${workspaceStatusLabel[item.status]}`}
+                  aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}`}
+                  aria-current={item.id === selected ? 'page' : undefined}
+                  onClick={() => onSelect(item)}>
+                  <GitBranch size={14} aria-hidden="true" />
+                  <span className="worktree-title">{worktreeName(item)}</span>
+                </button>
+                {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
+                  {item.isolated
+                    ? <IconButton label={`Archive ${worktreeName(item)}`} disabled={!item.canArchive || pending}
+                        title={archiving.has(item.id) ? 'Archiving worktree…' : !item.canArchive ? item.composerNotice || 'Connect and use on this device to archive.' : `Archive ${worktreeName(item)}`}
+                        onClick={() => onArchive(item)}>
+                        {archiving.has(item.id) ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Archiving worktree…" /> : <Archive size={15} />}
+                      </IconButton>
+                    : <IconButton label={`Close Main in ${name}`} title="Close Main in this sidebar. Saved work is kept." disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>}
+                </div>}
+              </div>)}
           </div>}
         </section>;
       })}

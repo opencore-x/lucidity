@@ -174,7 +174,9 @@ After trying the app, the owner requested a floating composer with conversation 
 
 The 10 November refinement asks for a visibly frosted composer like the sidebar. Use a more translucent charcoal fill with soft surface highlights, keeping the text readable over scrolling content and retaining the solid accessibility fallback.
 
-Desktop worktree creation should match mobile: one click on the repository's plus creates and opens the next automatically numbered Worktree, with no naming dialog. Use the paired computer's shared sequence. Main stays first within each opened repository and cannot be closed or archived; collapsing a repository only hides its rows.
+Desktop worktree creation should match mobile: one click on the repository's plus creates and opens the next automatically numbered Worktree, with no naming dialog. Use the paired computer's shared sequence. Main stays first within each opened repository and cannot be archived; collapsing a repository only hides its rows.
+
+The 11 November sidebar refinement places Close immediately before plus inside the repository row, sharing its hover background. Show worktree Archive and repository Close on hover or keyboard focus. Main offers Close only when no worktrees are open in that repository. Closing a repository hides it locally and preserves its conversations, running work and drafts; Open repository brings it back.
 
 Use mobile's thinking-orb animations and activity wording in desktop chat too. The owner explicitly asked to preserve the mobile performance fix: animation frames must not trigger React renders.
 

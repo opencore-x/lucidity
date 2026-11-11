@@ -86,6 +86,8 @@ interface UIState {
   terminalHeight: number;
   collapsedRepos: Record<string, boolean>;
   opened: string[];
+  /** Main workspace IDs include the account and computer, unlike repository names. */
+  closedRepositories: string[];
   activeWorkspace?: string;
 }
 const defaultUI: UIState = {
@@ -101,6 +103,7 @@ const defaultUI: UIState = {
   terminalHeight: 210,
   collapsedRepos: {},
   opened: [],
+  closedRepositories: [],
 };
 function readUI(): UIState {
   try {
@@ -259,6 +262,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [busy, setBusy] = useState(false);
   const [creatingRepository, setCreatingRepository] = useState<string>();
   const creatingWorktree = useRef(false);
+  const archivingWorktrees = useRef(new Set<string>());
+  const [archiving, setArchiving] = useState<ReadonlySet<string>>(new Set());
   const [fileAction, setFileAction] = useState<FileAction>();
   const [delivery, setDelivery] = useState(false);
   const [recovery, setRecovery] = useState<{
@@ -311,9 +316,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const followChat = useRef(true);
   const activeWorkspace = useRef<string | undefined>(undefined);
   const diffRequest = useRef(0);
-  const ws =
-    snapshot?.workspaces.find((w) => w.id === snapshot.activeId) ||
-    snapshot?.workspaces.find((w) => w.opened !== false);
+  const sidebarWorkspaces = useMemo(() => {
+    const closed = new Set((snapshot?.workspaces || []).filter(item => ui.closedRepositories.includes(item.id)).map(repositoryId));
+    return (snapshot?.workspaces || []).filter(item => !closed.has(repositoryId(item)))
+      .map(item => ui.opened.includes(item.id) ? { ...item, opened: true } : item);
+  }, [snapshot, ui.closedRepositories, ui.opened]);
+  const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
   const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
   activeWorkspace.current = wsId;
@@ -559,9 +567,44 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (!state) return false;
     setSnapshot(state);
     setUI(current => ({ ...current, activeWorkspace: item.id,
+      closedRepositories: current.closedRepositories.filter(id => !snapshot?.workspaces.some(workspace => workspace.id === id && repositoryId(workspace) === repositoryId(item))),
       opened: [...new Set([...current.opened, item.id])],
       collapsedRepos: { ...current.collapsedRepos, [repositoryId(item)]: false } }));
     return true;
+  }
+  async function closeRepository(item: Workspace) {
+    await act(async () => {
+      await flushBuffers();
+      const repo = repositoryId(item);
+      const next = sidebarWorkspaces.find(workspace => repositoryId(workspace) !== repo && workspace.opened !== false);
+      setUI(current => ({ ...current,
+        closedRepositories: [...new Set([...current.closedRepositories, item.id])],
+        ...(ws && repositoryId(ws) === repo ? { activeWorkspace: next?.id } : {}),
+      }));
+      if (ws && repositoryId(ws) === repo && next) await activateWorkspace(next);
+    });
+  }
+  async function archiveWorkspace(item: Workspace) {
+    if (archivingWorktrees.current.has(item.id)) return;
+    if (buffers.some(buffer => buffer.workspaceId === item.id && dirty(buffer))) {
+      setError('Save or discard this worktree’s file edits before archiving.');
+      return;
+    }
+    archivingWorktrees.current.add(item.id);
+    setArchiving(new Set(archivingWorktrees.current));
+    try {
+      await act(async () => {
+        await flushBuffers();
+        const state = await api.request('archiveWorkspace', { workspaceId: item.id });
+        setSnapshot(state);
+        setUI(current => ({ ...current, opened: current.opened.filter(id => id !== item.id),
+          ...(current.activeWorkspace === item.id ? { activeWorkspace: state.activeId } : {}),
+        }));
+      });
+    } finally {
+      archivingWorktrees.current.delete(item.id);
+      setArchiving(new Set(archivingWorktrees.current));
+    }
   }
   async function createWorktree(item: Workspace) {
     if (creatingWorktree.current) return;
@@ -732,11 +775,14 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         {ui.left && (
           <aside className="sidebar">
             <RepositorySidebar
-              workspaces={(snapshot?.workspaces || []).map(item => ui.opened.includes(item.id) ? { ...item, opened: true } : item)}
+              workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
               onToggle={repo => setUI(current => ({ ...current, collapsedRepos: { ...current.collapsedRepos, [repo]: !current.collapsedRepos[repo] } }))}
               onSelect={item => void activateWorkspace(item)}
               creatingRepository={creatingRepository}
+              archiving={archiving}
+              onClose={item => void closeRepository(item)}
+              onArchive={item => void archiveWorkspace(item)}
               onNew={item => void createWorktree(item)}
               onBrowse={() => void openRepo()}
             />
