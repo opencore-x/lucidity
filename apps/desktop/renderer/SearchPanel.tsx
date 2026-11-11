@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { api, errorText } from './api';
 import type { Requests } from '../src/protocol';
 export function SearchPanel({
   workspaceId,
   onOpen,
+  focusRequest = 0,
 }: {
   workspaceId: string;
+  focusRequest?: number;
   onOpen: (path: string, line: number, column: number) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, [focusRequest]);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Requests['search']['output']>({
     matches: [],
@@ -45,7 +49,7 @@ export function SearchPanel({
       <div className="file-filter">
         <Search size={13} />
         <input
-          autoFocus
+          ref={input}
           aria-label="Search project contents"
           placeholder="Search in files…"
           value={query}
