@@ -1,0 +1,177 @@
+import { useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
+import { uuidv7 } from 'uuidv7';
+import { Check, Circle, Inbox, CalendarDays, ListTodo, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { type Task, type Project, type Milestone, type Comment, type UpdateTask } from '@lucidity/shared';
+import type { TaskFilter, TaskPage } from '../src/taskService';
+import { api, errorText } from './api';
+import { useDraft } from './personalDrafts';
+import './personal.css';
+
+const captureSchema = z.object({ id: z.string(), text: z.string() });
+const emptyCapture = () => ({ id: uuidv7(), text: '' });
+const dateInput = (value: Date | null | undefined) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+function canEdit(task: Task, projects: Project[]) {
+  return !task.projectId || ['owner', 'edit'].includes(projects.find(p => p.id === task.projectId)?.userAccess ?? '');
+}
+export function Tasks({ accountId, active }: { accountId: string; active: boolean }) {
+  const [projects, setProjects] = useState<Project[]>([]), [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [view, setView] = useState('inbox'), [milestone, setMilestone] = useState('');
+  const [query, setQuery] = useState(''), [search, setSearch] = useState(''), [showCompleted, setShowCompleted] = useState(false);
+  const [page, setPage] = useState<TaskPage>({ tasks: [], total: 0, hasMore: false });
+  const [selected, setSelected] = useState(''), [revision, refresh] = useState(0), [loading, setLoading] = useState(true);
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [newGroup, setNewGroup] = useState<'project' | 'milestone'>(), [groupName, setGroupName] = useState('');
+  const [capture, setCapture, draftError] = useDraft(`${accountId}:capture`, emptyCapture(), captureSchema.parse);
+  const request = useRef(0), mutation = useRef(false);
+  const project = projects.find(p => p.id === view);
+  const writable = !project || ['owner', 'edit'].includes(project.userAccess ?? '');
+  const end = new Date(); end.setHours(23, 59, 59, 999);
+  const filter: TaskFilter = { ...(view === 'inbox' ? { projectId: null } : project ? { projectId: project.id } : {}),
+    ...(view === 'today' ? { dueBefore: end.toISOString() } : {}), ...(milestone ? { milestoneId: milestone } : {}), open: !showCompleted };
+  const refreshList = () => refresh(n => n + 1);
+  useEffect(() => { const timer = setTimeout(() => setSearch(query.trim()), 250); return () => clearTimeout(timer); }, [query]);
+  useEffect(() => {
+    if (!active) return;
+    let stale = false;
+    void api.request('taskProjects', undefined).then(items => { if (!stale) setProjects(items.filter(p => !p.isArchived)); }, cause => { if (!stale) setError(errorText(cause)); });
+    return () => { stale = true; };
+  }, [active, revision]);
+  useEffect(() => {
+    setMilestones([]); if (!project) return;
+    let stale = false;
+    void api.request('taskMilestones', { projectId: project.id }).then(items => { if (!stale) setMilestones(items); }, cause => { if (!stale) setError(errorText(cause)); });
+    return () => { stale = true; };
+  }, [project?.id, revision]);
+  async function load(more = false) {
+    const version = ++request.current; setLoading(true); setError('');
+    try {
+      const next = search ? await api.request('taskSearch', { query: search }).then(tasks => ({ tasks, total: tasks.length, hasMore: false }))
+        : await api.request('taskList', { ...filter, offset: more ? page.tasks.length : 0 });
+      if (version !== request.current) return;
+      setPage(previous => ({ ...next, tasks: more ? [...previous.tasks, ...next.tasks.filter(t => !previous.tasks.some(p => p.id === t.id))] : next.tasks }));
+    } catch (cause) { if (version === request.current) setError(errorText(cause)); }
+    finally { if (version === request.current) setLoading(false); }
+  }
+  useEffect(() => {
+    if (active) void load();
+    return () => { request.current++; };
+  }, [active, view, milestone, search, showCompleted, revision, project?.id]);
+  async function mutate(action: () => Promise<void>) {
+    if (mutation.current) return; mutation.current = true; setBusy(true); setError('');
+    try { await action(); refreshList(); } catch (cause) { setError(errorText(cause)); }
+    finally { mutation.current = false; setBusy(false); }
+  }
+  const navigate = (next: string) => { setView(next); setMilestone(''); setQuery(''); setSearch(''); setPage({ tasks: [], total: 0, hasMore: false }); };
+  return <div className="personal-layout tasks-mode">
+    <aside className="personal-sidebar">
+      <div className="personal-section-label">Tasks</div>
+      {([['inbox', 'Inbox', Inbox], ['today', 'Today', CalendarDays], ['all', 'All tasks', ListTodo]] as const).map(([key, name, Icon]) =>
+        <button key={key} className={view === key ? 'selected' : ''} onClick={() => navigate(key)}><Icon size={16} />{name}</button>)}
+      <div className="personal-section-label">Projects<button aria-label="New project" onClick={() => { setNewGroup('project'); setGroupName(''); }}><Plus size={14} /></button></div>
+      {projects.map(item => <button key={item.id} className={view === item.id ? 'selected' : ''} onClick={() => navigate(item.id)}><span className="project-color" style={{ background: item.color ?? '#a78bfa' }} /><span>{item.name}</span></button>)}
+    </aside>
+    <main className="personal-main task-list-panel">
+      <div className="personal-toolbar"><h1>{search ? 'Search results' : project?.name ?? ({ inbox: 'Inbox', today: 'Today', all: 'All tasks' }[view] ?? 'Tasks')}</h1><button aria-label="Refresh tasks" disabled={loading} onClick={refreshList}><RefreshCw size={16} /></button></div>
+      <label className="personal-search"><Search size={16} /><input aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      <div className="personal-filters">
+        {project && <><select aria-label="Milestone" value={milestone} onChange={e => setMilestone(e.target.value)}><option value="">All milestones</option>{milestones.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>{writable && <button aria-label="New milestone" onClick={() => { setNewGroup('milestone'); setGroupName(''); }}><Plus size={15} /></button>}</>}
+        {!search && <label><input type="checkbox" checked={showCompleted} onChange={e => setShowCompleted(e.target.checked)} /> Show completed</label>}
+      </div>
+      {newGroup && <form className="personal-capture" onSubmit={e => { e.preventDefault(); void mutate(async () => {
+        if (newGroup === 'project') { const created = await api.request('taskProjectCreate', { name: groupName }); setProjects(p => [...p, created]); navigate(created.id); }
+        else if (project) { const created = await api.request('taskMilestoneCreate', { projectId: project.id, name: groupName }); setMilestone(created.id); }
+        setNewGroup(undefined); setGroupName('');
+      }); }}><input autoFocus aria-label={`New ${newGroup} name`} placeholder={`New ${newGroup} name`} value={groupName} disabled={busy} onChange={e => setGroupName(e.target.value)} /><button disabled={busy || !groupName.trim()}>Create</button><button type="button" aria-label="Cancel creation" onClick={() => setNewGroup(undefined)}><X size={14} /></button></form>}
+      {!search && writable && <form className="personal-capture" onSubmit={e => { e.preventDefault(); void mutate(async () => {
+        const created = await api.request('taskCreate', { id: capture.id, title: capture.text.trim(), projectId: project?.id ?? null, milestoneId: milestone || null,
+          ...(view === 'today' ? { dueDate: new Date() } : {}), captureContext: { capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'app' } });
+        setCapture(emptyCapture()); setSelected(created.id);
+      }); }}><Plus size={17} /><input aria-label="New task" placeholder="Add a task…" maxLength={500} disabled={busy} value={capture.text} onChange={e => setCapture({ ...capture, text: e.target.value })} /><button disabled={busy || !capture.text.trim()}>Add</button></form>}
+      {(error || draftError) && <p className="personal-error" role="alert">{error || draftError}</p>}
+      <div className="personal-scroll" aria-busy={loading}>
+        {!page.tasks.length && <p className="personal-empty">{loading ? 'Loading tasks…' : error ? 'Tasks could not load. Try Refresh.' : search ? 'No matching tasks.' : 'Nothing here yet.'}</p>}
+        {page.tasks.map(task => <div className={`task-row ${selected === task.id ? 'selected' : ''}`} key={task.id}>
+          <button className={`task-check ${task.status === 'completed' ? 'complete' : ''}`} aria-label={`${task.status === 'completed' ? 'Reopen' : 'Complete'} ${task.title}`} disabled={busy || !canEdit(task, projects)} onClick={() => void mutate(async () => {
+            if (task.recurringFrequency && !task.currentOccurrenceId) throw Error('Open this repeating task to load its current occurrence.');
+            await api.request('taskComplete', { id: task.id, state: task.status === 'completed' ? 'pending' : 'completed', occurrenceId: task.currentOccurrenceId ?? undefined });
+          })}>{task.status === 'completed' ? <Check size={16} /> : <Circle size={17} />}</button>
+          <button className="task-row-body" onClick={() => setSelected(task.id)}><span className={task.status === 'completed' ? 'task-completed' : ''}>{task.title}</span><small>{[task.taskNumber ? `#${task.taskNumber}` : '', projects.find(p => p.id === task.projectId)?.name, task.dueDate ? new Date(task.dueDate).toLocaleDateString() : '', task.recurringFrequency, task.subtaskTotal ? `${task.subtaskCompleted}/${task.subtaskTotal} subtasks` : ''].filter(Boolean).join(' · ')}</small></button>
+        </div>)}
+        {page.hasMore && <button className="personal-load" disabled={loading} onClick={() => void load(true)}>Load more</button>}
+        {search && page.tasks.length >= 50 && <p className="personal-hint">Search returns up to 50 matches. Refine your search to find more.</p>}
+      </div>
+    </main>
+    {selected && <TaskDetail key={selected} accountId={accountId} id={selected} projects={projects} onClose={() => setSelected('')} onChange={refreshList} onSelect={setSelected} />}
+  </div>;
+}
+
+const editsSchema = z.object({ title: z.string(), description: z.string(), projectId: z.string().nullable(), milestoneId: z.string().nullable(),
+  dueDate: z.string(), recurringFrequency: z.enum(['daily', 'weekly', 'monthly', 'yearly']).nullable(), priority: z.number() });
+const taskDraftSchema = editsSchema.extend({ base: editsSchema });
+function TaskDetail({ accountId, id, projects, onClose, onChange, onSelect }: { accountId: string; id: string; projects: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void }) {
+  const [task, setTask] = useState<Task>(), [error, setError] = useState('');
+  useEffect(() => { let stale = false; void api.request('taskGet', { id }).then(t => { if (!stale) setTask(t); }, e => { if (!stale) setError(errorText(e)); }); return () => { stale = true; }; }, [id]);
+  return <aside className="task-detail personal-scroll"><div className="personal-toolbar"><span>{task?.taskNumber ? `Task #${task.taskNumber}` : 'Task'}</span><button aria-label="Close task" onClick={onClose}><X size={16} /></button></div>{error ? <p role="alert" className="personal-error">{error}</p> : task ? <TaskEditor key={id} {...{ accountId, task, projects, onClose, onChange, onSelect }} onTask={setTask} /> : <p className="personal-empty">Loading task…</p>}</aside>;
+}
+function TaskEditor({ accountId, task, projects, onClose, onChange, onSelect, onTask }: { accountId: string; task: Task; projects: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void; onTask: (task: Task) => void }) {
+  const original = { title: task.title, description: task.description ?? '', projectId: task.projectId, milestoneId: task.milestoneId, dueDate: dateInput(task.dueDate), recurringFrequency: task.recurringFrequency, priority: task.priority };
+  const [edits, setEdits, draftError, clearEdits] = useDraft(`${accountId}:task:${task.id}`, { ...original, base: original }, taskDraftSchema.parse);
+  const [comment, setComment, commentError] = useDraft(`${accountId}:comment:${task.id}`, emptyCapture(), captureSchema.parse);
+  const [child, setChild, childError] = useDraft(`${accountId}:child:${task.id}`, emptyCapture(), captureSchema.parse);
+  const [milestones, setMilestones] = useState<Milestone[]>([]), [comments, setComments] = useState<Comment[]>([]), [children, setChildren] = useState<TaskPage>({ tasks: [], total: 0, hasMore: false });
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [deleting, setDeleting] = useState(false), [revision, refresh] = useState(0);
+  const lock = useRef(false), alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
+  const writable = canEdit(task, projects);
+  useEffect(() => { let stale = false; setMilestones([]); if (edits.projectId) void api.request('taskMilestones', { projectId: edits.projectId }).then(items => { if (!stale) setMilestones(items); }, e => { if (!stale) setError(errorText(e)); }); return () => { stale = true; }; }, [edits.projectId]);
+  useEffect(() => {
+    let stale = false;
+    void Promise.all([api.request('taskComments', { id: task.id }), api.request('taskList', { parentTaskId: task.id })]).then(([a, b]) => { if (!stale) { setComments(a); setChildren(b); } }, e => { if (!stale) setError(errorText(e)); });
+    return () => { stale = true; };
+  }, [task.id, revision]);
+  async function act(action: () => Promise<void>, reload = true) {
+    if (lock.current) return; lock.current = true; setBusy(true); setError('');
+    try { await action(); if (alive.current && reload) { refresh(n => n + 1); onChange(); } }
+    catch (e) { if (alive.current) setError(errorText(e)); }
+    finally { lock.current = false; if (alive.current) setBusy(false); }
+  }
+  const patch = (value: Partial<typeof edits>) => setEdits({ ...edits, ...value });
+  return <>
+    {(error || draftError || commentError || childError) && <p className="personal-error" role="alert">{error || draftError || commentError || childError}</p>}
+    {!writable && <p className="personal-hint">This project is read-only.</p>}
+    <form onSubmit={e => { e.preventDefault(); void act(async () => {
+      const changes: UpdateTask = {};
+      for (const key of Object.keys(original) as (keyof typeof original)[]) if (edits[key] !== edits.base[key] && original[key] !== edits.base[key] && edits[key] !== original[key]) throw Error('This task changed since the draft was started. Copy your edits before resetting changes.');
+      for (const key of ['title', 'description', 'projectId', 'milestoneId', 'recurringFrequency', 'priority'] as const) if (edits[key] !== edits.base[key]) Object.assign(changes, { [key]: edits[key] });
+      if (edits.dueDate !== edits.base.dueDate) changes.dueDate = edits.dueDate ? new Date(`${edits.dueDate}T12:00:00`) : null;
+      if (changes.recurringFrequency) changes.recurrenceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const next = await api.request('taskUpdate', { id: task.id, changes }); onTask(next);
+      const saved = { title: next.title, description: next.description ?? '', projectId: next.projectId, milestoneId: next.milestoneId, dueDate: dateInput(next.dueDate), recurringFrequency: next.recurringFrequency, priority: next.priority };
+      clearEdits({ ...saved, base: saved });
+    }); }}><fieldset disabled={!writable || busy}>
+      <label>Title<input aria-label="Task title" value={edits.title} maxLength={500} onChange={e => patch({ title: e.target.value })} /></label>
+      <label>Description<textarea aria-label="Task description" value={edits.description} rows={5} onChange={e => patch({ description: e.target.value })} /></label>
+      <div className="personal-fields"><label>Project<select value={edits.projectId ?? ''} disabled={!!task.parentTaskId} onChange={e => patch({ projectId: e.target.value || null, milestoneId: null })}><option value="">Inbox</option>{projects.filter(p => p.userAccess !== 'view' || p.id === task.projectId).map(p => <option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
+      <label>Milestone<select value={edits.milestoneId ?? ''} onChange={e => patch({ milestoneId: e.target.value || null })}><option value="">None</option>{milestones.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+      <label>Due date<input type="date" value={edits.dueDate} onChange={e => patch({ dueDate: e.target.value })} /></label>
+      <label>Repeat<select value={edits.recurringFrequency ?? ''} onChange={e => patch({ recurringFrequency: (e.target.value || null) as typeof edits.recurringFrequency })}><option value="">Never</option>{['daily', 'weekly', 'monthly', 'yearly'].map(f => <option key={f} value={f}>{f}</option>)}</select></label>
+      <label>Priority<select value={edits.priority} onChange={e => patch({ priority: Number(e.target.value) })}>{![100, 500, 900].includes(edits.priority) && <option value={edits.priority}>Custom priority</option>}<option value={100}>Low</option><option value={500}>Normal</option><option value={900}>High</option></select></label></div>
+      <div className="personal-actions"><button className="primary" disabled={!edits.title.trim() || Object.keys(original).every(key => edits[key as keyof typeof original] === edits.base[key as keyof typeof original])}>Save changes</button><button type="button" onClick={() => clearEdits({ ...original, base: original })}>Reset changes</button></div>
+    </fieldset></form>
+    <div className="personal-actions"><button disabled={busy || !writable || (!!task.recurringFrequency && !task.currentOccurrenceId)} onClick={() => void act(async () => onTask(await api.request('taskComplete', { id: task.id, state: task.status === 'completed' ? 'pending' : 'completed', occurrenceId: task.currentOccurrenceId ?? undefined })))}>{task.status === 'completed' ? 'Reopen task' : task.recurringFrequency ? 'Complete occurrence' : 'Complete task'}</button>
+      {!task.recurringFrequency && <select aria-label="Task status" disabled={busy || !writable} value={task.status} onChange={e => void act(async () => onTask(await api.request('taskUpdate', { id: task.id, changes: { status: e.target.value as Task['status'] } })))}>{['pending', 'in_progress', 'completed', 'blocked', 'deferred'].map(s => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}</select>}</div>
+    {task.parentTaskId && <button className="personal-link" onClick={() => onSelect(task.parentTaskId!)}>Open parent task</button>}
+    <h2>Subtasks</h2>
+    {children.tasks.map(t => <button className="subtask-link" key={t.id} onClick={() => onSelect(t.id)}>{t.status === 'completed' ? <Check size={15} /> : <Circle size={15} />}{t.title}</button>)}
+    {children.hasMore && <button disabled={busy} onClick={() => void act(async () => { const next = await api.request('taskList', { parentTaskId: task.id, offset: children.tasks.length }); setChildren({ ...next, tasks: [...children.tasks, ...next.tasks] }); }, false)}>Load more subtasks</button>}
+    {writable && <form className="personal-capture" onSubmit={e => { e.preventDefault(); void act(async () => { await api.request('taskCreate', { id: child.id, title: child.text.trim(), parentTaskId: task.id, projectId: task.projectId, milestoneId: task.milestoneId }); setChild(emptyCapture()); }); }}><input aria-label="New subtask" placeholder="Add a subtask…" value={child.text} disabled={busy} onChange={e => setChild({ ...child, text: e.target.value })} /><button disabled={busy || !child.text.trim()}>Add</button></form>}
+    <h2>Comments</h2>{comments.map(c => <article className="task-comment" key={c.id}><small>{c.authorName ?? (c.authorKind === 'agent' ? 'Lucid' : 'You')} · {new Date(c.createdAt).toLocaleString()}</small><p>{c.content}</p></article>)}
+    {writable && <form onSubmit={e => { e.preventDefault(); void act(async () => { await api.request('taskCommentCreate', { id: task.id, draftId: comment.id, content: comment.text }); setComment(emptyCapture()); }); }}><textarea aria-label="New comment" rows={3} placeholder="Write a comment…" value={comment.text} disabled={busy} onChange={e => setComment({ ...comment, text: e.target.value })} /><button disabled={busy || !comment.text.trim()}>Post comment</button></form>}
+    {writable && <div className="personal-actions task-delete">{deleting ? <><span>Move task to Trash?</span><button disabled={busy} onClick={() => void act(async () => { await api.request('taskDelete', { id: task.id }); onChange(); onClose(); })}>Move to Trash</button><button onClick={() => setDeleting(false)}>Cancel</button></> : <button onClick={() => setDeleting(true)}>Move to Trash…</button>}</div>}
+  </>;
+}
