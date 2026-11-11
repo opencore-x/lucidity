@@ -2,7 +2,8 @@ import * as React from 'react';
 import Constants from 'expo-constants';
 import { recallMarkdown } from '@/lib/recallSources';
 import MarkdownIt, { type MarkdownItToken } from 'markdown-it';
-import { VStack, HStack, Text, Divider } from '@expo/ui/swift-ui';
+import { VStack, HStack, Text, Divider, ScrollView } from '@expo/ui/swift-ui';
+import { markdownTableRows, TABLE_COLUMN_WIDTH, type TableAlignment } from './markdownTable';
 import {
   font,
   foregroundStyle,
@@ -10,6 +11,8 @@ import {
   cornerRadius,
   padding,
   frame,
+  fixedSize,
+  multilineTextAlignment,
 } from '@/lib/ui/modifiers';
 
 /**
@@ -17,7 +20,7 @@ import {
  * sheet's `Host` tree (no webview, no RN renderer). Block structure is parsed in JS with
  * `markdown-it`; every inline span is delegated to SwiftUI's native `Text markdownEnabled`
  * (bold/italic/inline-code/links/strike). Covered blocks: headings, paragraphs, fenced /
- * indented code (monospaced card), bullet/ordered lists, blockquotes, and rules.
+ * indented code (monospaced card), tables, bullet/ordered lists, blockquotes, and rules.
  *
  * Color syntax highlighting inside code blocks is a planned fast-follow — for now code
  * renders single-color and monospaced.
@@ -64,12 +67,14 @@ function InlineText({
   size,
   weight,
   breaks,
+  alignment,
 }: {
   content: string;
   theme: Theme;
   size: number;
   weight?: 'regular' | 'semibold';
   breaks?: boolean;
+  alignment?: TableAlignment;
 }) {
   // SwiftUI's `markdownEnabled` Text drops a soft line break (a single '\n' inside a paragraph)
   // entirely rather than rendering it as a space, gluing "end.Next" together. In `breaks` mode (a
@@ -77,8 +82,15 @@ function InlineText({
   // hard break so each line stands on its own; otherwise follow CommonMark and collapse it to a
   // single space — leaving genuine hard breaks (two trailing spaces or a backslash) for SwiftUI.
   const text = content.replace(/([^\s\\])[ \t]*\n[ \t]*/g, breaks ? '$1  \n' : '$1 ');
+  const nativeAlignment = alignment === 'right' ? 'trailing' : alignment === 'center' ? 'center' : 'leading';
   return (
-    <Text markdownEnabled modifiers={[foregroundStyle(theme.text), font({ size, weight }), fullWidth]}>
+    <Text markdownEnabled modifiers={[
+      foregroundStyle(theme.text), font({ size, weight }),
+      ...(alignment ? [
+        multilineTextAlignment(nativeAlignment),
+        fixedSize({ horizontal: false, vertical: true }),
+      ] : []), alignment ? frame({ maxWidth: Infinity, alignment: nativeAlignment }) : fullWidth,
+    ]}>
       {text}
     </Text>
   );
@@ -149,6 +161,31 @@ function Blockquote({ children, theme }: { children: React.ReactNode; theme: The
   );
 }
 
+function TableBlock({ tokens, theme, breaks }: {
+  tokens: MarkdownItToken[]; theme: Theme; breaks?: boolean;
+}) {
+  const rows = markdownTableRows(tokens);
+  return (
+    <ScrollView axes="horizontal" modifiers={[fullWidth, fixedSize({ horizontal: false, vertical: true })]}>
+      <VStack spacing={0} alignment="leading" modifiers={[cornerRadius(8)]}>
+        {rows.map((row, index) => (
+          <React.Fragment key={index}>
+            <HStack spacing={0} alignment="top" modifiers={row.header ? [background(theme.codeBg)] : []}>
+              {row.cells.map((cell, column) => (
+                <VStack key={column} modifiers={[padding({ horizontal: 12, vertical: 10 }), frame({ width: TABLE_COLUMN_WIDTH })]}>
+                  <InlineText content={cell.inline?.content ?? ''} theme={theme} size={16}
+                    weight={row.header ? 'semibold' : 'regular'} alignment={cell.alignment} breaks={breaks} />
+                </VStack>
+              ))}
+            </HStack>
+            {index < rows.length - 1 ? <Divider /> : null}
+          </React.Fragment>
+        ))}
+      </VStack>
+    </ScrollView>
+  );
+}
+
 function renderBlocks(
   tokens: MarkdownItToken[],
   theme: Theme,
@@ -161,6 +198,12 @@ function renderBlocks(
     const tok = tokens[i];
     const key = `${keyBase}-${i}`;
     switch (tok.type) {
+      case 'table_open': {
+        const close = findClose(tokens, i);
+        out.push(<TableBlock key={key} tokens={tokens.slice(i + 1, close)} theme={theme} breaks={breaks} />);
+        i = close + 1;
+        break;
+      }
       case 'heading_open': {
         const level = Number(tok.tag.slice(1)) || 1;
         const inline = tokens[i + 1];

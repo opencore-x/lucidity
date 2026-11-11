@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { changedFiles } from './ci-scope.mjs';
 
 export function releaseScope(files) {
-  const all = { verify: true, api: true, sync: true, pilot: true, watch: true, keyboard: true };
+  const all = { verify: true, api: true, sync: true, pilot: true, watch: true, keyboard: true, desktop: true };
   if (files === null) return all;
   const scope = Object.fromEntries(Object.keys(all).map((key) => [key, key === 'verify']));
   for (const file of files) {
@@ -15,6 +15,7 @@ export function releaseScope(files) {
     if (/^(infra\/powersync\/|apps\/api\/)/.test(file)) scope.sync = true;
     if (/^(spikes\/mobile-sync\/|apps\/mobile\/lib\/local-sync\/|apps\/mobile\/lib\/request-timeout\.ts$)/.test(file)) scope.pilot = true;
     if (/^apps\/mobile\//.test(file)) scope.keyboard = true;
+    if (/^apps\/desktop\//.test(file)) scope.desktop = true;
     if (/^apps\/mobile\/(watch|modules\/quick-capture)\//.test(file)) scope.watch = true;
     // Unknown infrastructure must receive the full candidate suite.
     if (/^infra\//.test(file) && !/^infra\/(api|powersync)\//.test(file)) return all;
@@ -23,7 +24,7 @@ export function releaseScope(files) {
 }
 
 export function requireResults(scope, needs) {
-  const jobs = ['verify', 'api', 'sync', 'pilot', 'watch', 'keyboard'];
+  const jobs = ['verify', 'api', 'sync', 'pilot', 'watch', 'keyboard', 'desktop'];
   if (!scope || Object.keys(scope).length !== jobs.length || scope.verify !== true ||
       jobs.some((job) => typeof scope[job] !== 'boolean')) throw new Error('Incomplete candidate scope.');
   if (needs.plan?.result !== 'success') throw new Error('Candidate planning did not pass.');

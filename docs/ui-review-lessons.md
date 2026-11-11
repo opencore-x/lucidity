@@ -2,6 +2,19 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Match parsed Markdown blocks to native renderers
+
+The 11 November mobile report showed an entire table missing between two visible
+paragraphs. `markdown-it` already parsed its rows, but both native block walkers
+skipped table tokens. Parser support alone does not establish rendering support.
+Handle tables explicitly on both platforms, retain inline cell content and
+alignment, and allow horizontal scrolling with naturally growing row heights.
+The [table regression and native preview](../apps/mobile/scripts/markdown-preview/README.md)
+check the complete eight-row example, following prose, empty cells, nested tables
+and streaming completion; fenced pipe text must remain code.
+On iOS, align the text's frame as well as its multiline text: a leading frame
+keeps a short cell left-aligned even when its paragraph alignment is centered.
+
 ## Keep Code terminology consistent across clients
 
 The 8 November desktop review caught “Workspaces” and “New task” where mobile uses “Worktrees” and “New worktree”. Follow the [mobile Code menu](../apps/mobile/lib/worktree-menu.ts): Repositories, Main, Worktrees and New worktree. Use conversation for the chat and working folder for a filesystem path. Check Main and isolated worktrees separately, including settings, empty states, tooltips, dialogs and error messages. Internal protocol names do not determine product labels.

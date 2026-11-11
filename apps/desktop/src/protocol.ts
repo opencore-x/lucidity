@@ -33,6 +33,7 @@ export interface Message {
 export interface QueuedPrompt {
   id: string;
   text: string;
+  pending?: boolean;
 }
 export interface Workspace {
   id: string;

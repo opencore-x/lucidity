@@ -14,7 +14,7 @@ const feature = process.env.CI_FEATURE === 'true';
 const commands = feature ? [
   ['exec', 'turbo', 'run', 'check-types', 'lint', ...filters, concurrency],
   // The mobile integration suite is separate; API database tests skip when no
-  // TEST_DATABASE_URL is supplied. Keep their pure unit tests on feature PRs.
+  // TEST_DATABASE_URL is supplied. Local feature checks retain their pure units.
   ['exec', 'turbo', 'run', 'test', ...filters.filter((f) => f !== '--filter=@lucidity/mobile'), concurrency],
 ] : [['exec', 'turbo', 'run', 'check-types', 'lint', 'test', ...filters, concurrency]];
 if (feature && packages.length === 1 && packages[0] === '@lucidity/mobile') commands.pop();

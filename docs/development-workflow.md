@@ -7,19 +7,22 @@ merge `origin/dev` before opening a new PR; do not reset or rewrite someone else
 work. Review every commit, retain focused commits and use real merges or rebase
 merges, never squash. An authorized feature merge goes into `dev`, not `main`.
 
-## Feature checks and release batches
+## Local feature checks and release batches
 
-- Feature PRs into `dev` run affected-package lint, types and unit checks. Mobile
-  sync integration and API PostgreSQL tests are deferred to promotion. Other
-  packages retain their existing test scripts; further splitting is tracked in
-  task #549. Documentation-only PRs still receive the aggregate check.
+- PRs into `dev` and pushes to `dev` run no automatic CI. Run relevant lint,
+  types, tests and UI checks locally before merging, and record the results in
+  the PR. The CI and native workflows remain manually runnable for diagnostics.
+  This defers clean-runner and cross-platform feedback until promotion, so `dev`
+  can contain regressions that block a release batch. CI cannot guarantee that
+  every issue is caught; review and native UI checks still matter.
 - The `Prerelease` workflow runs on PRs targeting `main`. It has no path filter
   that could leave a required aggregate waiting forever. Draft candidates cannot
   receive approval. Mark a small, frozen batch ready to run the expensive checks.
 - The tested source is GitHub's candidate merge with the current `main` base.
   The workflow selects API packaging, PowerSync, mobile sync pilot, watch and
-  Code keyboard jobs as applicable. Shared/tooling changes and missing diffs
-  select everything. Any mobile change, including JS-only OTA changes, selects
+  Code keyboard and desktop packaging jobs as applicable. Desktop acceptance
+  builds and launches packages on macOS and Windows. Shared/tooling changes and
+  missing diffs select everything. Any mobile change, including JS-only OTA changes, selects
   the keyboard matrix. The full package checks run with PostgreSQL where needed.
 - The `Prerelease approval` aggregate requires every applicable job to succeed.
   A skipped, failed, cancelled or missing required job cannot produce a receipt.
@@ -67,7 +70,8 @@ enough. Manual prerelease dispatches on other branches fail.
 ## Release enforcement and current infrastructure limits
 
 Configure GitHub branch protection for `main` to require **Prerelease approval**
-and an up-to-date base. Require **Feature checks** for `dev`. On 30 October 2026,
+and an up-to-date base. Do not require the removed automatic **Feature checks**
+on `dev`; feature validation is local. On 30 October 2026,
 the private organization repository's branch-protection/ruleset APIs returned
 403 because the current plan does not support them. GitHub Team/Enterprise or
 equivalent server-side enforcement is still needed. No plan purchase is implied.
@@ -80,9 +84,8 @@ checks as repository-enforced protection.
 
 GitHub Actions billing was also blocked on 30 October. Billing failures, queued
 jobs and skipped dependents are not passing prerelease evidence. Do not bypass
-the gate for a release. Feature changes may be reviewed with documented local
-checks while infrastructure is repaired; main promotion and release wait for the
-new candidate's actual passing receipt.
+the gate for a release. Feature changes use documented local checks; main
+promotion and release wait for the new candidate's actual passing receipt.
 
 ## API, native mobile and OTA releases
 
