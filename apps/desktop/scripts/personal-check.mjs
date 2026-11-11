@@ -1,0 +1,254 @@
+/** Exercise all three production modes with account API fixtures and a temporary vault. */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { RemoteWorkbench } from '../src/workbench.ts';
+import { TaskService } from '../src/taskService.ts';
+import { NotesService } from '../src/notesService.ts';
+import { uuidv7 } from 'uuidv7';
+
+const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
+const output = fileURLToPath(new URL('../../../.context/personal-check', import.meta.url));
+await mkdir(output, { recursive: true });
+const profile = await mkdtemp(path.join(output, 'browser-'));
+const clients = new Set();
+let receive;
+let rejectSend = false;
+const sent = [];
+const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
+  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
+  subscribe(listener) { receive = listener; return () => {}; },
+};
+let hold = false, release, historyReads = 0, showWorkspace = false;
+connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
+  if (rejectSend) throw Error('Fixture rejected this message');
+  sent.push(request);
+  receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
+  receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
+}, async request(request) {
+  if (request.kind === 'repos') return { kind: 'repos', repos: showWorkspace ? [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] : [] };
+  if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
+  if (request.kind === 'workspaces') {
+    if (request.command.action === 'history') {
+      historyReads++;
+      if (hold) await new Promise(resolve => { release = resolve; });
+      return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
+        { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
+          frames: [{ seq: 1, type: 'done', text: 'Saved conversation.' }] },
+      ] } };
+    }
+    return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
+  }
+  throw Error(`Unexpected fixture request: ${request.kind}`);
+} };
+const workbench = new RemoteWorkbench(connection, event => {
+  for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
+});
+const owner = uuidv7(), projectId = uuidv7(), milestoneId = uuidv7();
+const now = new Date().toISOString();
+const project = { id: projectId, userId: owner, name: 'Studio', organizationId: null, key: 'STUDIO', previousKeys: [], color: '#A78BFA', description: null, aiReviewDepth: 'light', isArchived: false, visibility: 'private', userAccess: 'owner', createdAt: now, updatedAt: now };
+const milestone = { id: milestoneId, userId: owner, projectId, name: 'First release', description: null, dueDate: null, createdAt: now, updatedAt: now };
+const makeTask = (value = {}) => ({ id: uuidv7(), userId: owner, title: 'Sketch the landing page', projectId: null, milestoneId: null, parentTaskId: null, assigneeId: null, description: 'Keep the first version simple.', status: 'pending', priority: 500, position: null, taskNumber: 1, previousIdentifiers: [], completedAt: null, dueDate: null, reminderAt: null, recurringFrequency: null, reviewedAt: null, activeTimerStartedAt: null, totalElapsedSeconds: 0, createdAt: now, updatedAt: now, ...value });
+const rows = [makeTask(), makeTask({ title: 'Review launch notes', projectId, milestoneId, taskNumber: 2 })];
+const comments = [];
+let failCreate = false;
+const taskService = new TaskService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: owner, credential: 'fixture-only' }), fetch: async (url, init) => {
+  const u = new URL(url), body = init.body ? JSON.parse(init.body) : undefined, method = init.method;
+  if (u.pathname === '/api/projects') return Response.json(method === 'POST' ? { ...project, id: uuidv7(), name: body.name } : [project]);
+  if (u.pathname === '/api/milestones') return Response.json(method === 'POST' ? { ...milestone, id: uuidv7(), name: body.name } : [milestone]);
+  if (u.pathname === '/api/search') return Response.json({ tasks: rows.filter(t => t.title.toLowerCase().includes(u.searchParams.get('q').toLowerCase())) });
+  const id = u.pathname.split('/')[3], row = rows.find(t => t.id === id);
+  if (u.pathname.endsWith('/comments')) {
+    if (method === 'POST') comments.push({ ...body, id: body.id, taskId: id, userId: owner, source: 'user', authorKind: 'human', authorName: 'You', createdAt: now, updatedAt: now });
+    return Response.json(method === 'POST' ? comments.at(-1) : comments.filter(c => c.taskId === id));
+  }
+  if (u.pathname.endsWith('/complete')) { row.status = body.state; return Response.json(row); }
+  if (id) {
+    if (method === 'PATCH') Object.assign(row, body);
+    if (method === 'DELETE') { rows.splice(rows.indexOf(row), 1); return new Response(null, { status: 204 }); }
+    return Response.json(row);
+  }
+  if (method === 'POST') {
+    if (failCreate) return Response.json({ error: 'Offline fixture. Your draft is kept.' }, { status: 503 });
+    const existing = rows.find(t => t.id === body.id); if (existing) return Response.json(existing);
+    const task = makeTask(body); rows.push(task); return Response.json(task);
+  }
+  let tasks = rows.filter(t => u.searchParams.has('parent_task_id') ? t.parentTaskId === u.searchParams.get('parent_task_id') : !t.parentTaskId);
+  if (u.searchParams.has('project_id')) tasks = tasks.filter(t => t.projectId === (u.searchParams.get('project_id') === 'none' ? null : u.searchParams.get('project_id')));
+  if (u.searchParams.has('milestone_id')) tasks = tasks.filter(t => t.milestoneId === u.searchParams.get('milestone_id'));
+  if (u.searchParams.has('open')) tasks = tasks.filter(t => t.status !== 'completed');
+  if (u.searchParams.has('due_before')) tasks = tasks.filter(t => t.dueDate && t.dueDate <= u.searchParams.get('due_before'));
+  const offset = Number(u.searchParams.get('offset') ?? 0);
+  return Response.json({ tasks: tasks.slice(offset, offset + 100), total: tasks.length, hasMore: offset + 100 < tasks.length });
+} });
+const vaultRoot = await mkdtemp(path.join(output, 'vault-'));
+await writeFile(path.join(vaultRoot, 'Welcome.md'), '# Welcome\n\nA quiet place for ideas.');
+await mkdir(path.join(vaultRoot, 'Projects'));
+await writeFile(path.join(vaultRoot, 'Projects', 'Studio.md'), '# Studio\n\nProject notes.');
+const noteService = new NotesService({ directory: profile, account: () => owner, chooseDirectory: async () => vaultRoot,
+  chooseImport: async () => undefined, chooseExport: async name => path.join(output, name), openAttachment: async () => {} });
+await noteService.call('noteChooseVault', undefined);
+const bridge = `const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
+window.lucidityCode = { platform: 'darwin', subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
+const result = await response.json(); if (!response.ok) throw Error(result.error); return result; } };`;
+const server = createServer(async (request, response) => {
+  try {
+    if (request.url === '/events') { response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write(': ready\n\n'); clients.add(response); request.on('close', () => clients.delete(response)); return; }
+    if (request.url === '/bridge') {
+      let body = ''; for await (const chunk of request) body += chunk;
+      const { method, input } = JSON.parse(body);
+      const result = method === 'connection' ? connection.view : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
+      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result ?? null)); return;
+    }
+    if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
+    const file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
+    if (!file.startsWith(`${dist}${path.sep}`)) throw Error('Invalid fixture path');
+    const type = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' }[path.extname(file)];
+    response.setHeader('Content-Type', type ?? 'application/octet-stream');
+    const data = await readFile(file); response.end(file.endsWith('/index.html') ? data.toString().replace('</head>', '<script src="/fixture.js"></script></head>') : data);
+  } catch (error) { response.writeHead(500); response.end(JSON.stringify({ error: String(error) })); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let child, socket;
+const pending = new Map(); let next = 0;
+const until = async check => { for (let n = 0; n < 400; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 50)); } throw Error('Fixture timed out'); };
+try {
+  workbench.reconcile(); await workbench.refresh();
+  child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  child.on('error', error => console.error(error));
+  const port = await until(async () => { try { return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { return null; } });
+  const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page');
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  socket.onmessage = ({ data }) => { const result = JSON.parse(data), request = pending.get(result.id); if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); } };
+  const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
+  const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const text = (selector, value) => evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true})); })()`);
+  const button = label => evaluate(`([...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}&&b.getBoundingClientRect().width)).click()`);
+  const mode = label => evaluate(`([...document.querySelectorAll('.mode-switcher button')].find(b=>b.textContent===${JSON.stringify(label)})).click()`);
+  const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+  const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
+  await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
+  await call('Page.navigate', { url: origin }); await waitFor('.welcome');
+  const leftToggle = '.editor-toolbar-actions [aria-label^="Toggle worktrees"]';
+  const rightToggle = '.editor-toolbar-actions [aria-label^="Toggle files"]';
+  await click(leftToggle); await until(() => evaluate(`!document.querySelector('.sidebar')`));
+  await click(leftToggle); await waitFor('.sidebar');
+  showWorkspace = true; await workbench.refresh(); await waitFor('.composer textarea');
+  await text('.composer textarea', 'Keep this Code draft');
+  assert.equal(await evaluate(`document.querySelector('.mode-switcher').textContent`), 'CodeTasksNotes');
+  assert.equal(await evaluate(`!!document.querySelector('.titlebar .brand')`), false);
+  await mode('Tasks'); await waitFor('.task-row');
+  failCreate = true; await text('[aria-label="New task"]', 'Plan the first release'); await button('Add');
+  await until(() => evaluate(`document.querySelector('.personal-error')?.textContent.includes('Offline fixture')`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="New task"]').value`), 'Plan the first release');
+  failCreate = false; await button('Add'); await waitFor('[aria-label="Task title"]');
+  assert.equal(rows.filter(t => t.title === 'Plan the first release').length, 1);
+  await text('[aria-label="Task title"]', 'Plan the desktop release'); await button('Save changes');
+  await until(() => rows.some(t => t.title === 'Plan the desktop release'));
+  await text('[aria-label="New subtask"]', 'Write acceptance notes'); await evaluate(`document.querySelector('[aria-label="New subtask"]').form.requestSubmit()`);
+  await until(() => rows.some(t => t.parentTaskId && t.title === 'Write acceptance notes'));
+  await text('[aria-label="New comment"]', 'Keep the scope to three modes.'); await button('Post comment'); await until(() => comments.length === 1);
+  await screenshot('tasks');
+  await mode('Code'); assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Keep this Code draft');
+  await mode('Notes'); await waitFor('.note-list-item');
+  await evaluate(`([...document.querySelectorAll('.note-list-item')].find(b=>b.textContent.includes('Welcome'))).click()`); await waitFor('[aria-label="Note Markdown"]');
+  await text('[aria-label="Note Markdown"]', '# Welcome\n\nUnsaved note draft.');
+  await mode('Tasks'); await mode('Notes');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Note Markdown"]').value`), '# Welcome\n\nUnsaved note draft.');
+  await writeFile(path.join(vaultRoot, 'Welcome.md'), '# Changed elsewhere'); await button('Save'); await waitFor('.note-conflict');
+  assert.equal(await readFile(path.join(vaultRoot, 'Welcome.md'), 'utf8'), '# Changed elsewhere');
+  await text('[aria-label="Conflict copy name"]', 'Recovered draft'); await button('Save copy');
+  await until(() => evaluate(`document.querySelector('.note-heading')?.textContent.includes('Recovered draft')`));
+  assert.equal(await readFile(path.join(vaultRoot, 'Recovered draft.md'), 'utf8'), '# Welcome\n\nUnsaved note draft.');
+  await text('[aria-label="Note Markdown"]', '# Recovery\n\nA draft that survives restart.');
+  await call('Page.reload'); await waitFor('.note-list-item');
+  assert.equal(await evaluate(`document.querySelector('.mode-switcher button[aria-pressed=true]').textContent`), 'Notes');
+  await evaluate(`([...document.querySelectorAll('.note-list-item')].find(b=>b.textContent.includes('Recovered draft.md'))).click()`); await waitFor('[aria-label="Note Markdown"]');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Note Markdown"]').value`), '# Recovery\n\nA draft that survives restart.');
+  await button('Save'); await until(async () => (await readFile(path.join(vaultRoot, 'Recovered draft.md'), 'utf8')).includes('A draft that survives restart'));
+  await button('Preview'); await screenshot('notes');
+  await button('Edit'); await text('[aria-label="Note Markdown"]', '# Recovery after deletion');
+  await rm(path.join(vaultRoot, 'Recovered draft.md')); await call('Page.reload'); await waitFor('.note-list-item');
+  await until(() => evaluate(`([...document.querySelectorAll('.note-list-item')].some(b=>b.textContent.includes('Recovered draft.md')))`));
+  await evaluate(`([...document.querySelectorAll('.note-list-item')].find(b=>b.textContent.includes('Recovered draft.md'))).click()`);
+  await waitFor('[aria-label="Note Markdown"]'); await waitFor('.note-conflict');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Note Markdown"]').value`), '# Recovery after deletion');
+  await text('[aria-label="Conflict copy name"]', 'Restored note'); await button('Save copy');
+  await until(async () => { try { return (await readFile(path.join(vaultRoot, 'Restored note.md'), 'utf8')) === '# Recovery after deletion'; } catch { return false; } });
+  await mode('Tasks'); await waitFor('.task-row');
+  await text('[aria-label="Search all tasks"]', 'Plan the desktop');
+  await until(() => evaluate(`document.querySelectorAll('.task-row').length===1 && document.querySelector('.task-row').textContent.includes('Plan the desktop')`));
+  await click('.task-row-body'); await waitFor('[aria-label="Task title"]'); await button('Complete task');
+  await until(() => rows.some(t => t.title === 'Plan the desktop release' && t.status === 'completed'));
+  await click('[aria-label="Close task"]'); await mode('Notes');
+  await button('Preview');
+  for (const [width, height, zoom] of [[1480, 960, 1], [1000, 650, 1.3]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.body.style.zoom = ${zoom}`);
+    for (const name of ['Code', 'Tasks', 'Notes']) {
+      await mode(name);
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 30, y: height - 30 });
+      const selectedStyle = () => evaluate(`(() => { const button = document.querySelector('.mode-switcher button[aria-pressed=true]'), style = getComputedStyle(button), rect = button.getBoundingClientRect(); return { background: style.backgroundColor, color: style.color, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()`);
+      const beforeHover = await selectedStyle();
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: beforeHover.x, y: beforeHover.y });
+      assert.equal(await evaluate(`document.querySelector('.mode-switcher button[aria-pressed=true]').matches(':hover')`), true);
+      const hovered = await selectedStyle();
+      assert.equal(hovered.background, beforeHover.background, `${name} keeps its selected background on hover at ${zoom * 100}%`);
+      assert.equal(hovered.color, beforeHover.color, `${name} keeps its selected text on hover`);
+      const bounds = await evaluate(`(() => { const m=document.querySelector('.mode-navigation').getBoundingClientRect(), a=document.querySelector('.window-actions').getBoundingClientRect(); return {left:m.left,right:m.right, actions:a.left, width:innerWidth, overflow:document.documentElement.scrollWidth>innerWidth}; })()`);
+      assert.ok(bounds.left >= 85 * zoom, 'native traffic lights have clearance'); assert.ok(bounds.right < bounds.actions, 'mode tabs do not overlap account controls'); assert.equal(bounds.overflow, false);
+      if (name === 'Code') {
+        const more = '.mode-more .popover-trigger';
+        const key = async (key, code, windowsVirtualKeyCode) => {
+          for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, ...(type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}) });
+        };
+        await evaluate(`document.querySelector(${JSON.stringify(more)}).focus()`);
+        assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
+        await key('Enter', 'Enter', 13); await waitFor('.mode-more .popover-content');
+        assert.equal(await evaluate(`document.querySelector(${JSON.stringify(more)}).getAttribute('aria-expanded')`), 'true');
+        await screenshot(`more-menu-${width}-${zoom}`);
+        await key('Escape', 'Escape', 27);
+        assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null && document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
+        await key('Enter', 'Enter', 13); await key('Tab', 'Tab', 9);
+        assert.equal(await evaluate(`document.activeElement.classList.contains('mode-menu-item')`), true);
+        await key('Enter', 'Enter', 13); await waitFor('.appearance-settings[open]');
+        assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null`), true);
+        await key('Escape', 'Escape', 27);
+        await until(() => evaluate(`document.querySelector('.appearance-settings') === null`));
+        assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
+        await click(more); await waitFor('.mode-more .popover-content');
+        for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: width - 150, y: 15, button: 'left', clickCount: 1 });
+        assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null`), true);
+        assert.equal(await evaluate(`Boolean(document.querySelector('.titlebar [aria-label^="Toggle"], .breadcrumb-repository'))`), false);
+        for (const [toggle, left, right] of [[leftToggle, false, true], [rightToggle, false, false], [leftToggle, true, false], [rightToggle, true, true]]) {
+          await click(toggle);
+          await until(() => evaluate(`Boolean(document.querySelector('.sidebar')) === ${left} && Boolean(document.querySelector('.explorer-sidebar')) === ${right}`));
+          const controls = await evaluate(`(() => {
+            const toolbar = document.querySelector('.editor-toolbar').getBoundingClientRect();
+            return [...document.querySelectorAll('.editor-toolbar-actions button')].map(button => {
+              const r = button.getBoundingClientRect();
+              return r.left >= toolbar.left && r.right <= toolbar.right && r.right <= innerWidth && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            });
+          })()`);
+          assert.deepEqual(controls, [true, true, true, true], 'middle toolbar controls remain visible with either sidebar hidden');
+          assert.equal(await evaluate(`document.querySelector('.editor-tabs > button').textContent`), left ? 'Conversation' : 'Main');
+          if (!left && !right) await screenshot(`focused-${width}-${zoom}`);
+        }
+        assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Keep this Code draft');
+      }
+      await screenshot(`${name.toLowerCase()}-${width}-${zoom}`);
+    }
+  }
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, modes: 3, taskCreates: rows.length - 2, comments: comments.length, conflictProtected: true, draftRestart: true }, null, 2));
+  console.log(`Personal workspace acceptance passed: ${output}`);
+} finally {
+  socket?.close(); child?.kill(); for (const response of clients) response.end(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); workbench.close();
+  await rm(profile, { recursive: true, force: true }).catch(() => {}); await rm(vaultRoot, { recursive: true, force: true });
+}

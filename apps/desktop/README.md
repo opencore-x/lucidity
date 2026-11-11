@@ -47,6 +47,20 @@ focus and composer position during refresh and observer transitions at two windo
 sizes, including 130% zoom. Measurements go to `.context/composer-check/result.json`.
 This does not exercise the installed Electron window or production connection.
 
+`corepack pnpm --filter @lucidity/desktop test:personal` checks the Code / Tasks /
+Notes switcher against the built renderer, typed account service and a temporary
+Markdown vault. It covers failed captures, task editing, subtasks, comments,
+search/completion, Code draft retention, note conflicts, deleted-file draft
+recovery, restart and 130% zoom. Evidence is in `.context/personal-check/`.
+The fixture never signs into production or changes personal tasks or notes.
+
+Tasks uses the signed-in account's API even when the coding computer is offline.
+Notes opens an existing local vault through the folder picker; choose the same
+vault folder used by Lucidity. Markdown is saved explicitly with Save or Cmd/Ctrl+S.
+Draft recovery stays local and is scoped to the account and vault. External edits
+produce a conflict with a Save copy option. Imports never replace an existing file.
+Teams is excluded from desktop. Broader parity and web retirement remain #573.
+
 The sandboxed renderer has no Node, provider credentials or direct filesystem
 access. Main encrypts browser-approved credentials with OS storage. Scoped daemon
 operations enforce the repository allowlist, controller ownership and file-version

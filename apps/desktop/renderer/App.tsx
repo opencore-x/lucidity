@@ -1,4 +1,5 @@
 import { BrandMark } from './BrandMark';
+import { flushPersonalDrafts } from './personalDrafts';
 import { AppearanceSettings } from './AppearanceSettings';
 import { MarkdownCodeBlock } from './CodeBlock';
 import { ImagePreview, isImage } from './ImagePreview';
@@ -232,7 +233,8 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
   );
 }
 
-export function App() {
+export function App({ active = true, modeSwitcher, personalContent, onActivateCode }: { active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void } = {}) {
+  const activateCode = useRef(onActivateCode); activateCode.current = onActivateCode;
   const [snapshot, commitSnapshot] = useState<Snapshot>();
   const setSnapshot = (next: Snapshot) =>
     commitSnapshot((current) =>
@@ -362,12 +364,13 @@ export function App() {
     const unsubscribe = api.subscribe((event) => {
       if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
-      if (event.type === 'openRepository') void openRepo();
+      if (event.type === 'openRepository') { activateCode.current?.(); void openRepo(); }
       if (event.type === 'hostError') setError(event.message);
       if (event.type === 'prepareClose')
         void (async () => {
           try {
             localStorage.setItem('workbench', JSON.stringify(latestUI.current));
+            flushPersonalDrafts();
             await flushBuffers();
             await api.request('confirmClose', { saved: true });
           } catch {
@@ -447,6 +450,7 @@ export function App() {
   }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      if (!active) return;
       if (event.metaKey || event.ctrlKey) {
         if (event.key === ',' && !event.shiftKey && !event.altKey) {
           event.preventDefault();
@@ -482,7 +486,7 @@ export function App() {
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [buffer]);
+  }, [buffer, active]);
   useEffect(() => {
     if (!wsId || editorView !== 'changes' || !diff) return;
     let stale = false;
@@ -675,6 +679,15 @@ export function App() {
         }
       : undefined;
 
+  const sidebarControls = <>
+    <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
+      {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+    </IconButton>
+    <IconButton label="Toggle files · ⌘⌥B" onClick={() => updateUI({ right: !ui.right })}>
+      {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
+    </IconButton>
+  </>;
+
   return (
     <div
       style={
@@ -688,20 +701,10 @@ export function App() {
     >
       <header className="titlebar">
         <div className="titlebar-sidebar">
-          <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>
-          <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
-            {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-          </IconButton>
-        </div>
-        <div className="titlebar-center">
-          {ws && <>
-            <button className="breadcrumb-repository" title={repositoryId(ws)} onClick={() => void openRepo()}>{repositoryName(ws)}</button>
-            <ChevronRight size={14} />
-            <strong title={`${worktreeName(ws)} · ${changes?.branch || ws.branch}`}>{worktreeName(ws)}</strong>
-          </>}
+          {modeSwitcher?.(() => setModal('appearance')) ?? <div className="brand" role="img" aria-label="Lucidity Code" title="Lucidity Code"><BrandMark size={14} /></div>}
         </div>
         <div className="window-actions">
-          {ws && <>
+          {active && ws && <>
             {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
             <IconButton label="Run project" disabled={!ws.toolsAvailable} onClick={() => {
               if (!ws.runCommand) setModal('settings');
@@ -713,12 +716,10 @@ export function App() {
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
           <ConnectionBar compact />
-          <IconButton label="Toggle files · ⌘⌥B" onClick={() => updateUI({ right: !ui.right })}>
-            {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
-          </IconButton>
+          {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>
-      {error && (
+      {active && error && (
         <div className="error-toast" role="alert">
           <span>{error}</span>
           <IconButton label="Dismiss message" onClick={() => setError('')}>
@@ -726,7 +727,8 @@ export function App() {
           </IconButton>
         </div>
       )}
-      <div className="workspace-layout">
+      {personalContent}
+      <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
           <aside className="sidebar">
             <RepositorySidebar
@@ -757,104 +759,115 @@ export function App() {
         <main className="main-area">
 
           {!ws ? (
-            <div className="welcome">
-              <div className="welcome-mark"><BrandMark size={56} /></div>
-              <h2>Pick up where you left off.</h2>
-              <p>
-                Open a repository on your paired computer,
-                <br />
-                with the same files and conversation as your phone.
-              </p>
-              <button
-                className="primary-button"
-                onClick={() => void openRepo()}
-                disabled={!ready}
-              >
-                <FolderOpen size={16} />
-                Open repository
-              </button>
-              <div className="welcome-footnote">
-                Files and commands stay on your paired computer.
+            <>
+              <div className="editor-toolbar">
+                <div className="spacer" />
+                <div className="editor-toolbar-actions">{sidebarControls}</div>
               </div>
-            </div>
+              <div className="welcome">
+                <div className="welcome-mark"><BrandMark size={56} /></div>
+                <h2>Pick up where you left off.</h2>
+                <p>
+                  Open a repository on your paired computer,
+                  <br />
+                  with the same files and conversation as your phone.
+                </p>
+                <button
+                  className="primary-button"
+                  onClick={() => void openRepo()}
+                  disabled={!ready}
+                >
+                  <FolderOpen size={16} />
+                  Open repository
+                </button>
+                <div className="welcome-footnote">
+                  Files and commands stay on your paired computer.
+                </div>
+              </div>
+            </>
           ) : (
             <div className="work-area">
-              <div className="editor-tabs">
-                <button
-                  className={`file-tab ${content === 'conversation' ? 'active' : ''}`}
-                  aria-pressed={content === 'conversation'}
-                  onClick={showConversation}
-                >
-                  <MessageSquare size={13} /> Conversation
-                  {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
-                </button>
-                {diff && (
+              <div className="editor-toolbar">
+                <div className="editor-tabs">
                   <button
-                    className={`file-tab ${content === 'editor' && editorView === 'changes' ? 'active' : ''}`}
-                    aria-pressed={
-                      content === 'editor' && editorView === 'changes'
-                    }
+                    className={`file-tab ${content === 'conversation' ? 'active' : ''}`}
+                    aria-pressed={content === 'conversation'}
+                    title={`${repositoryName(ws)} / ${worktreeName(ws)} · ${changes?.branch || ws.branch}`}
+                    onClick={showConversation}
+                  >
+                    <MessageSquare size={13} /><span>{ui.left ? 'Conversation' : worktreeName(ws)}</span>
+                    {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
+                  </button>
+                  {diff && (
+                    <button
+                      className={`file-tab ${content === 'editor' && editorView === 'changes' ? 'active' : ''}`}
+                      aria-pressed={
+                        content === 'editor' && editorView === 'changes'
+                      }
+                      onClick={() => {
+                        setEditorView('changes');
+                        setUI((current) => ({
+                          ...current,
+                          content: { ...current.content, [ws.id]: 'editor' },
+                        }));
+                      }}
+                    >
+                      <GitCompareArrows size={13} /> Working changes
+                    </button>
+                  )}
+                  {tabs.map((file) => {
+                    const b = getBuffer(bufferKey(ws.id, file));
+                    return (
+                      <div
+                        className={`file-tab ${content === 'editor' && editorView === 'files' && selected === file ? 'active' : ''}`}
+                        title={file}
+                        key={file}
+                      >
+                        <button
+                          className="tab-select"
+                          onClick={() => openFile(file)}
+                        >
+                          <span className="file-type">
+                            {file.split('.').pop()?.slice(0, 3).toUpperCase()}
+                          </span>
+                          {file.split('/').pop()}
+                          {b && dirty(b) && <i className="modified-dot" />}
+                        </button>
+                        <button
+                          className="tab-close"
+                          aria-label={`Close ${file}`}
+                          title={
+                            b && dirty(b)
+                              ? 'Close tab · draft retained'
+                              : 'Close tab'
+                          }
+                          onClick={() => closeTab(file)}
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="editor-toolbar-actions">
+                  <IconButton
+                    label="Toggle terminal · ⌘`"
+                    onClick={() => updateUI({ terminal: !ui.terminal })}
+                    active={ui.terminal}
+                  >
+                    <TerminalSquare size={14} />
+                  </IconButton>
+                  <IconButton
+                    label="Quick Open · ⌘P"
                     onClick={() => {
-                      setEditorView('changes');
-                      setUI((current) => ({
-                        ...current,
-                        content: { ...current.content, [ws.id]: 'editor' },
-                      }));
+                      setQuick(true);
+                      setQuickQuery('');
                     }}
                   >
-                    <GitCompareArrows size={13} /> Working changes
-                  </button>
-                )}
-                {tabs.map((file) => {
-                  const b = getBuffer(bufferKey(ws.id, file));
-                  return (
-                    <div
-                      className={`file-tab ${content === 'editor' && editorView === 'files' && selected === file ? 'active' : ''}`}
-                      title={file}
-                      key={file}
-                    >
-                      <button
-                        className="tab-select"
-                        onClick={() => openFile(file)}
-                      >
-                        <span className="file-type">
-                          {file.split('.').pop()?.slice(0, 3).toUpperCase()}
-                        </span>
-                        {file.split('/').pop()}
-                        {b && dirty(b) && <i className="modified-dot" />}
-                      </button>
-                      <button
-                        className="tab-close"
-                        aria-label={`Close ${file}`}
-                        title={
-                          b && dirty(b)
-                            ? 'Close tab · draft retained'
-                            : 'Close tab'
-                        }
-                        onClick={() => closeTab(file)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  );
-                })}
-                <div className="spacer" />
-                <IconButton
-                  label="Toggle terminal · ⌘`"
-                  onClick={() => updateUI({ terminal: !ui.terminal })}
-                  active={ui.terminal}
-                >
-                  <TerminalSquare size={14} />
-                </IconButton>
-                <IconButton
-                  label="Quick Open · ⌘P"
-                  onClick={() => {
-                    setQuick(true);
-                    setQuickQuery('');
-                  }}
-                >
-                  <Search size={14} />
-                </IconButton>
+                    <Search size={14} />
+                  </IconButton>
+                  {sidebarControls}
+                </div>
               </div>
               <div className="editor-column" hidden={content !== 'editor'}>
                 <div className="breadcrumbs">
