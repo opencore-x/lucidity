@@ -280,7 +280,22 @@ export class WorkspaceRegistry {
       this.store.set('overview-steering', targetId, { ...previous, [id]: prompt });
       const times = this.store.get<Record<string, string>>('overview-steering-times', targetId) ?? {};
       this.store.set('overview-steering-times', targetId, { ...times, [id]: new Date().toISOString() });
+      const boundaries = this.store.get<Record<string, number>>('steering-boundaries', targetId) ?? {};
+      const state = this.store.status(targetId);
+      // A turn can finish during acknowledgement; keep its final answer below the instruction.
+      this.store.set('steering-boundaries', targetId, { ...boundaries,
+        [id]: boundaries[id] ?? Math.max(0, state.maxSeq - Number(state.terminated)) });
     });
+  }
+  recordQueuedSteering(targetId: string, id: string): void {
+    const request = this.store.command(id);
+    if (request?.kind !== 'code' || this.store.command(targetId)?.kind !== 'code') return;
+    // Queued prompts already have recall sources; save only their transcript placement here.
+    const previous = this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', targetId) ?? {};
+    if (previous[id]) return;
+    const state = this.store.status(targetId);
+    this.store.set('queued-steering', targetId, { ...previous,
+      [id]: { prompt: request.prompt, afterSeq: Math.max(0, state.maxSeq - Number(state.terminated)) } });
   }
   /** How this repository's worktrees are prepared. Nothing is copied or run until the owner sets it. */
   settings(repoId: string): RepoSettings {
@@ -657,8 +672,11 @@ export class WorkspaceRegistry {
 
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
-      steering: Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
-        .map(([id, prompt]) => ({ id, prompt })),
+      steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
+        .map(([id, prompt]) => ({ id, prompt,
+          afterSeq: this.store.get<Record<string, number>>('steering-boundaries', request.id)?.[id] })),
+        ...Object.entries(this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', request.id) ?? {})
+          .map(([id, instruction]) => ({ id, ...instruction }))],
       ...(this.store.get<RunReview>('run-reviews', request.id)?.continuedAt
         ? { reviewedContinuationId: this.store.get<RunReview>('run-reviews', request.id)!.continuationId } : {}),
       ...('handoff' in request && request.handoff && request.provider ? { handoff: { from: request.handoff.from, to: request.provider } } : {}),

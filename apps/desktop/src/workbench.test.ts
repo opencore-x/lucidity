@@ -152,7 +152,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       }
       if (request.kind === 'steer') {
         const run = runs.get(request.targetId);
-        if (run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt }];
+        if (run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt, afterSeq: Number(run.frames.at(-1)?.seq ?? 0) }];
         reply({ kind: 'control', accepted: true });
       }
       if (request.kind === 'queue-control') {
@@ -1034,7 +1034,11 @@ test('composer steering targets one active turn without adding executable work',
     const activeId = f.requests.find(r => r.kind === 'code')!.id;
     await d.workbench.call('send', { workspaceId, text: 'Later work' });
     const queue = structuredClone(d.current().queue);
+    f.append(String(activeId), { type: 'delta', text: 'Original progress' });
+    await until(() => d.current().messages.some(m => m.text === 'Original progress'));
     await d.workbench.call('steer', { workspaceId, text: 'Use the existing component' });
+    f.append(String(activeId), { type: 'delta', text: 'Corrected progress' });
+    await until(() => d.current().messages.some(m => m.text === 'Corrected progress'));
     assert.deepEqual(d.current().queue, queue);
     const correction = f.requests.find(r => r.kind === 'steer')!;
     assert.equal(correction.targetId, activeId);
@@ -1044,6 +1048,7 @@ test('composer steering targets one active turn without adding executable work',
     assert.equal(d.current().messages.filter(m => m.text === correction.prompt).length, 1);
     const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
     assert.equal(second.current().messages.filter(m => m.text === correction.prompt).length, 1, 'another client recovers the accepted instruction');
+    assert.deepEqual(second.current().messages.slice(-4).map(m => m.text), ['Current work', 'Original progress', correction.prompt, 'Corrected progress']);
     await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /Use on this device/);
   } finally { await f.close(); }
 });

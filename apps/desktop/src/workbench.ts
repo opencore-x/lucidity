@@ -616,6 +616,11 @@ export class RemoteWorkbench {
         const response = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),
           action: method === 'steerQueued' ? 'steer' : 'cancel', ...(method === 'steerQueued' ? { activeId: view.activeId } : {}) });
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
+        if (method === 'steerQueued' && view.activeId) {
+          const run = entry.runs.get(view.activeId);
+          const prompt = view.queue.find(item => item.id === args.promptId);
+          if (run && prompt) entry.runs.set(view.activeId, mergeRun(run, { ...run, steering: [{ id: prompt.id, prompt: prompt.text }] }));
+        }
         if (draft) {
           // An accepted withdrawal must return its draft even if history is unavailable.
           this.scheduleHistory(entry);

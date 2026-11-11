@@ -363,6 +363,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         return;
       }
       await deps.turnQueue.control(req.targetId, req.action, req.activeId);
+      if (req.action === 'steer' && req.activeId)
+        deps.workspaces?.recordQueuedSteering(req.activeId, req.targetId);
       send({ kind: 'control', requestId: req.id, accepted: true });
     } catch (error) {
       send({
