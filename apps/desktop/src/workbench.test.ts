@@ -33,10 +33,10 @@ async function fixture(navigation = false, imagePreviews = false) {
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
-  let steeringAvailable = true;
+  let steeringAvailable = true, draftsAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence', readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['workspace-io', 'desktop-import', 'queue-control', ...(steeringAvailable ? ['steer'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
+    runtime: { protocol: 1, features: ['workspace-io', 'desktop-import', 'queue-control', ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -104,7 +104,17 @@ async function fixture(navigation = false, imagePreviews = false) {
       if (request.kind === 'permission') {
         append(request.targetId, { type: 'approval_resolved', id: request.approvalId }); reply({ kind: 'control', accepted: true });
       }
+      if (request.kind === 'steer') {
+        const run = runs.get(request.targetId);
+        if (run) run.steering = [...(run.steering ?? []), { id: request.id, prompt: request.prompt }];
+        reply({ kind: 'control', accepted: true });
+      }
       if (request.kind === 'queue-control') {
+        if (request.action === 'draft') {
+          const original = requests.find(r => r.kind === 'code' && r.id === request.targetId);
+          reply({ kind: 'control', accepted: !!original, queuedDraft: original ? { text: original.prompt, images: original.images } : undefined });
+          return;
+        }
         const finish = (accepted: boolean, message?: string) => {
           if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
           reply({ kind: 'control', accepted, message });
@@ -126,6 +136,7 @@ async function fixture(navigation = false, imagePreviews = false) {
   }
   return { desktop, requests, runs, append, accept, initial,
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
+    setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
     setSteeringAvailable: (value: boolean) => { steeringAvailable = value; broadcast(presence(false)); },
     failUnusedHistory: () => { failUnusedHistory = true; },
     holdAcceptance: () => { holdAcceptance = true; },
@@ -661,5 +672,74 @@ test('queued steering rejects observers, other conversations, held queues, old h
     await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /no running turn/);
     assert.equal(f.requests.some(r => r.kind === 'queue-control'), false);
     assert.equal(d.current().queue[0].id, promptId);
+  } finally { await f.close(); }
+});
+
+test('queued editing restores original image bytes only after accepted withdrawal', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    await d.workbench.call('send', { workspaceId, text: 'Keep this screenshot', images });
+    await until(() => d.current().queue.length === 1);
+    const input = { workspaceId, promptId: d.current().queue[0].id };
+    f.holdQueueControl(finish => finish(false, 'This message has already started.'));
+    await assert.rejects(d.workbench.call('editQueued', input), /already started/);
+    assert.equal(d.current().queue.length, 1);
+    let finish!: (accepted: boolean) => void;
+    f.holdQueueControl(release => { finish = release; });
+    const editing = d.workbench.call('editQueued', input);
+    await until(() => !!finish);
+    await assert.rejects(d.workbench.call('dropQueued', input), /action to finish/);
+    assert.equal(d.current().queue.length, 1);
+    finish(true);
+    const result = await editing as { text: string; images: unknown };
+    assert.deepEqual({ text: result.text, images: result.images }, { text: 'Keep this screenshot', images });
+    await until(() => d.current().queue.length === 0);
+    assert.deepEqual(f.requests.filter(r => r.kind === 'queue-control').map(r => r.action), ['draft', 'cancel', 'draft', 'cancel']);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 2, 'edit does not submit another turn');
+  } finally { await f.close(); }
+});
+
+test('old computers cannot withdraw a queued message for editing', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Follow-up' });
+    await until(() => d.current().queue.length === 1);
+    f.setDraftsAvailable(false);
+    await until(() => !d.current().canEditQueued);
+    await assert.rejects(d.workbench.call('editQueued', { workspaceId: d.current().id, promptId: d.current().queue[0].id }), /Update Lucidity/);
+    assert.equal(f.requests.some(r => r.kind === 'queue-control'), false);
+  } finally { await f.close(); }
+});
+
+test('composer steering targets one active turn without adding executable work', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await assert.rejects(d.workbench.call('steer', { workspaceId, text: 'Correction' }), /no running turn/);
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    const activeId = f.requests.find(r => r.kind === 'code')!.id;
+    await d.workbench.call('send', { workspaceId, text: 'Later work' });
+    const queue = structuredClone(d.current().queue);
+    await d.workbench.call('steer', { workspaceId, text: 'Use the existing component' });
+    assert.deepEqual(d.current().queue, queue);
+    const correction = f.requests.find(r => r.kind === 'steer')!;
+    assert.equal(correction.targetId, activeId);
+    assert.equal(correction.prompt, 'Use the existing component');
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 2);
+    await d.workbench.refresh();
+    assert.equal(d.current().messages.filter(m => m.text === correction.prompt).length, 1);
+    const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
+    assert.equal(second.current().messages.filter(m => m.text === correction.prompt).length, 1, 'another client recovers the accepted instruction');
+    await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /Use on this device/);
   } finally { await f.close(); }
 });

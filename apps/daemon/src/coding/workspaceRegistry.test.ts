@@ -45,6 +45,9 @@ test('overviews use completed history, accepted corrections and the current Main
     f.store.accept(request);
     registry.recordOverviewSteering(request.id, 'correction', 'Keep the height');
     registry.recordOverviewSteering(request.id, 'correction', 'Keep the height');
+    const history = await registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.deepEqual(history.runs?.find(run => run.requestId === request.id)?.steering,
+      [{ id: 'correction', prompt: 'Keep the height' }]);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
     f.store.append(request.id, { type: 'done', text: 'Spacing changed.' });
     f.store.accept({ ...request, id: uuidv7(), workerId: uuidv7(), prompt: 'Other worktree' });

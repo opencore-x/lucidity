@@ -283,6 +283,8 @@ export function App() {
   const [preparingImages, setPreparingImages] = useState<Record<string, boolean>>({});
   const preparing = useRef(new Set<string>());
   const sending = useRef(false);
+  const editingQueue = useRef<string | undefined>(undefined);
+  const [editingQueueWorkspace, setEditingQueueWorkspace] = useState<string>();
   const [dropTarget, setDropTarget] = useState<string>();
   useEffect(() => {
     // A missed drop must not navigate Electron away from the workbench.
@@ -600,7 +602,7 @@ export function App() {
   async function attachImages(files: File[]) {
     if (!wsId || !files.length) return;
     const id = wsId;
-    if (sending.current || preparing.current.has(id)) {
+    if (sending.current || editingQueue.current === id || preparing.current.has(id)) {
       setError('Wait for the current attachment or message to finish, then drop your images again.');
       return;
     }
@@ -623,12 +625,16 @@ export function App() {
       setPreparingImages(current => ({ ...current, [id]: false }));
     }
   }
-  async function send() {
-    if (!wsId || busy || sending.current || preparing.current.has(wsId) || !ws?.canSend) return;
+  async function send(steer = false) {
+    if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !ws?.canSend) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
     const attached = attachments[id];
     const attachedImages = images[id] ?? [];
+    if (steer && attachedImages.length) {
+      setError('Images need a separate turn. Press Enter to queue this message with its images.');
+      return;
+    }
     if (!draft.trim() && !attachedImages.length) return;
     const text = attached
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
@@ -637,7 +643,7 @@ export function App() {
     sending.current = true;
     setBusy(true);
     const state = await act(() =>
-      api.request('send', { workspaceId: id, text,
+      steer ? api.request('steer', { workspaceId: id, text }) : api.request('send', { workspaceId: id, text,
         images: attachedImages.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })) }),
     );
     if (state) {
@@ -1236,7 +1242,28 @@ export function App() {
                       </div>
                     )}
                     {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
+                      editBlocked={busy || !!editingQueueWorkspace || !!ui.drafts[ws.id] || !!images[ws.id]?.length || !!attachments[ws.id] || preparingImages[ws.id]}
                       onAction={async (action, promptId) => {
+                        if (action === 'editQueued') {
+                          const id = ws.id;
+                          if (editingQueue.current || sending.current || latestUI.current.drafts[id] || images[id]?.length || attachments[id] || preparing.current.has(id)) return;
+                          editingQueue.current = id;
+                          setEditingQueueWorkspace(id);
+                          try {
+                            const result = await act(() => api.request('editQueued', { workspaceId: id, promptId }));
+                            if (!result) return;
+                            setSnapshot(result.snapshot);
+                            setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: result.text } }));
+                            setImages(current => ({ ...current, [id]: (result.images ?? []).map((image, index) => ({
+                              ...image, id: crypto.randomUUID(), name: `Image ${index + 1}`,
+                            })) }));
+                            requestAnimationFrame(() => { if (activeWorkspace.current === id) textarea.current?.focus(); });
+                          } finally {
+                            editingQueue.current = undefined;
+                            setEditingQueueWorkspace(undefined);
+                          }
+                          return;
+                        }
                         await act(async () => setSnapshot(await api.request(action, { workspaceId: ws.id, promptId })));
                       }} />}
                     {ws.reviewRequestId && <div className="approval"><strong>This turn needs review before continuing.</strong><button className="quiet-button" disabled={!ws.writable} onClick={() => setModal('review')}>Review interrupted work</button></div>}
@@ -1290,6 +1317,7 @@ export function App() {
                       )}
                       <textarea
                         ref={textarea}
+                        readOnly={editingQueueWorkspace === ws.id}
                         aria-label="Message the agent"
                         placeholder={
                           working
@@ -1313,7 +1341,7 @@ export function App() {
                             !event.nativeEvent.isComposing
                           ) {
                             event.preventDefault();
-                            void send();
+                            void send((event.metaKey || event.ctrlKey) && !!ws.hasActiveTurn);
                           }
                         }}
                       />
@@ -1329,7 +1357,7 @@ export function App() {
                           <ChevronDown size={11} />
                         </button>
                         <div className="spacer" />
-                        {working && (
+                        {ws.hasActiveTurn && (
                           <IconButton
                             label="Stop agent"
                             disabled={!ws.writable}
@@ -1348,11 +1376,11 @@ export function App() {
                         )}
                         <button
                           className="send-button"
-                          title={working ? 'Queue follow-up' : 'Send message'}
+                          title={working ? `Queue follow-up · Enter${ws.hasActiveTurn ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
                           aria-label={
                             working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || preparingImages[ws.id] || !ws.canSend || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !ws.canSend || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
                           <ArrowUp size={17} />

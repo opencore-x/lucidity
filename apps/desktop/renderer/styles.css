@@ -860,22 +860,23 @@ kbd {
   border-radius: 10px;
   pointer-events: auto;
 }
+.composer-input,
+.queue {
+  background: linear-gradient(155deg, #ffffff08, #ffffff00 45%, #ffffff04), #25252530;
+  backdrop-filter: blur(12px) saturate(140%);
+}
 .composer-input {
   pointer-events: auto;
-  background: #252525;
-  border: 1px solid #ffffff26;
-  border-radius: 14px;
-  box-shadow: inset 0 1px 0 #ffffff0a, 0 8px 28px #0005;
-}
-@supports (backdrop-filter: blur(1px)) {
-  .composer-input {
-    background: linear-gradient(155deg, #ffffff12, #ffffff02 55%, #ffffff06), #20202073;
-    backdrop-filter: blur(24px) saturate(140%);
-  }
+  border: 1px solid #ffffff24;
+  border-top-color: #ffffff40;
+  border-bottom-color: #ffffff18;
+  border-radius: 22px;
+  box-shadow: inset 0 1px 0 #ffffff12, inset 0 -1px 0 #0003, 0 10px 32px #0005;
 }
 .composer-input:focus-within {
-  border-color: #797080;
-  box-shadow: inset 0 1px 0 #ffffff0a, 0 0 0 1px #bda7ff18, 0 8px 28px #0005;
+  border-color: #bda7ff66;
+  border-top-color: #d5c7ff80;
+  box-shadow: inset 0 1px 0 #ffffff16, inset 0 -1px 0 #0003, 0 0 0 1px #bda7ff18, 0 10px 32px #0005;
 }
 .composer-drop-target .composer-input {
   border-color: var(--accent);
@@ -918,6 +919,7 @@ kbd {
   padding: 18px 18px 10px;
   color: var(--text);
   font-size: 16px;
+  font-weight: 500;
   line-height: 1.6;
   outline: none;
 }
@@ -990,8 +992,7 @@ kbd {
   white-space: nowrap;
 }
 .queue {
-  background: var(--canvas);
-  border: 1px solid var(--line);
+  border: 1px solid #ffffff24;
   border-radius: 10px;
   max-height: 170px;
   overflow: auto;
@@ -1011,6 +1012,7 @@ kbd {
   padding: 8px 10px;
   border-radius: 6px;
   font-size: 15px;
+  font-weight: 500;
   line-height: 1.55;
   color: var(--text);
 }
@@ -1381,7 +1383,7 @@ kbd {
 .mac .sidebar { background: #20202040; border-right: 1px solid #ffffff08; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .mac .sidebar { background: #202020; }
-  .composer-input { background: #252525; backdrop-filter: none; }
+  .composer-input, .queue { background: #252525; backdrop-filter: none; border-color: #777; }
   .composer-footnote span:not(:empty) { background: var(--canvas); }
 }
 .explorer-heading {

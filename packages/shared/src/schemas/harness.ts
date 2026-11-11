@@ -430,7 +430,7 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
   targetId: z.uuidv7(),
-  action: z.enum(['cancel', 'steer']),
+  action: z.enum(['cancel', 'steer', 'draft']),
   activeId: z.uuidv7().optional(),
 });
 export const PermissionRequestSchema = HarnessRequestBase.extend({
@@ -762,6 +762,7 @@ export const ControlResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('control'),
   accepted: z.boolean(),
   message: z.string().optional(),
+  queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional() }).optional(),
 });
 /** Provider catalog metadata. Optional fields keep older daemon replies readable. */
 export const AgentModelOptionSchema = z.object({

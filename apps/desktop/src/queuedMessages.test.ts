@@ -7,7 +7,7 @@ import type { Workspace } from './protocol';
 
 test('queued actions serialize before rerender, retain messages until confirmed and allow retry', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  const workspace = { id: 'one', writable: true, canSteerQueued: true, queuePaused: false,
+  const workspace = { id: 'one', writable: true, canSteerQueued: true, canEditQueued: true, queuePaused: false,
     queue: [{ id: 'first', text: 'First follow-up' }, { id: 'second', text: 'Second follow-up' }] } as Workspace;
   const requests: string[] = [];
   let finish!: () => void;

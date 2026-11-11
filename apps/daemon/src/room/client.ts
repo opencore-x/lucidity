@@ -357,6 +357,11 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         throw new Error(
           'Update Lucidity on your computer to manage queued messages.',
         );
+      if (req.action === 'draft') {
+        if (req.senderKind !== 'human') throw new Error('Editing queued messages requires a human client.');
+        send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: deps.turnQueue.draft(req.targetId) });
+        return;
+      }
       await deps.turnQueue.control(req.targetId, req.action, req.activeId);
       send({ kind: 'control', requestId: req.id, accepted: true });
     } catch (error) {

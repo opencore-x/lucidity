@@ -465,3 +465,7 @@ The 10 November mobile summary report exposed a retry button that disappeared du
 ## Measure circular targets in the presented sheet
 
 The 10 November task-footer check measured a declared 44-point circle at 42.25 points in the iPhone's medium sheet. Use 48-point footer circles and check their actual accessibility frames, along with right alignment, read-only actions and comment-keyboard transitions. A source-level frame size alone does not verify the presented touch target.
+
+## Distinguish an active turn from a waiting queue
+
+The 11 November desktop composer review found that the projected `running` status also covers a queue waiting for its first turn. Using that status for Stop exposed a control with no running target. Project the active turn explicitly and test waiting-only, active and completed states. Keep the send arrow in all three states. Queue editing must retrieve the original attachments before withdrawing the message; history's text-only projection is insufficient.
