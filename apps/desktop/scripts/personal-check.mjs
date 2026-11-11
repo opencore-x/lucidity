@@ -141,8 +141,7 @@ try {
   const text = (selector, value) => evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true})); })()`);
   const button = async label => {
     const match = `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}&&b.getBoundingClientRect().width&&!b.matches(':disabled'))`;
-    await until(() => evaluate(`Boolean(${match})`));
-    await evaluate(`(${match}).click()`);
+    await until(() => evaluate(`(() => { const button = ${match}; if (!button) return false; button.click(); return true; })()`));
   };
   const mode = label => evaluate(`([...document.querySelectorAll('.mode-switcher button')].find(b=>b.textContent===${JSON.stringify(label)})).click()`);
   const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));

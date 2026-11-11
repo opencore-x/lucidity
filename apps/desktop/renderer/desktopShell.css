@@ -9,5 +9,5 @@
 .mode-switcher button[aria-pressed=true]:hover { background:#a78bfa; color:#20172e; box-shadow:0 1px 2px #0003; }
 .mode-switcher button:focus-visible { outline:2px solid #d8caff; outline-offset:1px; }
 .mode-more .popover-trigger { justify-content:center; width:26px; min-height:30px; padding:4px; border-radius:8px; }
-.mode-more .popover-content { left:0; right:auto; width:180px; padding:5px; border-radius:10px; }
+.mode-more .popover-content { left:0; right:auto; width:180px; padding:5px; }
 .mode-menu-item { display:flex; align-items:center; gap:8px; width:100%; padding:9px 10px; border-radius:6px; color:var(--text); font-size:13px; text-align:left; }
