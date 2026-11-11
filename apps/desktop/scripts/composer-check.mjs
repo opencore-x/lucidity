@@ -289,7 +289,10 @@ try {
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { features: ['queue-control', 'queue-draft', 'steer'] };
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'steer'],
+    permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } };
   workbench.reconcile(); await workbench.refresh();
   const edit = `document.querySelector('[aria-label="Edit queued message"]')`;
   await until(() => evaluate(`Boolean(${edit})`));
