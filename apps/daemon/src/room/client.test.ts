@@ -19,6 +19,7 @@ import { AutomationService } from '../automations/service.js';
 import { AutomationStore } from '../automations/store.js';
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
+import { DurableTurnQueue } from './turnQueue.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -36,6 +37,24 @@ function tmpStore() {
 // Valid uuidv7 ids (version nibble 7, variant nibble 8) so HarnessRequestSchema accepts them.
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+test('queued draft requests return original attachments without cancelling or running a turn', async () => {
+  const { deps, sent } = harness({});
+  const logs = tmpStore();
+  const queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), sendRaw() {},
+    execute: async () => assert.fail('Reading a draft cannot run a turn') });
+  queue.stop();
+  deps.turnQueue = queue;
+  const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+  queue.enqueue({ id: rid(1400), kind: 'code', senderKind: 'human', repoId: 'repo', prompt: 'Keep the screenshot', queue: true, stream: true, images });
+  const request = { id: rid(1401), kind: 'queue-control', action: 'draft', targetId: rid(1400) };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.deepEqual(sent[0], { kind: 'control', requestId: request.id, accepted: true, queuedDraft: { text: 'Keep the screenshot', images } });
+  assert.equal(logs.read(rid(1400)).terminated, false);
+  await dispatchRequest(JSON.stringify({ ...request, id: rid(1402), senderKind: 'agent' }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  assert.match((sent.at(-1) as any).message, /human client/);
+});
 
 test('editor controls return correlated results and require a human client', async () => {
   const { deps, sent } = harness({}); let calls = 0;
