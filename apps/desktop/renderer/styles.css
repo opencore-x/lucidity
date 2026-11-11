@@ -917,29 +917,44 @@ kbd {
 }
 .composer-images {
   display: flex;
-  gap: 8px;
-  padding: 10px 10px 0;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
   overflow-x: auto;
+  scrollbar-width: none;
 }
 .composer-image {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: 0 0 auto;
-  max-width: 190px;
+  max-width: 160px;
+  height: 28px;
+  padding: 3px;
+  background: #ffffff08;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   font-size: 11px;
 }
 .composer-image img {
-  width: 48px;
-  height: 48px;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
   object-fit: contain;
-  border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 3px;
 }
 .composer-image span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.composer-image .icon-button {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
 }
 .composer textarea {
   width: 100%;
@@ -966,6 +981,8 @@ kbd {
   padding: 6px 12px 12px;
   min-height: 46px;
 }
+.composer-actions > .mode-button { max-width: 45%; flex-shrink: 0; }
+.composer-actions > .mode-button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mode-button {
   display: flex;
   gap: 8px;

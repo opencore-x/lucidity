@@ -155,8 +155,9 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true);
   const results = [];
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
-    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
+    // Electron zoom reduces the CSS viewport; body zoom instead stretches 100dvh below the window.
+    await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
+    await evaluate(`document.querySelectorAll('.markdown-table')[1].scrollLeft = 0; document.querySelectorAll('.markdown-table')[1].focus()`);
     assert.equal(await evaluate(`(() => {
       const table = document.querySelectorAll('.markdown-table')[1], messages = document.querySelector('.messages');
       return table.scrollWidth > table.clientWidth && messages.scrollWidth <= messages.clientWidth + 1
@@ -197,12 +198,68 @@ try {
   await evaluate(`document.body.style.zoom = 1; document.querySelector('.composer textarea').focus()`);
   const draft = (await measure()).draft;
   const screenshot = path.join(output, 'drop-fixture.png');
-  const fixturePng = await evaluate(`(() => { const canvas = document.createElement('canvas'); canvas.width = 10; canvas.height = 10; canvas.getContext('2d').fillRect(0, 0, 10, 10); return canvas.toDataURL().split(',')[1]; })()`);
+  const fixturePng = (await call('Page.captureScreenshot', { format: 'png', clip: { x: 250, y: 100, width: 780, height: 400, scale: 1 } })).data;
   await writeFile(screenshot, Buffer.from(fixturePng, 'base64'));
   const drop = async files => {
     const { x, y } = await evaluate(`(() => { const r = document.querySelector('.composer textarea').getBoundingClientRect(); return {x: r.x + 30, y: r.y + 20}; })()`);
     for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
   };
+  const geometry = async () => { const { top, height, sendTop } = await measure(); return { top, height, sendTop }; };
+  const attachmentLayouts = [];
+  for (const [width, height, zoom, sidebars] of [[1280, 800, 1, false], [1000, 680, 1.3, false], [1000, 680, 1.3, true]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
+    if (sidebars) {
+      await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click(); document.querySelector('[aria-label^="Toggle files"]').click()`);
+      await until(() => evaluate(`Boolean(document.querySelector('.sidebar') && document.querySelector('.explorer-sidebar'))`));
+    }
+    const empty = await geometry();
+    await drop([screenshot]);
+    await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1 && !document.querySelector('.send-button').disabled`));
+    assert.deepEqual(await geometry(), empty, 'one screenshot does not move or grow the composer');
+    if (zoom === 1) {
+      const capture = await call('Page.captureScreenshot', { format: 'png' });
+      await writeFile(path.join(output, 'inline-screenshot.png'), Buffer.from(capture.data, 'base64'));
+    }
+    await drop(Array(5).fill(screenshot));
+    await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 6 && !document.querySelector('.send-button').disabled`));
+    assert.deepEqual(await geometry(), empty, 'six screenshots stay within the existing toolbar height');
+    const sendLayout = await evaluate(`(() => {
+      const send = document.querySelector('.send-button'), rect = send.getBoundingClientRect();
+      return { reachable: send.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight };
+    })()`);
+    const capture = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path.join(output, `inline-screenshots-${width}-${zoom}${sidebars ? '-sidebars' : ''}.png`), Buffer.from(capture.data, 'base64'));
+    assert.ok(sendLayout.reachable && sendLayout.overflow <= 0, `attachments keep Send reachable without widening the window: ${JSON.stringify({ width, height, zoom, sidebars, ...sendLayout })}`);
+    await evaluate(`document.querySelector('.composer textarea').focus()`);
+    for (let index = 0; index < 7; index++) {
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    }
+    assert.equal(await evaluate(`(() => {
+      const button = document.querySelector('.composer-image:last-child button'), rect = button.getBoundingClientRect();
+      const strip = document.querySelector('.composer-images').getBoundingClientRect();
+      return document.activeElement === button && rect.left >= strip.left && rect.right <= strip.right + 1;
+    })()`), true, 'keyboard focus scrolls the last removal control into view');
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 5`));
+    assert.equal((await measure()).focused, true, 'removing a screenshot returns focus to the draft');
+    for (let remaining = 4; remaining >= 0; remaining--) {
+      await evaluate(`document.querySelector('.composer-image button').click()`);
+      await until(() => evaluate(`document.querySelectorAll('.composer-image').length === ${remaining}`));
+    }
+    assert.deepEqual(await geometry(), empty, 'removing all screenshots preserves composer geometry');
+    assert.equal((await measure()).draft, draft);
+    attachmentLayouts.push({ width, height, zoom, sidebars, geometry: empty });
+    if (sidebars) {
+      await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click(); document.querySelector('[aria-label^="Toggle files"]').click()`);
+      await until(() => evaluate(`!document.querySelector('.sidebar') && !document.querySelector('.explorer-sidebar')`));
+    }
+  }
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.body.style.zoom = 1`);
   await drop([screenshot]);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
   assert.equal((await measure()).draft, draft);
@@ -355,10 +412,11 @@ try {
   await until(() => evaluate(`!document.querySelector('[aria-label="Stop agent"]')`));
   console.log('PASS: send arrow stays visible; Stop appears only for an active turn and disappears on completion.');
   console.log('PASS: queued edit protects an existing draft, locks actions during withdrawal, retains rejected queues and restores exact text/image bytes with focus.');
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, attachmentLayouts, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');
   console.log('PASS: native screenshot drops, thumbnail removal, failed-send retention, text/image-only delivery, count/type limits, and resizing.');
+  console.log('PASS: one/six inline screenshots preserve composer geometry at normal/130% zoom, with keyboard removal and reachable Send.');
   console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();

@@ -1352,16 +1352,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       void attachImages(Array.from(event.dataTransfer.files));
                     }}>
                     <div className="composer-input">
-                      {!!images[ws.id]?.length && <div className="composer-images" aria-label="Attached images">
-                        {images[ws.id].map(image => <div className="composer-image" key={image.id}>
-                          <img src={`data:${image.mediaType};base64,${image.dataBase64}`} alt={image.name} />
-                          <span title={image.name}>{image.name}</span>
-                          <IconButton label={`Remove ${image.name}`} disabled={busy} onClick={() =>
-                            setImages(current => ({ ...current, [ws.id]: current[ws.id].filter(item => item.id !== image.id) }))}>
-                            <X size={12} />
-                          </IconButton>
-                        </div>)}
-                      </div>}
                       {attachment && (
                         <div className="attachment">
                           <FileCode2 size={12} />
@@ -1423,7 +1413,18 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
                           <ChevronDown size={11} />
                         </button>
-                        <div className="spacer" />
+                        {!!images[ws.id]?.length ? <div className="composer-images" role="group" aria-label="Attached images">
+                          {images[ws.id].map(image => <div className="composer-image" key={image.id} title={image.name}>
+                            <img src={`data:${image.mediaType};base64,${image.dataBase64}`} alt={image.name} />
+                            <span>{image.name}</span>
+                            <IconButton label={`Remove ${image.name}`} disabled={busy} onClick={() => {
+                              setImages(current => ({ ...current, [ws.id]: current[ws.id].filter(item => item.id !== image.id) }));
+                              textarea.current?.focus();
+                            }}>
+                              <X size={12} />
+                            </IconButton>
+                          </div>)}
+                        </div> : <div className="spacer" />}
                         {ws.hasActiveTurn && (
                           <IconButton
                             label="Stop agent"
