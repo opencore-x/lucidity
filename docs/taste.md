@@ -201,6 +201,8 @@ Use Geist for the interface and Geist Mono for code, diffs, chat code and termin
 
 **11 November desktop aurora:** bring the mobile coding aurora to desktop for active work, archiving, and new-worktree creation/setup. Keep the mobile green/teal/indigo, red, and gold variants, scoped to the selected conversation and its actual operation state.
 
+**11 November user messages:** use the supplied iOS chat screenshot as the desktop user-bubble reference. Remove the light left accent edge. Use left-aligned, rounded translucent bubbles with a quiet surrounding rim; short messages fit their text and longer messages wrap within the conversation width. Keep assistant replies unboxed and retain a solid accessibility fallback.
+
 Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet. The first queued message always shows the hover background and actions, including when it is the only message. Later messages reveal actions on hover or keyboard focus without moving the text or composer. Limit each message preview to two lines.
 
 **11 November header simplification:** move both sidebar toggles to the right edge of the middle section's toolbar. The owner flagged the repository/worktree breadcrumb as clutter and asked whether it is needed. The implementation removes it from the top bar. The conversation tab now shows the repository and Main/worktree name whether the sidebar is open or hidden, with branch details in its tooltip. This replaces the unhelpful “Conversation” label and supersedes the earlier breadcrumb and header-toggle placement.
