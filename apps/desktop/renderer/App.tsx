@@ -45,6 +45,7 @@ import remarkGfm from 'remark-gfm';
 import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
+import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
 import { SearchPanel } from './SearchPanel';
@@ -315,7 +316,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const latestUI = useRef(ui);
   const navigationRestored = useRef(false);
   latestUI.current = ui;
-  const textarea = useRef<HTMLTextAreaElement>(null);
+  const textarea = useRef<ComposerEditorHandle>(null);
   const messagesEnd = useRef<HTMLDivElement>(null);
   const chatDock = useRef<HTMLDivElement>(null);
   const [chatDockHeight, setChatDockHeight] = useState(0);
@@ -1387,35 +1388,17 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           </IconButton>
                         </div>
                       )}
-                      <textarea
-                        ref={textarea}
-                        readOnly={editingQueueWorkspace === ws.id}
-                        aria-label="Message the agent"
-                        placeholder={
-                          working
-                            ? 'Add a follow-up…'
-                            : 'Ask, build, or explore…'
-                        }
-                        value={ui.drafts[ws.id] || ''}
-                        onChange={(event) =>
-                          setUI((current) => ({
-                            ...current,
-                            drafts: {
-                              ...current.drafts,
-                              [ws.id]: event.target.value,
-                            },
-                          }))
-                        }
-                        onKeyDown={(event) => {
-                          if (
-                            event.key === 'Enter' &&
-                            !event.shiftKey &&
-                            !event.nativeEvent.isComposing
-                          ) {
-                            event.preventDefault();
-                            void send((event.metaKey || event.ctrlKey) && !!ws.hasActiveTurn);
-                          }
+                      <ComposerEditor key={ws.id} ref={textarea}
+                        value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
+                        readOnly={editingQueueWorkspace === ws.id} busy={busy}
+                        placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
+                        onChange={(text, nextImages) => {
+                          setUI(current => current.drafts[ws.id] === text ? current : {
+                            ...current, drafts: { ...current.drafts, [ws.id]: text },
+                          });
+                          setImages(current => ({ ...current, [ws.id]: nextImages }));
                         }}
+                        onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
                       <div className="composer-actions">
                         <button
@@ -1428,18 +1411,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
                           <ChevronDown size={11} />
                         </button>
-                        {!!images[ws.id]?.length ? <div className="composer-images" role="group" aria-label="Attached images">
-                          {images[ws.id].map(image => <div className="composer-image" key={image.id} title={image.name}>
-                            <img src={`data:${image.mediaType};base64,${image.dataBase64}`} alt={image.name} />
-                            <span>{image.name}</span>
-                            <IconButton label={`Remove ${image.name}`} disabled={busy} onClick={() => {
-                              setImages(current => ({ ...current, [ws.id]: current[ws.id].filter(item => item.id !== image.id) }));
-                              textarea.current?.focus();
-                            }}>
-                              <X size={12} />
-                            </IconButton>
-                          </div>)}
-                        </div> : <div className="spacer" />}
+                        <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton
                             label="Stop agent"

@@ -915,40 +915,34 @@ kbd {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent);
 }
-.composer-images {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
-  min-width: 0;
-  height: 32px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
+.composer-image-node { display: inline; }
 .composer-image {
-  display: flex;
+  display: inline-flex;
+  vertical-align: middle;
+  margin: 0 3px;
   align-items: center;
   gap: 5px;
   flex: 0 0 auto;
-  max-width: 160px;
-  height: 28px;
-  padding: 3px;
-  background: #ffffff08;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0 4px 0 0;
+  background: #181818;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  font-size: 11px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.composer-image img {
+.composer-image-icon {
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
-  border-radius: 3px;
+  box-sizing: content-box;
+  padding: 4px 6px;
+  border-right: 1px solid var(--line);
+  color: var(--accent);
 }
 .composer-image span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .composer-image .icon-button {
   flex-shrink: 0;
@@ -956,10 +950,12 @@ kbd {
   height: 20px;
   padding: 0;
 }
-.composer textarea {
+.composer-editor-wrap { position: relative; }
+.composer-editor {
   width: 100%;
-  field-sizing: content;
-  resize: none;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   min-height: min(100px, 20cqh);
   max-height: min(240px, 35cqh);
   border: 0;
@@ -971,8 +967,16 @@ kbd {
   line-height: 1.6;
   outline: none;
 }
-.composer textarea::placeholder {
+.composer-editor p { margin: 0; }
+.composer-placeholder {
+  position: absolute;
+  top: 18px;
+  left: 18px;
   color: #939393;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.6;
+  pointer-events: none;
 }
 .composer-actions {
   display: flex;

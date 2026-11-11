@@ -139,6 +139,10 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const text = async (selector, value) => {
+    if (selector === '.composer-editor') {
+      await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+      await call('Input.insertText', {text:value}); return;
+    }
     await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.matches(':enabled'))`));
     return evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true})); })()`);
   };
@@ -155,8 +159,8 @@ try {
   const rightToggle = '.editor-toolbar-actions [aria-label^="Toggle files"]';
   await click(leftToggle); await until(() => evaluate(`!document.querySelector('.sidebar')`));
   await click(leftToggle); await waitFor('.sidebar');
-  showWorkspace = true; await workbench.refresh(); await waitFor('.composer textarea');
-  await text('.composer textarea', 'Keep this Code draft');
+  showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
+  await text('.composer-editor', 'Keep this Code draft');
   assert.equal(await evaluate(`document.querySelector('.mode-switcher').textContent`), 'CodeTasksNotes');
   assert.equal(await evaluate(`!!document.querySelector('.titlebar .brand')`), false);
   await mode('Tasks'); await waitFor('.task-row');
@@ -171,7 +175,7 @@ try {
   await until(() => rows.some(t => t.parentTaskId && t.title === 'Write acceptance notes'));
   await text('[aria-label="New comment"]', 'Keep the scope to three modes.'); await button('Post comment'); await until(() => comments.length === 1);
   await screenshot('tasks');
-  await mode('Code'); assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Keep this Code draft');
+  await mode('Code'); assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
   await mode('Notes'); await waitFor('.note-list-item');
   await evaluate(`([...document.querySelectorAll('.note-list-item')].find(b=>b.textContent.includes('Welcome'))).click()`); await waitFor('[aria-label="Note Markdown"]');
   await text('[aria-label="Note Markdown"]', '# Welcome\n\nUnsaved note draft.');
@@ -266,10 +270,10 @@ try {
             });
           })()`);
           assert.deepEqual(controls, [true, true, true, true], 'middle toolbar controls remain visible with either sidebar hidden');
-          assert.equal(await evaluate(`document.querySelector('.editor-tabs > button').textContent`), left ? 'Conversation' : 'Main');
+          assert.equal(await evaluate(`document.querySelector('.editor-tabs > button').textContent`), 'repo / Main');
           if (!left && !right) await screenshot(`focused-${width}-${zoom}`);
         }
-        assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Keep this Code draft');
+        assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
       }
       await screenshot(`${name.toLowerCase()}-${width}-${zoom}`);
     }

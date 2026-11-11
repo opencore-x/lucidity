@@ -3,6 +3,7 @@ import type { HarnessImage } from '@lucidity/shared';
 export interface ComposerImage extends HarnessImage {
   id: string;
   name: string;
+  offset?: number;
 }
 
 export const MAX_COMPOSER_IMAGES = 6;
