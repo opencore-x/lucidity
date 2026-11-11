@@ -23,14 +23,14 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
   subscribe(listener) { receive = listener; return () => {}; },
 };
-let hold = false, release, historyReads = 0;
+let hold = false, release, historyReads = 0, showWorkspace = false;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
   receive({ type: 'frame', frame: { requestId: request.id, seq: 1, type: 'accepted' } });
   receive({ type: 'frame', frame: { requestId: request.id, seq: 2, type: 'done', text: 'Image received.' } });
 }, async request(request) {
-  if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
+  if (request.kind === 'repos') return { kind: 'repos', repos: showWorkspace ? [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] : [] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
     if (request.command.action === 'history') {
@@ -136,7 +136,12 @@ try {
   const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
   const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
   await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
-  await call('Page.navigate', { url: origin }); await waitFor('.composer textarea');
+  await call('Page.navigate', { url: origin }); await waitFor('.welcome');
+  const leftToggle = '.editor-toolbar-actions [aria-label^="Toggle worktrees"]';
+  const rightToggle = '.editor-toolbar-actions [aria-label^="Toggle files"]';
+  await click(leftToggle); await until(() => evaluate(`!document.querySelector('.sidebar')`));
+  await click(leftToggle); await waitFor('.sidebar');
+  showWorkspace = true; await workbench.refresh(); await waitFor('.composer textarea');
   await text('.composer textarea', 'Keep this Code draft');
   assert.equal(await evaluate(`document.querySelector('.mode-switcher').textContent`), 'CodeTasksNotes');
   assert.equal(await evaluate(`!!document.querySelector('.titlebar .brand')`), false);
@@ -199,6 +204,24 @@ try {
       assert.equal(hovered.color, beforeHover.color, `${name} keeps its selected text on hover`);
       const bounds = await evaluate(`(() => { const m=document.querySelector('.mode-switcher').getBoundingClientRect(), a=document.querySelector('.window-actions').getBoundingClientRect(); return {left:m.left,right:m.right, actions:a.left, width:innerWidth, overflow:document.documentElement.scrollWidth>innerWidth}; })()`);
       assert.ok(bounds.left >= 85 * zoom, 'native traffic lights have clearance'); assert.ok(bounds.right < bounds.actions, 'mode tabs do not overlap account controls'); assert.equal(bounds.overflow, false);
+      if (name === 'Code') {
+        assert.equal(await evaluate(`Boolean(document.querySelector('.titlebar [aria-label^="Toggle"], .breadcrumb-repository'))`), false);
+        for (const [toggle, left, right] of [[leftToggle, false, true], [rightToggle, false, false], [leftToggle, true, false], [rightToggle, true, true]]) {
+          await click(toggle);
+          await until(() => evaluate(`Boolean(document.querySelector('.sidebar')) === ${left} && Boolean(document.querySelector('.explorer-sidebar')) === ${right}`));
+          const controls = await evaluate(`(() => {
+            const toolbar = document.querySelector('.editor-toolbar').getBoundingClientRect();
+            return [...document.querySelectorAll('.editor-toolbar-actions button')].map(button => {
+              const r = button.getBoundingClientRect();
+              return r.left >= toolbar.left && r.right <= toolbar.right && r.right <= innerWidth && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            });
+          })()`);
+          assert.deepEqual(controls, [true, true, true, true], 'middle toolbar controls remain visible with either sidebar hidden');
+          assert.equal(await evaluate(`document.querySelector('.editor-tabs > button').textContent`), left ? 'Conversation' : 'Main');
+          if (!left && !right) await screenshot(`focused-${width}-${zoom}`);
+        }
+        assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Keep this Code draft');
+      }
       await screenshot(`${name.toLowerCase()}-${width}-${zoom}`);
     }
   }

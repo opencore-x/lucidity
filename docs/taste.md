@@ -187,7 +187,7 @@ Use Geist for the interface and Geist Mono for code, diffs, chat code and termin
 
 Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet and reveal secondary actions on hover or keyboard focus without moving the text or composer.
 
-Keep the header's repository/worktree breadcrumb in the center column, aligned with the work below it. The left header should contain a smaller Lucidity mark without the wordmark, with the worktree-sidebar toggle at its right edge. Preserve that alignment when resizing the sidebar and keep the toggle accessible when collapsed.
+**11 November header simplification:** move both sidebar toggles to the right edge of the middle section's toolbar. The owner flagged the repository/worktree breadcrumb as clutter and asked whether it is needed. The implementation removes it from the top bar and shows the worktree name in the conversation tab when the left sidebar is hidden, with repository and branch details in its tooltip. This supersedes the earlier breadcrumb and header-toggle placement.
 
 Use brighter, semibold conversation names to signal work or attention in the left sidebar, following Conductor's quieter treatment. Replace status dots and the inline attention badge with that text emphasis, including collapsed repository groups. Keep the exact run state available in tooltips and accessible labels.
 
