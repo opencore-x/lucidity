@@ -1810,7 +1810,17 @@ kbd {
 .sign-in-card .connection-bar > .primary-button { width: 100%; justify-content: center; }
 
 .repository-heading { height: 42px; min-height: 42px; display: flex; align-items: center; padding: 0 14px; color: var(--muted); font-size: 13px; }
-.repository-group { margin-bottom: 16px; }
+.repository-group { position: relative; margin-bottom: 16px; }
+.repository-group + .repository-group::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  left: 5px;
+  right: 5px;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
 .repository-row { display: flex; align-items: center; padding-right: 4px; border-radius: 6px; }
 .repository-row:hover, .repository-row:focus-within,
 .workspace-row:hover, .workspace-row:focus-within { background: #ffffff08; }
