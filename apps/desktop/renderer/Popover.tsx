@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 export function Popover({ label, trigger, children, className = '' }: {
-  label: string; trigger: ReactNode; children: ReactNode; className?: string;
+  label: string; trigger: ReactNode; children: ReactNode | ((close: () => void) => ReactNode); className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -21,6 +21,6 @@ export function Popover({ label, trigger, children, className = '' }: {
     }}>
     <button ref={button} className="popover-trigger" aria-label={label} title={label}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}>{trigger}</button>
-    {open && <div className="popover-content" role="dialog" aria-label={label}>{children}</div>}
+    {open && <div className="popover-content" role="dialog" aria-label={label}>{typeof children === 'function' ? children(() => { setOpen(false); button.current?.focus(); }) : children}</div>}
   </div>;
 }

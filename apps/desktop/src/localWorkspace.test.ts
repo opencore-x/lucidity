@@ -10,7 +10,7 @@ import { LocalWorkspaceReader } from './localWorkspace.js';
 test('local reads authenticate the paired host, preserve file errors, and fall back safely', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'lucidity-local-reader-'));
   const token = 'a'.repeat(48);
-  let mode = 'ok', calls = 0;
+  let mode = 'ok', calls = 0, fetches = 0;
   const server = createServer((request, response) => {
     calls++;
     assert.equal(request.url, '/editor/read');
@@ -31,7 +31,8 @@ test('local reads authenticate the paired host, preserve file errors, and fall b
   await writeFile(join(directory, 'editor-endpoint.json'), JSON.stringify({ version: 1, computerId: 'paired', port: address.port }));
   await writeFile(join(directory, 'chat-token'), token, { mode: 0o600 });
   const read = { repoId: 'repo', checkout: true, operation: { action: 'read' as const, path: 'file.txt' } };
-  const reader = () => new LocalWorkspaceReader({ directory, timeoutMs: mode === 'slow' ? 30 : 1_000 });
+  const reader = () => new LocalWorkspaceReader({ directory, timeoutMs: mode === 'slow' ? 30 : 1_000,
+    fetch: (...args) => { fetches++; return fetch(...args); } });
   const local = reader();
   assert.equal(await local.read('different-computer', read), undefined);
   assert.equal(await local.read('paired', { ...read, operation: { action: 'push' } }), undefined);
@@ -42,9 +43,13 @@ test('local reads authenticate the paired host, preserve file errors, and fall b
   for (mode of ['unavailable', 'redirect', 'wrong-host', 'slow']) {
     const fallback = reader();
     const before: number = calls;
+    const attempts = fetches;
     assert.equal(await fallback.read('paired', read), undefined, mode);
     assert.equal(await fallback.read('paired', read), undefined, 'unavailable endpoints are not retried on every read');
-    assert.equal(calls, before + 1, mode);
+    assert.equal(fetches, attempts + 1, 'the transport is attempted once, including a timed-out request');
+    // A timeout can cancel before the server receives a request on a busy runner.
+    if (mode === 'slow') assert.ok(calls <= before + 1);
+    else assert.equal(calls, before + 1, mode);
   }
   await rm(join(directory, 'editor-endpoint.json'));
   assert.equal(await reader().read('paired', read), undefined, 'older hosts use the relay');

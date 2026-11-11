@@ -1,6 +1,53 @@
 # Lucidity Code continuity
 
-Updated 10 November 2026. Live task status belongs to Lucidity parent **#550**.
+Updated 11 November 2026. Live task status belongs to the Lucidity task service.
+
+## Code, Tasks and Notes checkpoint
+
+The owner approved replacing the top-left header mark with a compact, rounded
+**Code / Tasks / Notes** switcher, inspired by Affinity. Keep the application icon,
+existing Code sessions, drafts, terminals and workspaces. Teams is excluded from
+desktop. Removing Teams on mobile is still a proposal; do not change mobile here.
+Dashboard, Messages, Journal and Automations are outside this first increment.
+
+Milestone **Desktop: Code, Tasks and Notes** is
+`01a1c96f-f651-72f7-8cc9-c16999bb4a5d`, project
+`019c3705-bee7-7d39-aed8-18bfd0344ae1`. Its work is split into scope **#568**,
+Tasks **#569**, Notes **#570**, switcher **#571**, local acceptance **#572** and
+later parity/web retirement **#573**. Read live fields before updating status.
+
+Source: branch `wt/opencore-lucidity/01a1c49a-7472-7476-9ddf-3d76a902273c`,
+starting at `8e198d6207e8536f9b4184c62a2f9b4e01494565`. Implementation is verified through
+`8908ec97`: Tasks service `5c20e855`, Tasks UI `5abd395f`, Notes service
+`8773e580`, Notes UI `e24cedc6`, and the integrated shell `8908ec97`.
+**#568–#571 are complete.** The switcher retains the mounted Code workbench,
+scopes shortcuts to the visible mode, and remembers mode per signed-in account.
+Tasks uses the account API with credentials held in main. Notes chooses the
+existing local Markdown vault, with account/vault-scoped local draft recovery,
+explicit saves, conflict detection, import/export and attachment links.
+
+Local evidence: desktop types, production build, all **48 desktop tests**,
+`test:personal` and `test:composer` pass. The personal fixture checks task capture,
+failed-draft retention, edits, subtasks, comments, search/completion, mode changes,
+Code drafts, note conflicts and recovery after restart or external deletion.
+Both fixtures check narrow windows and 130% zoom; the composer fixture also
+checks real screenshot drops and image delivery. Evidence is under
+`.context/personal-check/`, `.context/composer-check/` and
+`.context/desktop-suite.log` in this checkout. Test-only commit `ae20ee1c` waits
+for reconnect setup before history measurements and counts transport attempts
+when a timeout can occur before the fixture server receives a request.
+
+Next: **#572** packages the clean committed source, checks the actual Mac bundle
+with an isolated signed-out profile and relaunches the user's local app. Record
+the final package identity and launch result in that live task. No personal
+tasks or vault files were used as disposable fixtures. Native Windows/provider/
+mobile acceptance remains in **#557**; local fixture checks do not establish it.
+
+The web application stays available. **#573** must audit remaining Board, goals,
+attachments, settings, offline, notifications and sharing coverage before any
+retirement. Preserve browser sign-in/pairing, public shares and invitations.
+There is no authorization to deploy or shut down the web application in this
+increment.
 
 ## Latest desktop checkpoint
 

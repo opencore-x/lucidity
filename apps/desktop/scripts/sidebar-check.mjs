@@ -107,7 +107,7 @@ try {
   await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in journal"]'))`), true);
-  await hover('.titlebar-center');
+  await hover('.composer textarea');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '0');
   const before = await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`);
   await hover(row);
@@ -125,7 +125,7 @@ try {
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await evaluate(`document.body.style.zoom = 1; document.querySelector('.workbench').style.setProperty('--sidebar-width', '250px')`);
-  await hover('.titlebar-center');
+  await hover('.composer textarea');
   await evaluate(`document.querySelector('${row} .repository-toggle').focus()`);
   await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
   await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});

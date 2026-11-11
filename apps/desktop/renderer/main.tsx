@@ -1,6 +1,5 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
 import { SignInGate } from './SignInGate';
 import { CodeThemeProvider } from './CodeTheme';
 import './styles.css';
@@ -32,7 +31,7 @@ void Promise.allSettled([
 ]).then(() => {
   createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
-      <CodeThemeProvider><SignInGate><App /></SignInGate></CodeThemeProvider>
+      <CodeThemeProvider><SignInGate /></CodeThemeProvider>
     </ErrorBoundary>,
   );
 });

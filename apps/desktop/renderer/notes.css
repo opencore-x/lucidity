@@ -1,0 +1,25 @@
+.notes-browser { display:flex; flex-direction:column; flex:0 0 290px; min-width:0; padding:20px 16px 0; background:#292929; border-right:1px solid #ffffff0a; }
+.notes-vault-name { font-size:12px; color:#aaa; margin:-4px 0 12px; overflow:hidden; text-overflow:ellipsis; }
+.notes-browser .personal-filters { gap:2px; }
+.notes-browser .personal-filters select { flex:1; width:90px; }
+.note-list-item { width:100%; justify-content:flex-start!important; align-items:flex-start!important; text-align:left; padding:12px 8px!important; }
+.note-list-item > svg { flex-shrink:0; margin-top:2px; color:#999; }
+.note-list-item > span { display:flex; flex-direction:column; min-width:0; gap:5px; }
+.note-list-item strong { font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.note-list-item small { color:#999; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.notes-welcome { display:flex; flex:1; align-items:center; justify-content:center; flex-direction:column; color:#999; padding:30px; text-align:center; }
+.notes-welcome h2 { font-size:20px; color:#ddd; font-weight:500; }
+.notes-welcome p { max-width:340px; line-height:1.6; }
+.notes-document { display:flex; flex-direction:column; flex:1; min-width:0; padding:16px 28px 0; }
+.note-heading { display:flex; flex-direction:column; min-width:0; gap:6px; }
+.note-heading strong { font-size:18px; font-weight:500; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.note-heading small { font-size:11px; color:#999; overflow-wrap:anywhere; }
+.notes-document .personal-actions { flex-wrap:nowrap; flex-shrink:0; }
+.notes-document .note-textarea { flex:1; min-height:0; border:0; border-radius:0; background:transparent; resize:none; padding:20px 0; font-family:'Geist Mono',monospace; font-size:14px; line-height:1.8; outline:none; }
+.notes-preview { font-size:15px; line-height:1.8; overflow-wrap:anywhere; padding:20px 0; }
+.notes-preview h1 { font-size:28px; }.notes-preview h2 { font-size:22px; }
+.notes-preview pre, .note-conflict pre { padding:15px; background:#181818; white-space:pre-wrap; font:12px/1.7 'Geist Mono',monospace; overflow-wrap:anywhere; }
+.notes-preview .note-link { display:inline-flex; padding:0 2px; color:#c4b5fd; text-decoration:underline; vertical-align:baseline; }
+.notes-status { display:flex; justify-content:space-between; gap:12px; font-size:11px; color:#999; padding:12px 0; border-top:1px solid #ffffff0a; }
+.note-conflict { padding:12px; border:1px solid #b98a4444; background:#b98a440c; border-radius:6px; font-size:13px; max-height:45%; overflow:auto; }
+@media(max-width:900px) { .notes-browser { flex-basis:235px; padding:14px 10px 0; } .notes-document { padding:14px 16px 0; } .notes-document > .personal-toolbar { flex-wrap:wrap; } }

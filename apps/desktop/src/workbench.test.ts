@@ -220,6 +220,7 @@ test('initial history loads visibly but refreshing saved history keeps the compo
     await until(() => !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.refresh();
+    await until(() => !(d.workbench as any).listing && !(d.workbench as any).entries.get(d.current().id).loading);
     release = undefined;
     f.holdHistory(value => { release = value; });
     const refreshing = d.workbench.call('chooseRepository');
@@ -241,6 +242,9 @@ test('idle history stays quiet and active recovery never disables a loaded compo
     const d = f.desktop('owner', undefined, () => visible);
     await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
+    // Taking control reconnects and refreshes saved history without disabling
+    // the loaded composer. Finish that setup before measuring idle polling.
+    await until(() => !(d.workbench as any).listing && !(d.workbench as any).entries.get(d.current().id).loading);
     const historyCount = () => f.requests.filter(r => r.kind === 'workspaces' && (r.command as any).action === 'history').length;
     const before = historyCount();
     t.mock.timers.tick(180_000);
@@ -407,6 +411,7 @@ test('send publishes the pending message without refreshing history or waiting f
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
     f.holdAcceptance();
     const before = f.requests.length;
     let confirmed = false;
@@ -431,6 +436,8 @@ test('sending during a slow background refresh preserves the pending message', a
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
+    // Finish the reconnect refresh before installing the delayed read.
+    await d.workbench.refresh();
     f.holdHistory(value => { release = value; });
     const refresh = d.workbench.refresh();
     void refresh.catch(() => {});

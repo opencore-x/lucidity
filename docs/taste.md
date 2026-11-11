@@ -182,11 +182,18 @@ Use mobile's thinking-orb animations and activity wording in desktop chat too. T
 
 ## Desktop typography, 10 November 2026
 
+**11 November update:** replace the top-left header mark with an Affinity-inspired
+rounded Code / Tasks / Notes switcher. This supersedes the header-mark preference
+below, while retaining the application icon. Do not add Teams to desktop. Removing
+Teams from mobile is a proposal, not approved implementation.
+
+Use a distinctly darker inset background behind the mode buttons, following the Affinity reference. Keep an even inset and rounded outer and button corners. Add vertical three dots just outside the group for a dropdown that can grow with future options.
+
 Use Geist for the interface and Geist Mono for code, diffs, chat code and terminals. The owner approved this pair after comparing Conductor's live Geist Mono setting and its bundled Geist font. Brighten file-tree and tab labels and enlarge small supporting text while retaining charcoal surfaces, violet accents and the frosted sidebar. Compare both apps at 130% zoom before increasing overall sizes; keep the editor's 14px size and the compact header hierarchy. Bundle fonts locally, including real italics, so the appearance does not depend on installed fonts or an external font service.
 
 Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet and reveal secondary actions on hover or keyboard focus without moving the text or composer.
 
-Keep the header's repository/worktree breadcrumb in the center column, aligned with the work below it. The left header should contain a smaller Lucidity mark without the wordmark, with the worktree-sidebar toggle at its right edge. Preserve that alignment when resizing the sidebar and keep the toggle accessible when collapsed.
+**11 November header simplification:** move both sidebar toggles to the right edge of the middle section's toolbar. The owner flagged the repository/worktree breadcrumb as clutter and asked whether it is needed. The implementation removes it from the top bar and shows the worktree name in the conversation tab when the left sidebar is hidden, with repository and branch details in its tooltip. This supersedes the earlier breadcrumb and header-toggle placement.
 
 Use brighter, semibold conversation names to signal work or attention in the left sidebar, following Conductor's quieter treatment. Replace status dots and the inline attention badge with that text emphasis, including collapsed repository groups. Keep the exact run state available in tooltips and accessible labels.
 

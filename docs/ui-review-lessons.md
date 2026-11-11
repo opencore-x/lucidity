@@ -449,6 +449,15 @@ The 8 November desktop review found that adding and removing the loading/follow-
 
 The 9 November review found old sidebar selections and dismissed banner text persisting in the frosted Mac sidebar. Chromium screenshots showed the correct DOM while native window captures revealed the stale pixels. Create the Mac window with transparency enabled before applying vibrancy; changing its background alpha after creation is insufficient. Check repeated repository switches, error dismissal, window resizing and Reduce Transparency with native captures. Keep file errors in their tabs and global notices outside the layout flow so neither moves the navigation. Background history refresh must also preserve loaded content and composer availability.
 
+## Preserve drafts across desktop modes
+
+The 11 November desktop mode review extends draft retention across Code, Tasks
+and Notes. Keep Code mounted while hidden, but scope its global shortcuts to the
+visible mode. Persist personal drafts by account and vault, preserve the original
+version for conflict checks, and include drafts whose files were deleted in the
+recovery browser after restart. A switch-away/back test alone misses that last
+case; the `test:personal` fixture deletes a temporary note before reloading.
+
 ## Keep file browsing independent of Git latency
 
 The 9 November file-loading review found that the desktop cleared its tree on every repository switch and waited for Git status before showing files. Keep a bounded cache scoped to the account, computer and repository, render cached content on the first frame, and refresh files and Git independently. Test with deliberately unequal response times and failed Git requests. Reopening an image should reuse its bytes while preserving a way to refresh external changes. Coalesce overlapping reads, retain unsaved drafts and reject late responses from a previous repository or account.
@@ -465,6 +474,14 @@ The 10 November mobile summary report exposed a retry button that disappeared du
 ## Measure circular targets in the presented sheet
 
 The 10 November task-footer check measured a declared 44-point circle at 42.25 points in the iPhone's medium sheet. Use 48-point footer circles and check their actual accessibility frames, along with right alignment, read-only actions and comment-keyboard transitions. A source-level frame size alone does not verify the presented touch target.
+
+## Check selected controls under real pointer hover
+
+The 11 November desktop review found that the shared button hover rule replaced a selected mode's violet background while leaving its dark text. Programmatic clicks did not expose the hover state. Keep the selected hover rule more specific than shared button rules, and move the browser pointer over each selected mode to verify its computed foreground and background at normal and 130% zoom.
+
+## Restore focus when dialogs unmount
+
+The 11 November More-menu check found that closing Settings left keyboard focus on the document. Removing an open dialog did not restore its opener. Capture the focused element before showing a modal, close it during cleanup and restore focus to the connected opener. Exercise opening the dropdown, selecting an action and closing its dialog entirely from the keyboard.
 
 ## Distinguish an active turn from a waiting queue
 
