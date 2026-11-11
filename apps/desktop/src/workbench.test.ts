@@ -28,6 +28,7 @@ async function fixture(navigation = false, imagePreviews = false) {
   const preferences = new Map<string, WorkspaceModelPreferences>();
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
+  let archiveError: string | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
@@ -79,6 +80,11 @@ async function fixture(navigation = false, imagePreviews = false) {
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
             createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
           reply({ kind: 'workspaces', snapshot: { workers } });
+        } else if (command.action === 'archive') {
+          if (archiveError) { reply({ type: 'error', message: archiveError }); return; }
+          const worker = workers.find(worker => worker.workerId === command.workerId && worker.repoId === command.repoId)!;
+          worker.state = 'archived';
+          reply({ kind: 'workspaces', snapshot: { workers: workers.filter(worker => worker.repoId === command.repoId) } });
         } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 }, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
@@ -135,6 +141,7 @@ async function fixture(navigation = false, imagePreviews = false) {
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial,
+    setArchiveError: (message?: string) => { archiveError = message; },
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
     setSteeringAvailable: (value: boolean) => { steeringAvailable = value; broadcast(presence(false)); },
@@ -741,5 +748,40 @@ test('composer steering targets one active turn without adding executable work',
     const second = f.desktop(); await until(() => !!second.current() && !second.current().historyLoading);
     assert.equal(second.current().messages.filter(m => m.text === correction.prompt).length, 1, 'another client recovers the accepted instruction');
     await assert.rejects(second.workbench.call('steer', { workspaceId, text: 'Not in control' }), /Use on this device/);
+  } finally { await f.close(); }
+});
+
+test('archive requires control, preserves rejected worktrees and removes only the confirmed worktree', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length);
+    const mainId = d.current().id;
+    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: mainId }), /Use on this device/);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: mainId }), /Main cannot be archived/);
+    const otherMain = d.workbench.snapshot.workspaces.find(workspace => workspace.repoId === 'unused')!;
+    const other = await d.workbench.call('newTask', { workspaceId: otherMain.id }) as Snapshot;
+    const otherId = other.activeId!;
+    const created = await d.workbench.call('newTask', { workspaceId: mainId }) as Snapshot;
+    const workerId = created.activeId!;
+    assert.equal(created.workspaces.find(workspace => workspace.id === workerId)?.canArchive, true);
+    f.setArchiveError('Exit this worktree’s terminal before archiving.');
+    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: workerId }), /terminal/);
+    assert.equal(d.workbench.snapshot.activeId, workerId);
+    assert.equal(d.workbench.snapshot.workspaces.find(workspace => workspace.id === workerId)?.canArchive, true);
+    f.setArchiveError();
+    const archived = await d.workbench.call('archiveWorkspace', { workspaceId: workerId }) as Snapshot;
+    assert.equal(archived.workspaces.some(workspace => workspace.id === workerId), false);
+    assert.equal(archived.workspaces.some(workspace => workspace.id === otherId), true, 'a partial archive reply preserves other repositories');
+    assert.equal(archived.activeId, mainId, 'archiving the active worktree returns to its Main');
+    await d.workbench.refresh();
+    assert.equal(d.workbench.snapshot.workspaces.some(workspace => workspace.id === workerId), false);
+    const requests = f.requests.filter(request => request.kind === 'workspaces' && (request.command as any).action === 'archive');
+    assert.equal(requests.length, 2);
+    assert.equal((requests[1].command as any).workerId, created.workspaces.find(workspace => workspace.id === workerId)?.workerId);
+    f.daemonOffline(); await until(() => !d.current().canSend);
+    assert.equal(d.workbench.snapshot.workspaces.find(workspace => workspace.id === otherId)?.canArchive, false);
+    await assert.rejects(d.workbench.call('archiveWorkspace', { workspaceId: otherId }), /Use on this device/);
   } finally { await f.close(); }
 });
