@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 import { X } from 'lucide-react';
 export function IconButton({
   label,
@@ -32,18 +32,27 @@ export function Modal({
   children,
   onClose,
   className = '',
+  initialFocus,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   className?: string;
+  initialFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const backdropPress = useRef(false);
+  const outside = (dialog: HTMLDialogElement, x: number, y: number) => {
+    const bounds = dialog.getBoundingClientRect();
+    return x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom;
+  };
   useEffect(() => {
     const dialog = ref.current;
     const opener = document.activeElement;
     dialog?.showModal();
+    // React's autoFocus runs before showModal(), while the input is still hidden.
+    initialFocus?.current?.focus();
     return () => {
       dialog?.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
@@ -60,6 +69,17 @@ export function Modal({
           event.stopPropagation();
           onClose();
         }
+      }}
+      onPointerDown={event => {
+        backdropPress.current = event.button === 0 && event.target === event.currentTarget &&
+          outside(event.currentTarget, event.clientX, event.clientY);
+      }}
+      onPointerCancel={() => { backdropPress.current = false; }}
+      onClick={event => {
+        const dismiss = backdropPress.current && event.target === event.currentTarget &&
+          outside(event.currentTarget, event.clientX, event.clientY);
+        backdropPress.current = false;
+        if (dismiss) onClose();
       }}
       onCancel={(event) => {
         event.preventDefault();

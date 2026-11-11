@@ -1,3 +1,4 @@
+import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
@@ -256,8 +257,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [diff, setDiff] = useState<FileDiff>();
   const [compare, setCompare] = useState(false);
   const [filter, setFilter] = useState('');
+  const [searchFocus, setSearchFocus] = useState(0);
+  const closedTabs = useRef<Record<string, string[]>>({});
   const [quick, setQuick] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
+  const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
     'settings' | 'appearance' | 'review' | 'import' | 'repositories' | null
   >(null);
@@ -376,7 +380,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     const unsubscribe = api.subscribe((event) => {
       if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
-      if (event.type === 'openRepository') { activateCode.current?.(); void openRepo(); }
       if (event.type === 'hostError') setError(event.message);
       if (event.type === 'prepareClose')
         void (async () => {
@@ -460,47 +463,51 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (content === 'conversation' && followChat.current)
       messagesEnd.current?.scrollIntoView({ block: 'end' });
   }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
-  useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if ((event.metaKey || event.ctrlKey) && event.key === ',' && !event.shiftKey && !event.altKey) {
-        event.preventDefault();
-        setModal('appearance');
-        return;
-      }
-      if (!active || document.querySelector('dialog[open]')) return;
-      if (event.metaKey || event.ctrlKey) {
-        if (event.shiftKey && event.key.toLowerCase() === 'f') {
-          event.preventDefault();
-          setView('search');
-          setUI((current) => ({ ...current, right: true }));
-        }
-        if (event.key.toLowerCase() === 'p') {
-          event.preventDefault();
-          setQuick(true);
-          setQuickQuery('');
-        }
-        if (event.key.toLowerCase() === 's' && buffer) {
-          event.preventDefault();
+  useDesktopCommands(command => {
+    if (command === 'settings') { setModal('appearance'); return true; }
+    if (command === 'openRepository') { activateCode.current?.(); void openRepo(); return true; }
+    if (!active) return false;
+    switch (command) {
+      case 'quickOpen':
+        setQuick(true); setQuickQuery(''); quickInput.current?.focus(); break;
+      case 'search':
+        setView('search'); setUI(current => ({ ...current, right: true }));
+        setSearchFocus(value => value + 1); break;
+      case 'save':
+        if (content === 'editor' && editorView === 'files' && buffer && ws?.writable && ws.toolsAvailable)
           void act(() => saveBuffer((focusedBuffer() || buffer).key));
-        }
-        if (event.key === '`') {
-          event.preventDefault();
-          setUI((current) => ({ ...current, terminal: !current.terminal }));
-        }
-        if (event.code === 'KeyB' || event.key.toLowerCase() === 'b') {
-          event.preventDefault();
-          setUI((current) =>
-            event.altKey
-              ? { ...current, right: !current.right }
-              : { ...current, left: !current.left },
-          );
-        }
+        break;
+      case 'closeTab':
+        if (content !== 'editor') break; // The conversation is the workspace's pinned home.
+        if (editorView === 'changes') {
+          setDiff(undefined); setEditorView('files');
+          if (!selected) showConversation();
+        } else if (selected) closeTab(selected);
+        break;
+      case 'reopenTab': {
+        const file = wsId && closedTabs.current[wsId]?.pop();
+        if (file) openFile(file);
+        break;
       }
-    };
-    window.addEventListener('keydown', keydown);
-    return () => window.removeEventListener('keydown', keydown);
-  }, [buffer, active]);
+      case 'nextTab': case 'previousTab': {
+        const fileOffset = diff ? 2 : 1;
+        const count = fileOffset + tabs.length;
+        const index = content === 'conversation' ? 0 : editorView === 'changes' ? 1 : fileOffset + tabs.indexOf(selected || '');
+        const next = (index + (command === 'nextTab' ? 1 : count - 1)) % count;
+        if (next === 0) showConversation();
+        else if (diff && next === 1) {
+          setEditorView('changes');
+          if (wsId) setUI(current => ({ ...current, content: { ...current.content, [wsId]: 'editor' } }));
+        } else openFile(tabs[next - fileOffset]);
+        break;
+      }
+      case 'toggleTerminal': setUI(current => ({ ...current, terminal: !current.terminal })); break;
+      case 'toggleSidebar': setUI(current => ({ ...current, left: !current.left })); break;
+      case 'toggleInspector': setUI(current => ({ ...current, right: !current.right })); break;
+      default: return false;
+    }
+    return true;
+  });
   useEffect(() => {
     if (!wsId || editorView !== 'changes' || !diff) return;
     let stale = false;
@@ -525,6 +532,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [wsId, editorView, diff?.path]);
   function openFile(file: string) {
     if (!wsId) return;
+    closedTabs.current[wsId] = (closedTabs.current[wsId] || []).filter(path => path !== file);
     setUI((current) => ({
       ...current,
       tabs: {
@@ -539,7 +547,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setQuick(false);
   }
   function closeTab(file: string) {
-    if (!wsId) return;
+    if (!wsId || !tabs.includes(file)) return;
+    closedTabs.current[wsId] = [...(closedTabs.current[wsId] || []).filter(path => path !== file), file].slice(-20);
     closeBuffer(bufferKey(wsId, file));
     setUI((current) => {
       const remaining = (current.tabs[wsId] || []).filter((f) => f !== file);
@@ -1063,6 +1072,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     <div className="editor-pane">
                       <CodeEditor
                         buffer={buffer}
+                        active={active && content === 'editor' && !quick && !modal}
                         location={
                           location?.path === buffer.path ? location : undefined
                         }
@@ -1120,6 +1130,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       <div className="split-code">
                         <CodeEditor
                           buffer={splitBuffer || buffer}
+                          active={active && content === 'editor' && !quick && !modal}
                           onPosition={setPosition}
                           onSelection={(context) => {
                             setAttachments((current) => ({
@@ -1552,6 +1563,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   <SearchPanel
                     key={wsId}
                     workspaceId={wsId}
+                    focusRequest={searchFocus}
                     onOpen={(file, line, column) => {
                       openFile(file);
                       setLocation({ path: file, line, column, key: Date.now() });
@@ -1695,11 +1707,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           title="Open a file"
           onClose={() => setQuick(false)}
           className="quick-open"
+          initialFocus={quickInput}
         >
           <div className="quick-input">
             <Search size={16} />
             <input
-              autoFocus
+              ref={quickInput}
+              aria-label="Search files by name"
               placeholder="Search by name or path…"
               value={quickQuery}
               onChange={(event) => setQuickQuery(event.target.value)}

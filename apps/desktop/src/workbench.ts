@@ -1,5 +1,5 @@
 import { uuidv7 } from 'uuidv7';
-import { sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
+import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand } from '@lucidity/shared';
 import type { RoomClient, RoomClientEvent, RoomFrame } from '@lucidity/shared/room-client';
@@ -390,6 +390,26 @@ export class RemoteWorkbench {
     this.receipts.delete(id); clearTimeout(receipt.timer);
     if (error) receipt.reject(error); else receipt.resolve();
   }
+  private async prepareProvider(entry: Conversation): Promise<void> {
+    const runtime = this.connection.view.presence?.runtime;
+    if (!runtime) return;
+    const selected = entry.providerChoice ?? sessionProvider(entry.resume) ?? entry.workspace.provider;
+    // Session-free continuations also pass the daemon's default-provider gate.
+    const providers = new Set([selected, entry.providerChoice ?? runtime.defaults.code]);
+    for (const provider of providers) {
+      const availability = () => computerAvailability(this.connection.view.presence, 'online', 'code', provider);
+      if (availability().state !== 'provider') continue;
+      const check = computerAvailability(this.connection.view.presence, 'online', 'models', provider);
+      if (!check.canSend) throw new Error(`${check.title}. ${check.detail}`);
+      const response = await this.request({ id: uuidv7(), kind: 'models', provider });
+      this.requireControl(entry);
+      if (!this.ready || !entry.loaded || this.entries.get(entry.workspace.id) !== entry)
+        throw new Error('The connection changed. Reopen the conversation.');
+      if (response.kind !== 'models' || response.provider !== provider) throw new Error('The computer could not check provider sign-in. Your draft is kept.');
+      // Model discovery checks sign-in on the daemon. Its reply can arrive before
+      // the relay's asynchronous presence update, so do not reuse stale health.
+    }
+  }
   private async send(entry: Conversation, text: string, imageInput?: unknown): Promise<void> {
     this.requireControl(entry);
     if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
@@ -406,6 +426,10 @@ export class RemoteWorkbench {
       if (!this.ready || !entry.loaded || this.entries.get(entry.workspace.id) !== entry)
         throw new Error('The connection changed. Reopen the conversation.');
     }
+    await this.prepareProvider(entry);
+    this.requireControl(entry);
+    if (!this.ready || !entry.loaded || this.entries.get(entry.workspace.id) !== entry)
+      throw new Error('The connection changed. Reopen the conversation.');
     const view = this.project(entry);
     if (view.reviewRequestId) throw new Error('Review the interrupted turn before continuing.');
     const id = uuidv7();

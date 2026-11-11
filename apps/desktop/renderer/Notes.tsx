@@ -1,3 +1,4 @@
+import { useDesktopCommands } from './useDesktopCommands';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { FileText, FolderOpen, Plus, RefreshCw, Search, Paperclip, Download, Upload, X } from 'lucide-react';
@@ -14,6 +15,13 @@ export function Notes({ accountId, active }: { accountId: string; active: boolea
   const [error, setError] = useState(''), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [revision, refresh] = useState(0);
   const [creating, setCreating] = useState(false), [name, setName] = useState('');
   const lock = useRef(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useDesktopCommands(command => {
+    if (!active) return false;
+    if (command === 'closeTab') { setSelected(''); searchInput.current?.focus(); return true; }
+    if (command === 'search' || command === 'quickOpen') { searchInput.current?.focus(); searchInput.current?.select(); return true; }
+    return false;
+  });
   useEffect(() => {
     let stale = false;
     void api.request('noteVault', undefined).then(next => { if (!stale) setVault(next); }, e => { if (!stale) setError(errorText(e)); });
@@ -42,7 +50,7 @@ export function Notes({ accountId, active }: { accountId: string; active: boolea
   return <div className="personal-layout notes-mode">
     <aside className="notes-browser">
       <div className="personal-toolbar"><h1>Notes</h1><button aria-label="Choose Notes vault" title={vault?.path ?? 'Choose vault'} disabled={busy} onClick={choose}><FolderOpen size={17} /></button></div>
-      {vault && <><div className="notes-vault-name" title={vault.path}>{vault.name}</div><label className="personal-search"><Search size={16} /><input aria-label="Search notes" placeholder="Search notes and content" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      {vault && <><div className="notes-vault-name" title={vault.path}>{vault.name}</div><label className="personal-search"><Search size={16} /><input ref={searchInput} aria-label="Search notes" placeholder="Search notes and content" value={query} onChange={e => setQuery(e.target.value)} /></label>
         <div className="personal-filters"><select aria-label="Notes folder" value={folder} onChange={e => setFolder(e.target.value)}><option value="*">All folders</option>{index.folders.map(f => <option value={f} key={f}>{f || 'Vault root'}</option>)}</select>
           <button aria-label="New note" onClick={() => { setCreating(true); setName(''); }}><Plus size={16} /></button><button aria-label="Refresh notes" disabled={loading} onClick={() => { setError(''); refresh(n => n + 1); }}><RefreshCw size={15} /></button>
           <button aria-label="Import Markdown note" title="Import Markdown note" disabled={busy} onClick={() => void act(async () => { const result = await api.request('noteImport', { vaultId: vault.id, folder: currentFolder }); if (result) { setSelected(result.path); refresh(n => n + 1); } })}><Upload size={15} /></button>
@@ -112,11 +120,11 @@ function NoteDocument({ accountId, vault, file, active, onSelect, onSaved }: { a
     if (result.ok) { clearDraft(fromFile(result.file)); if (alive.current) { setConflict(undefined); setMessage('Saved'); onSaved(); } }
     else if (alive.current) setConflict(result.disk);
   });
-  useEffect(() => {
-    if (!active) return;
-    const keydown = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty && conflict === undefined) save(); } };
-    window.addEventListener('keydown', keydown); return () => window.removeEventListener('keydown', keydown);
-  }, [active, dirty, conflict]);
+  useDesktopCommands(command => {
+    if (!active || command !== 'save') return false;
+    if (dirty && conflict === undefined) save();
+    return true;
+  });
   const follow = (url: string) => void act(async () => {
     if (/^https?:\/\//i.test(url)) { await api.request('openExternal', { url }); return; }
     if (!url || url.startsWith('#') || /^[a-z]+:/i.test(url)) return;

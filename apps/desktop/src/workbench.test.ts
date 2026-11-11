@@ -4,7 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
-import type { WorkspaceRun, WorkspaceModelPreferences, WorkerWorkspace, WorkspaceSnapshot, WorktreeOperation } from '@lucidity/shared';
+import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
@@ -20,7 +20,7 @@ async function until(condition: () => boolean) {
   for (let i = 0; i < 300; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
-async function fixture(navigation = false, imagePreviews = false) {
+async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session') {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>((resolve) => wss.once('listening', resolve));
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
@@ -30,6 +30,10 @@ async function fixture(navigation = false, imagePreviews = false) {
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
   let archiveError: string | undefined;
+  const providers: Record<'claude' | 'codex', ProviderHealth> = {
+    claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+  };
+  let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
@@ -38,8 +42,8 @@ async function fixture(navigation = false, imagePreviews = false) {
   let failUnusedHistory = false;
   let steeringAvailable = true, draftsAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
-  const presence = (readOnly = true) => ({ type: 'presence', readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['workspace-io', 'desktop-import', 'queue-control', ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'unknown', allowance: 'unknown' }, codex: { auth: 'unknown', allowance: 'unknown' } } },
+  const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
+    runtime: { protocol: 1, features: ['code', 'models', 'workspace-io', 'desktop-import', 'queue-control', ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -56,7 +60,7 @@ async function fixture(navigation = false, imagePreviews = false) {
   };
   const initial = uuidv7();
   accept({ id: initial, prompt: 'Started on my phone' });
-  append(initial, { type: 'done', text: 'Saved answer from mobile', sessionId: 'canonical-phone-session' });
+  append(initial, { type: 'done', text: 'Saved answer from mobile', sessionId: resume });
   wss.on('connection', (socket, request) => {
     const takeover = new URL(request.url!, 'http://fixture').searchParams.get('takeover') === '1';
     socket.send(JSON.stringify(presence(!takeover)));
@@ -66,7 +70,15 @@ async function fixture(navigation = false, imagePreviews = false) {
       if (request.t === 'ka') { reply({ t: 'kb' }); return; }
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
       if (request.kind === 'getConfig') reply({ kind: 'config', config });
-      if (request.kind === 'models') reply({ kind: 'models', provider: request.provider, models: [{ id: request.provider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
+      if (request.kind === 'models') {
+        const finish = (error?: string, publish = true) => {
+          if (error) { reply({ type: 'error', message: error }); return; }
+          providers[request.provider as 'claude' | 'codex'] = { auth: 'authenticated', allowance: 'unknown' };
+          if (publish) broadcast(presence(false));
+          reply({ kind: 'models', provider: request.provider, models: [{ id: request.provider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
+        };
+        if (modelCheck) modelCheck(request.provider, finish); else finish();
+      }
       if (request.kind === 'workspaces') {
         const command = request.command;
         if (command.action === 'desktop-import-list') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImports: [], desktopImportErrors: [] } });
@@ -74,7 +86,7 @@ async function fixture(navigation = false, imagePreviews = false) {
         else if (command.action === 'history') {
           if (failUnusedHistory && command.repoId === 'unused') { reply({ type: 'error', message: 'History unavailable' }); return; }
           if (navigation && command.open) openedCheckouts.add(command.repoId);
-          const snapshot = structuredClone({ workers, runs: command.repoId === 'repo' && !command.workerId ? [...runs.values()] : [], ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume: 'canonical-phone-session' } : {}) } } : {}) });
+          const snapshot = structuredClone({ workers, runs: command.repoId === 'repo' && !command.workerId ? [...runs.values()] : [], ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume } : {}) } } : {}) });
           const release = () => reply({ kind: 'workspaces', snapshot });
           if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
         } else if (command.action === 'create') {
@@ -99,7 +111,11 @@ async function fixture(navigation = false, imagePreviews = false) {
           reply({ kind: 'workspaces', snapshot: { workers: [], modelPreferences: preferences.get(command.provider) ?? null } });
         } else reply({ type: 'error', message: 'Unsupported fixture command' });
       }
-      if (request.kind === 'code' && !holdAcceptance) accept(request);
+      if (request.kind === 'code' && !holdAcceptance) {
+        const availability = computerAvailability(presence(false), 'online', 'code', request.provider);
+        if (!availability.canSend) reply({ type: 'error', message: `${availability.title}. ${availability.detail}` });
+        else accept(request);
+      }
       if (request.kind === 'workspace-io') {
         const op = request.command.operation;
         if (op.action === 'info') reply({ kind: 'workspace-io', result: { path: '/fixture/repo', runCommand } });
@@ -151,6 +167,9 @@ async function fixture(navigation = false, imagePreviews = false) {
   return { desktop, requests, runs, append, accept, initial, workers,
     holdCreate: (callback: (release: () => void) => void) => { holdCreate = callback; },
     workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
+    setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
+    onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
+    yieldControl: () => broadcast(presence(true)),
     setArchiveError: (message?: string) => { archiveError = message; },
     archiveRemotely: (workerId: string) => {
       workers.find(worker => worker.workerId === workerId)!.state = 'archived';
@@ -495,6 +514,116 @@ test('desktop delivers image bytes with text and image-only turns and rejects in
   } finally { await f.close(); }
 });
 
+test('Send refreshes stale sign-in once and sends the same draft without pinning a session', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    await d.workbench.call('settings', { workspaceId: d.current().id, provider: 'codex', model: 'gpt-fixture', permissionMode: 'auto', runCommand: '', effort: 'high' });
+    f.setProviderHealth('codex', { auth: 'login_required', allowance: 'unknown', problem: 'login' });
+    await until(() => d.client.presence?.runtime?.providers.codex.auth === 'login_required');
+    const before = f.requests.length;
+    const images = [{ mediaType: 'image/png', dataBase64: 'aW1hZ2U=' }];
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue after sign-in', images });
+    const requests = f.requests.slice(before);
+    assert.deepEqual(requests.filter(r => r.kind === 'models').map(r => r.provider), ['codex']);
+    const sent = requests.filter(r => r.kind === 'code');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].prompt, 'Continue after sign-in');
+    assert.deepEqual(sent[0].images, images);
+    assert.equal(sent[0].provider, 'codex');
+    assert.equal(sent[0].resume, undefined);
+    assert.ok(requests.findIndex(r => r.kind === 'models') < requests.findIndex(r => r.kind === 'code'));
+  } finally { await f.close(); }
+});
+
+test('a failed sign-in check keeps the draft out of chat until a later explicit Send succeeds', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    f.setProviderHealth('claude', { auth: 'login_required', allowance: 'unknown' });
+    await until(() => d.client.presence?.runtime?.providers.claude.auth === 'login_required');
+    f.onModelCheck((_, finish) => finish('Sign in again. Your draft is kept.'));
+    const input = { workspaceId: d.current().id, text: 'My saved draft' };
+    await assert.rejects(d.workbench.call('send', input), /Sign in again/);
+    assert.equal(f.requests.filter(r => r.kind === 'models').length, 1);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    assert.equal(d.current().queue.length, 0);
+    assert.equal(d.current().messages.some(m => m.text === input.text), false);
+    f.onModelCheck(undefined);
+    await d.workbench.call('send', input);
+    assert.equal(f.requests.filter(r => r.kind === 'models').length, 2);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
+    assert.equal(d.current().messages.filter(m => m.text === input.text).length, 1);
+  } finally { await f.close(); }
+});
+
+test('continuing a saved Codex conversation checks stale session and admission providers without switching', async () => {
+  const resume = `lucidity-session:${Buffer.from(JSON.stringify({ provider: 'codex', id: 'saved-codex' })).toString('base64url')}`;
+  const f = await fixture(true, false, resume);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    assert.equal(d.current().provider, 'codex');
+    for (const provider of ['claude', 'codex'] as const) f.setProviderHealth(provider, { auth: 'login_required', allowance: 'unknown' });
+    await until(() => Object.values(d.client.presence!.runtime!.providers).every(health => health.auth === 'login_required'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue the saved conversation' });
+    assert.deepEqual(f.requests.filter(r => r.kind === 'models').map(r => r.provider), ['codex', 'claude']);
+    const sent = f.requests.filter(r => r.kind === 'code');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].provider, undefined);
+    assert.equal(sent[0].resume, undefined);
+    assert.equal(d.current().provider, 'codex');
+  } finally { await f.close(); }
+});
+
+test('a successful sign-in check can send before the relay publishes refreshed health', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    f.setProviderHealth('claude', { auth: 'login_required', allowance: 'unknown' });
+    await until(() => d.client.presence?.runtime?.providers.claude.auth === 'login_required');
+    f.onModelCheck((_, finish) => finish(undefined, false));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Send after checking sign-in' });
+    assert.equal(d.client.presence?.runtime?.providers.claude.auth, 'login_required', 'the client still has the old status');
+    assert.equal(f.requests.filter(r => r.kind === 'models').length, 1);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
+  } finally { await f.close(); }
+});
+
+test('provider recovery never sends after control, computer or compatibility changes', async () => {
+  for (const change of ['control', 'computer', 'compatibility'] as const) {
+    const f = await fixture(true);
+    let finish: ((error?: string, publish?: boolean) => void) | undefined;
+    try {
+      const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+      d.client.takeControl(); await until(() => !!d.current().canSend);
+      await d.workbench.refresh();
+      f.setProviderHealth('claude', { auth: 'login_required', allowance: 'unknown' });
+      await until(() => d.client.presence?.runtime?.providers.claude.auth === 'login_required');
+      f.onModelCheck((_, done) => { finish = done; });
+      const pending = d.workbench.call('send', { workspaceId: d.current().id, text: 'Do not send elsewhere' });
+      const rejected = assert.rejects(pending, /control|device|changed|reconnect|conversation/i);
+      await until(() => !!finish);
+      if (change === 'control') {
+        f.yieldControl(); await until(() => !!d.client.presence?.readOnly);
+      } else if (change === 'computer') {
+        f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
+      } else d.setWorkReady(false);
+      // Successful model discovery must not override a later presence change.
+      finish!(undefined, false);
+      await rejected;
+      assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    } finally { finish?.('Check ended.'); await f.close(); }
+  }
+});
+
 test('idle send publishes directly in chat before acceptance and stays there through queued receipts', async () => {
   const f = await fixture(true);
   try {
@@ -508,6 +637,7 @@ test('idle send publishes directly in chat before acceptance and stays there thr
     void sending.catch(() => {});
     await until(() => f.requests.some(r => r.kind === 'code'));
     assert.equal(f.requests.slice(before).some(r => r.kind === 'workspaces' || r.kind === 'workspace-io'), false);
+    assert.equal(f.requests.slice(before).some(r => r.kind === 'models'), false, 'healthy providers need no extra check');
     await until(() => d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.messages.some(m => m.text === 'Show this immediately'))));
     assert.equal(confirmed, false, 'a pending message is not a delivery confirmation');
     assert.equal(d.current().hasActiveTurn, false, 'sending is not execution');

@@ -22,6 +22,7 @@ import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
+import { applicationMenu } from './menu.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
 app.setName('Lucidity Code');
@@ -259,35 +260,9 @@ app.whenReady().then(async () => {
       return callHost(method, input);
     },
   );
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
-      {
-        label: 'File',
-        submenu: [
-          {
-            label: 'Open Repository…',
-            accelerator: 'CmdOrCtrl+O',
-            click: () => broadcast({ type: 'openRepository' }),
-          },
-          { type: 'separator' },
-          { role: 'close' },
-        ],
-      },
-      { role: 'editMenu' },
-      {
-        label: 'View',
-        submenu: [
-          { role: 'toggleDevTools' },
-          { role: 'resetZoom' },
-          { role: 'zoomIn' },
-          { role: 'zoomOut' },
-          { role: 'togglefullscreen' },
-        ],
-      },
-      { role: 'windowMenu' },
-    ]),
-  );
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
+    command => broadcast({ type: 'command', command }),
+  )));
   if (process.platform === 'darwin')
     app.dock?.setIcon(nativeImage.createFromPath(icon));
   try {

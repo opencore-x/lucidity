@@ -159,6 +159,37 @@ try {
       disabled: send.disabled, visible: send.getBoundingClientRect().width > 0, draft: input.value, focused: document.activeElement === input,
       notice: document.querySelector('.composer-footnote').textContent }; })()`);
   assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true);
+  const quickOpenKey = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, modifiers });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers });
+  };
+  // A mounted dialog isn't enough: typing must reach its field without a click.
+  await evaluate(`document.querySelector('.composer textarea').focus()`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await quickOpenKey('p', 'KeyP', 80, 4);
+    await until(() => evaluate(`!!document.querySelector('.quick-input input') && document.activeElement === document.querySelector('.quick-input input')`));
+    await call('Input.insertText', { text: 'typed immediately' });
+    assert.equal(await evaluate(`document.querySelector('.quick-input input').value`), 'typed immediately');
+    await evaluate(`document.querySelector('.quick-open [aria-label="Close dialog"]').focus()`);
+    await quickOpenKey('p', 'KeyP', 80, 4);
+    await until(() => evaluate(`!!document.querySelector('.quick-input input') && document.activeElement === document.querySelector('.quick-input input')`));
+    await quickOpenKey('Escape', 'Escape', 27);
+    await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+    assert.equal((await measure()).focused, true, 'Escape returns focus to the composer');
+  }
+  await quickOpenKey('p', 'KeyP', 80, 4);
+  await until(() => evaluate(`!!document.querySelector('dialog[open]')`));
+  const dialogBounds = await evaluate(`(() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+  const pointer = (type, point) => call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  const inside = { x: dialogBounds.x + 3, y: dialogBounds.y + dialogBounds.height / 2 };
+  const outside = { x: dialogBounds.x - 15, y: dialogBounds.y + dialogBounds.height / 2 };
+  await pointer('mousePressed', inside); await pointer('mouseReleased', inside);
+  assert.equal(await evaluate(`!!document.querySelector('dialog[open]')`), true, 'dialog padding is not backdrop');
+  await pointer('mousePressed', inside); await pointer('mouseReleased', outside);
+  assert.equal(await evaluate(`!!document.querySelector('dialog[open]')`), true, 'a drag beginning inside must not dismiss');
+  await pointer('mousePressed', outside); await pointer('mouseReleased', outside);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal((await measure()).focused, true, 'backdrop dismissal restores composer focus');
   const results = [];
   for (const [width, height, zoom] of [[1280, 800, 1], [1000, 680, 1.3]]) {
     // Electron zoom reduces the CSS viewport; body zoom instead stretches 100dvh below the window.
@@ -363,7 +394,10 @@ try {
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { features: ['queue-control', 'queue-draft', 'steer'] };
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'steer'],
+    permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
+      claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
+    } };
   workbench.reconcile(); await workbench.refresh();
   const edit = `document.querySelector('[aria-label="Edit queued message"]')`;
   await until(() => evaluate(`Boolean(${edit})`));

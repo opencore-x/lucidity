@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
 import { runCodeTurn } from './runCodeTurn.js';
+import { RuntimeStore } from '../runtimeStore.js';
+import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { claudeSessionExists } from './claudeSession.js';
 import {
   RESUME_FIRST_OUTPUT_MS,
@@ -349,6 +351,53 @@ test('in-place commit workflow reaches fresh and existing chats', async () => {
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('Main chat reaches the agent before the first commit and can continue after the agent creates it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'lucid-first-message-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const store = new RuntimeStore(join(root, 'runtime.sqlite'));
+  try {
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'test');
+    const repos = [{ id: 'new', path: repo }];
+    const registry = new WorkspaceRegistry(store, () => repos, join(root, 'workers'));
+    const calls: ExecutorRunInput[] = [], sent: any[] = [];
+    const executor: AgentExecutor = {
+      name: 'first-message',
+      async run() { throw new Error('not used'); },
+      async *runStream(input) {
+        calls.push(input);
+        assert.equal(input.cwd, repo);
+        if (calls.length === 1) assert.equal(git('rev-list', '--all', '--count'), '0');
+        if (calls.length === 2) {
+          assert.equal(git('rev-list', '--all', '--count'), '0');
+          writeFileSync(join(repo, 'README.md'), '# New project\n');
+          git('add', 'README.md');
+          git('commit', '-qm', 'Start the project');
+        }
+        yield { type: 'done', text: 'Ready', sessionId: 'first-session' };
+      },
+    };
+    const deps = { repos, executor, send: (event: unknown) => sent.push(event), allowInPlace: true,
+      prepareWorkspace: registry.prepare.bind(registry) };
+    for (const [index, prompt] of ['What can we build?', 'Create the initial README.', 'Continue planning.'].entries()) {
+      await runCodeTurn({ id: UUID, repoId: 'new', mode: 'in-place', prompt,
+        ...(index ? { resume: 'first-session' } : {}) }, deps);
+      assert.equal(calls.length, index + 1);
+      assert.ok(calls[index]!.userPrompt.includes(prompt));
+      assert.equal(calls[index]!.resume, index ? 'first-session' : undefined);
+      assert.equal(sent.filter(event => event.type === 'done').length, index + 1);
+      assert.equal(sent.some(event => event.type === 'error'), false);
+      assert.equal(sent.filter(event => event.type === 'code_result').at(-1)?.branch, 'main');
+      assert.equal(git('rev-list', '--all', '--count'), index ? '1' : '0');
+    }
+    assert.equal(git('log', '-1', '--format=%s'), 'Start the project');
+    assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), '# New project\n');
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
 test('mode in-place: runs in the checkout, on its live branch, and never resets it', async () => {

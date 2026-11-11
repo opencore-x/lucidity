@@ -1,4 +1,5 @@
 /** The renderer never receives filesystem or process handles. */
+import type { DesktopCommand } from './commands.js';
 import type { AgentModelOption, ComputerPresence, RunReview, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage, WorktreeOperation } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
@@ -248,7 +249,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
 }
 export type RequestMethod = keyof Requests;
 export type HostEvent =
-  | { type: 'openRepository' }
+  | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'prepareClose' }
   | { type: 'snapshot'; snapshot: Snapshot }
