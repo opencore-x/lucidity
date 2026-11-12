@@ -1282,7 +1282,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>
-                  {(approval || ws.queue.length > 0 || ui.batchModes[ws.id]) && <div className="conversation-controls">
+                  {(approval || ws.queue.length > 0) && <div className="conversation-controls">
                     {approval && (
                       <div className="approval">
                         <strong>Permission needed · {approval.toolName}</strong>
@@ -1326,7 +1326,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         </div>
                       </div>
                     )}
-                    {(ws.queue.length > 0 || ui.batchModes[ws.id]) && <QueuedMessages key={ws.id} workspace={ws}
+                    {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
                       batchMode={!!ui.batchModes[ws.id]}
                       onBatchMode={async enabled => {
                         if (sending.current || busy) return;

@@ -44,7 +44,9 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     : !batchMode && workspace.hasActiveTurn && !workspace.canSteerQueued ? 'Wait for this turn to finish before changing batch mode on this computer.'
     : 'While on, the agent keeps editing and defers full builds, regression checks, and commits.';
 
-  return <div className={`queue${workspace.queue.length ? '' : ' queue-empty'}`} aria-busy={!!pending || changingBatch}>
+  if (!workspace.queue.length) return null;
+
+  return <div className="queue" aria-busy={!!pending || changingBatch}>
     <div className="queue-heading">{workspace.queue.length > 0 && <span>{workspace.queuePaused ? 'Paused queue' : 'Up next'} · {workspace.queue.length}</span>}
       <span className="queue-batch-control"
         onMouseEnter={event => showTooltip(event.currentTarget)} onMouseLeave={() => setTooltip(undefined)}

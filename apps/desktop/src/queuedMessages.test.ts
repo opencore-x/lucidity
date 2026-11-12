@@ -66,8 +66,9 @@ test('batch toggle is off by default, serializes changes and waits for acknowled
     await act(async () => { finish(); });
     assert.equal(toggle().props['aria-checked'], false, 'a rejected parent operation does not flip the switch');
     await act(async () => { renderer.update(createElement(QueuedMessages, { ...props, batchMode: true, workspace: { ...workspace, queue: [] } })); });
+    assert.equal(renderer.toJSON(), null, 'hide the entire bar when the queue drains, even during a batch');
+    await act(async () => { renderer.update(createElement(QueuedMessages, { ...props, batchMode: true })); });
     assert.equal(toggle().props['aria-checked'], true);
-    assert.equal(toggle().props.disabled, false, 'can finish a batch even after the queue drains');
-    assert.equal(renderer.root.findByProps({ className: 'queue-heading' }).findAllByType('span').some(s => s.children.includes('Up next')), false);
+    assert.equal(toggle().props.disabled, false, 'can finish the batch when queued messages return');
   } finally { await act(async () => renderer?.unmount()); }
 });
