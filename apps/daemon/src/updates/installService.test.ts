@@ -32,3 +32,21 @@ test('conflicting launcher files prevent registration without replacing existing
   assert.equal(await readFile(script, 'utf8'), 'existing launcher');
   await assert.rejects(readFile(plan.path), { code: 'ENOENT' });
 });
+
+test('Windows task XML uses UTF-16LE with a BOM and retries without corrupting Unicode paths', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'lucidity-service-encoding-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const plan = updateServicePlan({ platform: 'win32', home: 'C:\\Users\\परीक्षण', node: 'C:\\node\\node.exe',
+    supervisorEntry: 'C:\\runtime\\updateService.js', configPath: 'C:\\managed\\bootstrap.json', logs: 'C:\\logs',
+    uid: 0, userSid: 'S-1-5-21-123-456-789-1001', systemRoot: 'C:\\Windows' });
+  plan.path = join(home, 'task.xml');
+  plan.supportFiles![0]!.path = join(home, 'launcher.ps1');
+  await registerUpdateService(plan, () => {});
+  const bytes = await readFile(plan.path);
+  assert.deepEqual([...bytes.subarray(0, 2)], [0xff, 0xfe]);
+  const decoded = bytes.toString('utf16le');
+  assert.match(decoded, /encoding="UTF-16"/);
+  assert.match(decoded, /परीक्षण/);
+  await registerUpdateService(plan, () => {});
+  assert.deepEqual(await readFile(plan.path), bytes);
+});

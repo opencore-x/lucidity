@@ -1,7 +1,6 @@
 // Run on Windows after building apps/daemon. Uses only a disposable task and fixture.
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -13,7 +12,12 @@ const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
 const powershell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
 const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', windowsHide: true, timeout: 30_000 });
 const userSid = run(powershell, ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value']).trim();
-const home = await mkdtemp(join(tmpdir(), 'Lucidity background acceptance '));
+// OpenSSH's Windows TEMP may have an ACL limited to the SSH logon SID.
+// The interactive scheduled task must use a normal per-user application folder.
+if (!process.env.LOCALAPPDATA) throw Error('LOCALAPPDATA is required for Windows acceptance');
+const fixtures = join(process.env.LOCALAPPDATA, 'LucidityAcceptance');
+await mkdir(fixtures, { recursive: true });
+const home = await mkdtemp(join(fixtures, 'background acceptance '));
 const logs = join(home, 'logs'); await mkdir(logs);
 const fixture = join(home, 'fixture.cjs'), configPath = join(home, 'fixture.json');
 await writeFile(configPath, '{}');
@@ -38,6 +42,7 @@ async function waitFor(check, timeout) {
 const starts = async () => (await readFile(join(home, 'starts.txt'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
 const ready = () => run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTask -TaskName '${name}').State`]).trim() === 'Ready';
 let registered = false;
+let passed = false;
 try {
   await registerUpdateService(plan, ({ command, args }) => { run(command, args); }); registered = true;
   run(plan.start.command, plan.start.args);
@@ -55,11 +60,21 @@ try {
   const result = run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTaskInfo -TaskName '${name}').LastTaskResult`]).trim();
   assert.equal(result, '0');
   console.log('PASS: normal child exit completed the scheduled task. Login/reboot and real agent updates still need acceptance.');
+  passed = true;
+} catch (error) {
+  console.error('Task diagnostics:', run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-ScheduledTaskInfo -TaskName '${name}' -ErrorAction SilentlyContinue) | Format-List LastRunTime,LastTaskResult`]));
+  for (const file of ['updater.out.log', 'updater.err.log', 'updater-launch-error.log']) {
+    const bytes = await readFile(join(logs, file)).catch(() => Buffer.alloc(0));
+    const contents = bytes.toString(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf16le' : 'utf8');
+    if (contents) console.error(`${file}: ${contents}`);
+  }
+  throw error;
 } finally {
   await writeFile(join(home, 'stop'), '');
   if (registered) {
     await waitFor(ready, 20_000).catch(error => { throw Error(`Fixture may still be running. Retained ${name} and ${home}; no force termination.`, { cause: error }); });
     run(scheduler, ['/Delete', '/TN', name, '/F']);
   }
-  await rm(home, { recursive: true, force: true });
+  if (passed) await rm(home, { recursive: true, force: true });
+  else console.error(`Retained fixture diagnostics in ${home}`);
 }

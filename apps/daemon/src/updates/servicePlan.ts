@@ -4,7 +4,8 @@ import { dirname, isAbsolute, join } from 'node:path';
 export const UPDATE_SERVICE_LABEL = 'my.lucidity.updater';
 export const UPDATE_SERVICE_UNIT = 'lucidity-updater.service';
 export type ServiceCommand = { command: string; args: string[] };
-export type UpdateServicePlan = { path: string; contents: string; register: ServiceCommand[]; start: ServiceCommand; exists?: ServiceCommand; supportFiles?: { path: string; contents: string }[] };
+export type ServiceFile = { path: string; contents: string; encoding?: 'utf8' | 'utf16le' };
+export type UpdateServicePlan = ServiceFile & { register: ServiceCommand[]; start: ServiceCommand; exists?: ServiceCommand; supportFiles?: ServiceFile[] };
 
 const xml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // systemd interprets specifiers and environment expansion even without a shell.

@@ -18,7 +18,8 @@ test('Windows starts a hidden user agent at login without admin rights, battery 
   assert.match(plan.supportFiles![0]!.contents, /O''Brien & Co/);
   assert.match(plan.supportFiles![0]!.contents, /-WindowStyle Hidden/);
   assert.match(plan.supportFiles![0]!.contents, /-PassThru -Wait/);
-  assert.match(plan.supportFiles![0]!.contents, /exit \$process.ExitCode/);
+  assert.match(plan.supportFiles![0]!.contents, /if \(\$process.ExitCode -eq 0\) \{ exit 0 \}/);
+  assert.match(plan.supportFiles![0]!.contents, /Start-Sleep -Seconds 60/);
   assert.deepEqual(plan.exists?.args, ['/Query', '/TN', `Lucidity-Updater-${options.userSid}`]);
   assert.equal(plan.register[0]!.args.includes('/F'), false);
   const encoded = plan.contents.match(/-EncodedCommand ([A-Za-z0-9+/=]+)</)?.[1];
