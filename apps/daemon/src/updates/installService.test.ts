@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { registerUpdateService } from './installService.js';
+import { registerUpdateService } from './registerService.js';
 import { updateServicePlan, type ServiceCommand } from './servicePlan.js';
 
 test('service registration is retryable without starting or replacing an existing service', async (t) => {

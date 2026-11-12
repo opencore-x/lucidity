@@ -1,5 +1,5 @@
-import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
-import { dirname, join, resolve, win32 } from 'node:path';
+import { mkdir, stat } from 'node:fs/promises';
+import { join, resolve, win32 } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { CONFIG_DIR, LOGS_DIR, loadConfig } from '../config.js';
@@ -7,30 +7,13 @@ import { DaemonLease } from '../daemonLease.js';
 import { readUpdateBootstrap } from './bootstrapConfig.js';
 import { preparedDaemonRuntime } from './installer.js';
 import { UpdateJournal } from './journal.js';
-import { updateServicePlan, UPDATE_SERVICE_LABEL, UPDATE_SERVICE_UNIT, type ServiceCommand, type UpdateServicePlan } from './servicePlan.js';
+import { updateServicePlan, UPDATE_SERVICE_LABEL, UPDATE_SERVICE_UNIT, type ServiceCommand } from './servicePlan.js';
+import { registerUpdateService } from './registerService.js';
+export { registerUpdateService } from './registerService.js';
 
 const execute = ({ command, args }: ServiceCommand) => {
   execFileSync(command, args, { stdio: 'pipe', timeout: 30_000, windowsHide: true });
 };
-
-/** Never overwrite a different installation or restart a running service. */
-export async function registerUpdateService(plan: UpdateServicePlan, run: (command: ServiceCommand) => void = execute) {
-  const files = [...(plan.supportFiles ?? []), { path: plan.path, contents: plan.contents }];
-  for (const file of files) {
-    try {
-      if (await readFile(file.path, 'utf8') !== file.contents) throw new Error('Existing updater service differs; refusing to overwrite it');
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-  }
-  for (const file of files) {
-    await mkdir(dirname(file.path), { recursive: true, mode: 0o700 });
-    try { await writeFile(file.path, file.contents, { mode: 0o600, flag: 'wx' }); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (await readFile(file.path, 'utf8') !== file.contents) throw new Error('Existing updater service differs; refusing to overwrite it');
-    }
-  }
-  for (const command of plan.register) run(command);
-}
 
 export async function installUpdateService(configPath: string) {
   const config = readUpdateBootstrap(configPath);

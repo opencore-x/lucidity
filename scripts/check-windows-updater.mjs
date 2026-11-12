@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { updateServicePlan } from '../apps/daemon/dist/updates/servicePlan.js';
-import { registerUpdateService } from '../apps/daemon/dist/updates/installService.js';
+import { registerUpdateService } from '../apps/daemon/dist/updates/registerService.js';
 
 if (process.platform !== 'win32') throw Error('Native Windows is required for this check.');
 const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
