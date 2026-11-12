@@ -148,8 +148,7 @@ or hosted-relay test. Set the provider to `claude` to check that adapter separat
 ## Release requirements
 
 Deploy the API's desktop credential revocation and update-channel support through
-the normal reviewed release process. Install the daemon with `workspace-io` and
-`desktop-import` support. Managed hosts also require a signed catalog entry for
+the normal reviewed release process. Install the daemon with `workspace-io` support. Managed hosts also require a signed catalog entry for
 the exact packaged desktop build ID; unpublished builds fail closed. No arbitrary
 version, URL or update command comes from the desktop.
 

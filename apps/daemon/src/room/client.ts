@@ -1,6 +1,6 @@
 import type { FileStore } from '../files/store.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
-import type { HarnessFile, WorkspaceIOCommand, WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
+import type { HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
@@ -139,7 +139,6 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
-  desktopImport?: (command: WorkspaceCommand) => Promise<WorkspaceSnapshot>;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   recallService?: RecallBackend;
   admission?: WorkAdmission;
@@ -809,11 +808,6 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.workspaceIO) throw new Error('Update Lucidity on your paired computer to use desktop workspace tools.');
       send({ requestId: req.id, kind: 'workspace-io', result: await deps.workspaceIO(req.command) });
     } else if (req.kind === 'workspaces') {
-      if (req.command.action === 'desktop-import' || req.command.action === 'desktop-import-list') {
-        if (!deps.desktopImport || req.senderKind !== 'human') throw new Error('Desktop import requires an updated computer and a human client.');
-        send({ requestId: req.id, kind: 'workspaces', snapshot: await deps.desktopImport(req.command) });
-        return;
-      }
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'continue-run') {
         if (!deps.turnQueue) throw new Error('The computer queue is unavailable.');
@@ -950,7 +944,6 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
-  desktopImport?: (command: WorkspaceCommand) => Promise<WorkspaceSnapshot>;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
@@ -1289,7 +1282,6 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       turnLogs,
       workspaces: opts.workspaces,
       workspaceIO: opts.workspaceIO,
-      desktopImport: opts.desktopImport,
       recallService: opts.recallService,
       signal,
       codeHandler: codeHandler ? (request, context) => {

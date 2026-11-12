@@ -56,7 +56,6 @@ import { api, errorText } from './api';
 import {
   bufferKey,
   closeBuffer,
-  copyWorkspaceDrafts,
   dirty,
   flushBuffers,
   focusedBuffer,
@@ -72,7 +71,6 @@ import { CodeEditor, DiffEditor, type SelectionContext } from './CodeEditor';
 import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
-import { LegacyImport } from './LegacyImport';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
@@ -258,7 +256,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [quickQuery, setQuickQuery] = useState('');
   const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
-    'settings' | 'appearance' | 'import' | 'repositories' | null
+    'settings' | 'appearance' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
   const [creatingRepository, setCreatingRepository] = useState<string>();
@@ -829,7 +827,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onBrowse={() => void openRepo()}
             />
             <footer className="sidebar-footer">
-              <ConnectionBar profile onSettings={() => setModal('appearance')} onImport={() => setModal('import')} />
+              <ConnectionBar profile onSettings={() => setModal('appearance')} />
             </footer>
           </aside>
         )}
@@ -1734,18 +1732,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           }}
         />
       )}
-      {modal === 'import' && <LegacyImport onClose={() => setModal(null)} hasDrafts={(id) => buffers.some((buffer) => buffer.workspaceId === id && dirty(buffer)) || !!ui.drafts[id]} onImported={async (result, copyDrafts) => {
-        let conflicts = 0;
-        if (copyDrafts) {
-          conflicts = (await copyWorkspaceDrafts(result.sourceId, result.workspaceId)).conflicts;
-          setUI((current) => ({ ...current,
-            drafts: { ...current.drafts, [result.workspaceId]: current.drafts[result.workspaceId] || current.drafts[result.sourceId] || '' },
-            tabs: { ...current.tabs, [result.workspaceId]: [...new Set([...(current.tabs[result.workspaceId] ?? []), ...(current.tabs[result.sourceId] ?? [])])] },
-          }));
-        }
-        setSnapshot(result.snapshot); updateUI({ activeWorkspace: result.workspaceId }); setModal(null);
-        if (conflicts) setError(`${conflicts} existing file drafts were kept. Their original legacy drafts are also preserved.`);
-      }} />}
     </div>
   );
 }

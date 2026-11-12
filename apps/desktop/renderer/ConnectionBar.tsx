@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Monitor, LogIn, Settings, FolderInput, ChevronsUpDown } from 'lucide-react';
+import { Monitor, LogIn, Settings, ChevronsUpDown } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
 
 const initial: ConnectionView = { auth: 'signed-out', connected: false, presence: null };
-export function ConnectionBar({ compact = false, profile, onSettings, onImport }: {
+export function ConnectionBar({ compact = false, profile, onSettings }: {
   compact?: boolean;
   profile?: boolean;
   onSettings?: () => void;
-  onImport?: () => void;
 }) {
   const [view, setView] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -63,7 +62,6 @@ export function ConnectionBar({ compact = false, profile, onSettings, onImport }
       <div className="profile-summary"><strong>{name}</strong><span>{view.account?.email}</span></div>
       <div className="profile-actions">
         {onSettings && <button onClick={() => { close(); onSettings(); }}><Settings size={16} />Settings</button>}
-        {onImport && <button onClick={() => { close(); onImport(); }}><FolderInput size={16} />Import old desktop work</button>}
       </div>
       {controls}
     </>}</Popover>;

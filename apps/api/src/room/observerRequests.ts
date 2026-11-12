@@ -4,7 +4,6 @@ const READ_KINDS = new Set([
 ]);
 const READ_WORKSPACE_ACTIONS = new Set([
   'list', 'history', 'settings', 'model-settings', 'overview-source', 'message-image',
-  'desktop-import-list',
 ]);
 
 /** Observing a workspace must not start setup, inference or a Git operation. */

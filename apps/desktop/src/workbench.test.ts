@@ -47,7 +47,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', 'models', 'workspace-io', 'desktop-import', 'queue-control', ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', 'models', 'workspace-io', 'queue-control', ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -90,9 +90,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       }
       if (request.kind === 'workspaces') {
         const command = request.command;
-        if (command.action === 'desktop-import-list') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImports: [], desktopImportErrors: [] } });
-        else if (command.action === 'desktop-import') reply({ kind: 'workspaces', snapshot: { workers: [], desktopImportResult: { sourceId: command.desktopImport.sourceId, repoId: 'repo', checkout: true, notices: ['Original files preserved'] } } });
-        else if (command.action === 'inspect-run') {
+        if (command.action === 'inspect-run') {
           const release = () => {
             if (inspectError) { reply({ type: 'error', message: inspectError }); return; }
             let recovery = recoveries.get(command.requestId);
@@ -983,21 +981,6 @@ test('editor adapter reads as observer, preserves stale saves, and never opens a
   } finally { await f.close(); }
 });
 
-
-test('legacy imports require control and open the canonical workspace without running old prompts', async () => {
-  const f = await fixture();
-  try {
-    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
-    assert.deepEqual(await d.workbench.call('legacyList'), { candidates: [], errors: [] });
-    const selection = { profile: 'default', sourceId: '00000000-0000-4000-8000-000000000001', version: 'a'.repeat(64), sessionPolicy: 'transcript' };
-    await assert.rejects(d.workbench.call('legacyImport', selection), /Use on this device/);
-    d.client.takeControl(); await until(() => !!d.current().canSend);
-    const result = await d.workbench.call('legacyImport', selection) as { workspaceId: string; sourceId: string };
-    assert.equal(result.workspaceId, d.current().id); assert.equal(result.sourceId, selection.sourceId);
-    assert.equal(f.requests.some((request) => request.kind === 'code'), false);
-    assert.equal(f.requests.filter((request) => (request.command as { action?: string } | undefined)?.action === 'desktop-import').length, 1);
-  } finally { await f.close(); }
-});
 
 test('queued steering targets the current turn and excludes simultaneous queue actions', async () => {
   const f = await fixture();

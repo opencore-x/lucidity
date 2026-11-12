@@ -1,6 +1,6 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
-import type { AgentModelOption, ComputerPresence, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage, WorktreeOperation } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, WorktreeOperation } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -130,8 +130,6 @@ export type SaveResult =
   | { ok: false; disk: FileContent | null };
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
   windowState: { input: void; output: { fullscreen: boolean } };
-  legacyList: { input: void; output: { candidates: DesktopImportCandidate[]; errors: string[] } };
-  legacyImport: { input: NonNullable<WorkspaceCommand['desktopImport']>; output: { snapshot: Snapshot; workspaceId: string; sourceId: string; notices: string[] } };
   connection: { input: void; output: ConnectionView };
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
