@@ -29,6 +29,6 @@ export default defineConfig({
       },
     },
   ],
-  build: { outDir: '../dist', emptyOutDir: true },
+  build: { outDir: '../dist', emptyOutDir: true, minify: 'esbuild', sourcemap: false },
   worker: { format: 'es' },
 });

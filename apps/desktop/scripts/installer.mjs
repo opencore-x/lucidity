@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, Platform, Arch } from 'electron-builder';
 import { installerConfig, updateMetadataName, requireNotarizationCredentials } from './installer-config.mjs';
-import { verifyInstallerArchive } from './installer-archive.mjs';
+import { verifyInstallerContents } from './installer-archive.mjs';
 
 const require = createRequire(import.meta.url);
 // Read using the same pinned ASAR implementation that writes the installer.
@@ -51,8 +51,9 @@ try {
   const artifacts = await build({ projectDir: desktop, config: { ...config, directories: { ...config.directories, app: staging },
     afterPack: async context => {
       const archive = path.join(context.packager.getResourcesDir(context.appOutDir), 'app.asar');
-      const count = verifyInstallerArchive((await readAsar(archive)).header);
-      console.log(`Verified ${count} bundled application files; no workspace dependencies or source maps.`);
+      const contents = await readAsar(archive);
+      const count = await verifyInstallerContents(contents.header, file => contents.readFile(file.split('/').join(path.sep)));
+      console.log(`Verified ${count} allowlisted application files and checked for source maps and known credential formats.`);
     } },
     targets: (target === 'darwin' ? Platform.MAC : Platform.WINDOWS).createTarget(target === 'darwin' ? ['dmg', 'zip'] : ['nsis'], arch === 'x64' ? Arch.x64 : Arch.arm64), publish: 'never' });
   const files = [];

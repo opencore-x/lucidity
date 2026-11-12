@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS, requireNotarizationCredentials } from './installer-config.mjs';
-import { verifyInstallerArchive } from './installer-archive.mjs';
+import { verifyInstallerArchive, verifyInstallerContents } from './installer-archive.mjs';
 const base = { desktop: '/desktop', application: '/stage', output: '/output', electronVersion: '42.5.0', platform: 'win32', arch: 'x64' };
 test('unsigned acceptance is explicit; signed distribution uses the fixed public feed', () => {
   assert.throws(() => installerConfig(base), /PUBLISHER/);
@@ -48,6 +48,34 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.equal(config.forceCodeSigning, true);
   const names = ['darwin', 'win32'].flatMap(platform => ['arm64', 'x64'].map(arch => updateMetadataName(platform, arch)));
   assert.equal(new Set(names).size, 4);
+});
+
+test('installer audit rejects unexpected assets and credential content without logging secrets', async () => {
+  const header = { files: {
+    'package.json': {}, 'build.json': {}, LICENSE: {},
+    dist: { files: { 'index.html': {}, assets: { files: { 'index-Abcd1234.js': {} } } } },
+    'dist-main': { files: { 'main.cjs': {}, 'preload.cjs': {} } },
+  } };
+  const safe = 'const publicKey="pk_live_public";';
+  assert.equal(await verifyInstallerContents(header, async () => Buffer.from(safe)), 7);
+  for (const secret of [
+    '-----BEGIN PRIVATE KEY-----', `ghp_${'a'.repeat(36)}`,
+    `github_pat_${'a'.repeat(60)}`, `sk_live_${'a'.repeat(24)}`,
+    `AKIA${'A'.repeat(16)}`, '//# sourceMappingURL=data:application/json;base64,e30=',
+  ]) {
+    await assert.rejects(verifyInstallerContents(header, async file => Buffer.from(file.endsWith('.js') ? secret : safe)), error => {
+      assert.match(error.message, /Possible .* in installer payload: dist\/assets\/index-Abcd1234.js/);
+      assert.equal(error.message.includes(secret), false);
+      return true;
+    });
+  }
+  for (const name of ['credentials.json', 'signing.p12', 'source.js', 'stale.cjs', 'a.test-Abcd1234.js']) {
+    header.files.dist.files.assets.files[name] = {};
+    assert.throws(() => verifyInstallerArchive(header), /Unexpected installer payload/);
+    delete header.files.dist.files.assets.files[name];
+  }
+  header.files['dist-main'].files['deleted.cjs'] = {};
+  assert.throws(() => verifyInstallerArchive(header), /Unexpected installer payload/);
 });
 
 test('Mac distribution fails before building when notarization would be skipped or shadowed by incomplete credentials', () => {
