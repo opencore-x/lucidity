@@ -22,10 +22,13 @@ test('bundled installers bypass ancestor dependency collection and reject leaked
   assert.equal(config.npmRebuild, true);
   assert.equal(await config.beforeBuild(), false);
   const valid = () => ({ files: {
-    'package.json': {}, 'build.json': {}, dist: { files: { 'index.html': {} } },
+    'package.json': {}, 'build.json': {}, LICENSE: {}, dist: { files: { 'index.html': {} } },
     'dist-main': { files: { 'main.cjs': {}, 'preload.cjs': {} } },
   } });
-  assert.equal(verifyInstallerArchive(valid()), 5);
+  assert.equal(verifyInstallerArchive(valid()), 6);
+  const unlicensed = valid();
+  delete unlicensed.files.LICENSE;
+  assert.throws(() => verifyInstallerArchive(unlicensed), /Missing installer entry: LICENSE/);
   for (const leak of ['node_modules', 'src', '.env', 'main.cjs.map', 'main.ts']) {
     const header = valid();
     header.files.dist.files[leak] = {};

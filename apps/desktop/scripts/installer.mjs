@@ -40,9 +40,10 @@ const staging = await fs.mkdtemp(path.join(desktop, 'release', '.installer-'));
 try {
   for (const folder of ['dist', 'dist-main', 'assets'])
     await fs.cp(path.join(desktop, folder), path.join(staging, folder), { recursive: true });
+  await fs.copyFile(path.join(desktop, 'LICENSE'), path.join(staging, 'LICENSE'));
   await fs.writeFile(path.join(staging, 'package.json'), JSON.stringify({ name: 'lucidity-code',
     productName: 'Lucidity Code', description: manifest.description, version: manifest.version,
-    main: 'dist-main/main.cjs', author: 'OpenCore', private: true }));
+    main: 'dist-main/main.cjs', author: 'OpenCore', private: true, license: manifest.license }));
   const metadata = { releaseId, platform: target === 'darwin' ? 'macos' : 'windows', signing: unsignedTest ? 'test-only' : 'distribution', arch, version: manifest.version, electronVersion, commit, tree, protocols: [1] };
   await fs.writeFile(path.join(staging, 'build.json'), JSON.stringify(metadata, null, 2));
   // Only the bundled application is packaged. Workspace dependencies and local credentials are excluded.

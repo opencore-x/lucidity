@@ -14,6 +14,7 @@ Quick reference:
   apps/api/                    Lucidity Commercial License (proprietary)
   apps/web/                    Lucidity Commercial License (proprietary)
   apps/mobile/                 Lucidity Commercial License (proprietary)
+  apps/desktop/                Lucidity Commercial License (proprietary)
 
   packages/eslint-config/      MIT
   packages/typescript-config/  MIT
@@ -27,9 +28,9 @@ build on top of them, subject to AGPL's network-copyleft terms (any
 service that exposes a modified version over the network must also publish
 its source under AGPL).
 
-The "product" pieces — the Hono API server, the Next.js web app, and the
-Expo mobile app — are under the Lucidity Commercial License. You may read
-them and run them locally for personal evaluation, but you may not operate
+The "product" pieces (the Hono API server, Next.js web app, Expo mobile
+app, and Electron desktop app) are under the Lucidity Commercial License.
+You may read them and run them locally for personal evaluation, but may not operate
 them as a service for others or use them in a commercial production
 context without a separate commercial license.
 

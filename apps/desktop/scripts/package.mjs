@@ -49,7 +49,8 @@ try {
   await fs.rm(path.join(resources, 'default_app.asar'), { force: true });
   const application = path.join(resources, 'app'); await fs.mkdir(application, { recursive: true });
   for (const folder of ['dist', 'dist-main', 'assets']) await fs.cp(path.join(desktop, folder), path.join(application, folder), { recursive: true });
-  await fs.writeFile(path.join(application, 'package.json'), JSON.stringify({ name: 'lucidity-code', productName: 'Lucidity Code', version: manifest.version, main: 'dist-main/main.cjs' }, null, 2));
+  await fs.copyFile(path.join(desktop, 'LICENSE'), path.join(application, 'LICENSE'));
+  await fs.writeFile(path.join(application, 'package.json'), JSON.stringify({ name: 'lucidity-code', productName: 'Lucidity Code', version: manifest.version, main: 'dist-main/main.cjs', license: manifest.license }, null, 2));
   const metadata = { releaseId, platform, arch, version: manifest.version, electronVersion, commit, tree, protocols: [1], signing: 'local-only' };
   await fs.writeFile(path.join(application, 'build.json'), JSON.stringify(metadata, null, 2));
   if (target === 'darwin') {
