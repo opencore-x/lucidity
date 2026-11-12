@@ -717,7 +717,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     sending.current = true;
     setBusy(true);
     const input = { workspaceId: id, text,
-      images: attachedImages.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })) };
+      images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
     const state = await act(() => steer ? api.request('steer', input) : api.request('send', input));
     if (state) {
       setSnapshot(state);
@@ -1330,7 +1330,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                             setSnapshot(result.snapshot);
                             setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: result.text } }));
                             setImages(current => ({ ...current, [id]: (result.images ?? []).map((image, index) => ({
-                              ...image, id: crypto.randomUUID(), name: `Image ${index + 1}`,
+                              ...image, id: crypto.randomUUID(), name: image.name || `Image ${index + 1}`,
                             })) }));
                             requestAnimationFrame(() => { if (activeWorkspace.current === id) textarea.current?.focus(); });
                           } finally {

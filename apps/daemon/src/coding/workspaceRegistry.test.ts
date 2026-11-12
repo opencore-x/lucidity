@@ -602,7 +602,7 @@ test('steering history retains acknowledgement boundaries across later output an
 test('message images survive history and steering without embedding bytes in history or crossing scope', async () => {
   const f = fixture();
   try {
-    const image = { mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
+    const image = { name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
     const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
       repoId: 'repo', prompt: 'Please look at the attached images.', images: [image], imageOnly: true, stream: true };
     f.store.accept(request);
@@ -612,6 +612,8 @@ test('message images survive history and steering without embedding bytes in his
     const scope = { repoId: 'repo', checkout: true };
     const history = await f.registry.command({ action: 'history', ...scope });
     assert.equal(history.runs?.[0]?.imageCount, 1);
+    assert.deepEqual(history.runs?.[0]?.imageNames, ['Screenshot.png']);
+    assert.deepEqual(history.runs?.[0]?.steering?.[0]?.imageNames, ['Screenshot.png']);
     assert.equal(history.runs?.[0]?.imageOnly, true);
     assert.equal(history.runs?.[0]?.steering?.[0]?.imageCount, 1);
     assert.ok(!JSON.stringify(history).includes(image.dataBase64));

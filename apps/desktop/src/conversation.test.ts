@@ -200,3 +200,17 @@ test('switching conversations rebuilds the original start and final duration fro
   assert.equal(reply.startedAt, 10_000);
   assert.equal(reply.finishedAt, 70_000);
 });
+
+
+test('attachment filenames survive live, reloaded and steering messages without image bytes', () => {
+  const image = { name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
+  const live = { ...run([], false), submittedWhileIdle: true, images: [image] };
+  assert.equal(conversationView('workspace', [live]).messages[0].images?.[0].name, image.name);
+  const saved = { ...run([{ seq: 1, type: 'done', text: 'Seen' }], true), imageCount: 2, imageNames: [image.name, null] };
+  const restored = conversationView('workspace', [saved]).messages[0].images!;
+  assert.equal(restored[0].name, image.name);
+  assert.equal(restored[0].dataUrl, undefined);
+  assert.equal(restored[1].name, undefined, 'legacy unnamed attachments keep a neutral fallback');
+  const steering = conversationView('workspace', [{ ...saved, steering: [{ id: second, prompt: 'Look', imageCount: 1, imageNames: ['Correction.png'] }] }]);
+  assert.equal(steering.messages.find(message => message.id === `${second}:user`)?.images?.[0].name, 'Correction.png');
+});
