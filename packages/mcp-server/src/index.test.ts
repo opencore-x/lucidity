@@ -173,9 +173,10 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     await enabled.client.callTool({ name: 'correct_memory', arguments: {
       id: 'fixture-memory', expectedVersion: 1, fact: 'Keep replies concise.', pinned,
     } });
-    assert.equal(bodies.at(-1).action, 'memory');
-    assert.equal(bodies.at(-1).command.pinned, pinned);
-    assert.equal(bodies.at(-1).command.text, 'Keep replies concise.');
+    const received: any = bodies.at(-1);
+    assert.equal(received.action, 'memory');
+    assert.equal(received.command.pinned, pinned);
+    assert.equal(received.command.text, 'Keep replies concise.');
   }
 });
 
