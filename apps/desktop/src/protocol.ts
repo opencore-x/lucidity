@@ -22,6 +22,7 @@ export type TurnStatus =
   | 'needs-approval'
   | 'interrupted'
   | 'failed';
+export interface MessageImage { requestId: string; steeringId?: string; index: number; dataUrl?: string }
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'notice';
@@ -31,8 +32,10 @@ export interface Message {
   live?: boolean;
   stopped?: boolean;
   tools?: ToolMark[];
+  images?: MessageImage[];
 }
 export interface QueuedPrompt {
+  imageCount?: number;
   id: string;
   text: string;
   pending?: boolean;
@@ -193,6 +196,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     };
     output: Snapshot;
   };
+  messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
   send: { input: { workspaceId: string; text: string; images?: HarnessImage[] }; output: Snapshot };
   steer: { input: { workspaceId: string; text: string; images?: HarnessImage[] }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };

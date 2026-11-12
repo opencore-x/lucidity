@@ -240,6 +240,12 @@ try {
         await key('Enter', 'Enter', 13); await waitFor('.settings-page[open]');
         assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null`), true);
         const choose = (selector, value) => evaluate(`(() => { const select = document.querySelector(${JSON.stringify(selector)}); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        const auroraState = () => evaluate(`[...document.querySelectorAll('[id^="aurora-"][role="switch"]')].map(input => input.checked)`);
+        if (!await evaluate(`localStorage.getItem('lucidity.code-auroras.v1')`)) {
+          assert.deepEqual(await auroraState(), [false, true, true], 'work aurora defaults off; creation and removal default on');
+          for (const variant of ['work', 'create', 'archive']) await click(`#aurora-${variant}`);
+        }
+        assert.deepEqual(await auroraState(), [true, false, false], 'each aurora can be configured independently');
         await choose('#interface-font', 'dm-sans');
         await evaluate(`document.fonts.load('14px "DM Sans"')`);
         await evaluate(`document.fonts.load('italic 14px "DM Sans"')`);
@@ -280,6 +286,11 @@ try {
   }
   await call('Page.reload'); await waitFor('.mode-switcher');
   assert.match(await evaluate(`getComputedStyle(document.querySelector('.mode-switcher button')).fontFamily`), /DM Sans/);
+  await mode('Code');
+  await click('.mode-more .popover-trigger'); await waitFor('.mode-menu-item');
+  await click('.mode-menu-item'); await waitFor('.settings-page[open]');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[id^="aurora-"][role="switch"]')].map(input => input.checked)`), [true, false, false], 'aurora choices survive a renderer restart');
+  await click('.settings-back');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, modes: 3, taskCreates: rows.length - 2, comments: comments.length, conflictProtected: true, draftRestart: true }, null, 2));
   console.log(`Personal workspace acceptance passed: ${output}`);
 } finally {

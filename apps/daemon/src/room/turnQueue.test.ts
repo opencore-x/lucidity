@@ -434,6 +434,10 @@ test('preparing a queued draft preserves its images and leaves execution untouch
     q.enqueue(a); q.enqueue(b);
     await until(() => f.calls.length === 1);
     assert.deepEqual(q.draft(b.id), { text: b.prompt, images: b.images });
+    const c = { ...request(a.id), images: b.images, imageOnly: true };
+    q.enqueue(c);
+    assert.deepEqual(q.draft(c.id), { text: '', images: b.images });
+    await q.control(c.id, 'cancel');
     assert.equal(f.logs.read(b.id).terminated, false);
     assert.throws(() => q.draft(a.id), /already started/);
     await q.control(b.id, 'cancel');

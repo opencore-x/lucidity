@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -15,6 +15,11 @@ import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
 import { existingDesktopWorkspace } from '../editor/legacyProfile.js';
 import type { RecallDocument } from '@lucidity/shared';
+
+function imageMetadata(input?: { images?: HarnessImage[]; imageOnly?: boolean }) {
+  return input?.images?.length ? { imageCount: input.images.length,
+    ...(input.imageOnly !== undefined ? { imageOnly: input.imageOnly } : {}) } : {};
+}
 
 /** "Worktree 3": the next number this repository has not used. */
 export function nextWorkerTitle(titles: string[]): string {
@@ -272,12 +277,13 @@ export class WorkspaceRegistry {
     try { this.overview(request); } catch { /* Overview failures cannot change the coding result. */ }
   }
 
-  recordOverviewSteering(targetId: string, id: string, prompt: string): void {
+  recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean): void {
     if (this.store.command(targetId)?.kind !== 'code') return;
     const previous = this.store.get<Record<string, string>>('overview-steering', targetId) ?? {};
     if (previous[id] === prompt) return;
     this.store.transaction(() => {
       this.store.set('overview-steering', targetId, { ...previous, [id]: prompt });
+      if (images?.length) this.store.set('steering-images', id, { images, imageOnly });
       const times = this.store.get<Record<string, string>>('overview-steering-times', targetId) ?? {};
       this.store.set('overview-steering-times', targetId, { ...times, [id]: new Date().toISOString() });
       const boundaries = this.store.get<Record<string, number>>('steering-boundaries', targetId) ?? {};
@@ -672,18 +678,53 @@ export class WorkspaceRegistry {
 
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
+      ...imageMetadata(request.kind === 'code' ? request : undefined),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
+          ...imageMetadata(this.store.get<{ images: HarnessImage[]; imageOnly?: boolean }>('steering-images', id)),
           afterSeq: this.store.get<Record<string, number>>('steering-boundaries', request.id)?.[id] })),
         ...Object.entries(this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', request.id) ?? {})
-          .map(([id, instruction]) => ({ id, ...instruction }))],
+          .map(([id, instruction]) => {
+            const queued = this.store.command(id);
+            return { id, ...instruction, ...imageMetadata(queued?.kind === 'code' ? queued : undefined) };
+          })],
       ...(this.store.get<RunReview>('run-reviews', request.id)?.continuedAt
         ? { reviewedContinuationId: this.store.get<RunReview>('run-reviews', request.id)!.continuationId } : {}),
       ...('handoff' in request && request.handoff && request.provider ? { handoff: { from: request.handoff.from, to: request.provider } } : {}),
       frames: state.frames, terminated: state.terminated }));
   }
 
+  private messageImage(command: WorkspaceCommand): WorkspaceSnapshot {
+    if (!command.repoId || !command.requestId || command.imageIndex === undefined) throw new Error('Select a message image.');
+    this.repo(command.repoId);
+    const request = this.store.command(command.requestId);
+    if (request?.kind !== 'code' || request.repoId !== command.repoId || request.workerId !== command.workerId ||
+        (!command.workerId && (request.mode !== 'in-place' || !command.checkout))) throw new Error('This image is unavailable in this conversation.');
+    if (command.workerId) {
+      const worker = this.store.get<SavedWorker>('workers', command.workerId);
+      if (!worker || worker.repoId !== command.repoId) throw new Error('This worktree is unavailable.');
+    } else {
+      const saved = this.store.get<SavedCheckout>('checkout-conversations', conversationKey(request));
+      if (saved?.clearedThrough && request.id <= saved.clearedThrough) throw new Error('This message was cleared.');
+    }
+    let images = request.images;
+    if (command.steeringId) {
+      const id = command.steeringId;
+      const direct = this.store.get<Record<string, string>>('overview-steering', request.id);
+      const queued = this.store.get<Record<string, unknown>>('queued-steering', request.id);
+      if (direct && Object.hasOwn(direct, id)) images = this.store.get<{ images: HarnessImage[] }>('steering-images', id)?.images;
+      else if (queued && Object.hasOwn(queued, id)) {
+        const instruction = this.store.command(id);
+        images = instruction?.kind === 'code' ? instruction.images : undefined;
+      } else throw new Error('This image is unavailable in this conversation.');
+    }
+    const image = images?.[command.imageIndex];
+    if (!image) throw new Error('This image is unavailable.');
+    return { workers: [], messageImage: `data:${image.mediaType};base64,${image.dataBase64}` };
+  }
+
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'message-image') return this.messageImage(command);
     if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);
     if (command.action === 'model-settings' || command.action === 'save-model-settings') return this.modelSettings(command);

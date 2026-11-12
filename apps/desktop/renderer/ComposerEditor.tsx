@@ -19,6 +19,7 @@ export interface ComposerEditorHandle { focus(): void }
 type ImageWithPosition = ComposerImage & { offset?: number };
 type ImageJSON = SerializedLexicalNode & { image: ImageWithPosition };
 const AttachmentLocked = createContext(false);
+const SYNC_DRAFT = 'sync-composer-draft';
 
 class ImageNode extends DecoratorNode<ReactNode> {
   __image: ImageWithPosition;
@@ -125,10 +126,11 @@ function Sync({ ref, value, images, readOnly, onChange, onSend }: Props) {
           $insertNodes(added.map(image => new ImageNode(image)));
         }
       }
-    }, { tag: HISTORY_PUSH_TAG });
+    }, { tag: replace || removed ? SYNC_DRAFT : HISTORY_PUSH_TAG, discrete: true });
     if (replace || removed) editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
   }, [editor, value, images]);
-  return <OnChangePlugin ignoreSelectionChange onChange={(state: EditorState) => {
+  return <OnChangePlugin ignoreSelectionChange onChange={(state: EditorState, _editor, tags) => {
+    if (tags.has(SYNC_DRAFT)) return;
     const draft = state.read(readDraft);
     latest.current.onChange(draft.text, draft.images);
   }} />;

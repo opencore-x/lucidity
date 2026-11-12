@@ -520,3 +520,7 @@ The shared-settings check also produced native dialog `cancel` events with `canc
 ## Preserve worktree lifecycle state in desktop views
 
 The 11 November aurora review found that desktop discarded worker creation/setup states and durable archive operations when projecting daemon snapshots. Carry those fields through to the selected conversation. A waiting archive receipt is not an active archive, and a queued prompt is not an executing turn. Keep partial snapshots from clearing lifecycle state, but clear the glow on failure, completion, or navigation. Setup must publish when its running flag is added or cleared, so both success and failure reach connected apps. Animate the decorative columns with transforms and opacity, without React updates per frame; pause hidden views and honor Reduced Motion.
+
+## Keep chat history outside the typing render path
+
+The 12 November production-renderer investigation found that draft updates reparsed every historical Markdown message and recreated inline link components. Memoize message Markdown by text and keep its renderer components stable across updates, including fresh objects received over IPC. Compare the same typing workload with short and long histories, and verify existing message links retain their DOM identity through typing and a completed workspace refresh. A faster JavaScript benchmark does not establish smooth scrolling: measure frame delivery separately in the app and a minimal native window.

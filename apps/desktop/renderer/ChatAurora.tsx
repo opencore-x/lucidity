@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { AuroraVariant } from './workspaceStatus';
 import { observeVisibility } from './visibility';
+import { useAuroraPreferences } from './AuroraPreferences';
 import './chatAurora.css';
 
 // Match mobile's glowVariants.tsx palettes, sway periods and column proportions.
@@ -11,20 +12,21 @@ const presets = {
 } as const;
 
 export function ChatAurora({ variant, active }: { variant: AuroraVariant | null; active: boolean }) {
+  const { preferences } = useAuroraPreferences();
   const root = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState<AuroraVariant | null>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (!active) { setShown(null); return; }
+    if (!active || (variant && !preferences[variant])) { setShown(null); return; }
     if (variant) { setShown(variant); return; }
     const timer = setTimeout(() => setShown(null), 900);
     return () => clearTimeout(timer);
-  }, [variant, active]);
+  }, [variant, active, preferences]);
   useEffect(() => root.current ? observeVisibility(root.current, setVisible) : undefined, [active]);
   if (!active) return null;
-  const preset = shown && presets[shown];
-  return <div ref={root} className="chat-aurora" aria-hidden="true" data-variant={shown ?? undefined}
-    data-active={!!variant} data-paused={!visible}>
+  const preset = shown && preferences[shown] && presets[shown];
+  return <div ref={root} className="chat-aurora" aria-hidden="true" data-variant={preset ? shown : undefined}
+    data-active={!!variant && preferences[variant]} data-paused={!visible}>
     {preset && [0, 1, 2].map(index => {
       const width = [60.5, 44, 60.5][index];
       return <div key={`${shown}-${index}`} className="aurora-curtain" style={{
