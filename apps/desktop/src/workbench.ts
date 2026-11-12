@@ -2,7 +2,7 @@ import { uuidv7 } from 'uuidv7';
 import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand } from '@lucidity/shared';
-import type { RoomClient, RoomClientEvent, RoomFrame } from '@lucidity/shared/room-client';
+import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
@@ -34,6 +34,7 @@ export class RemoteWorkbench {
   private revision = 0;
   private online = false;
   private ready = false;
+  private closed = false;
   private activeId?: string;
   private creatingWorker?: { workerId: string; from?: string };
   private entries = new Map<string, Conversation>();
@@ -62,6 +63,7 @@ export class RemoteWorkbench {
     this.poll.unref?.();
   }
   close(): void {
+    this.closed = true;
     clearInterval(this.poll); clearTimeout(this.painting); this.unsubscribe();
     for (const timer of this.refreshes.values()) clearTimeout(timer);
     for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The editor closed. Check saved history before sending again.'));
@@ -173,8 +175,17 @@ export class RemoteWorkbench {
   }
   private async request(input: HarnessRequestInput): Promise<HarnessResponse> {
     const client = this.connection.client, epoch = this.epoch;
+    if (this.closed) throw new Error('The editor closed.');
     if (!client || !this.online) throw new Error('Your paired computer is offline. Your work has not been sent.');
-    const response = await client.request(input);
+    let response: HarnessResponse;
+    try { response = await client.request(input); }
+    catch (error) {
+      // A read can be repeated after a lost response. Never replay a mutation or
+      // carry a retry across an account/computer change, disconnect, or app close.
+      if (!(error instanceof RoomRequestTimeoutError) || !error.readOnly ||
+        this.closed || epoch !== this.epoch || client !== this.connection.client || !this.online || !this.ready) throw error;
+      response = await client.request({ ...input, id: uuidv7() });
+    }
     if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reopen the conversation.');
     return response;
   }

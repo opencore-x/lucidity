@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { RoomClient, RoomRequestTimeoutError, type ClientSocket } from './roomClient.js';
+import type { HarnessRequestInput } from './types.js';
+
+const id = '01900000-0000-7000-8000-000000000001';
+class Socket implements ClientSocket {
+  readyState = 1;
+  sent: string[] = [];
+  onopen: ClientSocket['onopen'] = null;
+  onmessage: ClientSocket['onmessage'] = null;
+  onclose: ClientSocket['onclose'] = null;
+  onerror: ClientSocket['onerror'] = null;
+  send(data: string) { this.sent.push(data); }
+  close() { this.readyState = 3; }
+}
+
+test('response timeouts identify the operation without exposing file contents or replaying it', async t => {
+  const socket = new Socket();
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', socket: () => socket,
+    requestId: () => id, requestTimeoutMs: 5 });
+  t.after(() => client.close());
+  client.start(); socket.onopen?.({});
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true }) });
+  await assert.rejects(client.request({ id, kind: 'workspace-io', command: { repoId: 'repo', checkout: true,
+    operation: { action: 'read', path: 'private-file.txt' } } }), error => {
+    assert.ok(error instanceof RoomRequestTimeoutError);
+    assert.equal(error.requestId, id); assert.equal(error.readOnly, true);
+    assert.match(error.message, /file preview/); assert.doesNotMatch(error.message, /private-file|saved history/);
+    return true;
+  });
+  assert.equal(socket.sent.length, 1, 'the transport never resends an uncertain request itself');
+});
+
+test('timeout retry eligibility is limited to explicit reads', () => {
+  const reads: HarnessRequestInput[] = [
+    { id, kind: 'repos' }, { id, kind: 'getConfig' },
+    { id, kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } },
+    { id, kind: 'workspaces', command: { action: 'model-settings', repoId: 'repo', checkout: true } },
+  ];
+  for (const request of reads) assert.equal(new RoomRequestTimeoutError(request).readOnly, true);
+  const mutations: HarnessRequestInput[] = [
+    { id, kind: 'code', repoId: 'repo', prompt: 'Change code' },
+    { id, kind: 'steer', targetId: id, prompt: 'Change direction' },
+    { id, kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true, open: true } },
+    { id, kind: 'workspaces', command: { action: 'save-model-settings', repoId: 'repo', checkout: true } },
+    { id, kind: 'workspace-io', command: { repoId: 'repo', checkout: true, operation: { action: 'push' } } },
+  ];
+  for (const request of mutations) {
+    const error = new RoomRequestTimeoutError(request);
+    assert.equal(error.readOnly, false); assert.match(error.message, /may still finish/);
+  }
+});

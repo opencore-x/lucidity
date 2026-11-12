@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
-import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
+import { RoomClient, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
 import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
@@ -240,6 +240,82 @@ test('file reads prefer the local host, fall back remotely, and discard a change
     f.switchComputer(); await until(() => d.current()?.id !== input.workspaceId);
     release!(); await pending;
   } finally { await f.close(); }
+});
+
+test('file reads retry a lost response once with a fresh ID, but preserve persistent and ordinary errors', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const original = d.client.request.bind(d.client);
+    let mode = 'recover';
+    const ids: string[] = [];
+    d.client.request = async input => {
+      if (input.kind === 'workspace-io' && input.command.operation.action === 'read') {
+        ids.push(input.id);
+        if (mode === 'ordinary') throw new Error('File is unavailable');
+        if (mode === 'persistent' || ids.length === 1) throw new RoomRequestTimeoutError(input);
+      }
+      return original(input);
+    };
+    const read = () => d.workbench.call('read', { workspaceId: d.current().id, path: 'file.txt' });
+    assert.equal((await read() as any).text, 'Shared source');
+    assert.equal(ids.length, 2); assert.notEqual(ids[0], ids[1]);
+    assert.equal(d.events.some(event => event.type === 'hostError'), false);
+    mode = 'persistent'; ids.length = 0;
+    await assert.rejects(read(), /Could not load file preview/);
+    assert.equal(ids.length, 2, 'persistent failures are bounded to one retry');
+    mode = 'ordinary'; ids.length = 0;
+    await assert.rejects(read(), /File is unavailable/);
+    assert.equal(ids.length, 1, 'ordinary errors are not retried');
+  } finally { await f.close(); }
+});
+
+test('a timed-out mutation is never replayed', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const original = d.client.request.bind(d.client);
+    let attempts = 0;
+    d.client.request = async input => {
+      if (input.kind === 'workspace-io' && input.command.operation.action === 'push') {
+        attempts++;
+        throw new RoomRequestTimeoutError(input);
+      }
+      return original(input);
+    };
+    await assert.rejects(d.workbench.call('push', { workspaceId: d.current().id }), /has not confirmed Git push/);
+    assert.equal(attempts, 1);
+  } finally { await f.close(); }
+});
+
+test('read retries cannot cross a computer change, disconnect, incompatibility or closed workbench', async () => {
+  for (const change of ['computer', 'disconnect', 'compatibility', 'close'] as const) {
+    const f = await fixture(true);
+    try {
+      const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+      const original = d.client.request.bind(d.client);
+      let attempts = 0, release: (() => void) | undefined;
+      d.client.request = async input => {
+        if (input.kind === 'workspace-io' && input.command.operation.action === 'read') {
+          attempts++;
+          await new Promise<void>(resolve => { release = resolve; });
+          throw new RoomRequestTimeoutError(input);
+        }
+        return original(input);
+      };
+      const pending = assert.rejects(d.workbench.call('read', { workspaceId: d.current().id, path: 'file.txt' }), /Could not load file preview/);
+      await until(() => !!release);
+      if (change === 'computer') {
+        f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
+      } else if (change === 'disconnect') {
+        f.daemonOffline(); await until(() => !d.client.presence?.daemonConnected);
+      } else if (change === 'compatibility') d.setWorkReady(false);
+      else d.workbench.close();
+      release!(); await pending;
+      assert.equal(attempts, 1, change);
+    } finally { await f.close(); }
+  }
 });
 
 test('image previews are read-only requests gated by the paired computer capability', async () => {
