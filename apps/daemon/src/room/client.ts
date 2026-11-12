@@ -1,3 +1,4 @@
+import type { FileStore } from '../files/store.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
 import type { HarnessFile, WorkspaceIOCommand, WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
@@ -141,6 +142,7 @@ export interface DispatchDeps {
   recallService?: RecallBackend;
   admission?: WorkAdmission;
   videos?: VideoStore;
+  files?: FileStore;
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
@@ -486,6 +488,15 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     if (req.kind === 'steer' && result.accepted)
       deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, req.images, req.imageOnly);
     send({ kind: 'control', requestId: req.id, ...result });
+    return;
+  }
+  if (req.kind === 'file-upload') {
+    try {
+      if (!deps.files) throw new Error('Update Lucidity on your computer to upload files.');
+      send({ kind: 'file-upload', requestId: req.id, receipt: await deps.files.command(req.command) });
+    } catch (error) {
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.' });
+    }
     return;
   }
   if (req.kind === 'video-upload') {
@@ -895,6 +906,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             prompt: req.prompt,
             images: req.images,
             ...(req.files?.length ? { files: req.files } : {}),
+            ...(req.uploadedFiles?.length ? { uploadedFiles: req.uploadedFiles } : {}),
             ...(req.videos?.length ? { videos: req.videos } : {}),
             resume: req.resume,
             provider: req.provider,
@@ -943,6 +955,7 @@ export interface RoomClientOptions {
   updateReadiness?: { version: string; changed: (ready: boolean) => void };
   admission?: WorkAdmission;
   videos?: VideoStore;
+  files?: FileStore;
   workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
   capturesDir?: string;
@@ -1295,6 +1308,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       getConfig,
       speech: opts.speech,
       videos: opts.videos,
+      files: opts.files,
       captures,
       automations: opts.automations,
       setConfig: setConfig

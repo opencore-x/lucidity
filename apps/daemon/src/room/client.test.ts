@@ -822,7 +822,7 @@ test('code → a handoff to the other provider reaches the handler with its conv
 
 test('code → attached photos and documents reach the handler separately', async () => {
   const { deps } = harness();
-  const seen: { images?: unknown[]; files?: unknown[] }[] = [];
+  const seen: { images?: unknown[]; files?: unknown[]; uploadedFiles?: string[] }[] = [];
   deps.codeHandler = async (req) => void seen.push(req);
   const images = [{ mediaType: 'image/png', dataBase64: 'AAAA' }];
   const files = [{ name: 'report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' }];
@@ -834,11 +834,13 @@ test('code → attached photos and documents reach the handler separately', asyn
       prompt: 'fix this',
       images,
       files,
+      uploadedFiles: [rid(777)],
     }),
     deps,
   );
   assert.deepEqual(seen[0]?.images, images);
   assert.deepEqual(seen[0]?.files, files);
+  assert.deepEqual(seen[0]?.uploadedFiles, [rid(777)]);
 });
 
 // A redacted config view the daemon's getConfig/setConfig deps would return.
@@ -1429,4 +1431,14 @@ test('image steering survives wire parsing and delivery retries without duplicat
   await dispatchRequest(JSON.stringify({ ...request, images: [{ ...images[0], dataBase64: 'changed' }] }), deps);
   assert.equal((sent.at(-1) as any).accepted, false);
   assert.equal(calls.length, 1);
+});
+
+test('file chunks return correlated receipts without executing a chat turn', async () => {
+  const { deps, sent } = harness();
+  const commands: unknown[] = [];
+  deps.files = { command: async (command: unknown) => { commands.push(command); return { fileId: rid(1600), offset: 3, ready: false }; } } as any;
+  deps.codeHandler = async () => assert.fail('Uploads must not start a coding turn');
+  await dispatchRequest(JSON.stringify({ id: rid(1601), kind: 'file-upload', command: { action: 'chunk', fileId: rid(1600), offset: 0, base64: 'YWJj' } }), deps);
+  assert.equal(commands.length, 1);
+  assert.deepEqual(sent[0], { kind: 'file-upload', requestId: rid(1601), receipt: { fileId: rid(1600), offset: 3, ready: false } });
 });

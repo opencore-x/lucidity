@@ -44,6 +44,7 @@ export interface CodeTurnRequest {
   images?: HarnessImage[];
   videos?: string[];
   files?: HarnessFile[];
+  uploadedFiles?: string[];
   /** Claude Code session id to continue this repo session (conversation + files). */
   resume?: string;
   /** New session on this provider instead of the configured one. Ignored with `resume`. */
@@ -66,6 +67,7 @@ export interface RunCodeTurnDeps {
   memoryContext?: () => Promise<string | undefined>;
   progress?: CodingProgressChecks;
   fileContext?: (files: HarnessFile[]) => Promise<string>;
+  uploadedFileContext?: (ids: string[]) => Promise<string>;
   videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string>;
   prepareWorkspace?: (request: CodeTurnRequest) => Promise<Workspace>;
   repos: RepoEntry[];
@@ -223,6 +225,9 @@ export async function runCodeTurn(
   const attachmentContext = [
     req.videos?.length
       ? await (deps.videoContext ? deps.videoContext(req.videos, signal) : Promise.reject(new Error('Video attachments are unavailable.')))
+      : '',
+    req.uploadedFiles?.length
+      ? await (deps.uploadedFileContext ? deps.uploadedFileContext(req.uploadedFiles) : Promise.reject(new Error('File uploads are unavailable. Update the computer.')))
       : '',
     req.files?.length ? await (deps.fileContext ?? fileContext)(req.files) : '',
   ].filter(Boolean).join('\n\n');

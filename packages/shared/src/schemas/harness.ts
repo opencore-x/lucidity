@@ -1,3 +1,4 @@
+import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema } from '../fileUploads.js';
 import { HarnessFileSchema, FILE_MAX_COUNT } from '../files.js';
 import {
   VIDEO_MAX_CLIPS,
@@ -127,6 +128,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
   files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
+  uploadedFiles: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
   videos: z.array(VideoIdSchema).max(VIDEO_MAX_CLIPS).optional(),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
@@ -153,7 +155,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
    *  and this turn — so the daemon rejects the turn when reality disagrees, rather than
    *  committing onto a branch nobody was shown. Absent → no check. */
   expectedBranch: z.string().optional(),
-}).refine(request => (request.images?.length ?? 0) + (request.files?.length ?? 0) <= FILE_MAX_COUNT, {
+}).refine(request => (request.images?.length ?? 0) + (request.files?.length ?? 0) + (request.uploadedFiles?.length ?? 0) <= FILE_MAX_COUNT, {
   message: 'Attach up to six files, photos, or video previews in one message.',
 });
 
@@ -506,6 +508,7 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({ kind: z.literal('file-upload'), command: FileUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('video-upload'), command: VideoUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspaces'), command: WorkspaceCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspace-io'), command: WorkspaceIOCommandSchema }),
@@ -808,6 +811,7 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('file-upload'), receipt: FileUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('video-upload'), receipt: VideoUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspaces'), snapshot: WorkspaceSnapshotSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspace-io'), result: z.unknown() }),
