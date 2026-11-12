@@ -1255,6 +1255,8 @@ test('accepted agent handoffs stay selected before the new provider emits a sess
     await d.workbench.refresh();
     assert.equal(d.current().provider, 'codex'); assert.equal(d.current().model, 'gpt-fixture');
     const observer = f.desktop(); await until(() => !!observer.current() && !observer.current().historyLoading);
+    // History can render before the separate model-preferences request finishes.
+    await observer.workbench.refresh();
     assert.equal(observer.current().provider, 'codex', 'reopening recovers the accepted switch from durable history');
     assert.equal(observer.current().model, 'gpt-fixture');
     await d.workbench.call('send', { workspaceId, text: 'Follow up' });
