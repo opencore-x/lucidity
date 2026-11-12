@@ -114,7 +114,15 @@ test('repository MCP configs cannot overwrite another session or scope companion
   assert.equal(scopeCodingMcpConfig(base, 'one/app').configPath, a.configPath);
   assert.equal(statSync(a.configPath).mode & 0o777, 0o600);
   assert.equal(env(base.configPath).LUCIDITY_RECALL_REPO_ID, undefined);
+  const first = scopeCodingMcpConfig(base, 'one/app', 'a'.repeat(64));
+  const second = scopeCodingMcpConfig(base, 'one/app', 'b'.repeat(64));
+  assert.notEqual(first.configPath, second.configPath);
+  assert.equal(env(first.configPath).LUCIDITY_AGENT_SOURCE_ID, 'a'.repeat(64));
+  assert.equal(env(second.configPath).LUCIDITY_AGENT_SOURCE_ID, 'b'.repeat(64));
+  assert.equal(env(base.configPath).LUCIDITY_AGENT_SOURCE_ID, '');
+  assert.equal(env(scopeCodingMcpConfig(first, 'one/app').configPath).LUCIDITY_AGENT_SOURCE_ID, '');
   assert.equal(env(buildLucidityMcpConfig(config, dir)!.configPath).LUCIDITY_RECALL_REPO_ID, undefined);
   const shared = buildInvocationMcpConfig(config, dir);
   assert.deepEqual(scopeCodingMcpConfig(shared, 'one/app'), shared);
+  assert.deepEqual(scopeCodingMcpConfig(shared, 'one/app', 'a'.repeat(64)), shared);
 });

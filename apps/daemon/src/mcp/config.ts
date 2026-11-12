@@ -42,6 +42,7 @@ export function buildLucidityMcpConfig(
     LUCIDITY_API_URL: config.apiUrl,
     ...(automations ? { LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH } : {}),
     LUCIDITY_RECALL_CONFIG_PATH: memory ? CONFIG_PATH : '',
+    LUCIDITY_AGENT_SOURCE_ID: '',
   };
   // Only expose memory tools (and the vault dir) when the memory capability is on.
   if (memory) env['LUCIDITY_VAULT_PATH'] = config.vaultPath;
@@ -106,6 +107,7 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
             LUCIDITY_API_URL: config.apiUrl,
             LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
             LUCIDITY_RECALL_CONFIG_PATH: privateRecall ? CONFIG_PATH : '',
+            LUCIDITY_AGENT_SOURCE_ID: '',
             LUCIDITY_WORKTREE_TOOLS: '1',
             LUCIDITY_ARTIFACT_SOURCE_ROOTS: JSON.stringify([
               ...config.repos.map((repo) => repo.path), ...config.repoRoots,
@@ -132,11 +134,12 @@ export function buildInvocationMcpConfig(config: DaemonConfig, directory: string
 }
 
 /** Keep concurrent repository sessions separate, including retained provider sessions. */
-export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string): T {
+export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string, agentSourceId?: string): T {
   const config = JSON.parse(readFileSync(wiring.configPath, 'utf8'));
   const lucidity = config.mcpServers?.lucidity;
   if (!lucidity?.env?.LUCIDITY_RECALL_CONFIG_PATH) return wiring;
   lucidity.env.LUCIDITY_RECALL_REPO_ID = repoId;
+  lucidity.env.LUCIDITY_AGENT_SOURCE_ID = agentSourceId ?? '';
   const content = JSON.stringify(config);
   const key = createHash('sha256').update(content).digest('hex');
   const configPath = join(dirname(wiring.configPath), `coding-recall-${key}.json`);

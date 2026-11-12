@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { uuidv7 } from 'uuidv7';
 import { AgentMessageCommandSchema, type CodeRequest } from '@lucidity/shared';
 import { currentBranch } from './worktree.js';
 import { conversationKey, type RuntimeStore } from '../runtimeStore.js';
@@ -8,14 +9,16 @@ export class AgentMessages {
   constructor(private readonly deps: {
     store: RuntimeStore;
     workspaces: Pick<WorkspaceRegistry, 'agentConversations'>;
+    /** Existing recall ownership check; re-pairing must not transfer local conversations. */
     account: () => string;
     allowInPlace: () => boolean;
     enqueue: (request: CodeRequest) => void;
   }) {}
 
   private agents() {
+    const account = this.deps.account();
     return this.deps.workspaces.agentConversations().map(agent => ({ ...agent,
-      id: createHash('sha256').update(JSON.stringify([this.deps.account(), agent.conversationId, agent.revision])).digest('hex') }));
+      id: createHash('sha256').update(JSON.stringify([account, agent.conversationId, agent.revision])).digest('hex') }));
   }
   private resolve(id: string) {
     const agent = this.agents().find(agent => agent.id === id);
@@ -24,7 +27,8 @@ export class AgentMessages {
   }
   sourceFor(request: { repoId: string; workerId?: string; mode?: string }) {
     const key = conversationKey({ ...request, kind: 'code' });
-    return this.agents().find(agent => agent.conversationId === key)?.id;
+    try { return this.agents().find(agent => agent.conversationId === key)?.id; }
+    catch { return undefined; } // Unavailable private history must not block an ordinary coding turn.
   }
 
   /** Recheck at execution, since a queued request can outlive its account or workspace. */
@@ -45,7 +49,7 @@ export class AgentMessages {
     if (command.action === 'list') {
       const agents = this.agents().filter(agent => !command.repoId || agent.repoId === command.repoId);
       agents.sort((a, b) => a.id.localeCompare(b.id));
-      return { currentAgentId: source.id,
+      return { currentAgentId: source.id, nextRequestId: uuidv7(),
         agents: agents.slice(command.offset, command.offset + command.limit).map(({ revision, lastRequestId, ...agent }) => agent),
         ...(command.offset + command.limit < agents.length ? { nextOffset: command.offset + command.limit } : {}),
         coverage: 'Existing accessible Code conversations on this computer. Archived, cleared, unavailable and unstarted conversations are excluded.' };

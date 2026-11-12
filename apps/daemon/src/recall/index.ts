@@ -11,10 +11,10 @@ export class RecallIndex {
       CREATE VIRTUAL TABLE IF NOT EXISTS recall_fts USING fts5(id UNINDEXED, text, tokenize='unicode61');
       CREATE TABLE IF NOT EXISTS recall_index_version (version INTEGER NOT NULL);
     `);
-    if (db.prepare('SELECT version FROM recall_index_version').get()?.version !== 3) {
+    if (db.prepare('SELECT version FROM recall_index_version').get()?.version !== 4) {
       db.exec(`BEGIN IMMEDIATE;
         DELETE FROM recall_documents; DELETE FROM recall_fts;
-        DELETE FROM recall_index_version; INSERT INTO recall_index_version VALUES (3);
+        DELETE FROM recall_index_version; INSERT INTO recall_index_version VALUES (4);
         UPDATE recall_generation SET indexed=-1; COMMIT;`);
     }
     for (const table of ['runs', 'records']) for (const op of ['INSERT', 'UPDATE', 'DELETE']) {

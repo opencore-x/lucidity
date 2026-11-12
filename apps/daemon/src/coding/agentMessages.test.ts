@@ -6,12 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type CodeRequest } from '@lucidity/shared';
+import { encodeSession } from '@lucidity/runtime';
 import { AgentMessages } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { TurnLogStore } from '../turnLog.js';
 import { DurableTurnQueue } from '../room/turnQueue.js';
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
+import { ConversationRecall } from '../recall/conversations.js';
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-agent-messages-'));
@@ -26,7 +28,7 @@ function fixture(t: TestContext) {
     const request = HarnessRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId: repo.id,
       mode: 'in-place', prompt: 'Existing conversation', stream: true });
     logs.runtime.accept(request);
-    logs.append(request.id, { type: 'done', text: 'Ready', sessionId: index ? 'claude-session' : 'codex:source-session' });
+    logs.append(request.id, { type: 'done', text: 'Ready', sessionId: index ? 'claude-session' : encodeSession({ provider: 'codex', id: 'source-session' }) });
     return request;
   });
   const admission = new WorkAdmission();
@@ -34,8 +36,9 @@ function fixture(t: TestContext) {
   const calls: CodeRequest[] = [];
   const queues: DurableTurnQueue[] = [];
   let account = 'owner', allowInPlace = true;
+  const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
   let queue: DurableTurnQueue;
-  const service = new AgentMessages({ store: logs.runtime, workspaces: registry, account: () => account,
+  const service = new AgentMessages({ store: logs.runtime, workspaces: registry, account: () => recall.binding(),
     allowInPlace: () => allowInPlace, enqueue: request => queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>) });
   const start = () => {
     queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission,
@@ -68,6 +71,7 @@ test('discovery uses existing conversations, exact IDs and bounded pages', async
   assert.equal(last.agents.length, 1); assert.equal(last.nextOffset, undefined);
   const scoped = await f.service.command({ action: 'list', sourceId: f.ids[0], repoId: 'two/app' }) as any;
   assert.equal(scoped.agents[0].id, f.ids[1]); assert.equal(scoped.agents[0].provider, 'claude');
+  assert.equal((await f.service.command({ action: 'list', sourceId: f.ids[0], repoId: 'one/app' }) as any).agents[0].provider, 'codex');
   await assert.rejects(f.service.command({ ...f.send, targetId: 'Main checkout' }));
   await assert.rejects(f.service.command({ ...f.send, targetId: f.ids[0] }), /another agent/);
   await assert.rejects(f.service.command({ action: 'list', sourceId: f.ids[0], limit: 21 }));
@@ -103,6 +107,7 @@ test('cleared conversations, changed accounts and disabled checkout coding canno
   const f = fixture(t);
   f.disableInPlace(); await assert.rejects(f.service.command(f.send), /disabled/);
   f.setAccount('different'); await assert.rejects(f.service.command(f.send), /unavailable/);
+  assert.equal(f.service.sourceFor({ repoId: 'one/app', mode: 'in-place' }), undefined);
   f.setAccount('owner');
   await f.registry.command({ action: 'clear-history', repoId: 'two/app', checkout: true, revision: '0' }, uuidv7());
   await assert.rejects(f.service.command(f.send), /unavailable/);
