@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ConversationOverviewContentSchema, type ConversationOverview, type ConversationSource } from '@lucidity/shared';
 
 export interface OverviewEntry {
-  role: 'user' | 'assistant'; text: string; outcome?: string; source: ConversationSource;
+  role: 'user' | 'assistant'; text: string; outcome?: string; source: ConversationSource; savedAt?: string;
 }
 
 export function overviewEntry(identity: Omit<ConversationSource, 'version' | 'revision'>,

@@ -51,7 +51,7 @@ export class MemoryService {
         const result = await this.sources.read(source.id, source.revision);
         if (result.status !== 'available') throw new Error('A supporting source changed or is unavailable. Retrieve its current revision before saving.');
         const doc = result.document;
-        if (doc.authority === 'derived' || doc.kind === 'memory' || doc.location.source?.kind === 'reply')
+        if (doc.authority === 'derived' || doc.kind === 'memory' || doc.speaker === 'assistant' || doc.location.source?.kind === 'reply')
           throw new Error('Use original user statements or verified records, not an assistant summary or reply, as supporting evidence.');
         if (doc.projectId !== command.projectId && doc.projectId)
           throw new Error('Project evidence must remain in that project scope.');

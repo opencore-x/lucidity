@@ -49,6 +49,8 @@ test('summary evidence is rejected and revoked projects cannot expose scoped rec
   const doc: RecallDocument = { id: 'original', revision: 'one', kind: 'topic', authority: 'derived', title: 'Summary', text: 'Claim', location: {} };
   f.change({ status: 'available', document: doc });
   await assert.rejects(f.service.command(remember()), /original user/);
+  f.change({ status: 'available', document: { ...doc, kind: 'message', authority: 'original', speaker: 'assistant' } });
+  await assert.rejects(f.service.command(remember()), /original user/);
   f.change({ status: 'available', document: { ...doc, kind: 'task', authority: 'live', projectId: 'project-a' } });
   await assert.rejects(f.service.command(remember()), /project scope/);
   await f.service.command(remember({ projectId: 'project-a' }));

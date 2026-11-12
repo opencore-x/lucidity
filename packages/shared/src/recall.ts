@@ -18,6 +18,8 @@ export const RecallDocumentSchema = z.object({
   authority: z.enum(['original', 'derived', 'live']),
   repoId: z.string().optional(), projectId: z.string().optional(), conversationId: z.string().optional(),
   recordedAt: z.string().optional(),
+  savedAt: z.string().optional(),
+  speaker: z.enum(['user', 'assistant']).optional(),
   location: z.object({
     repoId: z.string().optional(), workerId: z.string().optional(),
     source: ConversationSourceSchema.optional(),

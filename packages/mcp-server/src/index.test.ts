@@ -93,10 +93,10 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     const body = JSON.parse(Buffer.concat(chunks).toString()); bodies.push(body);
     assert.equal(req.url, '/recall'); assert.equal(req.headers.authorization, 'Bearer local-token');
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(body.action === 'search' ? { hits: [{ id: 'original', revision: 'one', excerpt: 'Keep our architecture.', authority: 'original', href: 'lucidity://recall/source?id=original&revision=one' },
+    res.end(JSON.stringify(body.action === 'search' ? { hits: [{ id: 'original', revision: 'one', excerpt: 'Keep our architecture.', authority: 'original', speaker: 'user', href: 'lucidity://recall/source?id=original&revision=one' },
         { id: 'topic', revision: 'two', excerpt: 'Generated navigation.', authority: 'derived' }], nextOffset: 8,
         coverage: [{ source: 'conversations', status: 'partial', detail: 'Unimported history is excluded.' }] }
-      : { status: 'available', document: { id: 'original', text: 'Keep our architecture.' } }));
+      : { status: 'available', document: { id: 'original', text: 'Keep our architecture.', speaker: 'user' } }));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
@@ -139,11 +139,13 @@ test('private recall is opt-in and searches then reads sources through stdio', {
   const description = declarations.find(tool => tool.name === 'search_conversations')!.description!;
   const shown = emitAsAdvertised(description, search);
   assert.deepEqual(shown, { isError: false, data: search.structuredContent });
+  assert.equal((shown.data as any).hits[0].speaker, 'user');
   assert.equal(JSON.stringify(shown).split('Keep our architecture.').length - 1, 1);
   const fallback = emitAsAdvertised(description, { content: search.content });
   assert.deepEqual(JSON.parse(fallback.data[0].text), search.structuredContent);
   const read = await enabled.client.callTool({ name: 'read_recall_source', arguments: { id: 'original', revision: 'one' } });
   assert.equal(read.isError, undefined, JSON.stringify(read));
+  assert.equal((read.structuredContent as any).document.speaker, 'user');
   assert.deepEqual(emitAsAdvertised(declarations.find(tool => tool.name === 'read_recall_source')!.description!, read),
     { isError: false, data: read.structuredContent });
   assert.deepEqual(bodies, [{ action: 'search', query: { query: 'architecture' } }, { action: 'read', id: 'original', revision: 'one' }]);

@@ -10,7 +10,8 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
   log: (event: object) => void = event => console.info('[recall]', JSON.stringify(event))): Promise<string | undefined> {
   if (!needsRecall(query)) return undefined;
   const id = randomUUID(), started = performance.now();
-  const evidence: Array<Pick<RecallHit, 'id' | 'revision' | 'authority' | 'kind' | 'recordedAt' | 'excerpt' | 'href'>> = [];
+  const evidence: Array<Pick<RecallHit, 'id' | 'revision' | 'authority' | 'kind' | 'speaker' | 'recordedAt' | 'savedAt' | 'excerpt' | 'href'> &
+    { excerptTruncated: boolean }> = [];
   let coverage: unknown;
   try {
     const terms = recallSubjectTerms(query).join(' ').slice(0, 500);
@@ -21,7 +22,9 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
     const add = (source: RecallHit) => {
       if (evidence.some(e => e.id === source.id)) return;
       const entry = { id: source.id, revision: source.revision, authority: source.authority, kind: source.kind,
-        recordedAt: source.recordedAt, href: source.href, excerpt: source.excerpt.slice(0, 700) };
+        speaker: source.speaker, recordedAt: source.recordedAt, savedAt: source.savedAt,
+        href: source.href, excerpt: source.excerpt.slice(0, 700),
+        excerptTruncated: source.excerpt.length > 700 || source.excerpt.startsWith('… ') || source.excerpt.endsWith(' …') };
       if (JSON.stringify({ evidence: [...evidence, entry], coverage }).length <= 3500) evidence.push(entry);
     };
     for (const selected of result.hits) {

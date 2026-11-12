@@ -198,13 +198,14 @@ export class WorkspaceRegistry {
     for (const run of this.store.completedText(conversationId, checkout?.clearedThrough)) {
       if (run.queueAction === 'cancel') continue;
       const identity = { conversationId: key, requestId: run.id };
-      entries.push(overviewEntry({ ...identity, kind: 'prompt', messageId: run.id }, 'user', run.prompt));
+      const savedAt = new Date(run.completedAt).toISOString();
+      entries.push({ ...overviewEntry({ ...identity, kind: 'prompt', messageId: run.id }, 'user', run.prompt), savedAt });
       const corrections = this.store.get<Record<string, string>>('overview-steering', run.id) ?? {};
       const times = this.store.get<Record<string, string>>('overview-steering-times', run.id) ?? {};
-      for (const [id, text] of Object.entries(corrections)) entries.push(overviewEntry({ ...identity,
-        kind: 'steering', messageId: id, ...(times[id] ? { recordedAt: times[id] } : {}) }, 'user', text));
-      if (run.text.trim()) entries.push(overviewEntry({ ...identity, kind: 'reply', messageId: run.id,
-        recordedAt: new Date(run.completedAt).toISOString() }, 'assistant', run.text, run.outcome));
+      for (const [id, text] of Object.entries(corrections)) entries.push({ ...overviewEntry({ ...identity,
+        kind: 'steering', messageId: id, ...(times[id] ? { recordedAt: times[id] } : {}) }, 'user', text), savedAt });
+      if (run.text.trim()) entries.push({ ...overviewEntry({ ...identity, kind: 'reply', messageId: run.id,
+        recordedAt: savedAt }, 'assistant', run.text, run.outcome), savedAt });
     }
     return { key, entries };
   }
@@ -226,7 +227,7 @@ export class WorkspaceRegistry {
           const id = recallMessageId(source);
           documents.push({ id, revision: source.revision, kind: 'message', authority: 'original',
             title: `${title} / ${entry.role}`, text: entry.text, repoId: repo.id, conversationId: key,
-            recordedAt: source.recordedAt, location: { ...location, source } });
+            speaker: entry.role, savedAt: entry.savedAt, recordedAt: source.recordedAt, location: { ...location, source } });
         }
         for (const topic of this.overviews?.peek(key)?.topics ?? []) {
           // Stale derived summaries are never indexed after their evidence changes or disappears.
