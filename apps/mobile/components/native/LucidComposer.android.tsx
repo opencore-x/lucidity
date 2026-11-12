@@ -523,8 +523,8 @@ export const LucidComposer = React.forwardRef<
       return;
     }
     if (videoWork.busy) return;
-    const hasVideo = images.some(image => image.video);
-    if (images.some(image => image.file) && !client?.availability('file-attachments').canSend) {
+    const hasUpload = images.some(image => image.video || image.upload);
+    if (images.some(image => image.file && !image.upload) && !client?.availability('file-attachments').canSend) {
       Alert.alert('Files unavailable', 'Connect to an updated computer to send documents. Your draft is kept.');
       return;
     }
@@ -532,7 +532,7 @@ export const LucidComposer = React.forwardRef<
       Alert.alert('Attachments', 'Videos and documents are supported in coding chats.');
       return;
     }
-    if (hasVideo && !(await videoWork.upload(images))) return;
+    if (hasUpload && !(await videoWork.upload(images))) return;
     if (valueRef.current.trim() !== v) return;
     onSubmit(v, images.length ? images : undefined);
     if (valueRef.current.trim() !== v) return;

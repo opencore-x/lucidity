@@ -253,6 +253,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
       protocol: 1,
       features: [
         'turn-queue',
+        'file-upload',
         'video-upload',
         'file-attachments',
         'workspaces',
@@ -1496,4 +1497,43 @@ test('unsolicited worktree updates are schema-validated and bound to the connect
   unsubscribe();
   socket().message({ kind: 'workspace-update', computerId, snapshot });
   assert.equal(received.length, 1);
+});
+
+test('file chunks are acknowledged independently and chat carries only the uploaded ID', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const fileId = '01900000-0000-7000-8000-000000000088';
+  const pending = client.uploadFile({ action: 'chunk', fileId, offset: 0, base64: 'YWJj' });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'file-upload');
+  socket().message({ kind: 'file-upload', requestId: sent.id, receipt: { fileId, offset: 3, ready: false } });
+  assert.equal((await pending).offset, 3);
+  client.code('repo', 'Read', NOOP, undefined, undefined, undefined, [{ mediaType: 'image/jpeg', dataBase64: '',
+    file: { name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: '' }, upload: { fileId } }]);
+  const code = JSON.parse(socket().sent.at(-1)!);
+  assert.deepEqual(code.uploadedFiles, [fileId]);
+  assert.deepEqual(code.files, []); assert.deepEqual(code.images, []);
+});
+test('interrupted file uploads reject and leave no chat recovery request', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const pending = client.uploadFile({ action: 'finish', fileId: '01900000-0000-7000-8000-000000000088' });
+  const rejected = assert.rejects(pending, /interrupt|disconnect|connection/i);
+  socket().drop(); await rejected; await tick();
+  assert.equal(client.snapshot().pending, 0);
+});
+
+test('older computers reject uploaded file references before a chat is sent', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, runtime: { ...current.runtime, features: current.runtime!.features.filter(f => f !== 'file-upload') } });
+  const before = socket().sent.length;
+  let error = '';
+  client.code('repo', 'Read', { ...NOOP, onError: message => { error = message; } }, undefined, undefined, undefined,
+    [{ mediaType: 'image/jpeg', dataBase64: '', upload: { fileId: '01900000-0000-7000-8000-000000000088' } }]);
+  await tick();
+  assert.equal(socket().sent.length, before);
+  assert.match(error, /Update Lucidity/);
+  await assert.rejects(client.uploadFile({ action: 'finish', fileId: '01900000-0000-7000-8000-000000000088' }), /Update Lucidity/);
 });

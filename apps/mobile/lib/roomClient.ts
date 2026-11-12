@@ -1,3 +1,4 @@
+import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
@@ -200,6 +201,7 @@ export interface RoomSnapshot {
 
 export interface AskCallbacks {
   onRecall?: (result: import('@lucidity/shared').RecallResponse) => void;
+  onFileUpload?: (receipt: FileUploadReceipt) => void;
   onVideoUpload?: (receipt: VideoUploadReceipt) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
@@ -400,6 +402,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'prs' ||
       k === 'config' ||
       k === 'transcription' ||
+      k === 'file-upload' ||
       k === 'video-upload' ||
       k === 'automations' ||
       k === 'workspaces' ||
@@ -1101,7 +1104,7 @@ export class LucidRoomClient {
     resume?: string,
     mode?: WorkspaceMode,
     expectedBranch?: string,
-    images?: (HarnessImage & { video?: { id: string }; file?: HarnessFile })[],
+    images?: (HarnessImage & { video?: { id: string }; file?: HarnessFile; upload?: { fileId: string } })[],
     /** The worktree this turn belongs to. Absent → the repository's main session. */
     workerId?: string,
     afterRequestId?: string,
@@ -1231,6 +1234,30 @@ export class LucidRoomClient {
   }
   permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
+  }
+
+  uploadFile(command: FileUploadCommand): Promise<FileUploadReceipt> {
+    const availability = this.availability('file-upload');
+    if (!availability.canSend) return Promise.reject(new Error(availability.detail));
+    return new Promise((resolve, reject) => {
+      const failed = (message: string) => {
+        // markLost installs its recovery timer after invoking onInterrupted.
+        queueMicrotask(() => this.finish(id));
+        reject(new Error(message || 'File upload interrupted. Tap Send to retry.'));
+      };
+      const id = this.enqueue(
+        { kind: 'file-upload', command },
+        {
+          onDelta: () => {},
+          onDone: () => {},
+          onError: failed,
+          onInterrupted: failed,
+          onGaveUp: () => failed('Upload interrupted. Tap Send to retry.'),
+          onFileUpload: resolve,
+        },
+        command.action === 'finish' ? 30_000 : 15_000,
+      );
+    });
   }
 
   uploadVideo(command: VideoUploadCommand): Promise<VideoUploadReceipt> {
@@ -1414,6 +1441,10 @@ export class LucidRoomClient {
       queueMicrotask(() =>
         cb.onError('Update Lucidity on your computer to queue messages. This message was not sent.')
       );
+      return id;
+    }
+    if (Array.isArray(body.uploadedFiles) && body.uploadedFiles.length && !this.availability('file-upload').canSend) {
+      queueMicrotask(() => cb.onError('Update Lucidity on your computer to send uploaded files. This message was not sent.'));
       return id;
     }
     if (Array.isArray(body.files) && body.files.length && !this.availability('file-attachments').canSend) {
@@ -1805,6 +1836,10 @@ export class LucidRoomClient {
       cb.onUsage?.(resp.usage);
     } else if (resp.kind === 'models') {
       cb.onModels?.(resp.models);
+    } else if (resp.kind === 'file-upload') {
+      const result = FileUploadReceiptSchema.safeParse(resp.receipt);
+      if (result.success) cb.onFileUpload?.(result.data);
+      else cb.onError('The computer returned an invalid file receipt. Retry the upload.');
     } else if (resp.kind === 'video-upload') {
       const result = VideoUploadReceiptSchema.safeParse(resp.receipt);
       if (result.success) cb.onVideoUpload?.(result.data);
