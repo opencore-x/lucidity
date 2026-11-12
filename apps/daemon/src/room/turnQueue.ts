@@ -319,7 +319,7 @@ export class DurableTurnQueue {
     const entry = this.entries.get(id);
     if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))
       throw new Error('This message has already started or left the queue.');
-    if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length))
+    if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length || entry.request.uploadedFiles?.length))
       throw new Error('Edit this message on mobile to keep its video or document attachments.');
     return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: entry.request.images };
   }
@@ -339,7 +339,7 @@ export class DurableTurnQueue {
       throw new Error('This message has already started or left the queue.');
     if (action === 'steer') {
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');
-      if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length))
+      if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length || entry.request.uploadedFiles?.length))
         throw new Error('Attachments must run as a separate turn.');
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');

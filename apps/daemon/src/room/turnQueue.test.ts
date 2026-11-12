@@ -464,3 +464,21 @@ test('a draft with document attachments remains queued for editing on mobile', a
     await until(() => f.logs.read(a.id).terminated);
   } finally { gate.resolve(); f.close(); }
 });
+
+test('uploaded file references survive restart and cannot be stripped by text-only queue controls', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const q = f.create(), a = request(), b = { ...request(), uploadedFiles: [uuidv7()] };
+    b.afterRequestId = a.id;
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.throws(() => q.draft(b.id), /mobile/);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /Attachments/);
+    q.stop(); gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    f.create().wake();
+    await until(() => f.logs.read(b.id).terminated);
+    assert.deepEqual(f.calls.find(call => call.id === b.id)?.uploadedFiles, b.uploadedFiles);
+  } finally { gate.resolve(); f.close(); }
+});
