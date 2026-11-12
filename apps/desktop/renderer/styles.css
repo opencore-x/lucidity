@@ -1898,9 +1898,10 @@ kbd {
   .titlebar .status-label { display: none; }
 }
 
-.message-images { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
-.message-images + p { margin-top: 10px; }
-.message-image { min-width: 0; max-width: 100%; }
+.message-images { display: inline; }
+.message-images + p { display: inline; }
+.message-images + p + p { margin-top: 9px; }
+.message-image { display: inline-block; vertical-align: middle; margin-inline-end: 6px; min-width: 0; max-width: calc(100% - 6px); }
 .message-image-open { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: #ffffff06; color: inherit; font: inherit; font-size: 13px; cursor: zoom-in; }
 .message-image-open > svg { flex: none; color: var(--muted); }
 .message-image-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
