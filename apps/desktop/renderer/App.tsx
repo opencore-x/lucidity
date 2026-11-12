@@ -8,6 +8,7 @@ import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
+import { ConversationActivity } from './ConversationActivity';
 import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { ChatActivity } from './ChatActivity';
@@ -1261,9 +1262,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
                   {!!ws.messages.length && ws.preparationError && <p className="turn-error" role="status">{ws.preparationError}</p>}
                   {ws.activity && !ws.messages.some(message => message.live) && (
-                    <div className="activity">
-                      {ws.activity}
-                    </div>
+                    <ConversationActivity key={ws.id} text={ws.activity} />
                   )}
                   {ws.error && (
                     <div className="turn-error" role="status">
