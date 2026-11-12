@@ -653,6 +653,7 @@ export class WorkspaceRegistry {
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...imageMetadata(request.kind === 'code' ? request : undefined),
+      ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
           ...imageMetadata(this.store.get<{ images: HarnessImage[]; imageOnly?: boolean }>('steering-images', id)),

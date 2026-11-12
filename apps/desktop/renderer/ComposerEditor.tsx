@@ -7,18 +7,18 @@ import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import {
-  $createParagraphNode, $createTextNode, $getRoot, $getSelection, $getNodeByKey,
-  $isElementNode, $isRangeSelection, $insertNodes, DecoratorNode,
+  $createParagraphNode, $createTextNode, $getRoot, $getNodeByKey,
+  $isElementNode, $insertNodes, DecoratorNode,
   CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, HISTORY_PUSH_TAG, KEY_ENTER_COMMAND,
   type EditorState, type LexicalNode, type NodeKey, type SerializedLexicalNode,
 } from 'lexical';
-import { FileImage, X } from 'lucide-react';
-import type { ComposerImage } from './composerImages';
+import { FileImage, FileText, X } from 'lucide-react';
+import { isComposerDocument, type ComposerAttachment } from './composerFiles';
 import { ImageHoverPreview } from './ImageHoverPreview';
 import { FileMentions } from './FileMentions';
 
 export interface ComposerEditorHandle { focus(): void }
-type ImageWithPosition = ComposerImage & { offset?: number };
+type ImageWithPosition = ComposerAttachment & { offset?: number };
 type ImageJSON = SerializedLexicalNode & { image: ImageWithPosition };
 const AttachmentLocked = createContext(false);
 const SYNC_DRAFT = 'sync-composer-draft';
@@ -37,18 +37,21 @@ class ImageNode extends DecoratorNode<ReactNode> {
   decorate() { return <ImageChip image={this.__image} nodeKey={this.getKey()} />; }
 }
 
-function ImageChip({ image, nodeKey }: { image: ComposerImage; nodeKey: NodeKey }) {
+function ImageChip({ image, nodeKey }: { image: ComposerAttachment; nodeKey: NodeKey }) {
   const [editor] = useLexicalComposerContext();
   const locked = useContext(AttachmentLocked);
-  return <ImageHoverPreview src={`data:${image.mediaType};base64,${image.dataBase64}`}><span className="composer-image">
-    <FileImage size={15} className="composer-image-icon" aria-hidden="true" />
+  const document = isComposerDocument(image);
+  const Icon = document ? FileText : FileImage;
+  const chip = <span className="composer-image" data-attachment-kind={document ? 'file' : 'image'}>
+    <Icon size={15} className="composer-image-icon" aria-hidden="true" />
     <span>{image.name}</span>
     <button type="button" className="icon-button" disabled={locked} aria-label={`Remove ${image.name}`} onClick={() => {
       if (!editor.isEditable()) return;
       editor.update(() => { $getNodeByKey(nodeKey)?.remove(); }, { tag: HISTORY_PUSH_TAG });
       editor.focus();
     }}><X size={12} /></button>
-  </span></ImageHoverPreview>;
+  </span>;
+  return document ? chip : <ImageHoverPreview src={`data:${image.mediaType};base64,${image.dataBase64}`}>{chip}</ImageHoverPreview>;
 }
 
 function imageNodes(): ImageNode[] {
@@ -126,8 +129,8 @@ function Sync({ ref, value, images, readOnly, onChange, onSend }: Props) {
         existing.filter(node => !images.some(image => image.id === node.__image.id)).forEach(node => node.remove());
         const added = images.filter(image => !existing.some(node => node.__image.id === image.id));
         if (added.length) {
-          if (!$isRangeSelection($getSelection())) $getRoot().selectEnd();
-          $insertNodes(added.map(image => new ImageNode(image)));
+          $getRoot().selectStart();
+          $insertNodes(added.flatMap(image => [new ImageNode(image), $createTextNode(' ')]));
         }
       }
     }, { tag: replace || removed ? SYNC_DRAFT : HISTORY_PUSH_TAG, discrete: true });

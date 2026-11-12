@@ -34,6 +34,13 @@ response never automatically replays a command. Both desktop and daemon need
 this version; older computers display an update message instead of sending `!`
 to the model.
 
+Drop documents, source files or images into the composer. Documents keep their
+original bytes and reach Claude or Codex through the daemon's existing file-reading
+context. Up to six attachments fit in one message; each document can be up to
+10 MB. Reading binary formats depends on the provider's tools. Document messages
+can be queued and restored for editing; Ctrl/Cmd+Enter steering requires sending
+documents with normal Enter instead. Files are never executed just by attaching them.
+
 Before changing the desktop layout, inspect the [Conductor screenshot reference](../../docs/design-references/conductor.md) and [confirmed taste guidance](../../docs/taste.md#desktop-layout-8-november-2026). The reference records the desired minimal UI; it does not replace Lucidity's branding, terminology or paired-computer behavior.
 
 ## Development

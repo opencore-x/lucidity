@@ -448,7 +448,7 @@ test('preparing a queued draft preserves its images and leaves execution untouch
   } finally { gate.resolve(); f.close(); }
 });
 
-test('a draft with document attachments remains queued for editing on mobile', async () => {
+test('document drafts require explicit client support and keep their original bytes', async () => {
   const f = fixture();
   const gate = deferred();
   try {
@@ -458,6 +458,7 @@ test('a draft with document attachments remains queued for editing on mobile', a
     q.enqueue(a); q.enqueue(b);
     await until(() => f.calls.length === 1);
     assert.throws(() => q.draft(b.id), /mobile/);
+    assert.deepEqual(q.draft(b.id, true).files, b.files);
     assert.equal(f.logs.read(b.id).terminated, false);
     await q.control(b.id, 'cancel');
     gate.resolve();

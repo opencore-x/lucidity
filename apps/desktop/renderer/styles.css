@@ -1982,6 +1982,7 @@ kbd {
 .message-image-open { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: #ffffff06; color: inherit; font: inherit; font-size: 13px; cursor: zoom-in; }
 .message-image-open > svg { flex: none; color: var(--muted); }
 .message-image-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-document { cursor: default; }
 .message-image-open:hover { background: #ffffff0d; }
 .message-image-open:disabled { opacity: .7; cursor: default; }
 .message-image-retry { color: var(--muted); font-size: 11px; }

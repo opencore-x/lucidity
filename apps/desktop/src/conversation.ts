@@ -25,9 +25,10 @@ export function mergeRun(previous: ConversationRun | undefined, incoming: Conver
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
 }
 
-function userContent(run: { prompt: string; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
+function userContent(run: { prompt: string; fileNames?: string[]; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
   const count = run.imageCount ?? run.images?.length ?? 0;
   return { text: count > 0 && (run.imageOnly || (run.imageOnly === undefined && run.prompt === 'Please look at the attached images.')) ? '' : run.prompt,
+    ...(run.fileNames?.length ? { fileNames: run.fileNames } : {}),
     ...(count ? { images: Array.from({ length: count }, (_, index) => ({ requestId, steeringId, index,
       ...((run.imageNames?.[index] ?? run.images?.[index]?.name) ? { name: run.imageNames?.[index] ?? run.images?.[index]?.name } : {}),
       ...(run.images?.[index] ? { dataUrl: `data:${run.images[index].mediaType};base64,${run.images[index].dataBase64}` } : {}) })) } : {}) };
@@ -117,7 +118,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const waiting = state === 'queued' && !run.terminated;
     if (waiting) activity = progress ?? 'Waiting for computer…';
     if (waiting && (!run.submittedWhileIdle || blocked)) {
-      if (run.prompt) queue.push({ id: run.requestId, text: userContent(run, run.requestId).text, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
+      if (run.prompt) queue.push({ id: run.requestId, text: userContent(run, run.requestId).text, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked;
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', ...userContent(run, run.requestId), at });

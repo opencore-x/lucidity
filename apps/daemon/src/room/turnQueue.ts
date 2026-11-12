@@ -315,13 +315,14 @@ export class DurableTurnQueue {
       }
     });
   }
-  draft(id: string) {
+  draft(id: string, includeFiles = false) {
     const entry = this.entries.get(id);
     if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))
       throw new Error('This message has already started or left the queue.');
-    if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length || entry.request.uploadedFiles?.length))
+    if (entry.request.kind === 'code' && (entry.request.videos?.length || (!includeFiles && entry.request.files?.length) || entry.request.uploadedFiles?.length))
       throw new Error('Edit this message on mobile to keep its video or document attachments.');
-    return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: entry.request.images };
+    return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: entry.request.images,
+      ...(entry.request.kind === 'code' && entry.request.files?.length ? { files: entry.request.files } : {}) };
   }
   async control(
     id: string,

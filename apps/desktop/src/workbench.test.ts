@@ -49,7 +49,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', 'models', 'workspace-io', 'queue-control', ...(shellSupport ? ['shell-commands'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', 'file-attachments', 'models', 'workspace-io', 'queue-control', ...(shellSupport ? ['shell-commands'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -61,6 +61,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const accept = (request: RoomFrame, state = request.afterRequestId ? 'queued' : 'running') => {
     const id = String(request.id);
     runs.set(id, { requestId: id, prompt: String(request.prompt), frames: [], terminated: false,
+      ...(Array.isArray(request.files) ? { fileNames: request.files.map(file => file.name) } : {}),
       ...(request.handoff ? { handoff: { from: (request.handoff as { from: 'claude' | 'codex' }).from, to: request.provider as 'claude' | 'codex' } } : {}) });
     if (request.recoveryOf) {
       runs.get(String(request.recoveryOf))!.reviewedContinuationId = id;
@@ -172,7 +173,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'queue-control') {
         if (request.action === 'draft') {
           const original = requests.find(r => r.kind === 'code' && r.id === request.targetId);
-          reply({ kind: 'control', accepted: !!original, queuedDraft: original ? { text: original.prompt, images: original.images } : undefined });
+          reply({ kind: 'control', accepted: !!original, queuedDraft: original ? { text: original.prompt, images: original.images, files: original.files } : undefined });
           return;
         }
         const finish = (accepted: boolean, message?: string) => {
@@ -1406,5 +1407,27 @@ test('older computers reject shell commands without submitting them to the model
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await assert.rejects(d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'git status' }), /Update Lucidity/);
     assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('document messages retain bytes and filenames through queueing and draft restoration', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const files = [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'JVBERg==' }];
+    const input = { workspaceId: d.current().id, text: '', files };
+    await d.workbench.call('send', { workspaceId: input.workspaceId, text: 'Working' });
+    await d.workbench.call('send', input);
+    const request = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    assert.deepEqual(request.files, files);
+    assert.equal(request.prompt, 'Please read the attached files.');
+    assert.deepEqual(d.current().queue.at(-1)?.fileNames, ['Report.pdf']);
+    const draft = await d.workbench.call('editQueued', { workspaceId: input.workspaceId, promptId: String(request.id) }) as { files: unknown };
+    assert.deepEqual(draft.files, files);
+    const before = f.requests.length;
+    await assert.rejects(d.workbench.call('steer', input), /Press Enter/);
+    await assert.rejects(d.workbench.call('send', { ...input, files: Array(6).fill(files[0]), images: [{ mediaType: 'image/png', dataBase64: 'eA==' }] }), /up to 6/);
+    assert.equal(f.requests.length, before, 'invalid attachments never reach the computer');
   } finally { await f.close(); }
 });

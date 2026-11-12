@@ -522,19 +522,27 @@ export class RemoteWorkbench {
       // the relay's asynchronous presence update, so do not reuse stale health.
     }
   }
-  private async send(entry: Conversation, text: string, imageInput?: unknown): Promise<void> {
+  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<void> {
     if (this.sending.has(entry)) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
-    try { await this.sendTurn(entry, text, imageInput); }
+    try { await this.sendTurn(entry, text, imageInput, fileInput); }
     finally { this.sending.delete(entry); this.publish(); }
   }
-  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown): Promise<void> {
+  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<void> {
     this.requireControl(entry);
     if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
     if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
     const images = parsed.data?.length ? parsed.data : undefined;
-    const imageOnly = !text.trim() && !!images;
+    const documents = CodeRequestSchema.shape.files.safeParse(fileInput);
+    if (!documents.success) throw new Error('Attach up to 6 files, each up to 10 MB, with valid filenames.');
+    const files = documents.data?.length ? documents.data : undefined;
+    if ((images?.length ?? 0) + (files?.length ?? 0) > 6) throw new Error('Attach up to 6 files and images per message.');
+    if (files && !this.connection.view.presence?.runtime?.features.includes('file-attachments'))
+      throw new Error('Update Lucidity on your paired computer to send documents.');
+    if (files && text.trim().startsWith('/')) throw new Error('Send documents with a normal message, not a slash command.');
+    const imageOnly = !text.trim() && !!images && !files;
+    if (!text.trim() && files) text = 'Please read the attached files.';
     if (imageOnly) text = 'Please look at the attached images.';
     if (!text.trim() || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
     // Ordinary turns use the live conversation and the daemon's canonical session.
@@ -574,11 +582,12 @@ export class RemoteWorkbench {
     const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
-      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, imageOnly, queue: true,
+      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, files, imageOnly, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
     entry.runs.set(id, { requestId: id, prompt: text, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle: !previous,
+      ...(files ? { fileNames: files.map(file => file.name) } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
     const receipt = new Promise<void>((resolve, reject) => {
@@ -622,7 +631,7 @@ export class RemoteWorkbench {
       if (!result.messageImage) throw new Error('This image is unavailable.');
       return result.messageImage;
     }
-    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images); }
+    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files); }
     else if (method === 'archiveWorkspace') {
       this.requireControl();
       if (!this.ready) throw new Error('Wait for your computer to reconnect before archiving.');
@@ -668,6 +677,8 @@ export class RemoteWorkbench {
       }
     } else if (method === 'steer') {
       this.requireControl(entry);
+      if (args.files !== undefined && (!Array.isArray(args.files) || args.files.length))
+        throw new Error('Documents cannot be sent into a running turn. Press Enter to queue this message with its files.');
       const view = this.project(entry);
       let text = typeof args.text === 'string' ? args.text.trim() : '';
       const parsed = CodeRequestSchema.shape.images.safeParse(args.images);
@@ -720,7 +731,7 @@ export class RemoteWorkbench {
         if (method === 'editQueued') {
           if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-draft'))
             throw new Error('Update Lucidity on your paired computer to edit queued messages.');
-          const prepared = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'draft' });
+          const prepared = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'draft', includeFiles: true });
           if (prepared.kind !== 'control' || !prepared.accepted || !prepared.queuedDraft)
             throw new Error(prepared.kind === 'control' ? prepared.message ?? 'The queued draft could not be restored.' : 'Unexpected draft response.');
           draft = prepared.queuedDraft;

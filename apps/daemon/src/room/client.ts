@@ -362,7 +362,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         );
       if (req.action === 'draft') {
         if (req.senderKind !== 'human') throw new Error('Editing queued messages requires a human client.');
-        send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: deps.turnQueue.draft(req.targetId) });
+        send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: deps.turnQueue.draft(req.targetId, req.includeFiles) });
         return;
       }
       await deps.turnQueue.control(req.targetId, req.action, req.activeId);
