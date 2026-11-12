@@ -1,4 +1,5 @@
 import { useRevealedText } from '@/hooks/useRevealedText';
+import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
@@ -718,9 +719,11 @@ const LucidBubble = React.memo(function LucidBubble({
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
+  const showConnectionNotice = useTurnConnectionNotice(msg);
 
   if (isQueuedTurn(msg)) return null;
   if (isPendingTurn(msg)) {
+    if (!showConnectionNotice) return <View style={styles.inlineRow}><WorkingGlyph /></View>;
     return <Text style={styles.thinking}>{msg.note || (msg.state === 'sending' ? 'Sending…' : 'Waiting for computer…')}</Text>;
   }
   if (msg.state === 'cancelled' && !hasBody) {
@@ -730,7 +733,9 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <View style={styles.tightColumn}>
-        <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+        {showConnectionNotice
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+          : <WorkingGlyph />}
         {resendButton}
       </View>
     );
@@ -797,7 +802,9 @@ const LucidBubble = React.memo(function LucidBubble({
           </View>
         ) : null}
         {working ? <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
-        {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} /> : null}
+        {abnormal ? showConnectionNotice
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
+          : <WorkingGlyph /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}
         {/* Once the turn lands, the live counter's frozen final value becomes a faint footer — the

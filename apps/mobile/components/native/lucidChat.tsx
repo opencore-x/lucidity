@@ -1,4 +1,5 @@
 import { useRevealedText } from '@/hooks/useRevealedText';
+import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
@@ -734,9 +735,11 @@ const LucidBubble = React.memo(function LucidBubble({
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
+  const showConnectionNotice = useTurnConnectionNotice(msg);
 
   if (isQueuedTurn(msg)) return null;
   if (isPendingTurn(msg)) {
+    if (!showConnectionNotice) return <HStack modifiers={[fullWidthLeading]}><WorkingGlyph /></HStack>;
     return (
       <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>
         {msg.note || (msg.state === 'sending' ? 'Sending…' : 'Waiting for computer…')}
@@ -754,7 +757,9 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
-        <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+        {showConnectionNotice
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+          : <WorkingGlyph />}
         {resendButton}
       </VStack>
     );
@@ -828,7 +833,9 @@ const LucidBubble = React.memo(function LucidBubble({
           </HStack>
         ) : null}
         {working ? <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
-        {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} /> : null}
+        {abnormal ? showConnectionNotice
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
+          : <WorkingGlyph /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
           <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>
