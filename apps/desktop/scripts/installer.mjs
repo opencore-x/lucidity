@@ -1,0 +1,59 @@
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build, Platform, Arch } from 'electron-builder';
+import { installerConfig, updateMetadataName } from './installer-config.mjs';
+
+const require = createRequire(import.meta.url);
+const desktop = fileURLToPath(new URL('../', import.meta.url));
+const root = path.resolve(desktop, '../..');
+const args = process.argv.slice(2);
+const unsignedTest = args.includes('--unsigned-test');
+const [target = process.platform, arch = process.arch, ...extra] = args.filter(arg => arg !== '--unsigned-test');
+if (!['darwin', 'win32'].includes(target) || !['arm64', 'x64'].includes(arch) || extra.length)
+  throw Error('Usage: pnpm package:installer [darwin|win32] [arm64|x64] [--unsigned-test]');
+if (target !== process.platform) throw Error('Build installers on their native OS; use package for cross-platform unpacked artifacts.');
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+if (git('status', '--porcelain')) throw Error('Commit the reviewed source before packaging an identifiable build.');
+const manifest = JSON.parse(await fs.readFile(path.join(desktop, 'package.json'), 'utf8'));
+const commit = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
+const electronVersion = require('electron/package.json').version;
+const releaseId = `${target === 'darwin' ? 'macos' : 'windows'}-${arch}-${manifest.version}-${tree.slice(0, 20)}`;
+const output = path.join(desktop, 'release', `${releaseId}-installer${unsignedTest ? '-unsigned-test' : ''}`);
+await fs.access(output).then(() => { throw Error(`Artifact already exists: ${output}`); }, error => { if (error.code !== 'ENOENT') throw error; });
+const config = installerConfig({ desktop, output, electronVersion,
+  platform: target, arch, unsignedTest,
+  ...(process.env.LUCIDITY_DESKTOP_TEST_FEED ? { feed: process.env.LUCIDITY_DESKTOP_TEST_FEED } : {}),
+  publisher: process.env.LUCIDITY_WINDOWS_PUBLISHER });
+const pnpm = process.env.npm_execpath;
+if (!pnpm) throw Error('Run this script through corepack pnpm.');
+execFileSync(process.execPath, [pnpm, 'build'], { cwd: desktop, stdio: 'inherit',
+  env: { ...process.env, LUCIDITY_CODE_RELEASE_ID: releaseId } });
+await fs.mkdir(path.dirname(output), { recursive: true });
+const staging = await fs.mkdtemp(path.join(desktop, 'release', '.installer-'));
+try {
+  for (const folder of ['dist', 'dist-main', 'assets'])
+    await fs.cp(path.join(desktop, folder), path.join(staging, folder), { recursive: true });
+  await fs.writeFile(path.join(staging, 'package.json'), JSON.stringify({ name: 'lucidity-code',
+    productName: 'Lucidity Code', description: manifest.description, version: manifest.version,
+    main: 'dist-main/main.cjs', author: 'OpenCore', private: true }));
+  const metadata = { releaseId, platform: target === 'darwin' ? 'macos' : 'windows', signing: unsignedTest ? 'test-only' : 'distribution', arch, version: manifest.version, electronVersion, commit, tree, protocols: [1] };
+  await fs.writeFile(path.join(staging, 'build.json'), JSON.stringify(metadata, null, 2));
+  // Only the bundled application is packaged. Workspace dependencies and local credentials are excluded.
+  const artifacts = await build({ projectDir: desktop, config: { ...config, directories: { ...config.directories, app: staging } },
+    targets: (target === 'darwin' ? Platform.MAC : Platform.WINDOWS).createTarget(target === 'darwin' ? ['dmg', 'zip'] : ['nsis'], arch === 'x64' ? Arch.x64 : Arch.arm64), publish: 'never' });
+  const files = [];
+  const metadataFile = path.join(output, updateMetadataName(target, arch));
+  await fs.access(metadataFile);
+  const shipped = new Set([...artifacts, metadataFile]);
+  for (const file of await fs.readdir(output)) if (file.endsWith('.blockmap')) shipped.add(path.join(output, file));
+  for (const file of shipped) files.push({ path: path.relative(output, file),
+    sha512: createHash('sha512').update(await fs.readFile(file)).digest('base64') });
+  await fs.writeFile(path.join(output, 'artifact.json'), JSON.stringify({ ...metadata, files }, null, 2));
+  console.log(`Built ${output}\nNot published. Verify installation and upgrade on the target machine, then use the approved release process.`);
+} finally {
+  await fs.rm(staging, { recursive: true, force: true });
+}

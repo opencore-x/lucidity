@@ -16,7 +16,9 @@
     "test:sidebar": "node --import tsx scripts/sidebar-check.mjs",
     "test:personal": "node --import tsx scripts/personal-check.mjs",
     "test:keyboard": "node scripts/keyboard-check.mjs",
-    "package": "node scripts/package.mjs"
+    "package": "node scripts/package.mjs",
+    "package:installer": "node scripts/installer.mjs",
+    "test:installer": "node --test scripts/installer-config.test.mjs"
   },
   "devDependencies": {
     "@electron/get": "5.0.0",

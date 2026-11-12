@@ -7,6 +7,8 @@ export function mainBuildOptions() {
     absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
     entryPoints: ['src/main.ts', 'src/preload.ts'],
     bundle: true,
+    minify: Boolean(release),
+    sourcemap: false,
     platform: 'node',
     format: 'cjs',
     outdir: 'dist-main',

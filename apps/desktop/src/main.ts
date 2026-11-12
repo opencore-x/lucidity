@@ -15,6 +15,7 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hostname } from 'node:os';
+import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
@@ -320,6 +321,7 @@ app.whenReady().then(async () => {
       openAttachment: async file => { const error = await shell.openPath(file); if (error) throw Error(error); },
     });
     await createWindow();
+    startDesktopAppUpdates(diagnostic);
   } catch (error) {
     dialog.showErrorBox('Lucidity Code could not start', String(error));
     app.quit();
