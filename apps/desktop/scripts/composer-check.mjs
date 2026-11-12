@@ -246,9 +246,11 @@ try {
       const capture = await call('Page.captureScreenshot', { format: 'png' });
       await writeFile(path.join(output, 'markdown-tables.png'), Buffer.from(capture.data, 'base64'));
     }
+    await evaluate(`void (window.retainedMessageLink = document.querySelector('.message a'))`);
     await call('Input.insertText', { text: 'Typing a draft. ' });
     await new Promise(r => setTimeout(r, 100));
     const before = await measure(); assert.equal(before.disabled, false); assert.equal(before.focused, true);
+    assert.equal(await evaluate(`window.retainedMessageLink === document.querySelector('.message a')`), true, 'typing must preserve existing message links instead of remounting history');
     hold = true; release = undefined; const refreshing = workbench.refresh();
     await until(() => release); await new Promise(r => setTimeout(r, 100));
     const pendingRefresh = await measure();
@@ -261,6 +263,7 @@ try {
     assert.equal(during.notice, '');
     hold = false; release(); await refreshing; await new Promise(r => setTimeout(r, 100));
     const after = await measure(); assert.deepEqual(after, during);
+    assert.equal(await evaluate(`window.retainedMessageLink === document.querySelector('.message a')`), true, 'fresh workspace snapshots must preserve unchanged message content');
     connection.view.presence.readOnly = true; workbench.reconcile();
     await until(async () => (await measure()).notice.includes('Viewing'));
     const viewing = await measure(); assert.equal(viewing.disabled, true); assert.equal(viewing.top, after.top); assert.equal(viewing.sendTop, after.sendTop);
