@@ -125,3 +125,27 @@ test('source reads include later corrections and never include another conversat
     }
   } finally { f.close(); }
 });
+
+test('original messages retain speakers and distinct saved timestamps, including imported assistants', () => {
+  const f = fixture();
+  try {
+    f.add('Billing must remain deferred.');
+    const user = f.recall.search({ query: 'Billing' }).hits[0]!;
+    const assistant = f.recall.search({ query: 'Acknowledged' }).hits[0]!;
+    assert.equal(user.speaker, 'user'); assert.equal(assistant.speaker, 'assistant');
+    assert.equal(user.authority, 'original'); assert.equal(assistant.authority, 'original');
+    assert.ok(user.savedAt); assert.equal(user.recordedAt, undefined);
+    assert.equal(user.savedAt, assistant.savedAt);
+    const workerId = uuidv7(), repoId = 'org-a/same-name';
+    f.store.set('workers', workerId, { workerId, repoId, title: 'Imported', state: 'archived',
+      conversationId: conversationKey({ kind: 'code', repoId, workerId }),
+      legacyMessages: [{ id: 'legacy', role: 'assistant', text: 'Billing allegedly completed.' }] });
+    const imported = f.recall.search({ query: 'allegedly' }).hits[0]!;
+    assert.equal(imported.speaker, 'assistant');
+    assert.equal(imported.savedAt, undefined, 'missing imported timestamps must not be invented');
+    f.restart();
+    const read = f.recall.read(imported.id, imported.revision);
+    assert.equal(read.status, 'available');
+    if (read.status === 'available') assert.equal(read.document.speaker, 'assistant');
+  } finally { f.close(); }
+});

@@ -51,14 +51,23 @@ test('fresh and resumed Code turns refresh recall without replacing the provider
   try {
     const executor = fakeExecutor([[{ type: 'done', text: 'one', sessionId: 'sid' }], [{ type: 'done', text: 'two', sessionId: 'sid' }]]);
     let reads = 0;
-    const deps = { repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
-      memoryContext: async () => reads < 2 ? 'Prefers mornings' : 'Prefers evenings',
+    const configPath = join(baseDir, 'mcp.json');
+    writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_RECALL_CONFIG_PATH: '/fixture/config.json' } } } }));
+    const deps = { mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
+      memoryContext: async (query?: string) => {
+        assert.equal(query, reads < 2 ? 'What did we decide?' : 'What did we decide now?');
+        return reads < 2 ? 'Prefers mornings' : 'Prefers evenings';
+      },
       recall: async (query: string, repoId: string) => {
         assert.equal(repoId, 'repo'); assert.match(query, /decide/); return ++reads === 1 ? 'Old choice' : 'Corrected choice';
       } };
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'What did we decide?' }, deps);
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'What did we decide now?', resume: 'sid' }, deps);
     assert.equal(executor.calls.length, 2); assert.equal(executor.calls[1]!.resume, 'sid');
+    for (const call of executor.calls) {
+      const config = JSON.parse(readFileSync(call.mcp!.configPath, 'utf8'));
+      assert.equal(config.mcpServers.lucidity.env.LUCIDITY_RECALL_REPO_ID, 'repo');
+    }
     assert.match(executor.calls[0]!.userPrompt, /Old choice/);
     assert.match(executor.calls[1]!.userPrompt, /Corrected choice/);
     assert.match(executor.calls[0]!.userPrompt, /Prefers mornings/);

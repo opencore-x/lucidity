@@ -7,6 +7,7 @@ export interface RecallBackend {
   read: (id: string, revision: string) => ReturnType<ConversationRecall['read']> | ReturnType<RecallService['read']>;
   project?: RecallService['project'];
   personalSearch?: RecallService['personalSearch'];
+  noteSource?: RecallService['noteSource'];
   binding?: () => string;
   memory?: RecallService['memory'];
 }
@@ -16,6 +17,10 @@ export async function recallCommand(recall: RecallBackend, input: unknown) {
   if (request.action === 'memory') {
     if (!recall.memory) throw new Error('Structured memory is unavailable on this computer.');
     return recall.memory(request.command);
+  }
+  if (request.action === 'note-source') {
+    if (!recall.noteSource) throw new Error('Note citations are unavailable on this computer.');
+    return recall.noteSource(request.path, request.revision, request.vaultPath);
   }
   if (request.action === 'search') return recall.search(request.query);
   if (request.action === 'project') {

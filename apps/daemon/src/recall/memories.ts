@@ -67,11 +67,13 @@ export class MemoryStore {
           (t.facts.includes(hash(normal(command.text))) || command.sources.some(s => t.sources.includes(s.id))));
         if (tombstones.length && !command.reRemember) throw new Error('This was forgotten. Explicit re-remember is required; retained evidence cannot relearn it automatically.');
         const existing = this.list(command.projectId).find(m => normal(m.key) === normal(command.key));
-        if (existing && (normal(existing.text) !== normal(command.text) || existing.certainty !== command.certainty))
+        if (existing && (normal(existing.text) !== normal(command.text) || existing.certainty !== command.certainty ||
+          (command.pinned !== undefined && !!existing.pinned !== command.pinned)))
           throw new Error('This memory key already has a different value. Inspect it and correct its current version.');
         memory = existing ?? { id: randomUUID(), key: command.key, text: command.text, ...(command.projectId ? { projectId: command.projectId } : {}),
           certainty: command.certainty, sources: command.sources, version: 1, state: 'active',
-          provenance: command.sources.length ? 'source' : 'user', createdAt: at, updatedAt: at, history: [] };
+          provenance: command.sources.length ? 'source' : 'user', createdAt: at, updatedAt: at, history: [],
+          ...(command.pinned !== undefined ? { pinned: command.pinned } : {}) };
         if (command.reRemember) for (const t of tombstones) {
           this.store.delete('memory-tombstones', t.id);
           for (const conversation of t.conversations ?? []) {
@@ -85,7 +87,8 @@ export class MemoryStore {
         if (!prior || prior.projectId !== command.projectId) throw new Error('This memory is unavailable in the selected scope.');
         if (prior.version !== command.expectedVersion) throw new Error('This memory changed. Refresh it before editing.');
         if (prior.state !== 'active') throw new Error('This memory was forgotten. Use explicit re-remember to save it again.');
-        const history = [...prior.history, { text: prior.text, certainty: prior.certainty, sources: prior.sources, version: prior.version, at: prior.updatedAt }];
+        const history = [...prior.history, { text: prior.text, certainty: prior.certainty, sources: prior.sources,
+          pinned: prior.pinned, version: prior.version, at: prior.updatedAt }];
         if (command.action === 'forget') {
           suppressConversations = [...new Set([...suppressConversations, ...this.supportingConversations(prior.id)])];
           for (const conversation of suppressConversations) this.store.set('memory-hidden-conversations', conversation,
@@ -94,11 +97,13 @@ export class MemoryStore {
             facts: history.map(h => hash(normal(h.text))), sources: [...new Set(history.flatMap(h => h.sources.map(s => s.id)))],
             conversations: [...new Set(suppressConversations)] } satisfies Tombstone);
           // Retain identity and minimal suppression metadata, never old words in memory history or receipts.
-          memory = { ...prior, text: '', key: 'Forgotten memory', sources: [], history: [], state: 'forgotten', version: prior.version + 1, updatedAt: at };
+          memory = { ...prior, text: '', key: 'Forgotten memory', sources: [], history: [], pinned: false,
+            state: 'forgotten', version: prior.version + 1, updatedAt: at };
         } else {
           if (!this.allows({ id: prior.id, text: command.text, projectId: command.projectId, sourceIds: command.sources }))
             throw new Error('This was forgotten. Use explicit re-remember instead of a correction to restore it.');
           memory = { ...prior, text: command.text, certainty: command.certainty, sources: command.sources,
+            ...(command.pinned !== undefined ? { pinned: command.pinned } : {}),
             provenance: command.sources.length ? 'source' : 'user', history, version: prior.version + 1, updatedAt: at };
         }
       }

@@ -1,3 +1,4 @@
+import { scopeCodingMcpConfig } from '../mcp/config.js';
 import type { CodingProgressChecks } from './progress.js';
 import { fileContext } from './fileContext.js';
 import type { AgentExecutor, AgentProvider, ExecutorStreamEvent } from '@lucidity/runtime';
@@ -64,7 +65,7 @@ export interface CodeTurnRequest {
 export interface RunCodeTurnDeps {
   recoveryContext?: (requestId: string) => RunReview | undefined;
   recall?: (query: string, repoId: string) => Promise<string | undefined>;
-  memoryContext?: () => Promise<string | undefined>;
+  memoryContext?: (query?: string) => Promise<string | undefined>;
   progress?: CodingProgressChecks;
   fileContext?: (files: HarnessFile[]) => Promise<string>;
   uploadedFileContext?: (ids: string[]) => Promise<string>;
@@ -220,7 +221,7 @@ export async function runCodeTurn(
   };
   const reviewContext = review ? await reviewDiff(ws).catch((error) => `Git diff is unavailable: ${msg(error)}`) : '';
   const [recalled, memory] = !command ? await Promise.all([
-    deps.recall?.(req.prompt, req.repoId), deps.memoryContext?.(),
+    deps.recall?.(req.prompt, req.repoId), deps.memoryContext?.(req.prompt),
   ]) : [];
   const attachmentContext = [
     req.videos?.length
@@ -260,7 +261,7 @@ export async function runCodeTurn(
       cwd: ws.path,
       env: ws.env,
       permissionMode: review ? 'plan' : 'auto',
-      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp }),
+      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId) : undefined }),
       model,
       effort,
       modelPreferences: deps.modelPreferences,

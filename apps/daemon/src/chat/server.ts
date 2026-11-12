@@ -25,7 +25,7 @@ import type { AutomationService } from '../automations/service.js';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 
 export interface ChatServerDeps {
-  memoryContext?: () => Promise<string | undefined>;
+  memoryContext?: (query?: string) => Promise<string | undefined>;
   recallContext?: (query: string) => Promise<string | undefined>;
   recall?: RecallBackend;
   admission?: WorkAdmission;

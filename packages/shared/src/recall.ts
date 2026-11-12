@@ -7,6 +7,8 @@ export const RecallQuerySchema = z.object({
   repoId: z.string().max(300).optional(),
   projectId: z.string().max(300).optional(),
   conversationId: z.string().max(1000).optional(),
+  order: z.enum(['relevance', 'newest']).optional(),
+  messagesOnly: z.boolean().optional(),
   limit: z.number().int().min(1).max(20).default(8),
   offset: z.number().int().min(0).max(10_000).default(0),
 });
@@ -18,6 +20,8 @@ export const RecallDocumentSchema = z.object({
   authority: z.enum(['original', 'derived', 'live']),
   repoId: z.string().optional(), projectId: z.string().optional(), conversationId: z.string().optional(),
   recordedAt: z.string().optional(),
+  savedAt: z.string().optional(),
+  speaker: z.enum(['user', 'assistant']).optional(),
   location: z.object({
     repoId: z.string().optional(), workerId: z.string().optional(),
     source: ConversationSourceSchema.optional(),
@@ -44,6 +48,8 @@ export const RecallCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('search'), query: RecallQuerySchema }),
   z.object({ action: z.literal('project'), query: RecallQuerySchema }),
   z.object({ action: z.literal('personal'), source: z.enum(['notes', 'journal']), query: RecallQuerySchema }),
+  z.object({ action: z.literal('note-source'), path: z.string().min(1).max(1000),
+    vaultPath: z.string().min(1).max(4000), revision: z.string().min(1).max(100) }),
   z.object({ action: z.literal('read'), id: z.string().min(1).max(4000), revision: z.string().min(1).max(100),
     owner: z.string().max(100).optional(), offset: z.number().int().min(0).max(10_000_000).default(0) }),
 ]);

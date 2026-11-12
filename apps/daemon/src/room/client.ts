@@ -949,7 +949,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 export interface RoomClientOptions {
   desktopImport?: (command: WorkspaceCommand) => Promise<WorkspaceSnapshot>;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
-  memoryContext?: () => Promise<string | undefined>;
+  memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
   updateReadiness?: { version: string; changed: (ready: boolean) => void };

@@ -46,9 +46,9 @@ export async function loadAskContext(
   vault: Vault,
   query?: string,
   recall?: (query: string) => Promise<string | undefined>,
-  memoryContext?: () => Promise<string | undefined>,
+  memoryContext?: (query?: string) => Promise<string | undefined>,
 ): Promise<AskContext> {
-  const memory = config.capabilities?.memory ? (memoryContext ? await memoryContext().catch(() => undefined) : memoryFrom(vault)) : undefined;
+  const memory = config.capabilities?.memory ? (memoryContext ? await memoryContext(query).catch(() => undefined) : memoryFrom(vault)) : undefined;
   const notes = loadNotesContext(config);
   let name = '';
   let context: string | undefined;

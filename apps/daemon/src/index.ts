@@ -485,7 +485,7 @@ async function main(): Promise<void> {
     }),
   });
   const chatServer = createChatServer({
-    memoryContext: () => recall.memoryContext(),
+    memoryContext: query => recall.memoryContext(query),
     recall,
     recallContext: query => recallContext(recall, query),
     admission,
@@ -538,7 +538,7 @@ async function main(): Promise<void> {
   const roomClient = startRoomClient({
     desktopImport: (command) => desktopImporter.command(command),
     workspaceIO: (command) => editor.command(command),
-    memoryContext: () => recall.memoryContext(),
+    memoryContext: query => recall.memoryContext(query),
     recallService: recall,
     recall: query => recallContext(recall, query),
     admission,
@@ -587,7 +587,7 @@ async function main(): Promise<void> {
         ? (request, ctx) => {
             return runCodeTurn(request, {
               recall: (query, repoId) => recallContext(recall, query, repoId),
-              memoryContext: () => recall.memoryContext(),
+              memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
               uploadedFileContext: ids => files.context(ids),
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
