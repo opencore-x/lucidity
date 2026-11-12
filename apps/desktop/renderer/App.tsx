@@ -1243,7 +1243,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       key={message.id}
                       className={`message ${message.role}`}
                       aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
-                      title={message.at !== undefined ? new Date(message.at).toLocaleString() : undefined}
                     >
                       {!!message.images?.length && <MessageImages workspaceId={ws.id} images={message.images} />}
                       {message.text ? (
