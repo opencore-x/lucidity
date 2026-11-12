@@ -69,6 +69,17 @@ For local diagnostics, run the existing recipes on the Mac mini:
   including the Apple Silicon speech helper for publication.
 
 These commands do not publish or replace exact-candidate prerelease evidence.
+For interactive macOS testing, close the existing desktop normally so it saves
+drafts, then launch the built bundle through LaunchServices:
+`open -a "apps/desktop/release/<release-id>/Lucidity Code.app"`.
+Do not leave the user's desktop running as a detached child of the coding daemon.
+On 12 November, the same minimal Electron window produced about 10–12 frame
+callbacks/second when directly spawned from the agent, versus 100 when opened
+through LaunchServices on the Mac mini's 100 Hz display. The packaged workbench
+also reached 100 after relaunching this way. Disabling blur, transparency or the
+graphics backend did not resolve the directly spawned case. Direct launch smoke
+tests still check functionality, but do not establish interactive frame pacing.
+
 Keep required checks and receipts intact; offline runners or exhausted Actions
 credits must block promotion rather than turn required Mac checks into skips.
 Existing remote branches keep their old workflows until this change reaches
