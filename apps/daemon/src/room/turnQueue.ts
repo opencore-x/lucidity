@@ -175,8 +175,12 @@ export class DurableTurnQueue {
         this.deps.sendRaw(frame);
       return;
     }
-    if (this.deps.logs.read(request.id).exists)
-      throw new Error('This request was already submitted.');
+    if (this.deps.logs.read(request.id).exists) {
+      if (!this.deps.logs.runtime.command(request.id)) throw new Error('This request was already submitted.');
+      const receipt = this.deps.logs.runtime.accept(request);
+      for (const frame of receipt.frames) this.deps.sendRaw(frame);
+      return;
+    }
     if (
       [...this.entries.values()].filter((e) => this.owns(e.request.id))
         .length >= 100

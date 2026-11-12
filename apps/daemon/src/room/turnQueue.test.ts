@@ -486,3 +486,17 @@ test('uploaded file references survive restart and cannot be stripped by text-on
     assert.deepEqual(f.calls.find(call => call.id === b.id)?.uploadedFiles, b.uploadedFiles);
   } finally { gate.resolve(); f.close(); }
 });
+
+test('a replay with a durable receipt but no queue entry never executes again', () => {
+  const f = fixture();
+  try {
+    const req = request();
+    f.logs.runtime.accept(req);
+    f.logs.append(req.id, { requestId: req.id, type: 'done', text: 'Already finished' });
+    const q = f.create(); q.enqueue(req);
+    assert.equal(f.calls.length, 0);
+    assert.ok(f.received.some(frame => frame.requestId === req.id && frame.type === 'accepted'));
+    assert.ok(f.received.some(frame => frame.requestId === req.id && frame.type === 'done'));
+    assert.throws(() => q.enqueue({ ...req, prompt: 'Different work' }), /different input/);
+  } finally { f.close(); }
+});

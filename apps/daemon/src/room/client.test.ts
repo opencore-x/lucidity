@@ -20,6 +20,7 @@ import { AutomationStore } from '../automations/store.js';
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { DurableTurnQueue } from './turnQueue.js';
+import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -37,6 +38,28 @@ function tmpStore() {
 // Valid uuidv7 ids (version nibble 7, variant nibble 8) so HarnessRequestSchema accepts them.
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+test('durable delivery rejects a cleared conversation but replays an already accepted request', async () => {
+  const logs = tmpStore();
+  const { deps, sent } = harness({}, logs);
+  const queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), sendRaw: frame => sent.push(frame),
+    execute: async () => assert.fail('Receipt recovery must not execute a message') });
+  queue.stop(); deps.turnQueue = queue;
+  let revision = '1';
+  deps.workspaces = { editorWorkspace: () => ({ revision }) } as unknown as WorkspaceRegistry;
+  const request = { id: rid(1410), kind: 'code', repoId: 'repo', mode: 'in-place', prompt: 'Keep one message',
+    queue: true, stream: true, expectedConversationRevision: '0' };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.match((sent.at(-1) as any).message, /conversation changed/);
+  assert.equal(logs.runtime.command(request.id), undefined, 'a stale message is never accepted');
+  revision = '0'; await dispatchRequest(JSON.stringify(request), deps);
+  assert.ok(logs.runtime.command(request.id));
+  const before = logs.read(request.id).frames.length;
+  revision = '1'; sent.length = 0;
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.equal((sent[0] as any).type, 'accepted');
+  assert.equal(logs.read(request.id).frames.length, before, 'duplicate recovery only replays its receipt');
+});
 
 test('queued draft requests return original attachments without cancelling or running a turn', async () => {
   const { deps, sent } = harness({});

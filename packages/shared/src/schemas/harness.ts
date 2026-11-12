@@ -159,6 +159,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
    *  and this turn — so the daemon rejects the turn when reality disagrees, rather than
    *  committing onto a branch nobody was shown. Absent → no check. */
   expectedBranch: z.string().optional(),
+  expectedConversationRevision: z.string().optional(),
 }).refine(request => (request.images?.length ?? 0) + (request.files?.length ?? 0) + (request.uploadedFiles?.length ?? 0) <= FILE_MAX_COUNT, {
   message: 'Attach up to six files, photos, or video previews in one message.',
 });

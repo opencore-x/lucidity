@@ -54,6 +54,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       'queue-control',
       'queue-draft',
       'queue-status',
+      'durable-delivery',
       'provider-handoff',
       'provider-fallback',
       'incident',

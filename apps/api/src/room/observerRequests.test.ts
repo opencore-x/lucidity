@@ -26,3 +26,7 @@ test('observing editor files and terminal output never starts a shell or changes
     'runSettings', 'terminalOpen', 'terminalWrite', 'terminalResize', 'terminalRestart', 'run', 'stopRun', 'shellStart', 'shellStop', 'unknown'])
     assert.equal(observerMaySend({ kind: 'workspace-io', command: { operation: { action } } }), false, action);
 });
+
+test('delivery receipt lookup is a read-only observer action', () => {
+  assert.equal(observerMaySend({ kind: 'workspaces', command: { action: 'delivery-status' } }), true);
+});

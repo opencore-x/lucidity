@@ -612,6 +612,11 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     try {
       if (!deps.turnQueue)
         throw new Error('Update Lucidity on your computer to queue messages.');
+      if (req.kind === 'code' && req.expectedConversationRevision !== undefined && !deps.turnLogs.runtime.command(req.id)) {
+        const workspace = deps.workspaces?.editorWorkspace({ repoId: req.repoId, workerId: req.workerId, checkout: req.mode === 'in-place' }, true);
+        if (!workspace || workspace.revision !== req.expectedConversationRevision)
+          throw new Error('This conversation changed before your message arrived. Remove the saved message and send it in the current conversation.');
+      }
       deps.turnQueue.enqueue(req);
     } catch (error) {
       send({

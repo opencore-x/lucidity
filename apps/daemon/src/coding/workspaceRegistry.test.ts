@@ -628,3 +628,21 @@ test('message images survive history and steering without embedding bytes in his
     await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0 }), /cleared/);
   } finally { f.close(); }
 });
+
+test('delivery lookup distinguishes missing messages from durable receipts and validates conversation scope', async () => {
+  const f = fixture();
+  try {
+    const id = uuidv7(), scope = { action: 'delivery-status' as const, repoId: 'repo', checkout: true, requestId: id };
+    assert.deepEqual((await f.registry.command(scope)).delivery, { requestId: id, state: 'missing', revision: '0' });
+    f.store.accept({ id, kind: 'code', senderKind: 'human', repoId: 'repo', mode: 'in-place', prompt: 'Work', stream: true, queue: true });
+    assert.equal((await f.registry.command(scope)).delivery?.state, 'accepted');
+    f.store.append(id, { type: 'done', text: 'Finished' });
+    await f.registry.command({ action: 'clear-history', repoId: 'repo', checkout: true }, 'new-revision');
+    assert.equal((await f.registry.command(scope)).delivery?.state, 'accepted');
+    const other = uuidv7();
+    f.store.accept({ id: other, kind: 'code', senderKind: 'human', repoId: 'other', mode: 'in-place', prompt: 'Private', stream: true });
+    await assert.rejects(f.registry.command({ ...scope, requestId: other }), /another conversation/);
+    const unknown = uuidv7(); f.store.append(unknown, { type: 'done', text: 'Legacy result' });
+    assert.equal((await f.registry.command({ ...scope, requestId: unknown })).delivery?.state, 'unavailable');
+  } finally { f.close(); }
+});

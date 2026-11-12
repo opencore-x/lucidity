@@ -699,6 +699,16 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'delivery-status') {
+      if (!command.repoId || !command.requestId) throw new Error('Select a conversation and message.');
+      const scope = { repoId: command.repoId, workerId: command.workerId, checkout: command.checkout };
+      const workspace = this.editorWorkspace(scope, true);
+      const saved = this.store.command(command.requestId);
+      if (saved && (saved.kind !== 'code' || saved.repoId !== command.repoId || saved.workerId !== command.workerId ||
+          (saved.mode === 'in-place') !== !!command.checkout)) throw new Error('This message belongs to another conversation.');
+      const state = saved ? 'accepted' : this.store.status(command.requestId).exists ? 'unavailable' : 'missing';
+      return { workers: [], delivery: { requestId: command.requestId, state, revision: workspace.revision } };
+    }
     if (command.action === 'message-image') return this.messageImage(command);
     if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);
