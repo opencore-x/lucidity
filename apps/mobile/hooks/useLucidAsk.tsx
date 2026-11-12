@@ -1,3 +1,4 @@
+import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
 import { restoreVideoDraft } from '@/lib/videoDraft';
 import { withArtifact, type Artifact } from '@lucidity/shared';
@@ -63,6 +64,9 @@ export interface AskMessage {
    *  export) need to know it exists. */
   role: 'user' | 'lucid' | 'notice';
   text: string;
+  compacting?: boolean;
+  startedAt?: number;
+  finishedAt?: number;
   /** App context carried with a Fast AI request, retained for retries and provider switches. */
   handoffContext?: string;
   /** Accepted live correction, anchored to the response as it looked when picked up. */
@@ -145,7 +149,7 @@ const IMAGE_ONLY_CODE_PROMPT = 'Inspect the attachments.';
 function splitImages(images?: ComposerImage[]) {
   if (!images?.length) return { wire: undefined, echo: undefined };
   return {
-    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64, video: i.video, file: i.file })),
+    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64, video: i.video, file: i.file, upload: i.upload })),
     echo: images.map(attachmentEcho),
   };
 }
@@ -634,7 +638,18 @@ function useLucidAskState() {
         patch((m) => appendTurnDeltas(m, chunks, prep));
       };
 
+      let timing: import('@lucidity/shared').TurnTiming = {};
       return {
+        onTiming: frame => {
+          const next = applyTurnTiming(timing, frame);
+          if (next === timing) return;
+          timing = next;
+          patch(m => applyTurnTiming(m, frame));
+        },
+        onCompaction: (phase, seq) => {
+          flush();
+          patch(m => ({ ...m, compacting: phase === 'start', state: 'streaming', lastSeq: seq ?? m.lastSeq }));
+        },
         onQueueState: (state, seq, held) => {
           if (state === 'running') runningRef.current[session] = lucidId;
           patch((m) => ({

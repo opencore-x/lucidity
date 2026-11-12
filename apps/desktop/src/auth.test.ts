@@ -26,6 +26,7 @@ async function fixture() {
   let approved = false, cancelled = false, failCancel = false, begins = 0;
   let hashes: { secretHash: string; keyHash: string };
   const browser: string[] = [];
+  let profileResponse: (() => Promise<Response>) | undefined;
   const hash = (value: string) => createHash('sha256').update(value).digest('hex');
   const request: typeof fetch = async (url, options) => {
     const route = new URL(String(url)).pathname;
@@ -55,6 +56,7 @@ async function fixture() {
     }
     assert.equal(route, '/api/users/me');
     assert.equal(hash(new Headers(options?.headers).get('Authorization')!.slice(7)), hashes.keyHash);
+    if (profileResponse) return profileResponse();
     return Response.json({ id: accountId, name: 'Fixture', email: 'fixture@example.com' });
   };
   const clients: DesktopAuth[] = [];
@@ -65,6 +67,7 @@ async function fixture() {
     clients.push(auth); return auth;
   };
   return { directory, browser, make, encryption, accountId,
+    profile: (response: () => Promise<Response>) => { profileResponse = response; },
     approve: () => { approved = true; }, failCancel: (fail: boolean) => { failCancel = fail; },
     begins: () => begins, cancelled: () => cancelled,
     close: async () => { for (const auth of clients) auth.close(); await rm(directory, { recursive: true, force: true }); },
@@ -95,6 +98,44 @@ test('browser approval survives restart, encrypts credentials, and revokes on si
     await reopened.signOut();
     assert.equal(f.cancelled(), true);
     assert.equal(reopened.view.status, 'signed-out');
+    await assert.rejects(readFile(path.join(f.directory, 'desktop-account.enc')), { code: 'ENOENT' });
+  } finally { await f.close(); }
+});
+
+test('existing sign-ins refresh and cache profile photos without losing offline access', async () => {
+  const f = await fixture();
+  try {
+    const auth = f.make(); await auth.load(); await auth.begin(); f.approve(); await auth.checkApproval();
+    const account = { id: f.accountId, name: 'Fixture', email: 'fixture@example.com', avatarUrl: 'https://img.clerk.com/photo' };
+    f.profile(async () => Response.json(account));
+    const reopened = f.make(); await reopened.load();
+    assert.equal(reopened.view.account?.avatarUrl, account.avatarUrl);
+    f.profile(async () => { throw Error('Offline'); });
+    const offline = f.make(); await offline.load();
+    assert.equal(offline.view.status, 'signed-in');
+    assert.equal(offline.view.account?.avatarUrl, account.avatarUrl);
+    assert.equal(offline.view.error, undefined);
+    f.profile(async () => Response.json({ ...account, id: randomUUID(), name: 'Other' }));
+    await offline.refreshAccount();
+    assert.equal(offline.view.account?.name, 'Fixture');
+    f.profile(async () => Response.json({ ...account, avatarUrl: null }));
+    await offline.refreshAccount();
+    assert.equal(offline.view.account?.avatarUrl, null);
+  } finally { await f.close(); }
+});
+
+test('a delayed profile refresh cannot restore an account after sign out', async () => {
+  const f = await fixture();
+  let release!: (value: Response) => void;
+  try {
+    const auth = f.make(); await auth.load(); await auth.begin(); f.approve(); await auth.checkApproval();
+    f.profile(() => new Promise(resolve => { release = resolve; }));
+    const refresh = auth.refreshAccount();
+    await auth.signOut();
+    release(Response.json({ id: f.accountId, name: 'Late', email: 'fixture@example.com', avatarUrl: 'https://img.clerk.com/photo' }));
+    await refresh;
+    assert.equal(auth.view.status, 'signed-out');
+    assert.equal(auth.view.account, undefined);
     await assert.rejects(readFile(path.join(f.directory, 'desktop-account.enc')), { code: 'ENOENT' });
   } finally { await f.close(); }
 });

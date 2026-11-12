@@ -1176,3 +1176,21 @@ test('isolated shared requests retain the complete explicit MCP catalog without 
     } finally { await executor.dispose(); }
   }
 });
+
+test('automatic compaction reports its lifecycle only for the current Codex turn', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const events = [];
+  let sent = false;
+  for await (const event of executor.runStream({ requestId: 'compaction-status', userPrompt: 'Continue' })) {
+    events.push(event);
+    if (event.type !== 'delta' || sent) continue;
+    sent = true;
+    for (const turnId of ['other', 'turn']) for (const method of ['item/started', 'item/completed'])
+      connection.events.push({ method, params: { threadId: 'thread', turnId, item: { type: 'contextCompaction', id: 'compact' } } });
+    await executor.steer('compaction-status', 'finish');
+  }
+  assert.deepEqual(events.filter(e => e.type === 'compaction'), [
+    { type: 'compaction', phase: 'start' }, { type: 'compaction', phase: 'end' },
+  ]);
+});

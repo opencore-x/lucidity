@@ -77,8 +77,6 @@ app.on('second-instance', () => {
 });
 const rendererMethods = new Set([
   'windowState',
-  'legacyList',
-  'legacyImport',
   'commit',
   'push',
   'pullRequest',

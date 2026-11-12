@@ -216,11 +216,13 @@ test('model discovery metadata survives the shared wire parser', () => {
 
 
 test('steering carries bounded image inputs without dropping them during parsing', () => {
-  const image = { mediaType: 'image/png', dataBase64: 'aGVsbG8=' };
+  const image = { name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' };
   const request = { id: ID, kind: 'steer', targetId: ID2, prompt: 'Look here', images: [image] };
   const parsed = HarnessRequestSchema.parse(request);
   assert.equal(parsed.kind, 'steer');
   assert.deepEqual(parsed.kind === 'steer' && parsed.images, [image]);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, name: undefined }] }).success, true);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, name: 'x'.repeat(256) }] }).success, false);
   assert.equal(HarnessRequestSchema.safeParse({ ...request, images: Array(7).fill(image) }).success, false);
   assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, mediaType: 'text/plain' }] }).success, false);
   assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, dataBase64: '' }] }).success, false);

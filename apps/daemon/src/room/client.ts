@@ -1,5 +1,6 @@
+import type { FileStore } from '../files/store.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
-import type { HarnessFile, WorkspaceIOCommand, WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
+import type { HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
@@ -102,6 +103,8 @@ const STREAM_EVENT_TYPES = new Set([
 
 export type CodeHandler = (
   req: {
+    senderKind?: 'human' | 'agent';
+    agentMessage?: import('@lucidity/shared').AgentMessage;
     recoveryOf?: string;
     id: string;
     repoId: string;
@@ -136,11 +139,11 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
-  desktopImport?: (command: WorkspaceCommand) => Promise<WorkspaceSnapshot>;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   recallService?: RecallBackend;
   admission?: WorkAdmission;
   videos?: VideoStore;
+  files?: FileStore;
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
@@ -221,7 +224,7 @@ function sendStreamEvent(
     send({ type: 'session', requestId, sessionId: ev.sessionId });
   else if (ev.type === 'delta')
     send({ type: 'delta', requestId, text: ev.text });
-  else if (ev.type === 'tool_call' || ev.type === 'artifact')
+  else if (ev.type === 'tool_call' || ev.type === 'artifact' || ev.type === 'compaction')
     send({ ...ev, requestId });
   else
     send({
@@ -486,6 +489,15 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     if (req.kind === 'steer' && result.accepted)
       deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, req.images, req.imageOnly);
     send({ kind: 'control', requestId: req.id, ...result });
+    return;
+  }
+  if (req.kind === 'file-upload') {
+    try {
+      if (!deps.files) throw new Error('Update Lucidity on your computer to upload files.');
+      send({ kind: 'file-upload', requestId: req.id, receipt: await deps.files.command(req.command) });
+    } catch (error) {
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.' });
+    }
     return;
   }
   if (req.kind === 'video-upload') {
@@ -796,11 +808,6 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.workspaceIO) throw new Error('Update Lucidity on your paired computer to use desktop workspace tools.');
       send({ requestId: req.id, kind: 'workspace-io', result: await deps.workspaceIO(req.command) });
     } else if (req.kind === 'workspaces') {
-      if (req.command.action === 'desktop-import' || req.command.action === 'desktop-import-list') {
-        if (!deps.desktopImport || req.senderKind !== 'human') throw new Error('Desktop import requires an updated computer and a human client.');
-        send({ requestId: req.id, kind: 'workspaces', snapshot: await deps.desktopImport(req.command) });
-        return;
-      }
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'continue-run') {
         if (!deps.turnQueue) throw new Error('The computer queue is unavailable.');
@@ -891,10 +898,12 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         deps.codeHandler!(
           {
             id: req.id,
+            ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
             images: req.images,
             ...(req.files?.length ? { files: req.files } : {}),
+            ...(req.uploadedFiles?.length ? { uploadedFiles: req.uploadedFiles } : {}),
             ...(req.videos?.length ? { videos: req.videos } : {}),
             resume: req.resume,
             provider: req.provider,
@@ -935,7 +944,6 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
-  desktopImport?: (command: WorkspaceCommand) => Promise<WorkspaceSnapshot>;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
@@ -943,6 +951,7 @@ export interface RoomClientOptions {
   updateReadiness?: { version: string; changed: (ready: boolean) => void };
   admission?: WorkAdmission;
   videos?: VideoStore;
+  files?: FileStore;
   workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
   capturesDir?: string;
@@ -989,6 +998,7 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
+  enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   stop(): void;
   drain(): Promise<void>;
   /**
@@ -1272,7 +1282,6 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       turnLogs,
       workspaces: opts.workspaces,
       workspaceIO: opts.workspaceIO,
-      desktopImport: opts.desktopImport,
       recallService: opts.recallService,
       signal,
       codeHandler: codeHandler ? (request, context) => {
@@ -1295,6 +1304,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       getConfig,
       speech: opts.speech,
       videos: opts.videos,
+      files: opts.files,
       captures,
       automations: opts.automations,
       setConfig: setConfig
@@ -1518,7 +1528,13 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop, push: sendRaw, pushRepos, async drain() {
+  return { stop, push: sendRaw, pushRepos, enqueueCode(request) {
+    if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
+    const parsed = HarnessRequestSchema.parse(request);
+    if (parsed.kind !== 'code' || !parsed.agentMessage || parsed.senderKind !== 'agent')
+      throw new Error('Expected an attributed Code agent message.');
+    durableQueue!.enqueue(parsed);
+  }, async drain() {
     while (pendingRequests.size) await Promise.allSettled(pendingRequests);
     await executionLanes.drain();
   } };

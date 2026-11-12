@@ -37,6 +37,6 @@ export async function prepareComposerImage(file: File): Promise<ComposerImage> {
       dataBase64 = canvas.toDataURL(mediaType, 0.85).split(',')[1];
     }
     if (!dataBase64 || dataBase64.length > MAX_BASE64) throw new Error(`${file.name} is too large to attach.`);
-    return { id: crypto.randomUUID(), name: file.name, mediaType, dataBase64 };
+    return { id: crypto.randomUUID(), name: file.name.slice(0, 255) || 'Image', mediaType, dataBase64 };
   } finally { bitmap.close(); }
 }

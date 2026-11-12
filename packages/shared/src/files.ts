@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Documents travel with the durable turn, bounded like the existing inline image payloads. */
-export const FILE_MAX_BYTES = 3 * 1024 * 1024;
+export const FILE_MAX_BYTES = 10 * 1024 * 1024;
 export const FILE_MAX_COUNT = 6;
 export const HarnessFileSchema = z.object({
   name: z

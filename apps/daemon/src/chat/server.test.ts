@@ -53,6 +53,34 @@ function deferred() {
   return { promise, resolve };
 }
 
+test('agent HTTP requires local token and current account, preserves admission and suppresses stale responses', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agents-http-'));
+  const config = { vaultPath: root, apiUrl: 'https://fixture.invalid', apiKey: 'key' } as DaemonConfig;
+  const admission = new WorkAdmission(); admission.resume();
+  let calls = 0, changeAccount = false;
+  const server = createChatServer({ config, token: 'token', admission,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    agents: { command: async input => { calls++; if (changeAccount) config.apiKey = 'new'; return { input, status: 'queued' }; } },
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(root, { recursive: true, force: true }); });
+  const owner = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+  const send = (headers = {}) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/agents`, {
+    method: 'POST', headers: { Authorization: 'Bearer token', 'X-Lucidity-Account': owner, ...headers },
+    body: JSON.stringify({ action: 'send', message: 'Review' }),
+  });
+  assert.equal((await send({ Authorization: 'Bearer bad' })).status, 401);
+  assert.equal((await send({ 'X-Lucidity-Account': 'other' })).status, 403);
+  assert.equal((await send({ Origin: 'https://other.invalid' })).status, 403);
+  assert.equal(calls, 0);
+  const response = await send(); assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal((await response.json() as any).status, 'queued'); assert.equal(calls, 1);
+  await admission.pause(); assert.equal((await send()).status, 400); assert.equal(calls, 1);
+  admission.resume(); changeAccount = true;
+  const changed = await send(); assert.equal(changed.status, 400);
+  assert.match(await changed.text(), /account changed/);
+});
+
 test('recall HTTP authenticates account and token and bounds exact source reads', async t => {
   const root = mkdtempSync(join(tmpdir(), 'recall-http-'));
   const store = new RuntimeStore(join(root, 'runtime.sqlite'));

@@ -23,8 +23,10 @@ import { loadAskContext } from '../room/context.js';
 import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
+import type { AgentMessages } from '../coding/agentMessages.js';
 
 export interface ChatServerDeps {
+  agents?: Pick<AgentMessages, 'command'>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallContext?: (query: string) => Promise<string | undefined>;
   recall?: RecallBackend;
@@ -94,7 +96,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read'].includes(req.url ?? '')
+      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/agents'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -103,6 +105,29 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (req.headers['authorization'] !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.url === '/agents') {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      const account = () => createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+      const owner = account();
+      if (req.headers.origin || req.headers['x-lucidity-account'] !== owner) {
+        res.writeHead(403); res.end(JSON.stringify({ error: 'Agent messaging belongs to another account or client.' })); return;
+      }
+      if (!deps.agents) { res.writeHead(503); res.end(JSON.stringify({ error: 'Agent messaging is unavailable on this computer.' })); return; }
+      try {
+        const input = JSON.parse(await readBody(req));
+        const execute = () => {
+          if (owner !== account()) throw new Error('The account changed. Reconnect before sending.');
+          return deps.agents!.command(input);
+        };
+        const result = deps.admission ? await deps.admission.run(execute) : await execute();
+        if (owner !== account()) throw new Error('The account changed. Reconnect before reading the reply.');
+        res.writeHead(200); res.end(JSON.stringify(result));
+      } catch (error) {
+        res.writeHead(400); res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid agent message.' }));
+      }
       return;
     }
     if (req.url === '/editor/read') {
@@ -252,7 +277,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
             if (ev.type === 'session')
               send({ type: 'session', sessionId: ev.sessionId });
             else if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
-            else if (ev.type === 'artifact') send(ev);
+            else if (ev.type === 'artifact' || ev.type === 'compaction') send(ev);
             else if (ev.type === 'tool_call')
               send({ type: 'tool_call', name: ev.name, phase: ev.phase });
             else

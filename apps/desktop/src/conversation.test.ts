@@ -180,3 +180,37 @@ test('image-only messages show attachments without generated text before and aft
   assert.equal(correction.text, '');
   assert.deepEqual(correction.images, [{ requestId: first, steeringId: second, index: 0 }]);
 });
+
+test('compaction is projected for a running turn and never left on a finished reply', () => {
+  const frames = [{ seq: 1, type: 'queue_state', state: 'running' }, { seq: 2, type: 'compaction', phase: 'start' }];
+  assert.equal(conversationView('workspace', [run(frames)]).messages.at(-1)?.compacting, true);
+  assert.equal(conversationView('workspace', [run([...frames, { seq: 3, type: 'compaction', phase: 'end' }])]).messages.at(-1)?.compacting, false);
+  assert.equal(conversationView('workspace', [run([...frames, { seq: 3, type: 'done', text: 'Done' }], true)]).messages.at(-1)?.compacting, false);
+});
+
+test('switching conversations rebuilds the original start and final duration from saved frames', () => {
+  const frames = [
+    { seq: 1, type: 'queue_state', state: 'queued', at: 1_000 },
+    { seq: 2, type: 'queue_state', state: 'running', at: 10_000 },
+    { seq: 3, type: 'compaction', phase: 'start', at: 20_000 },
+  ];
+  for (let visit = 0; visit < 2; visit++)
+    assert.equal(conversationView('workspace', [run(frames)]).messages.at(-1)?.startedAt, 10_000);
+  const reply = conversationView('workspace', [run([...frames, { seq: 4, type: 'done', text: 'Done', at: 70_000 }], true)]).messages.at(-1)!;
+  assert.equal(reply.startedAt, 10_000);
+  assert.equal(reply.finishedAt, 70_000);
+});
+
+
+test('attachment filenames survive live, reloaded and steering messages without image bytes', () => {
+  const image = { name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
+  const live = { ...run([], false), submittedWhileIdle: true, images: [image] };
+  assert.equal(conversationView('workspace', [live]).messages[0].images?.[0].name, image.name);
+  const saved = { ...run([{ seq: 1, type: 'done', text: 'Seen' }], true), imageCount: 2, imageNames: [image.name, null] };
+  const restored = conversationView('workspace', [saved]).messages[0].images!;
+  assert.equal(restored[0].name, image.name);
+  assert.equal(restored[0].dataUrl, undefined);
+  assert.equal(restored[1].name, undefined, 'legacy unnamed attachments keep a neutral fallback');
+  const steering = conversationView('workspace', [{ ...saved, steering: [{ id: second, prompt: 'Look', imageCount: 1, imageNames: ['Correction.png'] }] }]);
+  assert.equal(steering.messages.find(message => message.id === `${second}:user`)?.images?.[0].name, 'Correction.png');
+});

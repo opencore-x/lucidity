@@ -37,6 +37,8 @@ When delivering screenshots, PDFs, images or other generated files, use the Luci
 When the user explicitly asks to archive or delete a worktree, use Lucidity get_worktrees to match this checkout, then manage_worktree. Never remove its folder or Git worktree manually. The daemon waits for active and queued work to finish and updates the app. A waiting receipt is not completion: finish your reply so the operation can proceed. Only force deletion after the user approves losing the reported unmerged work.`;
 
 export interface CodeTurnRequest {
+  senderKind?: 'human' | 'agent';
+  agentMessage?: import('@lucidity/shared').AgentMessage;
   recoveryOf?: string;
   id: string;
   repoId: string;
@@ -45,6 +47,7 @@ export interface CodeTurnRequest {
   images?: HarnessImage[];
   videos?: string[];
   files?: HarnessFile[];
+  uploadedFiles?: string[];
   /** Claude Code session id to continue this repo session (conversation + files). */
   resume?: string;
   /** New session on this provider instead of the configured one. Ignored with `resume`. */
@@ -62,11 +65,13 @@ export interface CodeTurnRequest {
 }
 
 export interface RunCodeTurnDeps {
+  agentSourceId?: () => string | undefined;
   recoveryContext?: (requestId: string) => RunReview | undefined;
   recall?: (query: string, repoId: string) => Promise<string | undefined>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
   progress?: CodingProgressChecks;
   fileContext?: (files: HarnessFile[]) => Promise<string>;
+  uploadedFileContext?: (ids: string[]) => Promise<string>;
   videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string>;
   prepareWorkspace?: (request: CodeTurnRequest) => Promise<Workspace>;
   repos: RepoEntry[];
@@ -186,7 +191,7 @@ export async function runCodeTurn(
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
     } else if (ev.type === 'delta') {
       send({ type: 'delta', requestId: req.id, text: ev.text });
-    } else if (ev.type === 'tool_call' || ev.type === 'artifact') {
+    } else if (ev.type === 'tool_call' || ev.type === 'artifact' || ev.type === 'compaction') {
       send({
         ...ev,
         requestId: req.id,
@@ -225,6 +230,9 @@ export async function runCodeTurn(
     req.videos?.length
       ? await (deps.videoContext ? deps.videoContext(req.videos, signal) : Promise.reject(new Error('Video attachments are unavailable.')))
       : '',
+    req.uploadedFiles?.length
+      ? await (deps.uploadedFileContext ? deps.uploadedFileContext(req.uploadedFiles) : Promise.reject(new Error('File uploads are unavailable. Update the computer.')))
+      : '',
     req.files?.length ? await (deps.fileContext ?? fileContext)(req.files) : '',
   ].filter(Boolean).join('\n\n');
   let prompt =
@@ -243,7 +251,7 @@ export async function runCodeTurn(
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}\n\nUser request:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}\n\n${req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
@@ -256,7 +264,7 @@ export async function runCodeTurn(
       cwd: ws.path,
       env: ws.env,
       permissionMode: review ? 'plan' : 'auto',
-      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId) : undefined }),
+      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId, deps.agentSourceId?.()) : undefined }),
       model,
       effort,
       modelPreferences: deps.modelPreferences,

@@ -361,6 +361,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     let hadAmbientTasks = false;
     let commandOutput = '';
     let compacted = false;
+    let compacting = false;
     let cleared = false;
     let commandName = command?.name;
     let active: Query | undefined;
@@ -456,8 +457,20 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           commandOutput += event.content;
           yield { type: 'delta', text: event.content };
         }
-        if (event.type === 'system' && event.subtype === 'compact_boundary')
+        if (event.type === 'system' && event.subtype === 'status') {
+          const active = event.status === 'compacting';
+          if (active !== compacting) {
+            compacting = active;
+            yield { type: 'compaction', phase: active ? 'start' : 'end' };
+          }
+        }
+        if (event.type === 'system' && event.subtype === 'compact_boundary') {
           compacted = true;
+          if (compacting) {
+            compacting = false;
+            yield { type: 'compaction', phase: 'end' };
+          }
+        }
         if (event.type === 'conversation_reset') cleared = true;
         if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
         if (event.type === 'stream_event') {

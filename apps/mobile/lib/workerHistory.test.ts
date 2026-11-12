@@ -252,3 +252,25 @@ test('progress notices update separately from model text and survive history rec
   assert.deepEqual(completed[1].progress, progress);
   assert.equal(completed[1].text, 'Built');
 });
+
+test('history restores active compaction and clears it when the turn finishes', () => {
+  const run = { requestId: 'turn', prompt: 'Continue', terminated: false, frames: [
+    { seq: 1, type: 'queue_state', state: 'running' },
+    { seq: 2, type: 'compaction', phase: 'start' },
+  ] };
+  assert.equal(workerRunMessages(run).at(-1)?.compacting, true);
+  assert.equal(workerRunMessages({ ...run, frames: [...run.frames, { seq: 3, type: 'compaction', phase: 'end' }] }).at(-1)?.compacting, false);
+  assert.equal(workerRunMessages({ ...run, terminated: true, frames: [...run.frames, { seq: 3, type: 'done', text: 'Done' }] }).at(-1)?.compacting, false);
+});
+
+test('history restores execution timing including compaction and the saved final duration', () => {
+  const frames = [
+    { seq: 1, type: 'queue_state', state: 'queued', at: 1_000 },
+    { seq: 2, type: 'queue_state', state: 'running', at: 10_000 },
+    { seq: 3, type: 'compaction', phase: 'start', at: 20_000 },
+    { seq: 4, type: 'done', text: 'Done', at: 70_000 },
+  ];
+  const reply = workerRunMessages({ requestId: 'turn', prompt: 'Continue', terminated: true, frames }).at(-1)!;
+  assert.equal(reply.startedAt, 10_000);
+  assert.equal(reply.finishedAt, 70_000);
+});

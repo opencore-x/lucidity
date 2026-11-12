@@ -18,6 +18,9 @@ let rejectSend = false;
 let holdAcceptance = false, confirmSend;
 let holdStartup = false, startSend;
 const sent = [], attempted = [];
+const modelRequests = [], modelPreferences = new Map();
+let fileReads = 0;
+const fixtureFiles = ['LICENSE', 'apps/mobile/LICENSE', 'apps/web/LICENSE', 'docs/License notes.md', 'src/index.ts'];
 const tableFixture = [
   'Markdown rendering fixture.',
   '',
@@ -61,6 +64,12 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
+  if (request.kind === 'workspace-io') {
+    if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, truncated: false } }; }
+    if (request.command.operation.action === 'info') return { kind: 'workspace-io', result: { path: '/fixture/repo', runCommand: '' } };
+  }
+  if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
+    resolve: models => resolve({ kind: 'models', provider: request.provider, models }), reject }));
   if (request.kind === 'steer') {
     steers.push(request);
     if (holdSteer) await new Promise(resolve => { confirmSteer = resolve; });
@@ -80,6 +89,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
+    if (request.command.action === 'save-model-settings') modelPreferences.set(request.command.provider, request.command.modelPreferences);
+    if (['model-settings', 'save-model-settings'].includes(request.command.action))
+      return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
     if (request.command.action === 'message-image') {
       imageReads++;
       assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
@@ -144,6 +156,8 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  assert.equal(await evaluate(`document.querySelectorAll('.message-entering').length`), 0, 'initial history stays still');
+  await evaluate(`window.messageEntrances = 0; document.addEventListener('animationstart', event => { if (event.animationName === 'message-enter') window.messageEntrances++; });`);
   // A first-ever image-only Enter send must clear its inline decorator too.
   await evaluate(`(() => {
     const canvas = document.createElement('canvas'); canvas.width = 40; canvas.height = 40;
@@ -158,19 +172,30 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await until(() => sent.length === 1);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
-  await until(() => evaluate(`!!document.querySelector('.message.user .message-images img')`));
+  await until(() => evaluate(`!!document.querySelector('.message.user .message-image-open:not(:disabled)')`));
+  await until(() => evaluate(`window.messageEntrances === 1`));
+  await until(() => evaluate(`!document.querySelector('.message-entering')`));
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
-  await evaluate(`document.querySelector('.message-image-open').click()`);
+  assert.equal(await evaluate(`document.querySelector('.message-image-name').textContent`), 'First screenshot.png');
+  assert.equal(await evaluate(`document.querySelectorAll('.message-images img').length`), 0, 'sent images use filename chips, not thumbnails');
+  await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight - e.scrollTop - e.clientHeight < 1; })()`));
+  const sentImagePoint = await evaluate(`(() => { const r = document.querySelector('.message-image-open').getBoundingClientRect(); return { x:r.x+r.width/2, y:r.y+r.height/2 }; })()`);
+  await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...sentImagePoint });
+  await until(() => evaluate(`!!document.querySelector('.image-hover-preview')`));
+  await call('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', clickCount:1, ...sentImagePoint });
+  await call('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...sentImagePoint });
+  await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
   await until(() => evaluate(`!!document.querySelector('.message-image-modal img')`));
   await evaluate(`document.querySelector('.message-image-modal [aria-label="Close dialog"]').click()`);
   historyImage = sent[0].images[0];
   queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: sent[0].prompt,
-    imageCount: 1, imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
+    imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
   await workbench.refresh();
   await until(() => evaluate(`document.querySelectorAll('.message-image').length === 2`));
   await evaluate(`document.querySelector('.message-image').scrollIntoView({ block: 'center' })`);
   await until(() => imageReads > 0);
-  await until(() => evaluate(`document.querySelectorAll('.message.user .message-images img').length === 2 && [...document.querySelectorAll('.message-images img')].every(image => image.naturalWidth > 0)`));
+  await until(() => evaluate(`document.querySelectorAll('.message.user .message-image-open:not(:disabled)').length === 2`));
+  assert.equal(await evaluate(`window.messageEntrances`), 1, 'history refresh cannot replay the entrance or animate older messages');
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
   sent.length = 0; attempted.length = 0;
   const markdown = await evaluate(`(() => {
@@ -289,6 +314,42 @@ try {
   await drop([screenshot]);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
   assert.equal(await evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`), 'Before [image]after', 'the chip occupies the cursor position');
+  const hover = async selector => {
+    const point = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  };
+  const leavePreview = () => call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await hover('.composer-image');
+  await leavePreview();
+  await evaluate(`new Promise(resolve => setTimeout(resolve, 250))`);
+  assert.equal(await evaluate(`!!document.querySelector('.image-hover-preview')`), false, 'passing over a chip does not leave a delayed preview');
+  await hover('.composer-image');
+  await until(() => evaluate(`!!document.querySelector('.image-hover-preview img')`));
+  const preview = await evaluate(`(() => {
+    const p = document.querySelector('.image-hover-preview'), r = p.getBoundingClientRect();
+    const chip = document.querySelector('.composer-image').getBoundingClientRect();
+    return { left:r.left, right:r.right, top:r.top, bottom:r.bottom, chipTop:chip.top,
+      width:innerWidth, height:innerHeight, animation:getComputedStyle(p).animationName,
+      focused:document.activeElement === document.querySelector('.composer-editor') };
+  })()`);
+  assert.ok(preview.left >= 0 && preview.right <= preview.width && preview.top >= 0 && preview.bottom <= preview.height);
+  assert.ok(preview.bottom <= preview.chipTop, 'composer preview floats above the chip');
+  assert.equal(preview.focused, true, 'hover never takes typing focus');
+  assert.equal(preview.animation, 'image-preview-open');
+  await evaluate(`Promise.all(document.querySelector('.image-hover-preview').getAnimations().map(animation => animation.finished))`);
+  await writeFile(path.join(output, 'attachment-hover.png'), Buffer.from((await call('Page.captureScreenshot', { format:'png' })).data, 'base64'));
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
+  await leavePreview();
+  await call('Emulation.setEmulatedMedia', { features: [{ name:'prefers-reduced-motion', value:'reduce' }] });
+  await hover('.composer-image');
+  await until(() => evaluate(`!!document.querySelector('.image-hover-preview')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.image-hover-preview')).animationName`), 'none');
+  await evaluate(`document.querySelector('.composer-editor').dispatchEvent(new Event('scroll'))`);
+  await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
+  await leavePreview();
+  await call('Emulation.setEmulatedMedia', { features: [] });
+  console.log('PASS: attachment hover previews fit the viewport, preserve focus, animate subtly, respect reduced motion and dismiss on exit, Escape or scroll.');
   await call('Input.insertText', {text:'new '});
   assert.equal((await measure()).draft, 'Before new after');
   await evaluate(`(() => { const node=document.querySelector('.composer-image-node'), parent=node.parentNode; window.getSelection().collapse(parent, [...parent.childNodes].indexOf(node)+1); })()`);
@@ -382,9 +443,10 @@ try {
   rejectSend = false;
   await evaluate(`document.querySelector('.send-button').click()`);
   await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.composer-editor').getAttribute('data-draft')`));
+  await until(() => sent.length === 1);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].prompt, draft);
-  assert.deepEqual(sent[0].images, [{ mediaType: 'image/png', dataBase64: imagePayload }]);
+  assert.deepEqual(sent[0].images, [{ name: path.basename(screenshot), mediaType: 'image/png', dataBase64: imagePayload }]);
   await drop([screenshot]);
   await until(() => evaluate(`Boolean(document.querySelector('.composer-image'))`));
   await evaluate(`document.querySelector('[aria-label="Remove Screenshot 2026-11-11 at 7.37.49 PM.png"]').click()`);
@@ -392,11 +454,16 @@ try {
   assert.equal((await measure()).disabled, true);
   await drop([screenshot]);
   await until(() => evaluate(`Boolean(document.querySelector('.composer-image'))`));
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const entrancesBeforeReducedMotion = await evaluate(`window.messageEntrances`);
   await evaluate(`document.querySelector('.send-button').click()`);
   await until(() => sent.length === 2);
   assert.equal(sent[1].prompt, 'Please look at the attached images.');
   assert.deepEqual(sent[1].images, sent[0].images);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  await until(() => evaluate(`!document.querySelector('.message-entering')`));
+  assert.equal(await evaluate(`window.messageEntrances`), entrancesBeforeReducedMotion, 'Reduce Motion sends without an entrance animation');
+  await call('Emulation.setEmulatedMedia', { features: [] });
   await quickOpenKey('z', 'KeyZ', 90, 4);
   assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'undo cannot resurrect a successfully sent image-only draft');
   await drop(Array(7).fill(screenshot));
@@ -432,7 +499,7 @@ try {
   const sendVisibleMs = await evaluate(`window.sendVisibleMs`);
   assert.ok(sendVisibleMs < 250, `pending message took ${sendVisibleMs}ms to appear`);
   assert.equal(sent.length, beforeSend + 1);
-  assert.equal((await measure()).draft, 'Show my message immediately', 'retain the draft until delivery is confirmed');
+  assert.equal((await measure()).draft, '', 'clear the composer before delivery is confirmed');
   assert.equal(await evaluate(`Boolean(document.querySelector('.send-button .lucide-arrow-up'))`), true, 'follow-ups keep the send arrow');
   assert.equal(await evaluate(`Boolean(document.querySelector('.queue'))`), false);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Stop agent"]'))`), false, 'sending does not expose Stop');
@@ -515,28 +582,30 @@ try {
   await until(() => evaluate(`document.body.textContent.includes('Fixture steering rejected')`));
   assert.equal((await measure()).draft, 'Edit this follow-up with its image');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1);
-  assert.deepEqual(steers[0].images, queuedImages);
+  assert.deepEqual(steers[0].images, queuedImages.map(image => ({ ...image, name: 'Image 1' })));
   rejectSteer = false;
   await enter(4);
   await until(async () => !(await measure()).draft);
+  await until(() => steers.length === 2);
   assert.equal(steers.length, 2);
   assert.equal(steers[1].targetId, queuedRuns[0].requestId);
-  assert.deepEqual(steers[1].images, queuedImages);
+  assert.deepEqual(steers[1].images, queuedImages.map(image => ({ ...image, name: 'Image 1' })));
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  await until(() => evaluate(`[...document.querySelectorAll('.message')].some(m => m.textContent.includes('Edit this follow-up with its image'))`));
   assert.equal(sent.length, beforeQueueEdits, 'Cmd+Enter steers without queueing a new turn');
-  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].filter(m => m.textContent === 'Edit this follow-up with its image').length`), 1);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].filter(m => m.textContent.includes('Edit this follow-up with its image')).length`), 1);
   await drop([screenshot]);
   await until(() => evaluate(`!!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
   holdSteer = true;
   await enter(4);
   await until(() => confirmSteer);
+  assert.equal((await measure()).draft, '');
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0, 'steering clears images before confirmation');
   await call('Input.insertText', { text: 'A normal follow-up' });
   holdSteer = false; confirmSteer();
   await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
   assert.equal((await measure()).draft, 'A normal follow-up', 'typing during delivery retains the new draft but removes sent image IDs');
-  await quickOpenKey('z', 'KeyZ', 90, 4);
-  assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'undo cannot restore images already delivered while typing');
-  assert.equal((await measure()).draft, 'A normal follow-up');
+  assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'confirmation cannot restore sent images');
   assert.equal(steers[2].prompt, 'Please look at the attached images.');
   assert.deepEqual(steers[2].images, sent[0].images);
   assert.equal(sent.length, beforeQueueEdits, 'image-only steering does not enqueue a new turn');
@@ -544,12 +613,180 @@ try {
   assert.equal(sent.at(-1).prompt, 'A normal follow-up'); assert.equal(sent.at(-1).queue, true);
   assert.equal(steers.length, 3, 'plain Enter keeps queue semantics');
   console.log('PASS: Cmd+Enter sends images to the active turn, Enter queues, rejected steering retains text/images and typing during delivery preserves the new draft.');
+  // Withhold acceptance to reproduce the image remaining in the composer while queued.
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await call('Input.insertText', { text: 'Queued screenshot message' });
+  await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+  await drop([screenshot]);
+  await until(() => evaluate(`!!document.querySelector('.composer-image')`));
+  holdAcceptance = true; confirmSend = undefined;
+  await enter(); await until(() => confirmSend);
+  await until(() => evaluate(`[...document.querySelectorAll('.queue-message')].some(node => node.textContent.includes('Queued screenshot message'))`));
+  assert.equal((await measure()).draft, '');
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
+  await call('Input.insertText', { text: 'Next draft' });
+  holdAcceptance = false; confirmSend();
+  await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+  assert.equal((await measure()).draft, 'Next draft', 'acceptance cannot erase a newer draft');
+  await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await call('Input.insertText', { text: 'Failed follow-up' });
+  await drop([screenshot]);
+  await until(() => evaluate(`!!document.querySelector('.composer-image')`));
+  holdSteer = true; rejectSteer = true; confirmSteer = undefined;
+  await enter(4); await until(() => confirmSteer);
+  assert.equal((await measure()).draft, '');
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
+  await call('Input.insertText', { text: 'Newer draft' });
+  holdSteer = false; confirmSteer();
+  await until(() => evaluate(`!!document.querySelector('.composer-image')`));
+  assert.equal((await measure()).draft, 'Failed follow-up\n\nNewer draft', 'failure restores the sent text without replacing new typing');
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1, 'failure restores each image once');
+  rejectSteer = false;
+  await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await quickOpenKey('Backspace', 'Backspace', 8);
+  console.log('PASS: delayed image sends clear immediately, acceptance preserves newer drafts, and rejection restores text/images alongside new typing.');
   const active = queuedRuns[0]; active.terminated = true;
   const done = { requestId: active.requestId, seq: 2, type: 'done', text: 'Finished' };
   active.frames.push(done); receive({ type: 'frame', frame: done });
   await until(() => evaluate(`!document.querySelector('[aria-label="Stop agent"]')`));
   console.log('PASS: send arrow stays visible; Stop appears only for an active turn and disappears on completion.');
   console.log('PASS: queued edit protects an existing draft, locks actions during withdrawal, retains rejected queues and restores exact text/image bytes with focus.');
+  // Use the actual built dialog and host adapter with deliberately reordered model replies.
+  const catalogs = {
+    claude: [{ id: 'opus', label: 'Opus', efforts: ['high'], isDefault: true, defaultEffort: 'high' }, { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'high'] }],
+    codex: [{ id: 'gpt-a', label: 'Codex A', efforts: ['high'], isDefault: true, defaultEffort: 'high' }, { id: 'gpt-b', label: 'Codex B', efforts: ['low'] }],
+  };
+  const select = async (index, value) => evaluate(`(() => { const field = document.querySelectorAll('dialog[open] select')[${index}]; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const options = () => evaluate(`Array.from(document.querySelectorAll('dialog[open] select')[2].options, option => option.value)`);
+  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await until(() => modelRequests.length === 1);
+  assert.equal(modelRequests[0].provider, 'claude', 'opening settings discovers models without a manual check');
+  await select(0, 'codex'); await until(() => modelRequests.length === 2);
+  modelRequests[1].resolve(catalogs.codex);
+  await until(() => evaluate(`document.querySelectorAll('dialog[open] select')[2].value === 'gpt-a'`));
+  modelRequests[0].resolve(catalogs.claude);
+  await evaluate(`new Promise(resolve => setTimeout(resolve, 100))`);
+  assert.deepEqual(await options(), ['gpt-a', 'gpt-b'], 'late Claude discovery cannot replace Codex options');
+  await select(2, 'gpt-b');
+  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[1].value`), 'auto');
+  assert.deepEqual(await options(), ['gpt-a', 'gpt-b'], 'choosing a model leaves the full menu available');
+  await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal(modelPreferences.get('codex').model, 'gpt-b');
+  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await until(() => modelRequests.length === 3);
+  modelRequests[2].resolve(catalogs.codex);
+  await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
+  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[2].value`), 'gpt-b', 'saved choice survives reopening');
+  await select(0, 'claude'); await until(() => modelRequests.length === 4);
+  modelRequests[3].reject(Error('Fixture model discovery failed'));
+  await until(() => evaluate(`!!document.querySelector('dialog[open] [role="alert"]')`));
+  assert.equal(await evaluate(`document.querySelector('dialog[open] .primary-button').disabled`), true);
+  await evaluate(`document.querySelector('dialog[open] .connection-check').click()`);
+  await until(() => modelRequests.length === 5); modelRequests[4].resolve(catalogs.claude);
+  await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
+  assert.deepEqual(await options(), ['opus', 'sonnet']);
+  await select(2, 'sonnet');
+  await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal(modelPreferences.get('claude').model, 'sonnet');
+  console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
+  connection.view.presence.runtime.features.push('workspace-io');
+  receive({ type: 'connection', connected: true, presence: connection.view.presence });
+  await workbench.refresh();
+  const mentionDraft = async text => {
+    await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+    await call('Input.insertText', { text });
+  };
+  const key = async (key, code, keyCode) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
+  };
+  const sentBeforeMention = sent.length;
+  await mentionDraft('Read @license');
+  await until(() => evaluate(`document.querySelectorAll('.file-mentions [role="option"]').length === 4`));
+  assert.equal(await evaluate(`document.querySelector('.file-mentions [role="option"]').title`), 'LICENSE');
+  assert.equal(await evaluate(`!!document.querySelector('.file-mentions [role="option"] svg')`), true);
+  await key('ArrowDown', 'ArrowDown', 40); await enter();
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Read @apps/web/LICENSE '`));
+  assert.equal(sent.length, sentBeforeMention, 'Enter selects a file without submitting the draft');
+  assert.equal(await evaluate(`!!document.querySelector('.file-mentions')`), false);
+  await mentionDraft('Compare @license');
+  await until(() => evaluate(`document.querySelectorAll('.file-mentions [role="option"]').length === 4`));
+  await evaluate(`document.querySelector('.file-mentions [title="docs/License notes.md"]').click()`);
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Compare @"docs/License notes.md" '`));
+  assert.equal((await measure()).focused, true, 'mouse selection retains composer focus');
+  assert.equal(fileReads, 1, 'typing and reopening suggestions share the bounded file index cache');
+  await mentionDraft('Before @license after');
+  await evaluate(`(() => {
+    const root = document.querySelector('.composer-editor');
+    const text = document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode();
+    window.getSelection().setPosition(text, 'Before @license'.length);
+    document.dispatchEvent(new Event('selectionchange'));
+  })()`);
+  await until(() => evaluate(`document.querySelectorAll('.file-mentions [role="option"]').length === 4`));
+  const mentionBounds = await evaluate(`(() => {
+    const menu = document.querySelector('.file-mentions').getBoundingClientRect();
+    const editor = document.querySelector('.composer-editor').getBoundingClientRect();
+    return { top: menu.top, bottom: menu.bottom, editorTop: editor.top };
+  })()`);
+  assert.ok(mentionBounds.top >= 0 && mentionBounds.bottom <= mentionBounds.editorTop, 'file menu stays above the editor and inside the viewport');
+  await enter();
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Before @LICENSE  after'`));
+  assert.equal(sent.length, sentBeforeMention, 'caret selection preserves surrounding text without sending');
+  await mentionDraft('Read @license');
+  await until(() => evaluate(`!!document.querySelector('.file-mentions')`));
+  await key('Tab', 'Tab', 9);
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Read @LICENSE '`));
+  await mentionDraft('Email me@example.com');
+  assert.equal(await evaluate(`!!document.querySelector('.file-mentions')`), false, 'email addresses do not trigger suggestions');
+  await mentionDraft('Read @not-a-file');
+  await until(() => evaluate(`document.querySelector('.file-mentions')?.textContent.includes('No matching files')`));
+  await enter();
+  assert.equal(sent.length, sentBeforeMention, 'empty results cannot accidentally submit a partial mention');
+  await key('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.file-mentions')`));
+  await mentionDraft('Read @license');
+  await until(() => evaluate(`document.querySelectorAll('.file-mentions [role="option"]').length === 4`));
+  await enter(); await until(() => evaluate(`!document.querySelector('.file-mentions')`));
+  await enter(); await until(() => sent.length === sentBeforeMention + 1);
+  assert.equal(sent.at(-1).prompt, 'Read @LICENSE ', 'the exact relative file reference reaches the agent');
+  console.log('PASS: @file discovery, icons, duplicate filenames, keyboard/mouse choice, quoted paths, caching, empty results, Escape and exact delivery.');
+  holdAcceptance = false; holdStartup = true;
+  await until(() => evaluate(`!document.querySelector('.composer-editor').dataset.draft && !document.querySelector('.composer-input[aria-busy=\"true\"]')`));
+  await mentionDraft('Streaming motion fixture');
+  await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+  const beforeStream = sent.length;
+  await enter(); await until(() => sent.length === beforeStream + 1);
+  const streamId = sent.at(-1).id;
+  let streamSeq = 3;
+  const stream = frame => receive({ type: 'frame', frame: { requestId: streamId, seq: streamSeq++, ...frame } });
+  stream({ type: 'queue_state', state: 'running' });
+  await until(() => evaluate(`!!document.querySelector('.message-streaming')`));
+  await evaluate(`window.streamSamples = []; window.streamScroll = []; document.querySelector('.messages').addEventListener('scroll', () => window.streamScroll.push(document.querySelector('.messages').scrollTop)); window.streamObserver = new MutationObserver(() => {
+    const el = document.querySelector('.message-streaming');
+    window.streamSamples.push(el ? [...el.querySelectorAll('p')].map(p => p.textContent).join('|') : '');
+  }); window.streamObserver.observe(document.querySelector('.message-streaming'), { childList: true, subtree: true, characterData: true });`);
+  const burst = Array.from({ length: 16 }, (_, i) => `Paragraph ${i}: Words arrive together but should become readable in smaller groups.`).join('\n\n');
+  stream({ type: 'delta', text: burst });
+  await until(() => evaluate(`document.querySelectorAll('.message-streaming p').length === 16 && document.querySelector('.message-streaming p:last-of-type').textContent.endsWith('groups.')`));
+  assert.ok(await evaluate(`new Set(window.streamSamples.filter(Boolean)).size >= 3`), 'a network burst is spread across several visible updates');
+  await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight-e.scrollTop-e.clientHeight < 2; })()`));
+  assert.ok(await evaluate(`new Set(window.streamScroll).size >= 3`), 'following new lines eases across multiple frames');
+  await evaluate(`(() => { const e = document.querySelector('.messages'); e.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 })); e.scrollTop = 0; })()`);
+  stream({ type: 'delta', text: '\n\nMore text while reading older history.' });
+  await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('older history.')`));
+  assert.equal(await evaluate(`document.querySelector('.messages').scrollTop`), 0, 'streaming must not pull the reader back down');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const final = burst + '\n\nMore text while reading older history.\n\nFinal **formatted** answer.';
+  stream({ type: 'delta', text: '\n\nFinal **formatted** answer.' });
+  await until(() => evaluate(`document.querySelector('.message-streaming strong')?.textContent === 'formatted'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message-streaming p')).animationName`), 'none');
+  stream({ type: 'done', text: final });
+  await until(() => evaluate(`!document.querySelector('.message-streaming')`));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message.assistant')].at(-1).querySelector('strong').textContent`), 'formatted');
+  await evaluate(`window.streamObserver.disconnect()`);
+  console.log('PASS: streamed bursts reveal progressively, follow rendered growth, preserve manual scroll, settle complete Markdown and respect reduced motion.');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, attachmentLayouts, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');

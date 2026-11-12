@@ -2,7 +2,7 @@ import { uuidv7 } from 'uuidv7';
 import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand } from '@lucidity/shared';
-import type { RoomClient, RoomClientEvent, RoomFrame } from '@lucidity/shared/room-client';
+import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
@@ -19,6 +19,7 @@ interface Conversation {
   revision?: string;
   resume?: string;
   providerChoice?: Provider;
+  preferencesRevision?: number;
   loading?: Promise<void>;
   loaded: boolean;
 }
@@ -33,6 +34,7 @@ export class RemoteWorkbench {
   private revision = 0;
   private online = false;
   private ready = false;
+  private closed = false;
   private activeId?: string;
   private creatingWorker?: { workerId: string; from?: string };
   private entries = new Map<string, Conversation>();
@@ -56,11 +58,12 @@ export class RemoteWorkbench {
     this.poll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId) return;
       const entry = this.entry(this.activeId);
-      if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.history(entry));
+      if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.history(entry), entry);
     }, 60_000);
     this.poll.unref?.();
   }
   close(): void {
+    this.closed = true;
     clearInterval(this.poll); clearTimeout(this.painting); this.unsubscribe();
     for (const timer of this.refreshes.values()) clearTimeout(timer);
     for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The editor closed. Check saved history before sending again.'));
@@ -72,7 +75,7 @@ export class RemoteWorkbench {
     const workspaces = [...this.entries.values()].map((entry) => {
       const view = this.project(entry);
       approvals.push(...view.approvals);
-      const provider = entry.providerChoice ?? sessionProvider(entry.resume ?? view.resume) ?? entry.workspace.provider;
+      const provider = entry.providerChoice ?? this.provider(entry);
       return { ...entry.workspace, ...view, provider,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
@@ -134,8 +137,12 @@ export class RemoteWorkbench {
       this.emit({ type: 'snapshot', snapshot: this.snapshot });
     }, 32);
   }
-  private background(operation: Promise<unknown>): void {
-    void operation.catch((error) => this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error) }));
+  private background(operation: Promise<unknown>, entry?: Conversation): void {
+    void operation.catch((error) => {
+      if (entry && this.entries.get(entry.workspace.id) !== entry) return;
+      this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error),
+        ...(entry ? { workspaceId: entry.workspace.id } : {}) });
+    });
   }
   private entry(id: unknown): Conversation {
     if (typeof id !== 'string' || !this.entries.has(id)) throw new Error('Select Main or a worktree on your paired computer.');
@@ -144,13 +151,41 @@ export class RemoteWorkbench {
   private project(entry: Conversation) {
     return conversationView(entry.workspace.id, [...entry.runs.values()], entry.legacy, entry.workspace.provider);
   }
+  private provider(entry: Conversation, fallback?: Provider): Provider {
+    // A newly accepted handoff precedes its first provider session ID. The
+    // checkout can still report the old session during that interval.
+    let latestId = '', latestProvider: Provider | undefined;
+    for (const run of entry.runs.values()) {
+      if (run.requestId <= latestId) continue;
+      let provider: Provider | undefined;
+      for (let i = run.frames.length - 1; i >= 0; i--) {
+        const frame = run.frames[i];
+        if (typeof frame.sessionId === 'string') {
+          provider = sessionProvider(frame.sessionId);
+          if (provider) break;
+        }
+      }
+      if (!provider && !run.terminated && run.handoff && run.frames.some(frame => frame.type === 'accepted')) provider = run.handoff.to;
+      if (provider) { latestId = run.requestId; latestProvider = provider; }
+    }
+    return latestProvider ?? sessionProvider(entry.resume) ?? fallback ?? entry.workspace.provider;
+  }
   private scope(entry: Conversation) {
     return { repoId: entry.workspace.repoId!, ...(entry.workspace.workerId ? { workerId: entry.workspace.workerId } : { checkout: true }) };
   }
   private async request(input: HarnessRequestInput): Promise<HarnessResponse> {
     const client = this.connection.client, epoch = this.epoch;
+    if (this.closed) throw new Error('The editor closed.');
     if (!client || !this.online) throw new Error('Your paired computer is offline. Your work has not been sent.');
-    const response = await client.request(input);
+    let response: HarnessResponse;
+    try { response = await client.request(input); }
+    catch (error) {
+      // A read can be repeated after a lost response. Never replay a mutation or
+      // carry a retry across an account/computer change, disconnect, or app close.
+      if (!(error instanceof RoomRequestTimeoutError) || !error.readOnly ||
+        this.closed || epoch !== this.epoch || client !== this.connection.client || !this.online || !this.ready) throw error;
+      response = await client.request({ ...input, id: uuidv7() });
+    }
     if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reopen the conversation.');
     return response;
   }
@@ -283,20 +318,31 @@ export class RemoteWorkbench {
       this.activeId = main?.workspace.id ?? [...this.entries.values()].find(entry => entry.workspace.opened)?.workspace.id;
       // The workspace push can arrive before the archive reply, including when
       // another device archives the selected worktree. Load the fallback here.
-      if (previous && this.activeId) this.background(this.history(this.entry(this.activeId)));
+      if (previous && this.activeId) {
+        const fallback = this.entry(this.activeId);
+        this.background(this.history(fallback), fallback);
+      }
     }
     this.publish();
   }
   private async history(entry: Conversation, older = false, open = false): Promise<void> {
     if (!this.ready) return;
     if (entry.loading) { await entry.loading; if (!older && !open) return; }
+    if (this.entries.get(entry.workspace.id) !== entry) return;
     if (older && !entry.workspace.nextBefore) return;
-    const operation = this.loadHistory(entry, older, open); entry.loading = operation; this.publish();
+    const operation = this.loadHistory(entry, older, open).catch(error => {
+      // A history read cannot be acted on after its workspace has been removed.
+      // Keep mutation failures on their own request paths visible.
+      if (this.entries.get(entry.workspace.id) === entry) throw error;
+    });
+    entry.loading = operation; this.publish();
     try { await operation; } finally { if (entry.loading === operation) entry.loading = undefined; this.publish(); }
   }
   private async loadHistory(entry: Conversation, older: boolean, open: boolean): Promise<void> {
+    const preferencesRevision = entry.preferencesRevision;
     const before = older ? entry.workspace.nextBefore : undefined;
     const saved = await this.command({ action: 'history', ...this.scope(entry), before, ...(open ? { open: true } : {}) });
+    if (this.entries.get(entry.workspace.id) !== entry) return;
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
       for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
       entry.runs.clear(); entry.legacy = []; entry.resume = undefined;
@@ -313,16 +359,19 @@ export class RemoteWorkbench {
     entry.loaded = true;
     if (!entry.workspace.preparing && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
       const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
+      if (this.entries.get(entry.workspace.id) !== entry) return;
       entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
     }
-    const provider = entry.providerChoice ?? sessionProvider(entry.resume) ?? saved.continuationProvider ?? entry.workspace.provider;
-    entry.workspace.provider = provider;
+    const provider = entry.providerChoice ?? this.provider(entry, saved.continuationProvider);
     const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider });
-    if (preferences.modelPreferences) {
-      entry.workspace.model = preferences.modelPreferences.model; entry.workspace.effort = preferences.modelPreferences.effort;
-    } else {
-      entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : '';
-      entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : undefined;
+    if (preferencesRevision === entry.preferencesRevision && provider === (entry.providerChoice ?? this.provider(entry, saved.continuationProvider))) {
+      entry.workspace.provider = provider;
+      if (preferences.modelPreferences) {
+        entry.workspace.model = preferences.modelPreferences.model; entry.workspace.effort = preferences.modelPreferences.effort;
+      } else {
+        entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : '';
+        entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : undefined;
+      }
     }
     this.watchActive();
   }
@@ -347,7 +396,7 @@ export class RemoteWorkbench {
     if (this.refreshes.has(entry.workspace.id)) return;
     this.refreshes.set(entry.workspace.id, setTimeout(() => {
       this.refreshes.delete(entry.workspace.id);
-      if (this.entries.get(entry.workspace.id) === entry && this.online) this.background(this.history(entry));
+      if (this.entries.get(entry.workspace.id) === entry && this.online) this.background(this.history(entry), entry);
     }, 100));
   }
   private receive(event: RoomClientEvent): void {
@@ -395,7 +444,7 @@ export class RemoteWorkbench {
   private async prepareProvider(entry: Conversation): Promise<void> {
     const runtime = this.connection.view.presence?.runtime;
     if (!runtime) return;
-    const selected = entry.providerChoice ?? sessionProvider(entry.resume) ?? entry.workspace.provider;
+    const selected = entry.providerChoice ?? this.provider(entry);
     // Session-free continuations also pass the daemon's default-provider gate.
     const providers = new Set([selected, entry.providerChoice ?? runtime.defaults.code]);
     for (const provider of providers) {
@@ -456,7 +505,7 @@ export class RemoteWorkbench {
     const id = recovery?.continuationId ?? uuidv7();
     const previous = [...entry.runs.values()].filter((run) => !run.terminated &&
       typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort((a, b) => a.requestId.localeCompare(b.requestId)).at(-1);
-    const from = sessionProvider(entry.resume) ?? entry.workspace.provider;
+    const from = this.provider(entry);
     const provider = entry.providerChoice;
     // Switching providers is explicit. Normal continuation leaves session selection
     // to the daemon, including messages queued from another device.
@@ -492,21 +541,6 @@ export class RemoteWorkbench {
   }
   async call(method: string, input?: unknown): Promise<unknown> {
     if (method === 'snapshot') return this.snapshot;
-    if (method === 'legacyList' || method === 'legacyImport') {
-      if (!this.connection.view.presence?.runtime?.features.includes('desktop-import')) throw new Error('Connect to an updated paired computer to import old desktop work.');
-      if (method === 'legacyList') {
-        const saved = await this.command({ action: 'desktop-import-list' });
-        return { candidates: saved.desktopImports ?? [], errors: saved.desktopImportErrors ?? [] };
-      }
-      this.requireControl();
-      const saved = await this.command({ action: 'desktop-import', desktopImport: input as Requests['legacyImport']['input'] });
-      const result = saved.desktopImportResult;
-      if (!result) throw new Error('The computer did not confirm this import. Refresh repositories before trying again.');
-      await this.refresh();
-      const workspaceId = this.workspaceId(result.repoId, result.workerId);
-      this.activeId = workspaceId; await this.history(this.entry(workspaceId)); this.publish();
-      return { snapshot: this.snapshot, workspaceId, sourceId: result.sourceId, notices: result.notices };
-    }
     if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
     const args = (input ?? {}) as Record<string, unknown>;
     const entry = this.entry(args.workspaceId);
@@ -546,7 +580,7 @@ export class RemoteWorkbench {
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
     } else if (method === 'providerModels') {
       const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider });
-      if (response.kind !== 'models') throw new Error('The computer could not load models.');
+      if (response.kind !== 'models' || response.provider !== args.provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
       return response.models;
     } else if (method === 'settings') {
       this.requireControl(entry);
@@ -554,7 +588,8 @@ export class RemoteWorkbench {
       if (values.permissionMode !== 'auto') throw new Error('The paired computer uses automatic approval review.');
       const preferences = WorkspaceModelPreferencesSchema.parse({ provider: values.provider, model: values.model, effort: values.effort });
       await this.command({ action: 'save-model-settings', ...this.scope(entry), provider: preferences.provider, modelPreferences: preferences });
-      if (preferences.provider !== (sessionProvider(entry.resume) ?? entry.workspace.provider)) entry.providerChoice = preferences.provider;
+      entry.preferencesRevision = (entry.preferencesRevision ?? 0) + 1;
+      if (preferences.provider !== this.provider(entry)) entry.providerChoice = preferences.provider;
       else entry.providerChoice = undefined;
       entry.workspace = { ...entry.workspace, ...preferences };
       if (values.runCommand !== entry.workspace.runCommand) {

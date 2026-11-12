@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
-import { workspaceStatusLabel } from './workspaceStatus';
+import { workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
 import { RepositoryAvatar } from './RepositoryAvatar';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
@@ -46,7 +46,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
           .map(item => `${worktreeName(item)}: ${workspaceStatusLabel[item.status]}`).join('; ') : '';
         return <section className="repository-group" key={id}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
-            <button className={`repository-toggle ${statusSummary ? 'has-status' : ''}`}
+            <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
               title={statusSummary ? `${id}\n${statusSummary}` : id}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
@@ -63,7 +63,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
           </div>
           {expanded && <div className="repository-worktrees">
             {[...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item =>
-              <div key={item.id} className={`workspace-row ${item.id === selected ? 'selected' : ''} ${item.status !== 'idle' ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}>
+              <div key={item.id} className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}>
                 <button className="workspace-select"
                   title={`${id} / ${worktreeName(item)}\n${item.branch}\n${workspaceStatusLabel[item.status]}`}
                   aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}`}

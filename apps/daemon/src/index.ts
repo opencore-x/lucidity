@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { FileStore } from './files/store.js';
+import { AgentMessages } from './coding/agentMessages.js';
 import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
@@ -8,7 +10,6 @@ import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
 import { WorkspaceEditor } from './editor/service.js';
 import { publishLocalEditor } from './editor/localEndpoint.js';
-import { DesktopImporter } from './editor/importer.js';
 import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
@@ -320,7 +321,6 @@ async function main(): Promise<void> {
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
-  const desktopImporter = new DesktopImporter({ registry: workspaces, store: turnLogs.runtime, repos: () => listAllowlist(config) });
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
@@ -483,7 +483,13 @@ async function main(): Promise<void> {
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
   });
+  const agents = new AgentMessages({ store: turnLogs.runtime, workspaces,
+    account: () => recall.binding(),
+    allowInPlace: () => config.allowInPlace,
+    enqueue: request => roomClient.enqueueCode(request),
+  });
   const chatServer = createChatServer({
+    agents,
     memoryContext: query => recall.memoryContext(query),
     recall,
     recallContext: query => recallContext(recall, query),
@@ -532,9 +538,9 @@ async function main(): Promise<void> {
     providerRoles: providerRoles(config, movedJobs),
     speech: speech.view(),
   });
+  const files = new FileStore(join(CONFIG_DIR, 'files', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
-    desktopImport: (command) => desktopImporter.command(command),
     workspaceIO: (command) => editor.command(command),
     memoryContext: query => recall.memoryContext(query),
     recallService: recall,
@@ -542,6 +548,7 @@ async function main(): Promise<void> {
     admission,
     updateReadiness: managed ? { version: managedVersion!, changed: (ready) => managed.relayChanged(ready) } : undefined,
     videos,
+    files,
     speech,
     config,
     automations,
@@ -582,10 +589,13 @@ async function main(): Promise<void> {
     codeHandler:
       config.repos.length || config.repoRoots.length
         ? (request, ctx) => {
+            agents.validate({ ...request, kind: 'code' });
             return runCodeTurn(request, {
+              agentSourceId: () => agents.sourceFor(request),
               recall: (query, repoId) => recallContext(recall, query, repoId),
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
+              uploadedFileContext: ids => files.context(ids),
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               recoveryContext: (requestId) => workspaces.recoveryContext(requestId),

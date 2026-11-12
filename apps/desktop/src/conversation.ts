@@ -1,3 +1,4 @@
+import { applyTurnTiming } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
@@ -24,10 +25,11 @@ export function mergeRun(previous: ConversationRun | undefined, incoming: Conver
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
 }
 
-function userContent(run: { prompt: string; imageOnly?: boolean; imageCount?: number; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
+function userContent(run: { prompt: string; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
   const count = run.imageCount ?? run.images?.length ?? 0;
   return { text: count > 0 && (run.imageOnly || (run.imageOnly === undefined && run.prompt === 'Please look at the attached images.')) ? '' : run.prompt,
     ...(count ? { images: Array.from({ length: count }, (_, index) => ({ requestId, steeringId, index,
+      ...((run.imageNames?.[index] ?? run.images?.[index]?.name) ? { name: run.imageNames?.[index] ?? run.images?.[index]?.name } : {}),
       ...(run.images?.[index] ? { dataUrl: `data:${run.images[index].mediaType};base64,${run.images[index].dataBase64}` } : {}) })) } : {}) };
 }
 
@@ -49,6 +51,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false;
+    let timing: import('@lucidity/shared').TurnTiming = {};
+    let compacting = false;
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
     let tools: ToolMark[] = [];
@@ -72,6 +76,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         resume = frame.sessionId;
         provider = sessionProvider(resume) ?? provider;
       }
+      timing = applyTurnTiming(timing, frame);
+      if (frame.type === 'compaction') compacting = frame.phase === 'start';
       if (frame.type === 'queue_state') {
         state = frame.state === 'running' ? 'running' : 'queued';
         blocked = typeof frame.blockedBy === 'string';
@@ -116,7 +122,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', ...userContent(run, run.requestId), at });
       messages.push(...segments);
-      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at,
+      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at, ...timing,
+        compacting: !run.terminated && state === 'running' && compacting,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });

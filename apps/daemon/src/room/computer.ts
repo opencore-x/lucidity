@@ -40,6 +40,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
     ...(opts.updateReadiness ? { managedUpdates: 1 as const } : {}),
     features: [
       'ask',
+      ...(opts.codeHandler && opts.files ? ['file-upload'] : []),
       ...(opts.codeHandler && opts.videos?.available ? ['video-upload'] : []),
       'project-plan',
       'day-plan',
@@ -66,7 +67,6 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.progressChecks ? ['progress-check'] : []),
       ...(opts.workspaces ? ['workspaces', 'checkout-history', 'repo-settings', 'worktree-delete', 'workspace-models'] : []),
       ...(opts.workspaceIO ? ['workspace-io', 'image-preview'] : []),
-      ...(opts.desktopImport ? ['desktop-import'] : []),
       ...(opts.recallService ? ['recall'] : []),
       ...(opts.cloneHandler ? ['clone'] : []),
       ...(opts.attention ? ['attention'] : []),

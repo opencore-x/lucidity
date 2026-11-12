@@ -21,7 +21,7 @@ export async function takeQueuedDraft({
   messages: AskMessage[];
   readImage: (uri: string) => Promise<string>;
   validateVideo?: (video: import('./videoTypes').ComposerVideo) => Promise<void>;
-  validateFile?: (uri: string) => Promise<void>;
+  validateFile?: (uri: string, uploaded?: boolean) => Promise<void>;
   assertDraftAvailable: () => void;
   cancel: (id: string) => Promise<void>;
 }): Promise<QueuedDraft> {
@@ -32,9 +32,10 @@ export async function takeQueuedDraft({
   if (turn?.state !== 'queued' || turn.observed || user?.role !== 'user')
     throw new Error('This message is no longer queued.');
   const images = await Promise.all(
-    (user.images ?? []).map(async ({ uri, video, file }): Promise<ComposerImage> => {
+    (user.images ?? []).map(async ({ uri, video, file, upload }): Promise<ComposerImage> => {
       if (video) await validateVideo?.(video);
-      if (file) await validateFile?.(uri);
+      if (file) await validateFile?.(uri, !!upload);
+      if (upload) return { uri, upload, mediaType: 'image/jpeg', dataBase64: '', file: file ? { ...file, dataBase64: '' } : undefined };
       const dataBase64 = await readImage(uri);
       if (!dataBase64) throw new Error('The attached photo is no longer available.');
       if (file) return { uri, mediaType: 'image/jpeg', dataBase64: '', file: HarnessFileSchema.parse({ ...file, dataBase64 }) };

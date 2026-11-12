@@ -212,6 +212,10 @@ Ordinary messages do not scan or snapshot the repository. `/review` gathers the 
 
 Set `"allowInPlace": false` in `config.json` to restrict coding to isolated worktrees.
 
+Code agents can contact another existing Code conversation on the same computer when asked. `list_agents` returns exact identities, repository/worktree paths, provider and activity, plus a `nextRequestId` for a new message. `send_agent_message` uses that ID and the selected target to queue an attributed request behind its existing work. `read_agent_message` retrieves the status and linked reply; reuse the same request ID after an uncertain send. These tools use the local authenticated daemon and do not take the phone's send control. They become available on the next Code turn after updating the daemon.
+
+Messages retain the existing conversation's provider and permissions. An agent request is labelled separately from user instructions, including in recall. Replies are statements by that agent, not independently verified results. The first version has no automatic reply notifications, autonomous exchanges, new agent profiles or cross-computer delivery. Ask, shared task invocations and standalone provider sessions are outside its scope. Archived/deleted worktrees and cleared conversations become unavailable; active turns interrupted by a restart keep the existing review-before-continuation behavior.
+
 An in-place turn carries the branch the phone last showed you. If you've since `git checkout`-ed something
 else on the Mac, the turn runs on the live branch and the result flags the change for the phone. The agent
 is instructed to inspect the current branch before editing and committing, without switching it to match

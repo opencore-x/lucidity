@@ -205,3 +205,20 @@ test('editing a document restores its bytes and MIME type before withdrawing the
   assert.deepEqual(draft.images[0]?.file, { ...file, dataBase64: 'cGRm' });
   assert.equal(draft.images[0]?.dataBase64, '');
 });
+
+test('editing an uploaded document retains its resumable reference without reading the whole file', async () => {
+  const file = { name: 'Report.pdf', mediaType: 'application/pdf' };
+  const upload = { ...file, fileId: '01900000-0000-7000-8000-000000000088', computerId: 'mac',
+    uri: 'report.pdf', size: 20_000_000, md5: 'a'.repeat(32) };
+  let cancelled = false, checked = false;
+  const draft = await takeQueuedDraft({ id: 'queued',
+    messages: [{ ...messages[0]!, images: [{ uri: upload.uri, file, upload }] }, messages[1]!],
+    assertDraftAvailable() {},
+    readImage: async () => assert.fail('must not read a whole uploaded document'),
+    validateFile: async (uri, uploaded) => { assert.equal(uri, upload.uri); assert.equal(uploaded, true); checked = true; },
+    cancel: async () => { assert.equal(checked, true); cancelled = true; },
+  });
+  assert.equal(cancelled, true);
+  assert.deepEqual(draft.images[0]?.upload, upload);
+  assert.equal(draft.images[0]?.file?.dataBase64, '');
+});

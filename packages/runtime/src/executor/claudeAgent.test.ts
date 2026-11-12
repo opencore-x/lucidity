@@ -802,3 +802,23 @@ test('isolated shared requests expose all explicit MCP tools, including deletes,
   assert.throws(() => claudeAgentOptions({ ...input, readTools: ['Read'] }));
   assert.throws(() => claudeAgentOptions({ ...input, allowedTools: ['Bash'] }));
 });
+
+test('Claude reports automatic compaction and clears it on boundary or failure status', async () => {
+  const fake = (() => Object.assign((async function* () {
+    for (const message of [
+      { type: 'system', subtype: 'status', status: 'compacting' },
+      { type: 'system', subtype: 'status', status: 'compacting' },
+      { type: 'system', subtype: 'compact_boundary' },
+      { type: 'system', subtype: 'status', status: null },
+      { type: 'system', subtype: 'status', status: 'compacting' },
+      { type: 'system', subtype: 'status', status: null, compact_result: 'failed' },
+      { type: 'result', subtype: 'success', result: 'Done', session_id: 's', total_cost_usd: 0 },
+    ]) yield message as SDKMessage;
+  })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as unknown as typeof query;
+  const events = [];
+  for await (const event of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Continue' })) events.push(event);
+  assert.deepEqual(events.filter(e => e.type === 'compaction'), [
+    { type: 'compaction', phase: 'start' }, { type: 'compaction', phase: 'end' },
+    { type: 'compaction', phase: 'start' }, { type: 'compaction', phase: 'end' },
+  ]);
+});

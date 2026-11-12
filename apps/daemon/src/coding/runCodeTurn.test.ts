@@ -5,7 +5,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
+import { encodeSession } from '@lucidity/runtime';
 import { runCodeTurn } from './runCodeTurn.js';
+import { buildCodingMcpConfig } from '../mcp/config.js';
+import type { DaemonConfig } from '../config.js';
 import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { claudeSessionExists } from './claudeSession.js';
@@ -43,6 +46,27 @@ function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+test('agent turns retain attribution and get their own conversation MCP context on resume', async () => {
+  const repo = initRepo();
+  try {
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, repo);
+    const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);
+    for (const resume of [encodeSession({ provider: 'codex', id: 'existing' }), 'claude-existing']) {
+      const executor = fakeExecutor([[{ type: 'done', text: 'Reviewed', sessionId: resume }]]);
+      await runCodeTurn({ id: UUID, repoId: 'osm', mode: 'in-place', resume, senderKind: 'agent',
+        agentMessage: { sourceId, targetId, message: 'Review' }, prompt: 'Agent message: review the commit.' }, {
+        repos: [{ id: 'osm', path: repo }], executor, send: () => {}, allowInPlace: true, mcp, agentSourceId: () => targetId,
+      });
+      assert.equal(executor.calls.length, 1);
+      assert.match(executor.calls[0]!.userPrompt, /Request from another agent:\nAgent message/);
+      assert.equal(executor.calls[0]!.resume, resume);
+      const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+      assert.equal(env.LUCIDITY_AGENT_SOURCE_ID, targetId);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
 
 const UUID = '00000000-0000-7000-8000-000000000000';
 
@@ -912,4 +936,42 @@ for (const handoff of [false, true]) test(`recovery context reaches the executor
     assert.equal(executor.calls[0]!.resume, handoff ? undefined : 'sid');
     assert.equal(request.prompt, 'Continue');
   } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('uploaded files are resolved before inference and unresolved files never reach the model', async () => {
+  const repo = initRepo();
+  const executor = fakeExecutor([[{ type: 'done', text: 'Read', sessionId: 'sid' }]]);
+  try {
+    const request = { id: UUID, repoId: 'osm', prompt: 'Read', uploadedFiles: [UUID], mode: 'in-place' as const };
+    const deps = { repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, allowInPlace: true };
+    await runCodeTurn(request, { ...deps, uploadedFileContext: async ids => {
+      assert.deepEqual(ids, [UUID]); return 'Attached file: /private/upload/content';
+    } });
+    assert.match(executor.calls[0]!.userPrompt, /Attached file: \/private\/upload\/content/);
+    await assert.rejects(runCodeTurn({ ...request, id: '019a1234-1234-7123-8123-123456789012' }, {
+      ...deps, uploadedFileContext: async () => { throw new Error('Finish uploading'); },
+    }), /Finish uploading/);
+    assert.equal(executor.calls.length, 1);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('coding turns forward compaction without completing the turn', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-compaction-'));
+  try {
+    const executor = fakeExecutor([[
+      { type: 'compaction', phase: 'start' },
+      { type: 'compaction', phase: 'end' },
+      { type: 'done', text: 'Finished', sessionId: 's' },
+    ]]);
+    const sent: any[] = [];
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Continue' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: o => sent.push(o), baseDir });
+    assert.deepEqual(sent.filter(e => e.type === 'compaction').map(e => e.phase), ['start', 'end']);
+    assert.equal(sent.filter(e => e.type === 'done').length, 1);
+    assert.equal(sent.at(-1).text, 'Finished');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
 });

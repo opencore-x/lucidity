@@ -1,3 +1,4 @@
+import { applyTurnTiming } from '@lucidity/shared';
 import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
@@ -32,6 +33,9 @@ export function workerRunMessages(
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
     message.lastSeq = seq;
+    message = applyTurnTiming(message, frame);
+    if (frame.type === 'compaction') message.compacting = frame.phase === 'start';
+    if (['done', 'error', 'cancelled'].includes(String(frame.type))) message.compacting = false;
     if (frame.type === 'coding_progress') {
       const progress = CodingProgressSchema.safeParse(frame.progress);
       if (progress.success) message.progress = progress.data;

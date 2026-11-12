@@ -1,13 +1,13 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
-import type { AgentModelOption, ComputerPresence, TerminalOutput, DesktopImportCandidate, WorkspaceCommand, ImagePreview, HarnessImage, WorktreeOperation } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, WorktreeOperation } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
 import type { ComputerSettingsRequests } from './computerSettings.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
-  account?: { id: string; name: string; email: string };
+  account?: { id: string; name: string; email: string; avatarUrl?: string | null };
   approvalCode?: string;
   connected: boolean;
   workReady?: boolean;
@@ -22,7 +22,7 @@ export type TurnStatus =
   | 'needs-approval'
   | 'interrupted'
   | 'failed';
-export interface MessageImage { requestId: string; steeringId?: string; index: number; dataUrl?: string }
+export interface MessageImage { requestId: string; steeringId?: string; index: number; name?: string; dataUrl?: string }
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'notice';
@@ -30,6 +30,9 @@ export interface Message {
   provider?: Provider;
   at?: number;
   live?: boolean;
+  compacting?: boolean;
+  startedAt?: number;
+  finishedAt?: number;
   stopped?: boolean;
   tools?: ToolMark[];
   images?: MessageImage[];
@@ -127,8 +130,6 @@ export type SaveResult =
   | { ok: false; disk: FileContent | null };
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
   windowState: { input: void; output: { fullscreen: boolean } };
-  legacyList: { input: void; output: { candidates: DesktopImportCandidate[]; errors: string[] } };
-  legacyImport: { input: NonNullable<WorkspaceCommand['desktopImport']>; output: { snapshot: Snapshot; workspaceId: string; sourceId: string; notices: string[] } };
   connection: { input: void; output: ConnectionView };
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
@@ -270,7 +271,7 @@ export type HostEvent =
       kind: 'shell' | 'run';
       exitCode: number;
     }
-  | { type: 'hostError'; message: string };
+  | { type: 'hostError'; message: string; workspaceId?: string };
 export interface DesktopBridge {
   platform: string;
   request<K extends RequestMethod>(
