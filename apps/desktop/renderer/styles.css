@@ -736,9 +736,17 @@ kbd {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px max(28px, calc((100% - 780px) / 2)) 24px;
+  padding: 8px max(28px, calc((100% - 780px) / 2)) 0;
   scrollbar-width: thin;
   scrollbar-color: #ffffff20 transparent;
+}
+.messages-body { display: flow-root; width: 100%; }
+.message-streaming > :is(p, ul, ol, pre, blockquote, h1, h2, h3, .markdown-table) {
+  animation: incoming-block 160ms ease-out;
+}
+@keyframes incoming-block { from { opacity: .45; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .message-streaming > :is(p, ul, ol, pre, blockquote, h1, h2, h3, .markdown-table) { animation: none; }
 }
 .chat-empty {
   display: flex;

@@ -4,6 +4,7 @@ import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { useChatScroll } from './useChatScroll';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
@@ -314,7 +315,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const navigationRestored = useRef(false);
   latestUI.current = ui;
   const textarea = useRef<ComposerEditorHandle>(null);
-  const messagesEnd = useRef<HTMLDivElement>(null);
   const chatDock = useRef<HTMLDivElement>(null);
   const [chatDockHeight, setChatDockHeight] = useState(0);
   const followChat = useRef(true);
@@ -334,6 +334,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
   const content = wsId && (selected || diff) ? ui.content[wsId] || 'conversation' : 'conversation';
+  const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat);
   const buffer =
     wsId && selected ? getBuffer(bufferKey(wsId, selected)) : undefined;
   const tabs = wsId ? ui.tabs[wsId] || [] : [];
@@ -432,7 +433,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     }
   }, [ui]);
   useEffect(() => {
-    followChat.current = true;
     setFileAction(undefined);
     setSplitPath(undefined);
     setDelivery(false);
@@ -471,10 +471,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     observer.observe(dock);
     return () => observer.disconnect();
   }, [wsId]);
-  useLayoutEffect(() => {
-    if (content === 'conversation' && followChat.current)
-      messagesEnd.current?.scrollIntoView({ block: 'end' });
-  }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
   useLayoutEffect(() => {
     const previous = seenMessages.current;
     const visible = active && content === 'conversation' && !ws?.historyLoading;
@@ -1253,53 +1249,47 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 <ChatAurora key={ws.id} variant={archiving.has(ws.id) ? 'archive' : workspaceAurora(ws)} active={active && ready && snapshot?.workReady !== false && content === 'conversation'} />
                 <div
                   className={`messages ${!ws.messages.length ? 'is-empty' : ''}`}
-                  style={{ paddingBottom: chatDockHeight + 24 }}
-                  onScroll={(event) => {
-                    const element = event.currentTarget;
-                    followChat.current =
-                      element.scrollHeight -
-                        element.scrollTop -
-                        element.clientHeight <
-                      60;
-                  }}
+                  ref={chatScroll.viewport}
+                  style={{ overflowAnchor: chatScroll.readingHistory ? 'auto' : 'none' }}
                 >
-                  {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
-                  {!ws.messages.length && (
-                    <div className="chat-empty">
-                      <BrandMark size={66} />
-                      <p role="status">{worktreeActivity || ws.preparationError || (ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.')}</p>
-                    </div>
-                  )}
-                  {ws.messages.map((message) => (
-                    <article
-                      key={message.id}
-                      className={`message ${message.role}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
-                      aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
-                    >
-                      {!!message.images?.length && <MessageImages workspaceId={ws.id} images={message.images} />}
-                      {message.text ? (
-                        <MessageMarkdown text={message.text} onError={setError} />
-                      ) : !message.images?.length && !message.live && !message.tools?.length ? (
-                        <span className="thinking">
-                          {message.stopped ? 'Stopped.' : 'No response received.'}
-                        </span>
-                      ) : null}
-                      {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
-                      {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
-                      {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
-                    </article>
-                  ))}
-                  {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
-                  {!!ws.messages.length && ws.preparationError && <p className="turn-error" role="status">{ws.preparationError}</p>}
-                  {ws.activity && !ws.messages.some(message => message.live) && (
-                    <ConversationActivity key={ws.id} text={ws.activity} />
-                  )}
-                  {ws.error && (
-                    <div className="turn-error" role="status">
-                      {ws.error}
-                    </div>
-                  )}
-                  <div ref={messagesEnd} style={{ scrollMarginBottom: chatDockHeight + 24 }} />
+                  <div ref={chatScroll.body} className="messages-body" style={{ paddingBottom: chatDockHeight + 24 }}>
+                    {ws.nextBefore && <button className="text-button" disabled={ws.historyLoading} onClick={() => void act(async () => setSnapshot(await api.request('olderHistory', { workspaceId: ws.id })))}>{ws.historyLoading ? 'Loading…' : 'Load earlier messages'}</button>}
+                    {!ws.messages.length && (
+                      <div className="chat-empty">
+                        <BrandMark size={66} />
+                        <p role="status">{worktreeActivity || ws.preparationError || (ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.')}</p>
+                      </div>
+                    )}
+                    {ws.messages.map((message) => (
+                      <article
+                        key={`${ws.id}:${message.id}`}
+                        className={`message ${message.role}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
+                        aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                      >
+                        {!!message.images?.length && <MessageImages workspaceId={ws.id} images={message.images} />}
+                        {message.text || (message.live && message.role === 'assistant') ? (
+                          <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} onError={setError} />
+                        ) : !message.images?.length && !message.live && !message.tools?.length ? (
+                          <span className="thinking">
+                            {message.stopped ? 'Stopped.' : 'No response received.'}
+                          </span>
+                        ) : null}
+                        {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
+                        {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
+                        {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
+                      </article>
+                    ))}
+                    {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
+                    {!!ws.messages.length && ws.preparationError && <p className="turn-error" role="status">{ws.preparationError}</p>}
+                    {ws.activity && !ws.messages.some(message => message.live) && (
+                      <ConversationActivity key={ws.id} text={ws.activity} />
+                    )}
+                    {ws.error && (
+                      <div className="turn-error" role="status">
+                        {ws.error}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>
                   {(approval || ws.queue.length > 0) && <div className="conversation-controls">
