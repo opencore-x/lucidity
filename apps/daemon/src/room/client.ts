@@ -484,7 +484,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           message: 'Live controls are unavailable on this daemon.',
         };
     if (req.kind === 'steer' && result.accepted)
-      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt);
+      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, req.images, req.imageOnly);
     send({ kind: 'control', requestId: req.id, ...result });
     return;
   }

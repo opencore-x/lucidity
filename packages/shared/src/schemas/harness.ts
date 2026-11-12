@@ -132,6 +132,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   prompt: z.string().min(1).max(8000),
   /** Photos attached to the request (e.g. a screenshot of the bug). Optional. */
   images: harnessImagesField,
+  imageOnly: z.boolean().optional(),
   /** Claude Code session id to continue — threads both the conversation (--resume)
    *  and the files (re-attach the session's lucid/<repoId> branch) across turns. */
   resume: z.string().optional(),
@@ -427,6 +428,7 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
   targetId: z.uuidv7(),
   prompt: z.string().trim().min(1).max(8000),
   images: harnessImagesField,
+  imageOnly: z.boolean().optional(),
 });
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),

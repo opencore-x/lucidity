@@ -521,6 +521,7 @@ test('desktop delivers image bytes with text and image-only turns and rejects in
       const sent = f.requests.filter(request => request.kind === 'code').at(-1)!;
       assert.deepEqual(sent.images, images);
       assert.equal(sent.prompt, text || 'Please look at the attached images.');
+      assert.equal(sent.imageOnly, !text);
       assert.equal(sent.queue, true);
     }
     const before = f.requests.filter(request => request.kind === 'code').length;

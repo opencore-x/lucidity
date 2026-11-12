@@ -28,7 +28,7 @@ export function QueuedMessages({ workspace, onAction, editBlocked }: {
     <div className="queue-heading"><span>{workspace.queuePaused ? 'Paused queue' : 'Up next'} · {workspace.queue.length}</span></div>
     {workspace.queue.map(prompt => <div className="queue-message" aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <span>{prompt.text}</span>
+      <span>{prompt.text}{!!prompt.imageCount && <small>{prompt.text ? " · " : ""}{prompt.imageCount} {prompt.imageCount === 1 ? "image" : "images"}</small>}</span>
       <div className="queue-actions">
         <span className="queue-edit">
           <IconButton label="Edit queued message"

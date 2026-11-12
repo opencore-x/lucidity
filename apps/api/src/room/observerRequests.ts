@@ -3,7 +3,7 @@ const READ_KINDS = new Set([
   'repos', 'prs', 'journal',
 ]);
 const READ_WORKSPACE_ACTIONS = new Set([
-  'list', 'history', 'settings', 'model-settings', 'overview-source',
+  'list', 'history', 'settings', 'model-settings', 'overview-source', 'message-image',
   'desktop-import-list',
 ]);
 

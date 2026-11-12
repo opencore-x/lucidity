@@ -424,7 +424,8 @@ export class RemoteWorkbench {
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
     if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
     const images = parsed.data?.length ? parsed.data : undefined;
-    if (!text.trim() && images) text = 'Please look at the attached images.';
+    const imageOnly = !text.trim() && !!images;
+    if (imageOnly) text = 'Please look at the attached images.';
     if (!text.trim() || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
     // Ordinary turns use the live conversation and the daemon's canonical session.
     // Only an explicit provider handoff needs a fresh transcript before sending.
@@ -463,11 +464,11 @@ export class RemoteWorkbench {
     const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
-      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, queue: true,
+      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, imageOnly, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
-    entry.runs.set(id, { requestId: id, prompt: text, frames: [], terminated: false, submittedWhileIdle: !previous,
+    entry.runs.set(id, { requestId: id, prompt: text, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle: !previous,
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
     const receipt = new Promise<void>((resolve, reject) => {
@@ -511,6 +512,12 @@ export class RemoteWorkbench {
     const entry = this.entry(args.workspaceId);
     if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.history(entry, false, true); }
     else if (method === 'olderHistory') await this.history(entry, true);
+    else if (method === 'messageImage') {
+      const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),
+        steeringId: typeof args.steeringId === 'string' ? args.steeringId : undefined, imageIndex: Number(args.index) });
+      if (!result.messageImage) throw new Error('This image is unavailable.');
+      return result.messageImage;
+    }
     else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images); }
     else if (method === 'archiveWorkspace') {
       this.requireControl();
@@ -566,17 +573,18 @@ export class RemoteWorkbench {
       if (images && !this.connection.view.presence?.runtime?.features.includes('steer-images'))
         throw new Error('Update Lucidity on your paired computer to send images to a running turn. Press Enter to queue them meanwhile.');
       if (!view.activeId || view.reviewRequestId) throw new Error('There is no running turn to steer. Press Enter to send a new message.');
-      if (!text && images) text = 'Please look at the attached images.';
+      const imageOnly = !text && !!images;
+      if (imageOnly) text = 'Please look at the attached images.';
       if (!text || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
       if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
       const id = uuidv7(), targetId = view.activeId;
       this.queueControls.add(entry);
       try {
-        const response = await this.request({ id, kind: 'steer', targetId, prompt: text, ...(images ? { images } : {}) });
+        const response = await this.request({ id, kind: 'steer', targetId, prompt: text, imageOnly, ...(images ? { images } : {}) });
         if (response.kind !== 'control' || !response.accepted)
           throw new Error(response.kind === 'control' ? response.message ?? 'This turn cannot accept a correction now.' : 'Unexpected steering response.');
         const run = entry.runs.get(targetId)!;
-        entry.runs.set(targetId, mergeRun(run, { ...run, steering: [{ id, prompt: text }] }));
+        entry.runs.set(targetId, mergeRun(run, { ...run, steering: [{ id, prompt: text, images, imageCount: images?.length, imageOnly }] }));
       } finally { this.queueControls.delete(entry); }
     } else if (method === 'stop') {
       this.requireControl(entry); const view = this.project(entry);
@@ -618,8 +626,9 @@ export class RemoteWorkbench {
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
         if (method === 'steerQueued' && view.activeId) {
           const run = entry.runs.get(view.activeId);
-          const prompt = view.queue.find(item => item.id === args.promptId);
-          if (run && prompt) entry.runs.set(view.activeId, mergeRun(run, { ...run, steering: [{ id: prompt.id, prompt: prompt.text }] }));
+          const prompt = entry.runs.get(String(args.promptId));
+          if (run && prompt) entry.runs.set(view.activeId, mergeRun(run, { ...run, steering: [{ id: prompt.requestId, prompt: prompt.prompt,
+            images: prompt.images, imageCount: prompt.imageCount, imageOnly: prompt.imageOnly }] }));
         }
         if (draft) {
           // An accepted withdrawal must return its draft even if history is unavailable.

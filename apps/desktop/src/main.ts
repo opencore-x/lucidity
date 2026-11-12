@@ -95,6 +95,7 @@ const rendererMethods = new Set([
   'files',
   'read',
   'imagePreview',
+  'messageImage',
   'save',
   'changes',
   'diff',

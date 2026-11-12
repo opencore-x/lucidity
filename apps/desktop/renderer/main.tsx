@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { SignInGate } from './SignInGate';
 import { CodeThemeProvider } from './CodeTheme';
 import { InterfaceFontProvider } from './InterfaceFont';
+import { AuroraPreferencesProvider } from './AuroraPreferences';
 import './styles.css';
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -32,7 +33,7 @@ void Promise.allSettled([
 ]).then(() => {
   createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
-      <InterfaceFontProvider><CodeThemeProvider><SignInGate /></CodeThemeProvider></InterfaceFontProvider>
+      <InterfaceFontProvider><CodeThemeProvider><AuroraPreferencesProvider><SignInGate /></AuroraPreferencesProvider></CodeThemeProvider></InterfaceFontProvider>
     </ErrorBoundary>,
   );
 });

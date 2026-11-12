@@ -2,7 +2,8 @@ import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
-import { MarkdownCodeBlock } from './CodeBlock';
+import { MessageMarkdown } from './MessageMarkdown';
+import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
@@ -40,8 +41,6 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
@@ -228,14 +227,6 @@ function FileTree({
         ),
       )}
     </>
-  );
-}
-
-function MarkdownTable({ children }: { children?: ReactNode }) {
-  return (
-    <div className="markdown-table" role="region" aria-label="Table" tabIndex={0}>
-      <table>{children}</table>
-    </div>
   );
 }
 
@@ -1225,34 +1216,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       title={message.at !== undefined ? new Date(message.at).toLocaleString() : undefined}
                     >
+                      {!!message.images?.length && <MessageImages workspaceId={ws.id} images={message.images} />}
                       {message.text ? (
-                        <Markdown
-                          remarkPlugins={[remarkGfm]}
-                          components={{
-                            pre: MarkdownCodeBlock,
-                            table: MarkdownTable,
-                            a: ({ href, children }) => (
-                              <a
-                                href={href}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  if (href)
-                                    void act(() =>
-                                      api.request('openExternal', {
-                                        url: href,
-                                      }),
-                                    );
-                                }}
-                              >
-                                {children}
-                              </a>
-                            ),
-                            img: () => null,
-                          }}
-                        >
-                          {message.text}
-                        </Markdown>
-                      ) : !message.live && !message.tools?.length ? (
+                        <MessageMarkdown text={message.text} onError={setError} />
+                      ) : !message.images?.length && !message.live && !message.tools?.length ? (
                         <span className="thinking">
                           {message.stopped ? 'Stopped.' : 'No response received.'}
                         </span>
