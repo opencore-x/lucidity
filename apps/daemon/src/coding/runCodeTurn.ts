@@ -43,6 +43,8 @@ export interface CodeTurnRequest {
   id: string;
   repoId: string;
   prompt: string;
+  /** Daemon-owned queue snapshot taken when this turn starts, never supplied by the client. */
+  queuedFollowUps?: number;
   /** Photos attached to the request (e.g. a screenshot of the bug), passed to the model as vision. */
   images?: HarnessImage[];
   videos?: string[];
@@ -251,7 +253,7 @@ export async function runCodeTurn(
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}\n\n${req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}${req.queuedFollowUps !== undefined ? `\n\nQueue status at this turn's start: ${req.queuedFollowUps} pending follow-up message(s) in this conversation. If queue-based batch mode is on, defer broad validation and commits while follow-ups remain. When this is the last queued message, finish the combined work, run relevant checks and make focused commits. This snapshot does not include messages arriving later.` : ''}\n\n${req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,

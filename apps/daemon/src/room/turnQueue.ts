@@ -315,6 +315,12 @@ export class DurableTurnQueue {
       }
     });
   }
+  pendingAfter(id: string): number | undefined {
+    const current = this.entries.get(id);
+    if (!current) return undefined;
+    return [...this.entries.values()].filter(entry => entry.request.id !== id &&
+      entry.state === 'queued' && turnLane(entry.request) === turnLane(current.request)).length;
+  }
   draft(id: string, includeFiles = false) {
     const entry = this.entries.get(id);
     if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))

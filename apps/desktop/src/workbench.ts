@@ -95,6 +95,7 @@ export class RemoteWorkbench {
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
         shellCommandsAvailable: this.shellAvailable,
         canStopShell: this.ready && control,
+        queueStatusAvailable: this.connection.view.presence?.runtime?.features.includes('queue-status') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable && !this.archiving.has(entry),
         canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry),

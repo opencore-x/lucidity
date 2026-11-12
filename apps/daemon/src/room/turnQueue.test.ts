@@ -459,6 +459,9 @@ test('document drafts require explicit client support and keep their original by
     await until(() => f.calls.length === 1);
     assert.throws(() => q.draft(b.id), /mobile/);
     assert.deepEqual(q.draft(b.id, true).files, b.files);
+    assert.equal(q.pendingAfter(a.id), 1);
+    assert.equal(q.pendingAfter(b.id), 0);
+    assert.equal(q.pendingAfter(uuidv7()), undefined);
     assert.equal(f.logs.read(b.id).terminated, false);
     await q.control(b.id, 'cancel');
     gate.resolve();

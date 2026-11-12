@@ -41,8 +41,9 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     || (!batchMode && (workspace.hasActiveTurn ? !workspace.canSteerQueued : workspace.queue.length > 0));
   const batchHint = finishingBatch ? 'Validation and focused commits are queued after your edits.'
     : !workspace.writable ? 'Use on this device to change batch mode.'
+    : !workspace.queueStatusAvailable ? 'Update Lucidity on your computer to use queue-based batching.'
     : !batchMode && workspace.hasActiveTurn && !workspace.canSteerQueued ? 'Wait for this turn to finish before changing batch mode on this computer.'
-    : 'While on, the agent keeps editing and defers full builds, regression checks, and commits.';
+    : 'Groups queued edits together. The last queued message runs checks and commits the combined changes.';
 
   if (!workspace.queue.length) return null;
 

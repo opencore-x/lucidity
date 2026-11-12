@@ -87,6 +87,7 @@ export interface Workspace {
   imagePreviewsAvailable?: boolean;
   shellCommandsAvailable?: boolean;
   canStopShell?: boolean;
+  queueStatusAvailable?: boolean;
   /** Catalog entries stay available to Open, without filling the sidebar. */
   opened?: boolean;
   reviewRequestId?: string;

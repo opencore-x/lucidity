@@ -109,6 +109,7 @@ export type CodeHandler = (
     id: string;
     repoId: string;
     prompt: string;
+    queuedFollowUps?: number;
     images?: HarnessImage[];
     files?: HarnessFile[];
     videos?: string[];
@@ -901,6 +902,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
+            ...(deps.turnQueue?.pendingAfter(req.id) !== undefined ? { queuedFollowUps: deps.turnQueue.pendingAfter(req.id) } : {}),
             images: req.images,
             ...(req.files?.length ? { files: req.files } : {}),
             ...(req.uploadedFiles?.length ? { uploadedFiles: req.uploadedFiles } : {}),

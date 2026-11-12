@@ -41,6 +41,11 @@ context. Up to six attachments fit in one message; each document can be up to
 can be queued and restored for editing; Ctrl/Cmd+Enter steering requires sending
 documents with normal Enter instead. Files are never executed just by attaching them.
 
+Batch mode groups queued edits. The daemon supplies the pending follow-up count
+when a turn starts, so the last queued message can validate and commit the batch.
+The toggle stays on for future batches. This count is a start-of-turn snapshot,
+not a live feed of messages typed or queued later.
+
 Before changing the desktop layout, inspect the [Conductor screenshot reference](../../docs/design-references/conductor.md) and [confirmed taste guidance](../../docs/taste.md#desktop-layout-8-november-2026). The reference records the desired minimal UI; it does not replace Lucidity's branding, terminology or paired-computer behavior.
 
 ## Development
