@@ -35,11 +35,11 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Play,
   Plus,
   Pencil,
   Trash2,
   Search,
+  Settings,
   Settings2,
   Square,
   TerminalSquare,
@@ -285,7 +285,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [split, setSplit] = useState(false);
   const [splitPath, setSplitPath] = useState<string>();
   const [terminalKind, setTerminalKind] = useState<'shell' | 'run'>('shell');
-  const [runVersion, setRunVersion] = useState(0);
   const [attachments, setAttachments] = useState<
     Record<string, SelectionContext | undefined>
   >({});
@@ -801,13 +800,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         <div className="window-actions">
           {active && ws && <>
             {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
-            <IconButton label="Run project" disabled={!ws.toolsAvailable} onClick={() => {
-              if (!ws.runCommand) setModal('settings');
-              else void act(async () => {
-                await api.request('run', { workspaceId: ws.id });
-                setTerminalKind('run'); setRunVersion(current => current + 1); updateUI({ terminal: true });
-              });
-            }}><Play size={15} /></IconButton>
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
           <ConnectionBar compact />
@@ -840,7 +832,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
             />
             <footer className="sidebar-footer">
               <button className="sidebar-import" title="Import desktop work" onClick={() => setModal('import')}><FolderInput size={15} /><span>Import desktop work</span></button>
-              <IconButton label="Settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>
+              <IconButton label="Settings" onClick={() => setModal('appearance')}><Settings size={16} /></IconButton>
             </footer>
           </aside>
         )}
@@ -1477,7 +1469,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   workspaceId={ws.id}
                   writable={!!ws.writable}
                   kind={terminalKind}
-                  runVersion={runVersion}
                   onKind={setTerminalKind}
                   onClose={() => updateUI({ terminal: false })}
                   onError={setError}
