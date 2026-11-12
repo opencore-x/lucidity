@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS } from './installer-config.mjs';
+import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS, requireNotarizationCredentials } from './installer-config.mjs';
 import { verifyInstallerArchive } from './installer-archive.mjs';
 const base = { desktop: '/desktop', application: '/stage', output: '/output', electronVersion: '42.5.0', platform: 'win32', arch: 'x64' };
 test('unsigned acceptance is explicit; signed distribution uses the fixed public feed', () => {
@@ -48,4 +48,14 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.equal(config.forceCodeSigning, true);
   const names = ['darwin', 'win32'].flatMap(platform => ['arm64', 'x64'].map(arch => updateMetadataName(platform, arch)));
   assert.equal(new Set(names).size, 4);
+});
+
+test('Mac distribution fails before building when notarization would be skipped or shadowed by incomplete credentials', () => {
+  assert.throws(() => requireNotarizationCredentials({}), /requires notarization/);
+  assert.doesNotThrow(() => requireNotarizationCredentials({ APPLE_KEYCHAIN_PROFILE: 'desktop-notary' }));
+  assert.doesNotThrow(() => requireNotarizationCredentials({ APPLE_API_KEY: '/private/key.p8', APPLE_API_KEY_ID: 'key', APPLE_API_ISSUER: 'issuer' }));
+  assert.doesNotThrow(() => requireNotarizationCredentials({ APPLE_ID: 'owner@example.com', APPLE_APP_SPECIFIC_PASSWORD: 'fixture', APPLE_TEAM_ID: 'team' }));
+  assert.throws(() => requireNotarizationCredentials({ APPLE_ID: 'owner@example.com', APPLE_KEYCHAIN_PROFILE: 'desktop-notary' }), /APPLE_ID/);
+  assert.throws(() => requireNotarizationCredentials({ APPLE_API_KEY: '/private/key.p8', APPLE_KEYCHAIN_PROFILE: 'desktop-notary' }), /APPLE_API_KEY/);
+  assert.throws(() => requireNotarizationCredentials({ APPLE_KEYCHAIN_PROFILE: ' ' }), /requires notarization/);
 });

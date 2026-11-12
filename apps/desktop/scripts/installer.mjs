@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, Platform, Arch } from 'electron-builder';
-import { installerConfig, updateMetadataName } from './installer-config.mjs';
+import { installerConfig, updateMetadataName, requireNotarizationCredentials } from './installer-config.mjs';
 import { verifyInstallerArchive } from './installer-archive.mjs';
 
 const require = createRequire(import.meta.url);
@@ -19,6 +19,7 @@ const [target = process.platform, arch = process.arch, ...extra] = args.filter(a
 if (!['darwin', 'win32'].includes(target) || !['arm64', 'x64'].includes(arch) || extra.length)
   throw Error('Usage: pnpm package:installer [darwin|win32] [arm64|x64] [--unsigned-test]');
 if (target !== process.platform) throw Error('Build installers on their native OS; use package for cross-platform unpacked artifacts.');
+if (target === 'darwin' && !unsignedTest) requireNotarizationCredentials(process.env);
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 if (git('status', '--porcelain')) throw Error('Commit the reviewed source before packaging an identifiable build.');
 const manifest = JSON.parse(await fs.readFile(path.join(desktop, 'package.json'), 'utf8'));

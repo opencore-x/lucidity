@@ -39,3 +39,18 @@ export function installerConfig({ desktop, application, output, electronVersion,
 export function updateMetadataName(platform, arch) {
   return `stable-${platform}-${arch}${platform === 'darwin' ? '-mac' : ''}.yml`;
 }
+
+// The pinned builder otherwise logs a warning and skips notarization when no
+// credentials are configured, even when mac.notarize is true.
+export function requireNotarizationCredentials(env) {
+  if (env.APPLE_ID || env.APPLE_APP_SPECIFIC_PASSWORD) {
+    if (env.APPLE_ID?.trim() && env.APPLE_APP_SPECIFIC_PASSWORD?.trim() && env.APPLE_TEAM_ID?.trim()) return;
+    throw Error('Mac distribution requires APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID together');
+  }
+  if (env.APPLE_API_KEY || env.APPLE_API_KEY_ID || env.APPLE_API_ISSUER) {
+    if (env.APPLE_API_KEY?.trim() && env.APPLE_API_KEY_ID?.trim() && env.APPLE_API_ISSUER?.trim()) return;
+    throw Error('Mac distribution requires APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER together');
+  }
+  if (env.APPLE_KEYCHAIN_PROFILE?.trim()) return;
+  throw Error('Mac distribution requires notarization credentials; set APPLE_KEYCHAIN_PROFILE or complete Apple API credentials');
+}
