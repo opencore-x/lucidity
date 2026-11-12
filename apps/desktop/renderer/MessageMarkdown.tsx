@@ -3,6 +3,7 @@ import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownCodeBlock } from './CodeBlock';
 import { api, errorText } from './api';
+import { useStreamingText } from './useStreamingText';
 
 const plugins = [remarkGfm];
 
@@ -14,10 +15,12 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 
 // Draft edits and unrelated workspace snapshots must not reparse chat history.
 // Primitive text props also survive the fresh objects received over IPC.
-export const MessageMarkdown = memo(function MessageMarkdown({ text, onError }: {
+export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, onError }: {
   text: string;
+  live?: boolean;
   onError: (message: string) => void;
 }) {
+  const visible = useStreamingText(text, live);
   const components = useMemo<Components>(() => ({
     pre: MarkdownCodeBlock,
     table: MarkdownTable,
@@ -27,5 +30,5 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, onError }: 
     }}>{children}</a>,
     img: () => null,
   }), [onError]);
-  return <Markdown remarkPlugins={plugins} components={components}>{text}</Markdown>;
+  return <Markdown remarkPlugins={plugins} components={components}>{visible}</Markdown>;
 });

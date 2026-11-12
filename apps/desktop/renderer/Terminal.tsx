@@ -8,7 +8,6 @@ import type { TerminalOutput } from '@lucidity/shared';
 export function Terminal({
   workspaceId,
   kind,
-  runVersion,
   onKind,
   onClose,
   onError,
@@ -16,7 +15,6 @@ export function Terminal({
 }: {
   workspaceId: string;
   kind: 'shell' | 'run';
-  runVersion: number;
   onKind: (kind: 'shell' | 'run') => void;
   onClose: () => void;
   onError: (message: string) => void;
@@ -96,7 +94,7 @@ export function Terminal({
       observer.disconnect();
       terminal.dispose();
     };
-  }, [workspaceId, kind, runVersion, shellVersion]);
+  }, [workspaceId, kind, shellVersion]);
   return (
     <section className="terminal-panel">
       <header className="panel-header">

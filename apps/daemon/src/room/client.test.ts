@@ -67,18 +67,6 @@ test('editor controls return correlated results and require a human client', asy
   assert.match((sent.at(-1) as unknown as { message: string }).message, /human client/);
 });
 
-test('desktop import is an explicit human workspace control and never starts inference', async () => {
-  const { deps, sent } = harness({ ask: async () => assert.fail('Import must not start inference') });
-  let calls = 0;
-  deps.desktopImport = async () => { calls++; return { workers: [], desktopImports: [] }; };
-  const request = { id: rid(1303), kind: 'workspaces', command: { action: 'desktop-import-list' } };
-  await dispatchRequest(JSON.stringify(request), deps);
-  assert.deepEqual(sent[0], { requestId: request.id, kind: 'workspaces', snapshot: { workers: [], desktopImports: [] } });
-  await dispatchRequest(JSON.stringify({ ...request, id: rid(1304), senderKind: 'agent' }), deps);
-  assert.equal(calls, 1);
-  assert.match((sent.at(-1) as unknown as { message: string }).message, /human client/);
-});
-
 test('recall source requests use the private backend without starting inference', async () => {
   const { deps, sent } = harness({ ask: async () => assert.fail('Recall must not start a model') });
   deps.recallService = { binding: () => 'owner', search: () => ({ hits: [], coverage: [] }),
