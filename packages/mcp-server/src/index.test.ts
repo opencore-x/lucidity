@@ -91,6 +91,24 @@ test('private recall is opt-in and searches then reads sources through stdio', {
   assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), false);
   const enabled = await connect(t, { recallConfig: config });
   assert.equal((await enabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), true);
+  const declarations = (await enabled.client.listTools()).tools;
+  for (const name of ['search_conversations', 'search_personal_context', 'recall_project', 'read_memory']) {
+    const tool = declarations.find(tool => tool.name === name)!;
+    const maximum = name === 'read_memory' ? 100 : 20;
+    const limit = tool.inputSchema.properties!.limit as { minimum: number; maximum: number; type: string; description: string };
+    assert.equal(limit.minimum, 1);
+    assert.equal(limit.maximum, maximum);
+    assert.equal(limit.type, 'integer');
+    assert.match(limit.description, new RegExp(`1-${maximum}`));
+    // Some agent declaration renderers retain descriptions but drop JSON Schema bounds.
+    assert.match(tool.description!, new RegExp(`1-${maximum}`));
+  }
+  for (const limit of [0, 21, 1.5]) {
+    const rejected = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture', limit } });
+    assert.equal(rejected.isError, true);
+  }
+  assert.equal(bodies.length, 0, 'invalid limits never reach the daemon');
+
   const search = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture' } });
   assert.equal(search.isError, undefined, JSON.stringify(search));
   const read = await enabled.client.callTool({ name: 'read_recall_source', arguments: { id: 'original', revision: 'one' } });

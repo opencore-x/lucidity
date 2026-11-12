@@ -30,8 +30,8 @@ async function memory(command: unknown) {
     text: error instanceof Error ? error.message : 'Memory unavailable.' }] }; }
 }
 export function registerMemoryTools(server: McpServer) {
-  server.tool('read_memory', 'Inspect private structured memories, source revisions, uncertainty and correction history. Select a stable projectId for project-scoped memories. Follow nextOffset. Unavailable sources are redacted.',
-    { ...scope, includeForgotten: z.boolean().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() }, readOnly,
+  server.tool('read_memory', 'Inspect private structured memories, source revisions, uncertainty and correction history. Select a stable projectId for project-scoped memories. Follow nextOffset. Unavailable sources are redacted. Limit: integer 1-100 (default 20); offset: integer 0-100000 (default 0).',
+    { ...scope, includeForgotten: z.boolean().optional(), offset: z.number().int().min(0).max(100000).optional().describe('Pagination offset: integer 0-100000 (default 0).'), limit: z.number().int().min(1).max(100).optional().describe('Memories per page: integer 1-100 (default 20).') }, readOnly,
     async input => memory({ action: 'list', ...input }));
   server.tool('remember', 'Save a stable preference or decision only when asked to remember it. Use an existing subject key to detect conflicts. Supply original source IDs/revisions when available; inferred facts require sources. Never learn from generated summaries or briefings. Re-remember only after explicit user instruction to restore forgotten memory.',
     { ...operation, ...value, key: z.string().trim().min(1).max(200), reRemember: z.boolean().optional() }, write,
