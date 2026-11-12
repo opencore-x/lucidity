@@ -1,17 +1,19 @@
+import { windowsUpdateServicePlan } from './windowsService.js';
 import { dirname, isAbsolute, join } from 'node:path';
 
 export const UPDATE_SERVICE_LABEL = 'my.lucidity.updater';
 export const UPDATE_SERVICE_UNIT = 'lucidity-updater.service';
 export type ServiceCommand = { command: string; args: string[] };
-export type UpdateServicePlan = { path: string; contents: string; register: ServiceCommand[]; start: ServiceCommand };
+export type UpdateServicePlan = { path: string; contents: string; register: ServiceCommand[]; start: ServiceCommand; exists?: ServiceCommand; supportFiles?: { path: string; contents: string }[] };
 
 const xml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // systemd interprets specifiers and environment expansion even without a shell.
 const unit = (value: string, expand = false) => `"${value.replace(/%/g, '%%').replace(/\$/g, () => expand ? '$$' : '$').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 export function updateServicePlan(options: {
-  platform: string; home: string; node: string; supervisorEntry: string; configPath: string; logs: string; uid: number;
+  platform: string; home: string; node: string; supervisorEntry: string; configPath: string; logs: string; uid: number; userSid?: string; systemRoot?: string;
 }): UpdateServicePlan {
+  if (options.platform === 'win32') return windowsUpdateServicePlan({ ...options, userSid: options.userSid ?? '', systemRoot: options.systemRoot ?? '' });
   for (const value of [options.home, options.node, options.supervisorEntry, options.configPath, options.logs])
     if (!isAbsolute(value) || /[\0\r\n]/.test(value)) throw new Error('Service paths must be absolute single-line paths');
   const args = [options.node, options.supervisorEntry, options.configPath];
@@ -56,5 +58,5 @@ WantedBy=default.target
 `, register: [{ command: 'systemctl', args: ['--user', 'daemon-reload'] }],
       start: { command: 'systemctl', args: ['--user', 'enable', '--now', UPDATE_SERVICE_UNIT] } };
   }
-  throw new Error('Background updater installation supports macOS and systemd Linux; use updates run on this platform');
+  throw new Error('Background updater installation supports macOS, Windows and systemd Linux; use updates run on this platform');
 }

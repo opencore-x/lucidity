@@ -20,3 +20,15 @@ test('service registration is retryable without starting or replacing an existin
   await assert.rejects(registerUpdateService(plan, () => assert.fail('must not register')), /refusing to overwrite/);
   assert.equal(await readFile(plan.path, 'utf8'), 'another installation');
 });
+
+test('conflicting launcher files prevent registration without replacing existing contents', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'lucidity-service-support-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const script = join(home, 'launcher.ps1');
+  await writeFile(script, 'existing launcher');
+  const plan = { path: join(home, 'task.xml'), contents: '<Task/>', supportFiles: [{ path: script, contents: 'new launcher' }],
+    register: [{ command: 'schtasks.exe', args: ['/Create'] }], start: { command: 'schtasks.exe', args: ['/Run'] } };
+  await assert.rejects(registerUpdateService(plan, () => assert.fail('must not register')), /refusing to overwrite/);
+  assert.equal(await readFile(script, 'utf8'), 'existing launcher');
+  await assert.rejects(readFile(plan.path), { code: 'ENOENT' });
+});
