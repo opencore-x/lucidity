@@ -170,19 +170,26 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await until(() => sent.length === 1);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
-  await until(() => evaluate(`!!document.querySelector('.message.user .message-images img')`));
+  await until(() => evaluate(`!!document.querySelector('.message.user .message-image-open:not(:disabled)')`));
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
-  await evaluate(`document.querySelector('.message-image-open').click()`);
+  assert.equal(await evaluate(`document.querySelector('.message-image-name').textContent`), 'First screenshot.png');
+  assert.equal(await evaluate(`document.querySelectorAll('.message-images img').length`), 0, 'sent images use filename chips, not thumbnails');
+  const sentImagePoint = await evaluate(`(() => { const r = document.querySelector('.message-image-open').getBoundingClientRect(); return { x:r.x+r.width/2, y:r.y+r.height/2 }; })()`);
+  await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...sentImagePoint });
+  await until(() => evaluate(`!!document.querySelector('.image-hover-preview')`));
+  await call('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', clickCount:1, ...sentImagePoint });
+  await call('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...sentImagePoint });
+  await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
   await until(() => evaluate(`!!document.querySelector('.message-image-modal img')`));
   await evaluate(`document.querySelector('.message-image-modal [aria-label="Close dialog"]').click()`);
   historyImage = sent[0].images[0];
   queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: sent[0].prompt,
-    imageCount: 1, imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
+    imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
   await workbench.refresh();
   await until(() => evaluate(`document.querySelectorAll('.message-image').length === 2`));
   await evaluate(`document.querySelector('.message-image').scrollIntoView({ block: 'center' })`);
   await until(() => imageReads > 0);
-  await until(() => evaluate(`document.querySelectorAll('.message.user .message-images img').length === 2 && [...document.querySelectorAll('.message-images img')].every(image => image.naturalWidth > 0)`));
+  await until(() => evaluate(`document.querySelectorAll('.message.user .message-image-open:not(:disabled)').length === 2`));
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
   sent.length = 0; attempted.length = 0;
   const markdown = await evaluate(`(() => {
@@ -301,6 +308,42 @@ try {
   await drop([screenshot]);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
   assert.equal(await evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`), 'Before [image]after', 'the chip occupies the cursor position');
+  const hover = async selector => {
+    const point = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  };
+  const leavePreview = () => call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await hover('.composer-image');
+  await leavePreview();
+  await evaluate(`new Promise(resolve => setTimeout(resolve, 250))`);
+  assert.equal(await evaluate(`!!document.querySelector('.image-hover-preview')`), false, 'passing over a chip does not leave a delayed preview');
+  await hover('.composer-image');
+  await until(() => evaluate(`!!document.querySelector('.image-hover-preview img')`));
+  const preview = await evaluate(`(() => {
+    const p = document.querySelector('.image-hover-preview'), r = p.getBoundingClientRect();
+    const chip = document.querySelector('.composer-image').getBoundingClientRect();
+    return { left:r.left, right:r.right, top:r.top, bottom:r.bottom, chipTop:chip.top,
+      width:innerWidth, height:innerHeight, animation:getComputedStyle(p).animationName,
+      focused:document.activeElement === document.querySelector('.composer-editor') };
+  })()`);
+  assert.ok(preview.left >= 0 && preview.right <= preview.width && preview.top >= 0 && preview.bottom <= preview.height);
+  assert.ok(preview.bottom <= preview.chipTop, 'composer preview floats above the chip');
+  assert.equal(preview.focused, true, 'hover never takes typing focus');
+  assert.equal(preview.animation, 'image-preview-open');
+  await evaluate(`Promise.all(document.querySelector('.image-hover-preview').getAnimations().map(animation => animation.finished))`);
+  await writeFile(path.join(output, 'attachment-hover.png'), Buffer.from((await call('Page.captureScreenshot', { format:'png' })).data, 'base64'));
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
+  await leavePreview();
+  await call('Emulation.setEmulatedMedia', { features: [{ name:'prefers-reduced-motion', value:'reduce' }] });
+  await hover('.composer-image');
+  await until(() => evaluate(`!!document.querySelector('.image-hover-preview')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.image-hover-preview')).animationName`), 'none');
+  await evaluate(`document.querySelector('.composer-editor').dispatchEvent(new Event('scroll'))`);
+  await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
+  await leavePreview();
+  await call('Emulation.setEmulatedMedia', { features: [] });
+  console.log('PASS: attachment hover previews fit the viewport, preserve focus, animate subtly, respect reduced motion and dismiss on exit, Escape or scroll.');
   await call('Input.insertText', {text:'new '});
   assert.equal((await measure()).draft, 'Before new after');
   await evaluate(`(() => { const node=document.querySelector('.composer-image-node'), parent=node.parentNode; window.getSelection().collapse(parent, [...parent.childNodes].indexOf(node)+1); })()`);
@@ -396,7 +439,7 @@ try {
   await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.composer-editor').getAttribute('data-draft')`));
   assert.equal(sent.length, 1);
   assert.equal(sent[0].prompt, draft);
-  assert.deepEqual(sent[0].images, [{ mediaType: 'image/png', dataBase64: imagePayload }]);
+  assert.deepEqual(sent[0].images, [{ name: path.basename(screenshot), mediaType: 'image/png', dataBase64: imagePayload }]);
   await drop([screenshot]);
   await until(() => evaluate(`Boolean(document.querySelector('.composer-image'))`));
   await evaluate(`document.querySelector('[aria-label="Remove Screenshot 2026-11-11 at 7.37.49 PM.png"]').click()`);
@@ -527,16 +570,16 @@ try {
   await until(() => evaluate(`document.body.textContent.includes('Fixture steering rejected')`));
   assert.equal((await measure()).draft, 'Edit this follow-up with its image');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1);
-  assert.deepEqual(steers[0].images, queuedImages);
+  assert.deepEqual(steers[0].images, queuedImages.map(image => ({ ...image, name: 'Image 1' })));
   rejectSteer = false;
   await enter(4);
   await until(async () => !(await measure()).draft);
   assert.equal(steers.length, 2);
   assert.equal(steers[1].targetId, queuedRuns[0].requestId);
-  assert.deepEqual(steers[1].images, queuedImages);
+  assert.deepEqual(steers[1].images, queuedImages.map(image => ({ ...image, name: 'Image 1' })));
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
   assert.equal(sent.length, beforeQueueEdits, 'Cmd+Enter steers without queueing a new turn');
-  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].filter(m => m.textContent === 'Edit this follow-up with its image').length`), 1);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message')].filter(m => m.textContent.includes('Edit this follow-up with its image')).length`), 1);
   await drop([screenshot]);
   await until(() => evaluate(`!!document.querySelector('.composer-image') && !document.querySelector('.send-button').disabled`));
   holdSteer = true;
