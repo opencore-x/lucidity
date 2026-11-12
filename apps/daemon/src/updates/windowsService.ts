@@ -28,6 +28,8 @@ try {
   exit 1
 }
 `;
+  // An embedded command avoids requiring script-file execution on a default
+  // Windows account. Keep the readable copy for inspection; never change policy.
   return {
     path: definition,
     supportFiles: [{ path: launcher, contents: script }],
@@ -37,7 +39,7 @@ try {
 <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${xml(options.userSid)}</UserId></LogonTrigger></Triggers>
 <Principals><Principal id="Owner"><UserId>${xml(options.userSid)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
 <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>false</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority><RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure></Settings>
-<Actions Context="Owner"><Exec><Command>${xml(powershell)}</Command><Arguments>${xml(['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-File', windowsArgument(launcher)].join(' '))}</Arguments><WorkingDirectory>${xml(options.home)}</WorkingDirectory></Exec></Actions>
+<Actions Context="Owner"><Exec><Command>${xml(powershell)}</Command><Arguments>${xml(['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')].join(' '))}</Arguments><WorkingDirectory>${xml(options.home)}</WorkingDirectory></Exec></Actions>
 </Task>
 `,
     register: [{ command: scheduler, args: ['/Create', '/TN', taskName, '/XML', definition] }],
