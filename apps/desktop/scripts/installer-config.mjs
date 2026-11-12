@@ -18,6 +18,15 @@ export function installerConfig({ desktop, application, output, electronVersion,
     // builder not to collect dependencies from ancestor workspace manifests.
     // npmRebuild must be true for beforeBuild to run; returning false skips it.
     asar: true, npmRebuild: true, beforeBuild: async () => false, forceCodeSigning: !unsignedTest,
+    // The builder embeds the ASAR hash and flips these before OS signing.
+    // The desktop does not use Electron as a Node CLI or fork child processes.
+    electronFuses: {
+      runAsNode: false,
+      enableNodeOptionsEnvironmentVariable: false,
+      enableNodeCliInspectArguments: false,
+      enableEmbeddedAsarIntegrityValidation: true,
+      onlyLoadAppFromAsar: true,
+    },
     publish: [{ provider: 'generic', url: url.href, channel }],
     generateUpdatesFilesForAllChannels: false,
     artifactName: `Lucidity-Code-\${version}-${platform}-\${arch}.\${ext}`,
