@@ -18,7 +18,7 @@ Commands:
   install                     Install and start the macOS background agent
   uninstall                   Remove the macOS background agent
   status                      Show the macOS background agent's status
-  updates <action> <config>    Prepare, install, run or inspect managed updates
+  updates <action> <config>    Prepare, set up, install, run or inspect managed updates
   chat                        Chat with the running agent
 
 Options:

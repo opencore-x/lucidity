@@ -257,3 +257,85 @@ it('a configured computer stays unchanged and is not paired again', async () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('managed setup preserves pairing across a failed background install and retries without starting a foreground agent', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucidity-setup-background-'));
+  let installs = 0;
+  let finish: boolean | undefined;
+  let releaseInstall!: () => void;
+  let setup = await createSetupServer({
+    directory: dir,
+    fetch: async input => new Response(JSON.stringify(String(input).endsWith('/begin') ? {
+      id: '01900000-0000-7000-8000-000000000099', code: 'ABCDEF012345ABCDEF012345',
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+    } : { status: 'approved' })),
+    providers: async () => [{ id: 'codex', label: 'Codex', auth: 'authenticated', message: '' }],
+    clients: { inspect: async () => [], configure: async () => [] },
+    background: { install: async () => { installs++; throw Error('Fixture registration failure'); } },
+    onFinish: start => { finish = start; },
+  });
+  const call = (route: string, body: unknown = {}, headers: Record<string, string> = {}) => fetch(setup.origin + '/api/' + route, {
+    method: 'POST', headers: { Origin: setup.origin, 'X-Setup-Token': setup.token, 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+  const close = () => new Promise<void>(resolve => { setup.server.closeAllConnections(); setup.server.close(() => resolve()); });
+  try {
+    assert.equal((await (await call('state')).json()).background, true);
+    assert.equal((await call('start-background')).status, 400);
+    assert.equal(installs, 0);
+    await call('begin');
+    const paired = await (await call('finish', { provider: 'codex', tasks: false, scheduledWork: false })).json();
+    assert.equal(paired.backgroundPending, true);
+    assert.equal(installs, 0); // Pairing alone does not consent to a login service.
+    const config = readFileSync(join(dir, 'config.json'), 'utf8');
+    assert.equal((await call('start-background', {}, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await call('start-background', { configPath: '/untrusted/seed.json' })).status, 400);
+    assert.equal(installs, 0);
+    const failed = await call('start-background');
+    assert.equal(failed.status, 400);
+    assert.match((await failed.json()).error, /Fixture registration failure/);
+    assert.equal(finish, undefined);
+    assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), config);
+    await close();
+    setup = await createSetupServer({ directory: dir, fetch: async () => { throw Error('Must not re-pair'); },
+      background: { install: () => { installs++; return new Promise(resolve => { releaseInstall = resolve; }); } },
+      onFinish: start => { finish = start; },
+    });
+    const existing = await (await call('state')).json();
+    assert.equal(existing.existing, true);
+    assert.equal(existing.background, true);
+    const running = call('start-background');
+    // Wait until the first request owns the mutation boundary.
+    for (let i = 0; i < 100 && !releaseInstall; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(typeof releaseInstall, 'function');
+    assert.equal((await call('start-background')).status, 409);
+    assert.equal((await call('cancel')).status, 409);
+    releaseInstall();
+    assert.equal((await running).status, 200);
+    assert.equal(installs, 2);
+    assert.equal((await call('start-background')).status, 409);
+    await new Promise(resolve => setTimeout(resolve, 600));
+    assert.equal(finish, false);
+    assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), config);
+  } finally {
+    releaseInstall?.();
+    await close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('ordinary setup cannot invoke background installation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucidity-setup-no-background-'));
+  writeFileSync(join(dir, 'config.json'), '{}');
+  const setup = await createSetupServer({ directory: dir });
+  try {
+    const result = await fetch(setup.origin + '/api/start-background', { method: 'POST',
+      headers: { Origin: setup.origin, 'X-Setup-Token': setup.token, 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(result.status, 400);
+    assert.match((await result.json()).error, /does not include a background installer/);
+  } finally {
+    setup.server.closeAllConnections();
+    await new Promise<void>(resolve => setup.server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

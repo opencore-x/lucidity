@@ -15,7 +15,7 @@ test('source checkouts cannot enroll, install or run managed services through th
     release: { version: '0.10.0', archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.10.0.tgz',
       integrity: `sha512-${Buffer.alloc(64).toString('base64')}`, bytes: 100, platforms: ['darwin-arm64'],
       nodeMinimum: '22.13.0', updateProtocol: 1, stateEpoch: 1 } }));
-  for (const action of ['prepare', 'install', 'run']) await assert.rejects(runUpdateCli([action, config]), /source checkouts remain unmanaged/);
+  for (const action of ['prepare', 'setup', 'install', 'run']) await assert.rejects(runUpdateCli([action, config]), /source checkouts remain unmanaged/);
   await assert.rejects(runUpdateCli(['unknown', config]), /Usage/);
   await assert.rejects(access(directory));
 });
