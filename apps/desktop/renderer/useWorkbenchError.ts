@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import type { ConnectionView } from '../src/protocol';
+import type { ConnectionView, Snapshot } from '../src/protocol';
 
 // Older relays return only a message, so recognize their exact ownership error
 // as well as the desktop's preflight rejection. Do not classify other failures.
@@ -9,11 +9,14 @@ const controlErrors = new Set([
 ]);
 
 export function useWorkbenchError() {
-  const [notice, setNotice] = useState({ message: '', needsControl: false });
+  const [notice, setNotice] = useState<{ message: string; needsControl: boolean; workspaceId?: string }>({ message: '', needsControl: false });
   const controlling = useRef(false);
-  const setError = useCallback((message: string) => {
+  const workspaces = useRef<Set<string> | undefined>(undefined);
+  const setError = useCallback((message: string, workspaceId?: string) => {
+    if (workspaceId && workspaces.current && !workspaces.current.has(workspaceId)) return;
     const needsControl = controlErrors.has(message);
     setNotice({
+      workspaceId,
       // A late rejection must still report that the action failed, but must not
       // describe an old connection's ownership as the desktop's current state.
       message: needsControl && controlling.current
@@ -27,5 +30,10 @@ export function useWorkbenchError() {
     controlling.current = next;
     if (regainedControl) setNotice(current => current.needsControl ? { message: '', needsControl: false } : current);
   }, []);
-  return [notice.message, setError, updateConnection] as const;
+  const updateSnapshot = useCallback((snapshot: Snapshot) => {
+    workspaces.current = new Set(snapshot.workspaces.map(workspace => workspace.id));
+    setNotice(current => current.workspaceId && !workspaces.current!.has(current.workspaceId)
+      ? { message: '', needsControl: false } : current);
+  }, []);
+  return [notice.message, setError, updateConnection, updateSnapshot] as const;
 }

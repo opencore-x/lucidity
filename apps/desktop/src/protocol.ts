@@ -273,7 +273,7 @@ export type HostEvent =
       kind: 'shell' | 'run';
       exitCode: number;
     }
-  | { type: 'hostError'; message: string };
+  | { type: 'hostError'; message: string; workspaceId?: string };
 export interface DesktopBridge {
   platform: string;
   request<K extends RequestMethod>(

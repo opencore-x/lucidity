@@ -244,7 +244,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
-  const [error, setError, updateErrorConnection] = useWorkbenchError();
+  const [error, setError, updateErrorConnection, updateErrorSnapshot] = useWorkbenchError();
+  useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [view, setView] = useState<'files' | 'changes' | 'search'>('files');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
@@ -382,7 +383,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         if (event.connection.auth !== 'signed-in') clearFileResources();
       }
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
-      if (event.type === 'hostError') setError(event.message);
+      if (event.type === 'hostError') setError(event.message, event.workspaceId);
       if (event.type === 'prepareClose')
         void (async () => {
           try {

@@ -57,7 +57,7 @@ export class RemoteWorkbench {
     this.poll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId) return;
       const entry = this.entry(this.activeId);
-      if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.history(entry));
+      if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.history(entry), entry);
     }, 60_000);
     this.poll.unref?.();
   }
@@ -135,8 +135,12 @@ export class RemoteWorkbench {
       this.emit({ type: 'snapshot', snapshot: this.snapshot });
     }, 32);
   }
-  private background(operation: Promise<unknown>): void {
-    void operation.catch((error) => this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error) }));
+  private background(operation: Promise<unknown>, entry?: Conversation): void {
+    void operation.catch((error) => {
+      if (entry && this.entries.get(entry.workspace.id) !== entry) return;
+      this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error),
+        ...(entry ? { workspaceId: entry.workspace.id } : {}) });
+    });
   }
   private entry(id: unknown): Conversation {
     if (typeof id !== 'string' || !this.entries.has(id)) throw new Error('Select Main or a worktree on your paired computer.');
@@ -303,21 +307,31 @@ export class RemoteWorkbench {
       this.activeId = main?.workspace.id ?? [...this.entries.values()].find(entry => entry.workspace.opened)?.workspace.id;
       // The workspace push can arrive before the archive reply, including when
       // another device archives the selected worktree. Load the fallback here.
-      if (previous && this.activeId) this.background(this.history(this.entry(this.activeId)));
+      if (previous && this.activeId) {
+        const fallback = this.entry(this.activeId);
+        this.background(this.history(fallback), fallback);
+      }
     }
     this.publish();
   }
   private async history(entry: Conversation, older = false, open = false): Promise<void> {
     if (!this.ready) return;
     if (entry.loading) { await entry.loading; if (!older && !open) return; }
+    if (this.entries.get(entry.workspace.id) !== entry) return;
     if (older && !entry.workspace.nextBefore) return;
-    const operation = this.loadHistory(entry, older, open); entry.loading = operation; this.publish();
+    const operation = this.loadHistory(entry, older, open).catch(error => {
+      // A history read cannot be acted on after its workspace has been removed.
+      // Keep mutation failures on their own request paths visible.
+      if (this.entries.get(entry.workspace.id) === entry) throw error;
+    });
+    entry.loading = operation; this.publish();
     try { await operation; } finally { if (entry.loading === operation) entry.loading = undefined; this.publish(); }
   }
   private async loadHistory(entry: Conversation, older: boolean, open: boolean): Promise<void> {
     const preferencesRevision = entry.preferencesRevision;
     const before = older ? entry.workspace.nextBefore : undefined;
     const saved = await this.command({ action: 'history', ...this.scope(entry), before, ...(open ? { open: true } : {}) });
+    if (this.entries.get(entry.workspace.id) !== entry) return;
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
       for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
       entry.runs.clear(); entry.legacy = []; entry.resume = undefined;
@@ -334,6 +348,7 @@ export class RemoteWorkbench {
     entry.loaded = true;
     if (!entry.workspace.preparing && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
       const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
+      if (this.entries.get(entry.workspace.id) !== entry) return;
       entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
     }
     const provider = entry.providerChoice ?? this.provider(entry, saved.continuationProvider);
@@ -370,7 +385,7 @@ export class RemoteWorkbench {
     if (this.refreshes.has(entry.workspace.id)) return;
     this.refreshes.set(entry.workspace.id, setTimeout(() => {
       this.refreshes.delete(entry.workspace.id);
-      if (this.entries.get(entry.workspace.id) === entry && this.online) this.background(this.history(entry));
+      if (this.entries.get(entry.workspace.id) === entry && this.online) this.background(this.history(entry), entry);
     }, 100));
   }
   private receive(event: RoomClientEvent): void {

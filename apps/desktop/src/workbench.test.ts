@@ -1234,3 +1234,33 @@ test('late model preference reads cannot overwrite a newly saved model or agent'
     }
   } finally { await f.close(); }
 });
+
+for (const archived of [false, true]) test(`history errors ${archived ? 'are discarded after archive' : 'remain visible for a current worktree'}`, async () => {
+  const f = await fixture(true);
+  let rejectRead: ((error: Error) => void) | undefined;
+  let delay = false;
+  try {
+    const d = f.desktop('owner', async (_computer, command) => {
+      if (delay && command.workerId && command.operation.action === 'info') {
+        return await new Promise((_resolve, reject) => { rejectRead = reject; });
+      }
+      return undefined;
+    });
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const created = await d.workbench.call('newTask', { workspaceId: d.current().id }) as Snapshot;
+    const worker = created.workspaces.find(workspace => workspace.id === created.activeId)!;
+    delay = true;
+    const pending = d.workbench.call('activate', { workspaceId: worker.id });
+    const outcome = pending.then(() => undefined, error => error);
+    await until(() => !!rejectRead);
+    if (archived) {
+      f.archiveRemotely(worker.workerId!);
+      await until(() => !d.workbench.snapshot.workspaces.some(workspace => workspace.id === worker.id));
+    }
+    rejectRead!(new Error('This worktree is not ready for editing. Restore it or finish its setup first.'));
+    const error = await outcome;
+    if (archived) assert.equal(error, undefined);
+    else assert.match(error.message, /not ready for editing/);
+  } finally { await f.close(); }
+});

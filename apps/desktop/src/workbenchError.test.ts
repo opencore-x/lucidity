@@ -41,3 +41,24 @@ test('ownership notices follow current control without hiding rejected actions o
     assert.equal(message(), '', 'manual dismissal still works');
   } finally { await act(async () => renderer?.unmount()); }
 });
+
+test('removed workspace notices disappear while unrelated failures stay visible', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  let state!: ReturnType<typeof useWorkbenchError>;
+  function View() { state = useWorkbenchError(); return null; }
+  let renderer!: ReactTestRenderer;
+  const snapshot = (ids: string[]) => ({ workspaces: ids.map(id => ({ id })) }) as Parameters<typeof state[3]>[0];
+  try {
+    await act(async () => { renderer = create(createElement(View)); });
+    await act(async () => { state[3](snapshot(['main', 'worker'])); state[1]('Worktree unavailable', 'worker'); });
+    assert.equal(state[0], 'Worktree unavailable');
+    await act(async () => { state[3](snapshot(['main'])); });
+    assert.equal(state[0], '');
+    await act(async () => { state[1]('Late worktree failure', 'worker'); });
+    assert.equal(state[0], '', 'a late response cannot resurrect the removed workspace notice');
+    await act(async () => { state[1]('Main refresh failed', 'main'); state[3](snapshot(['main'])); });
+    assert.equal(state[0], 'Main refresh failed');
+    await act(async () => { state[1]('File save failed'); state[3](snapshot([])); });
+    assert.equal(state[0], 'File save failed', 'action failures are not background workspace notices');
+  } finally { await act(async () => renderer?.unmount()); }
+});
