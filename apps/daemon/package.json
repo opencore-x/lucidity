@@ -9,7 +9,7 @@
   },
   "main": "./dist/index.js",
   "scripts": {
-    "build": "tsc && mkdir -p dist/assets && cp -R assets/. dist/assets/ && cp -R skills dist/",
+    "build": "tsc && node scripts/copy-resources.mjs",
     "build:speech": "node scripts/build-speech.mjs",
     "reload": "pnpm build && launchctl kickstart -k gui/$(id -u)/my.lucidity.daemon",
     "dev": "tsx watch src/index.ts",
