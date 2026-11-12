@@ -123,6 +123,23 @@ try {
   const auroraSnapshot = structuredClone(originalSnapshot);
   const activeAuroraWorkspace = auroraSnapshot.workspaces.find(workspace => workspace.id === auroraSnapshot.activeId);
   const publishAurora = snapshot => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot })}\n\n`); };
+  // Attention styling must not carry over into ordinary work or a queued follow-up.
+  for (const status of ['failed', 'interrupted', 'needs-approval', 'running', 'idle']) {
+    activeAuroraWorkspace.status = status;
+    activeAuroraWorkspace.hasActiveTurn = status === 'running' || status === 'needs-approval';
+    publishAurora(auroraSnapshot);
+    const attention = ['failed', 'interrupted', 'needs-approval'].includes(status);
+    await until(() => evaluate(`document.querySelector('.workspace-row.selected')?.classList.contains('has-status') === ${attention}`));
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.workspace-row.selected .worktree-title')).fontWeight`), attention ? '600' : '400');
+  }
+  await click('.repository-group:first-child .repository-toggle');
+  for (const [status, attention] of [['failed', true], ['running', false], ['idle', false]]) {
+    activeAuroraWorkspace.status = status; publishAurora(auroraSnapshot);
+    await until(() => evaluate(`document.querySelector('.repository-group:first-child .repository-toggle')?.classList.contains('has-status') === ${attention}`));
+  }
+  await click('.repository-group:first-child .repository-toggle');
+  await click('.composer-editor');
+  console.log('PASS: sidebar attention clears for running/idle turns, including collapsed repositories; approval, failure and interruption remain highlighted.');
   activeAuroraWorkspace.hasActiveTurn = true; activeAuroraWorkspace.status = 'running';
   publishAurora(auroraSnapshot);
   await new Promise(resolve => setTimeout(resolve, 100));
