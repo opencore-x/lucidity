@@ -1,3 +1,4 @@
+import { scopeCodingMcpConfig } from '../mcp/config.js';
 import type { CodingProgressChecks } from './progress.js';
 import { fileContext } from './fileContext.js';
 import type { AgentExecutor, AgentProvider, ExecutorStreamEvent } from '@lucidity/runtime';
@@ -255,7 +256,7 @@ export async function runCodeTurn(
       cwd: ws.path,
       env: ws.env,
       permissionMode: review ? 'plan' : 'auto',
-      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp }),
+      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId) : undefined }),
       model,
       effort,
       modelPreferences: deps.modelPreferences,

@@ -24,6 +24,7 @@ async function connect(
     apiUrl?: string;
     daemonConfig?: string;
     recallConfig?: string;
+    recallRepoId?: string;
     worktrees?: boolean;
     clientName?: string;
   } = {},
@@ -55,6 +56,7 @@ async function connect(
       LUCIDITY_VAULT_PATH: options.memory ? root : '',
       LUCIDITY_DAEMON_CONFIG_PATH: options.daemonConfig ?? '',
       LUCIDITY_RECALL_CONFIG_PATH: options.recallConfig ?? '',
+      LUCIDITY_RECALL_REPO_ID: options.recallRepoId ?? '',
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
     },
     stderr: 'pipe',
@@ -71,7 +73,7 @@ async function connect(
   return { client, root };
 }
 
-test('private recall is opt-in and searches then reads sources through stdio', { timeout: 15000 }, async t => {
+test('private recall is opt-in and searches then reads sources through stdio', { timeout: 30000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'recall-stdio-'));
   const bodies: any[] = [];
   const server = createServer(async (req, res) => {
@@ -114,6 +116,28 @@ test('private recall is opt-in and searches then reads sources through stdio', {
   const read = await enabled.client.callTool({ name: 'read_recall_source', arguments: { id: 'original', revision: 'one' } });
   assert.equal(read.isError, undefined, JSON.stringify(read));
   assert.deepEqual(bodies, [{ action: 'search', query: { query: 'architecture' } }, { action: 'read', id: 'original', revision: 'one' }]);
+  assert.deepEqual((search.structuredContent as any).effectiveScope, { repositories: 'all', defaulted: false });
+  const coding = await connect(t, { recallConfig: config, recallRepoId: 'flowbi/web-services' });
+  const cases = [
+    [{}, { repoId: 'flowbi/web-services' }, true],
+    [{ allRepositories: false }, { repoId: 'flowbi/web-services' }, true],
+    [{ repoId: 'other/repository' }, { repoId: 'other/repository' }, false],
+    [{ allRepositories: true }, {}, false],
+    [{ projectId: 'stable-project-id' }, { projectId: 'stable-project-id' }, false],
+    [{ conversationId: 'saved-conversation' }, { conversationId: 'saved-conversation' }, false],
+  ] as const;
+  for (const [args, filters, defaulted] of cases) {
+    const response = await coding.client.callTool({ name: 'search_conversations', arguments: { query: 'billing', ...args } });
+    assert.deepEqual(bodies.at(-1), { action: 'search', query: { query: 'billing', ...filters } });
+    const payload = response.structuredContent as any;
+    assert.deepEqual(payload.effectiveScope, { repositories: 'repoId' in filters ? 'repository' : 'all', ...filters, defaulted });
+    assert.deepEqual(JSON.parse((response.content as any)[0].text), payload);
+  }
+  const before = bodies.length;
+  const invalid = await coding.client.callTool({ name: 'search_conversations', arguments: { query: 'billing', repoId: 'other/repository', allRepositories: true } });
+  assert.equal(invalid.isError, true);
+  assert.equal(bodies.length, before);
+
 });
 
 test(
