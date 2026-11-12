@@ -1,3 +1,4 @@
+import { AgentMessageSchema } from '../agentMessages.js';
 import { HarnessFileSchema, FILE_MAX_COUNT } from '../files.js';
 import {
   VIDEO_MAX_CLIPS,
@@ -123,6 +124,7 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // server-side through the daemon's allowlist to an absolute path — the phone
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
+  agentMessage: AgentMessageSchema.optional(),
   recoveryOf: z.uuidv7().optional(),
   recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
