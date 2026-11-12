@@ -488,8 +488,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       case 'closeTab':
         if (content !== 'editor') break; // The conversation is the workspace's pinned home.
         if (editorView === 'changes') {
-          setDiff(undefined); setEditorView('files');
-          if (!selected) showConversation();
+          closeChanges();
         } else if (selected) closeTab(selected);
         break;
       case 'reopenTab': {
@@ -553,6 +552,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setEditorView('files');
     setCompare(false);
     setQuick(false);
+  }
+  function closeChanges() {
+    setDiff(undefined);
+    if (editorView === 'changes') {
+      setEditorView('files');
+      if (!selected) showConversation();
+    }
   }
   function closeTab(file: string) {
     if (!wsId || !tabs.includes(file)) return;
@@ -863,21 +869,33 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
                   </button>
                   {diff && (
-                    <button
+                    <div
                       className={`file-tab ${content === 'editor' && editorView === 'changes' ? 'active' : ''}`}
-                      aria-pressed={
-                        content === 'editor' && editorView === 'changes'
-                      }
-                      onClick={() => {
-                        setEditorView('changes');
-                        setUI((current) => ({
-                          ...current,
-                          content: { ...current.content, [ws.id]: 'editor' },
-                        }));
-                      }}
                     >
-                      <GitCompareArrows size={13} /> Working changes
-                    </button>
+                      <button
+                        className="tab-select"
+                        aria-pressed={
+                          content === 'editor' && editorView === 'changes'
+                        }
+                        onClick={() => {
+                          setEditorView('changes');
+                          setUI((current) => ({
+                            ...current,
+                            content: { ...current.content, [ws.id]: 'editor' },
+                          }));
+                        }}
+                      >
+                        <GitCompareArrows size={13} /> Working changes
+                      </button>
+                      <button
+                        className="tab-close"
+                        aria-label="Close working changes"
+                        title="Close tab"
+                        onClick={closeChanges}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
                   )}
                   {tabs.map((file) => {
                     const b = getBuffer(bufferKey(ws.id, file));
