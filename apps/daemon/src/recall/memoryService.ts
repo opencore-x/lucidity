@@ -2,6 +2,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoryCommandSchema, type MemoryRecord, type MemoryResult, type RecallReadResult } from '@lucidity/shared';
 import { MemoryStore } from './memories.js';
+import { selectMemories } from './memorySelection.js';
 
 type Sources = { read: (id: string, revision: string) => Promise<RecallReadResult>;
   authorize: () => void; project: (id: string) => Promise<void> };
@@ -50,7 +51,7 @@ export class MemoryService {
         const result = await this.sources.read(source.id, source.revision);
         if (result.status !== 'available') throw new Error('A supporting source changed or is unavailable. Retrieve its current revision before saving.');
         const doc = result.document;
-        if (doc.authority === 'derived' || doc.kind === 'memory' || doc.location.source?.kind === 'reply')
+        if (doc.authority === 'derived' || doc.kind === 'memory' || doc.speaker === 'assistant' || doc.location.source?.kind === 'reply')
           throw new Error('Use original user statements or verified records, not an assistant summary or reply, as supporting evidence.');
         if (doc.projectId !== command.projectId && doc.projectId)
           throw new Error('Project evidence must remain in that project scope.');
@@ -76,17 +77,27 @@ export class MemoryService {
     if (revision !== this.store.revision()) throw new Error('Memory changed while reading. Refresh before using this result.');
     return { memories, notice: notice + exportNotice, ...(all.length > offset + limit ? { nextOffset: offset + limit } : {}) };
   }
-  async context(): Promise<string | undefined> {
+  async context(query?: string, projectId?: string): Promise<string | undefined> {
     this.sources.authorize();
+    if (projectId) await this.sources.project(projectId);
     const revision = this.store.revision();
     // Context is a bounded selection; the paginated memory tools expose the rest.
-    const selected = this.store.list().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 50);
-    const records = await this.bounded(Promise.all(selected.map(m => this.evidence(m))), []);
+    const eligible = [...this.store.list(), ...(projectId ? this.store.list(projectId) : [])]
+      .filter(m => this.store.allows({ id: m.id, text: m.text, projectId: m.projectId, sourceIds: m.sources }));
+    const ranked = selectMemories(eligible, query);
+    const selected = ranked.slice(0, 50);
+    const records = await Promise.all(selected.map(m => this.bounded<MemoryRecord | undefined>(this.evidence(m), undefined)));
+    if (projectId) await this.sources.project(projectId);
     this.sources.authorize();
     if (revision !== this.store.revision()) return undefined; // A concurrent correction/forget wins over this snapshot.
-    const usable = records.filter(m => m.text && ['available', 'unknown'].includes(m.evidenceStatus!));
-    return usable.length ? JSON.stringify({ coverage: 'Selected recent personal memories; use read_memory for more or project scope.',
-      memories: usable.map(m => ({ id: m.id, text: m.text, certainty: m.certainty,
+    const usable = records.filter((m): m is MemoryRecord => !!m?.text && ['available', 'unknown'].includes(m.evidenceStatus!));
+    return usable.length ? JSON.stringify({ coverage: 'Pinned and question-relevant private memories; recency fallback when no terms match. Source checks are bounded, not complete.',
+      scope: { personal: true, ...(projectId ? { projectId } : {}) },
+      omittedRecords: eligible.length - usable.length,
+      omittedPinnedRecords: eligible.filter(m => m.pinned && !usable.some(u => u.id === m.id)).length,
+      continuation: 'Use read_memory for more records or an explicit project scope.',
+      memories: usable.map(m => ({ id: m.id, text: m.text, certainty: m.certainty, pinned: m.pinned,
+        projectId: m.projectId, evidenceStatus: m.evidenceStatus,
         provenance: m.provenance, sources: m.sources, updatedAt: m.updatedAt })) }) : undefined;
   }
   private async export() {

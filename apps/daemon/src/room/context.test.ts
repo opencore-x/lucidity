@@ -44,7 +44,12 @@ for (const available of [true, false]) {
       });
     });
     const prompt = 'When did I visit Jaquar?';
-    const context = await loadAskContext(config, createVault(dir), prompt);
+    config.capabilities = { ...config.capabilities, memory: true };
+    const context = await loadAskContext(config, createVault(dir), prompt, undefined, async query => {
+      assert.equal(query, prompt);
+      return JSON.stringify({ memories: [{ text: 'Use local dates.' }] });
+    });
+    assert.match(context.memory!, /Use local dates/);
     assert.ok(paths.includes('/api/journal/days'));
     assert.equal(context.user.name, 'Ankit');
     if (available) {

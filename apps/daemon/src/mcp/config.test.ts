@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { DaemonConfig } from '../config.js';
-import { buildCodingMcpConfig, buildLucidityMcpConfig, buildInvocationMcpConfig } from './config.js';
+import { buildCodingMcpConfig, buildLucidityMcpConfig, buildInvocationMcpConfig, scopeCodingMcpConfig } from './config.js';
 
 test('coding exposes the Lucidity tool catalog even when companion tasks are off', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-coding-mcp-'));
@@ -98,4 +98,23 @@ test('shared invocations expose the full configured catalog using only the captu
   assert.ok(servers.lucidity.env.LUCIDITY_ARTIFACT_SOURCE_ROOTS);
   assert.equal(servers.lucidity.env.LUCIDITY_RECALL_CONFIG_PATH, '');
   assert.equal(statSync(wiring.configPath).mode & 0o777, 0o600);
+});
+
+test('repository MCP configs cannot overwrite another session or scope companion and shared chats', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-repo-scope-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = { apiKey: 'fixture', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+    capabilities: { tasks: true, memory: true } } as unknown as DaemonConfig;
+  const base = buildCodingMcpConfig(config, dir);
+  const a = scopeCodingMcpConfig(base, 'one/app'), b = scopeCodingMcpConfig(base, 'two/app');
+  const env = (path: string) => JSON.parse(readFileSync(path, 'utf8')).mcpServers.lucidity.env;
+  assert.notEqual(a.configPath, b.configPath);
+  assert.equal(env(a.configPath).LUCIDITY_RECALL_REPO_ID, 'one/app');
+  assert.equal(env(b.configPath).LUCIDITY_RECALL_REPO_ID, 'two/app');
+  assert.equal(scopeCodingMcpConfig(base, 'one/app').configPath, a.configPath);
+  assert.equal(statSync(a.configPath).mode & 0o777, 0o600);
+  assert.equal(env(base.configPath).LUCIDITY_RECALL_REPO_ID, undefined);
+  assert.equal(env(buildLucidityMcpConfig(config, dir)!.configPath).LUCIDITY_RECALL_REPO_ID, undefined);
+  const shared = buildInvocationMcpConfig(config, dir);
+  assert.deepEqual(scopeCodingMcpConfig(shared, 'one/app'), shared);
 });

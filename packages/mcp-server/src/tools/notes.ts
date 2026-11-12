@@ -1,3 +1,6 @@
+import { RECALL_OUTPUT_GUIDANCE } from '@lucidity/runtime';
+import { createHash } from 'node:crypto';
+import { recallRequest } from './recall.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { homedir } from 'node:os';
@@ -29,7 +32,7 @@ function text(body: string, isError = false) {
  * filesystem/validation error into an MCP tool error rather than crashing
  * the server — so the task tools keep working even when notes aren't set up.
  */
-async function withVault(fn: (root: string) => string | Promise<string>) {
+async function withVault(fn: (root: string) => string | ReturnType<typeof text> | Promise<string | ReturnType<typeof text>>) {
   const root = getVaultPath();
   if (!root) {
     return text(
@@ -39,10 +42,32 @@ async function withVault(fn: (root: string) => string | Promise<string>) {
     );
   }
   try {
-    return text(await fn(root));
+    const result = await fn(root);
+    return typeof result === 'string' ? text(result) : result;
   } catch (err) {
     return text(`Error: ${err instanceof Error ? err.message : String(err)}`, true);
   }
+}
+
+const NoteSourceResponse = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('available'), document: z.object({ id: z.string(), revision: z.string(),
+    href: z.string().optional(), kind: z.literal('note'), authority: z.literal('original'), text: z.string() }) }),
+  z.object({ status: z.enum(['changed', 'unavailable']), message: z.string() }),
+]);
+async function noteSource(root: string, note: ReturnType<typeof readNote>) {
+  const unavailable = (message: string) => ({ status: 'unavailable' as const, message });
+  if (!process.env.LUCIDITY_RECALL_CONFIG_PATH?.trim())
+    return unavailable('Canonical citations require private recall on the paired computer.');
+  try {
+    const revision = createHash('sha256').update(note.content).digest('hex');
+    const response = NoteSourceResponse.parse(await recallRequest({ action: 'note-source', path: note.path, revision, vaultPath: root }));
+    if (response.status !== 'available') return response;
+    const { document } = response;
+    if (document.revision !== revision || document.text !== note.content)
+      return { status: 'changed' as const, message: 'The note changed during citation lookup. Read it again for a current citation.' };
+    if (!document.href) return unavailable('The paired computer could not supply a canonical source link.');
+    return { status: 'available' as const, id: document.id, revision, href: document.href, kind: document.kind, authority: document.authority };
+  } catch (error) { return unavailable(error instanceof Error ? error.message : 'Note citation is unavailable.'); }
 }
 
 export function registerNoteTools(server: McpServer) {
@@ -74,7 +99,7 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'read_note',
-    'Read a note by its vault-relative path.',
+    'Read a note by its vault-relative path. Returns the full note and canonical source id, revision and href when private recall is available. Citation status reports changed or unavailable sources; never invent a missing link. ' + RECALL_OUTPUT_GUIDANCE,
     {
       path: z
         .string()
@@ -89,9 +114,14 @@ export function registerNoteTools(server: McpServer) {
       openWorldHint: false,
     },
     async ({ path }) =>
-      withVault((root) => {
+      withVault(async (root) => {
         const note = readNote(root, path);
-        return `# ${note.title}\n(${note.path}, modified ${note.mtime})\n\n${note.content}`;
+        const source = await noteSource(root, note);
+        const citation = source.status === 'available'
+          ? `[Source](${source.href}) (id: ${source.id}, revision: ${source.revision}, original note)`
+          : `Citation ${source.status}: ${source.message}`;
+        return { ...text(`# ${note.title}\n(${note.path}, modified ${note.mtime})\n\n${note.content}\n\n${citation}`),
+          structuredContent: { path: note.path, title: note.title, mtime: note.mtime, content: note.content, source } };
       }),
   );
 

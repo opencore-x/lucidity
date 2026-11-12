@@ -1,6 +1,7 @@
-import { chmodSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { CONFIG_DIR, CONFIG_PATH, type DaemonConfig } from '../config.js';
 
@@ -128,4 +129,18 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
 /** Explicit shared requests have the complete configured Lucidity catalog, independent of the companion dial. */
 export function buildInvocationMcpConfig(config: DaemonConfig, directory: string): McpWiring {
   return buildCodingMcpConfig({ ...config, capabilities: { ...config.capabilities, memory: true } }, directory, false);
+}
+
+/** Keep concurrent repository sessions separate, including retained provider sessions. */
+export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string): T {
+  const config = JSON.parse(readFileSync(wiring.configPath, 'utf8'));
+  const lucidity = config.mcpServers?.lucidity;
+  if (!lucidity?.env?.LUCIDITY_RECALL_CONFIG_PATH) return wiring;
+  lucidity.env.LUCIDITY_RECALL_REPO_ID = repoId;
+  const content = JSON.stringify(config);
+  const key = createHash('sha256').update(content).digest('hex');
+  const configPath = join(dirname(wiring.configPath), `coding-recall-${key}.json`);
+  try { writeFileSync(configPath, content, { mode: 0o600, flag: 'wx' }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  return { ...wiring, configPath };
 }

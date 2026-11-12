@@ -86,3 +86,22 @@ test('two SQLite connections serialize writes and incomplete transactions roll b
     assert.equal(f.memory.list().length, 2);
   } finally { second.close(); }
 });
+
+test('pinning is explicit, versioned, retained through ordinary corrections and cleared on forget', t => {
+  const f = fixture(t);
+  const first = f.memory.mutate(remember());
+  assert.equal(first.pinned, undefined);
+  assert.throws(() => f.memory.mutate(remember('Prefers mornings', { pinned: true })), /different value/);
+  const correct = (prior: typeof first, extra = {}) => f.memory.mutate({ action: 'correct', operationId: randomUUID(),
+    id: prior.id, expectedVersion: prior.version, text: prior.text, certainty: 'explicit', ...extra });
+  const pinned = correct(first, { pinned: true });
+  f.restart();
+  assert.equal(f.memory.list()[0]!.pinned, true);
+  const revised = correct(pinned, { text: 'Prefers evenings' });
+  assert.equal(revised.pinned, true);
+  assert.equal(revised.history.at(-1)!.pinned, true);
+  assert.equal(correct(revised, { pinned: false }).pinned, false);
+  const current = f.memory.list()[0]!;
+  const forgotten = f.memory.mutate({ action: 'forget', operationId: randomUUID(), id: current.id, expectedVersion: current.version });
+  assert.equal(forgotten.pinned, false);
+});

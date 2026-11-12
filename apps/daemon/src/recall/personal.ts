@@ -24,6 +24,12 @@ export class PersonalRecall {
     const note = readNote(root, path);
     return document({ kind: 'note', entityId: path }, note.title, note.content, note.mtime);
   }
+  noteSource(path: string, revision: string, vaultPath: string) {
+    try {
+      if (!this.root || realpathSync(this.root) !== realpathSync(vaultPath)) return checked(undefined, revision);
+      return checked(this.note(path), revision);
+    } catch { return checked(undefined, revision); }
+  }
   private async day(date: string, backend: Backend): Promise<Day | null> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Invalid journal date.');
     return backend ? backend.day(date) : this.request<Day>(`/api/journal/days/${encodeURIComponent(date)}`);
