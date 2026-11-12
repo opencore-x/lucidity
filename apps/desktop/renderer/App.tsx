@@ -718,18 +718,26 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setBusy(true);
     const input = { workspaceId: id, text,
       images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
+    // The workbench publishes the pending turn before the computer acknowledges it.
+    // Move this draft out of the editor now; keep the captured payload for rollback.
+    setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: '' } }));
+    setAttachments(current => ({ ...current, [id]: undefined }));
+    setImages(current => ({ ...current, [id]: [] }));
     const state = await act(() => steer ? api.request('steer', input) : api.request('send', input));
     if (state) {
       setSnapshot(state);
-      setUI((current) => ({
-        ...current,
-        drafts: {
-          ...current.drafts,
-          [id]: current.drafts[id] === draft ? '' : current.drafts[id],
-        },
-      }));
-      setAttachments((current) => ({ ...current, [id]: undefined }));
-      setImages(current => ({ ...current, [id]: (current[id] ?? []).filter(image => !attachedImages.some(sent => sent.id === image.id)) }));
+    } else {
+      setUI(current => {
+        const newerDraft = current.drafts[id] || '';
+        return { ...current, drafts: { ...current.drafts,
+          [id]: text + (text && newerDraft ? '\n\n' : '') + newerDraft } };
+      });
+      // Restore selection context as text so a newly attached selection is not lost.
+      setImages(current => ({ ...current, [id]: [
+        ...attachedImages,
+        ...(current[id] ?? []).filter(image => !attachedImages.some(sent => sent.id === image.id))
+          .map(image => ({ ...image, offset: (text ? text.length + 2 : 0) + (image.offset ?? 0) })),
+      ] }));
     }
     sending.current = false;
     setBusy(false);
