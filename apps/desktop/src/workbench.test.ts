@@ -7,6 +7,7 @@ import { RoomClient, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/s
 import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { BATCH_ON, BATCH_OFF, requestBatchMode } from '../renderer/batchMode';
+import { MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
@@ -21,7 +22,7 @@ async function until(condition: () => boolean) {
   for (let i = 0; i < 300; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
-async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false) {
+async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false, deliverySupport = false) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>((resolve) => wss.once('listening', resolve));
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
@@ -33,6 +34,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const workers: WorkerWorkspace[] = [];
   let archiveError: string | undefined;
   let inspectError: string | undefined;
+  let deliveryCheck: ((finish: (state?: 'accepted' | 'missing' | 'unavailable', revision?: string, error?: string) => void) => void) | undefined;
   let holdInspection: ((release: () => void) => void) | undefined;
   const recoveries = new Map<string, { reviewId: string; continuationId: string; continuedAt?: string }>();
   const providers: Record<'claude' | 'codex', ProviderHealth> = {
@@ -49,7 +51,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(shellSupport ? ['shell-commands'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -93,7 +95,14 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       }
       if (request.kind === 'workspaces') {
         const command = request.command;
-        if (command.action === 'inspect-run') {
+        if (command.action === 'delivery-status') {
+          const finish = (state = runs.has(command.requestId) ? 'accepted' : 'missing', revision = '0', error?: string) => {
+            if (error) reply({ type: 'error', message: error });
+            else reply({ kind: 'workspaces', snapshot: { workers: [], delivery: { requestId: command.requestId, state, revision } } });
+          };
+          if (deliveryCheck) deliveryCheck(finish); else finish();
+        }
+        else if (command.action === 'inspect-run') {
           const release = () => {
             if (inspectError) { reply({ type: 'error', message: inspectError }); return; }
             let recovery = recoveries.get(command.requestId);
@@ -186,12 +195,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     });
   });
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
-  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true) {
+  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore) {
     const events: HostEvent[] = [];
     let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
     const connection = { client, readLocal, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
-    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible);
+    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30 });
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
@@ -203,6 +212,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
     yieldControl: () => broadcast(presence(true)),
     setInspectError: (message?: string) => { inspectError = message; },
+    onDeliveryCheck: (check?: typeof deliveryCheck) => { deliveryCheck = check; },
     holdInspection: (callback: (release: () => void) => void) => { holdInspection = callback; },
     setArchiveError: (message?: string) => { archiveError = message; },
     archiveRemotely: (workerId: string) => {
@@ -215,9 +225,11 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     setSteeringAvailable: (value: boolean) => { steeringAvailable = value; broadcast(presence(false)); },
     failUnusedHistory: () => { failUnusedHistory = true; },
     holdAcceptance: () => { holdAcceptance = true; },
+    resumeAcceptance: () => { holdAcceptance = false; },
     holdHistory: (callback: (release: () => void) => void) => { holdHistory = callback; },
     switchComputer: () => { computer = 'host-two'; runs.clear(); broadcast(presence()); },
     daemonOffline: () => broadcast({ ...presence(false), daemonConnected: false }),
+    daemonOnline: () => broadcast(presence(false)),
     disconnect: () => { for (const socket of wss.clients) socket.terminate(); },
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
@@ -1429,5 +1441,140 @@ test('document messages retain bytes and filenames through queueing and draft re
     await assert.rejects(d.workbench.call('steer', input), /Press Enter/);
     await assert.rejects(d.workbench.call('send', { ...input, files: Array(6).fill(files[0]), images: [{ mediaType: 'image/png', dataBase64: 'eA==' }] }), /up to 6/);
     assert.equal(f.requests.length, before, 'invalid attachments never reach the computer');
+  } finally { await f.close(); }
+});
+
+test('durable delivery retries lost sends with one ID, then removes the saved outbox receipt', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.holdAcceptance();
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Deliver once' });
+    await until(() => f.requests.filter(r => r.kind === 'code').length >= 2);
+    const sent = f.requests.filter(r => r.kind === 'code');
+    assert.equal(new Set(sent.map(r => r.id)).size, 1);
+    assert.match(d.current().messages.find(m => m.delivery)?.delivery?.label ?? '', /Sending to Fixture host/);
+    assert.equal(d.current().queue.length, 0, 'unconfirmed work is not shown as queued');
+    f.resumeAcceptance();
+    await until(() => !d.current().messages.some(m => m.delivery));
+    assert.equal(f.runs.size, 2, 'one original fixture plus exactly one delivered turn');
+    await until(() => d.current().canSend === true);
+    assert.equal(d.events.some(e => e.type === 'hostError'), false);
+  } finally { await f.close(); }
+});
+
+test('saved delivery survives reopening, waits for control, and keeps document bytes', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.holdAcceptance();
+    const files = [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'JVBERg==' }];
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Read it', files });
+    await until(() => f.requests.some(r => r.kind === 'code'));
+    const sent = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    d.workbench.close(); d.client.close();
+    const reopened = f.desktop('owner', undefined, undefined, store);
+    await until(() => reopened.current()?.messages.some(m => m.delivery) ?? false);
+    const before = f.requests.filter(r => r.kind === 'code').length;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, before, 'observer never resends');
+    f.resumeAcceptance(); reopened.client.takeControl();
+    await until(() => f.runs.has(String(sent.id)));
+    assert.deepEqual(f.requests.filter(r => r.kind === 'code').at(-1)?.files, files);
+    assert.equal(f.requests.filter(r => r.kind === 'code').at(-1)?.id, sent.id);
+    await until(() => !reopened.current().messages.some(m => m.delivery));
+  } finally { await f.close(); }
+});
+
+test('a lost acceptance is recovered from durable history without another send', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.holdAcceptance();
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Already on the computer' });
+    await until(() => f.requests.some(r => r.kind === 'code'));
+    const sent = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    f.runs.set(String(sent.id), { requestId: String(sent.id), prompt: String(sent.prompt), terminated: false,
+      frames: [{ seq: 1, type: 'accepted' }, { seq: 2, type: 'queue_state', state: 'running' }] });
+    const before = f.requests.filter(r => r.kind === 'code').length;
+    await until(() => !d.current().messages.some(m => m.delivery));
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, before);
+    await until(() => d.current().hasActiveTurn === true);
+  } finally { await f.close(); }
+});
+
+test('delivery waits through failed receipt checks and offline periods before sending', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.onDeliveryCheck(finish => finish(undefined, undefined, 'Connection lost'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this message safe' });
+    await until(() => f.requests.filter(r => r.kind === 'workspaces' && (r.command as any)?.action === 'delivery-status').length >= 2);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false, 'failed lookup never authorizes a send');
+    f.daemonOffline();
+    await until(() => d.current().messages.some(m => m.delivery?.label.includes('reconnect')));
+    f.onDeliveryCheck();
+    await new Promise(resolve => setTimeout(resolve, 70));
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    f.daemonOnline();
+    await until(() => f.requests.some(r => r.kind === 'code'));
+    await until(() => !d.current().messages.some(m => m.delivery));
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
+  } finally { await f.close(); }
+});
+
+test('delivery lookup cannot send into a newly selected computer', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    let release: (() => void) | undefined;
+    f.onDeliveryCheck(finish => { release = () => finish('missing'); });
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Only host one' });
+    await until(() => !!release);
+    f.switchComputer(); await until(() => d.client.presence?.computer?.id === 'host-two');
+    release!(); await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 1);
+    assert.equal((await store.list(JSON.stringify(['owner', 'host-two']))).length, 0);
+  } finally { await f.close(); }
+});
+
+test('changed conversation stops delivery and lets the user remove the saved message', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.onDeliveryCheck(finish => finish('missing', 'new-conversation'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Old conversation' });
+    await until(() => d.current().messages.some(m => m.delivery?.retryable));
+    const delivery = d.current().messages.find(m => m.delivery)!.delivery!;
+    assert.match(delivery.label, /conversation changed/);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    await d.workbench.call('discardDelivery', { workspaceId: d.current().id, id: delivery.id });
+    assert.equal(d.current().messages.some(m => m.delivery), false);
+    assert.equal(d.current().canSend, true);
+    assert.deepEqual(await store.list(JSON.stringify(['owner', 'host-one'])), []);
+  } finally { await f.close(); }
+});
+
+test('delivery storage failure keeps the draft and never sends', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  try {
+    const store: DeliveryStore = { list: async () => [], remove: async () => {}, put: async () => { throw new Error('Disk full'); } };
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await assert.rejects(d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep draft' }), /draft is kept/);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    assert.equal(d.current().messages.some(m => m.text === 'Keep draft'), false);
+    assert.equal(d.current().canSend, true);
   } finally { await f.close(); }
 });

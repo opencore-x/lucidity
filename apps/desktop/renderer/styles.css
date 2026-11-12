@@ -746,6 +746,7 @@ kbd {
   scrollbar-width: thin;
   scrollbar-color: #ffffff20 transparent;
 }
+.message-delivery { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--muted); font-size: 12px; }
 .messages-body { display: flow-root; width: 100%; }
 .shell-command { margin: 16px 0; border: 1px solid var(--overlay-border); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .shell-command header { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; }

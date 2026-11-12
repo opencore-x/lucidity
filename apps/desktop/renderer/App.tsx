@@ -1276,6 +1276,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         className={`message ${message.role}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
                         aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
+                        {message.delivery && <div className="message-delivery" role="status">
+                          <span>{message.delivery.label}</span>
+                          {message.delivery.retryable && <button className="text-button" onClick={() => void act(async () => {
+                            setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
+                          })}>Try again</button>}
+                          {message.delivery.retryable && <button className="text-button" onClick={() => void act(async () => {
+                            setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
+                          })}>Remove</button>}
+                        </div>}
                         {(!!message.images?.length || !!message.fileNames?.length) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames} />}
                         {message.text || (message.live && message.role === 'assistant') ? (
                           <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} onError={setError} />

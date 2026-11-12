@@ -23,6 +23,7 @@ import { ComputerSettingsService, computerSettingsMethods } from './computerSett
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 import { applicationMenu } from './menu.js';
+import { FileDeliveryStore } from './deliveryStore.js';
 import { developmentOrigin } from './development.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
@@ -112,6 +113,8 @@ const rendererMethods = new Set([
   'terminalRestart',
   'run',
   'stopRun',
+  'retryDelivery',
+  'discardDelivery',
   'shellStart',
   'shellStop',
 ]);
@@ -283,25 +286,27 @@ app.whenReady().then(async () => {
   if (process.platform === 'darwin')
     app.dock?.setIcon(nativeImage.createFromPath(icon));
   try {
+    const encryption = {
+      available: () => safeStorage.isAsyncEncryptionAvailable(),
+      encrypt: (value: string) => safeStorage.encryptStringAsync(value),
+      decrypt: async (value: Buffer) => {
+        const result = await safeStorage.decryptStringAsync(value);
+        return result.result;
+      },
+    };
     connection = new DesktopConnection({
       directory: app.getPath('userData'),
       release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || 'https://lucidity.my',
       name: `Lucidity Code on ${hostname()}`.slice(0, 120),
-      encryption: {
-        available: () => safeStorage.isAsyncEncryptionAvailable(),
-        encrypt: (value) => safeStorage.encryptStringAsync(value),
-        decrypt: async (value) => {
-          const result = await safeStorage.decryptStringAsync(value);
-          return result.result;
-        },
-      },
+      encryption,
       openBrowser: openExternal,
       emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
     });
     workbench = new RemoteWorkbench(connection, broadcast,
-      () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized());
+      () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
+      { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
     computerSettings = new ComputerSettingsService(connection);
     tasks = new TaskService({
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',

@@ -38,6 +38,7 @@ export interface Message {
   images?: MessageImage[];
   shell?: ShellCommand;
   fileNames?: string[];
+  delivery?: { id: string; label: string; retryable: boolean };
 }
 export interface QueuedPrompt {
   fileNames?: string[];
@@ -135,6 +136,8 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
+  discardDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
+  retryDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
   shellStart: { input: { workspaceId: string; command: string }; output: Snapshot };
   shellStop: { input: { workspaceId: string; id: string }; output: Snapshot };
   windowState: { input: void; output: { fullscreen: boolean } };

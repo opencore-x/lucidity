@@ -89,6 +89,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
+    if (request.command.action === 'delivery-status') return { kind: 'workspaces', snapshot: { workers: [],
+      delivery: { requestId: request.command.requestId, state: 'missing', revision: '0' } } };
     if (request.command.action === 'save-model-settings') modelPreferences.set(request.command.provider, request.command.modelPreferences);
     if (['model-settings', 'save-model-settings'].includes(request.command.action))
       return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
@@ -818,6 +820,19 @@ try {
   })()`);
   assert.deepEqual(documentStyle, { row: 'inline', paragraph: 'inline', border: '1px', icon: true });
   console.log('PASS: PDFs use the same inline chat chips as images with a document icon; dropped documents leave a typing space.');
+  connection.view.presence.runtime.features.push('durable-delivery');
+  connection.view.presence.computer.name = 'Fixture computer';
+  holdAcceptance = true; holdStartup = false; confirmSend = undefined; workbench.reconcile();
+  await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Recover my delivery' });
+  await until(() => !!confirmSend);
+  await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Sending to Fixture computer')`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.message-delivery button'))`), false, 'ordinary delivery needs no manual retry');
+  connection.view.presence.daemonConnected = false; workbench.reconcile();
+  await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Waiting for Fixture computer to reconnect')`));
+  connection.view.presence.daemonConnected = true; workbench.reconcile();
+  holdAcceptance = false; confirmSend();
+  await until(() => evaluate(`!document.querySelector('.message-delivery')`));
+  console.log('PASS: pending messages show computer-specific sending/reconnect states and settle automatically after acceptance.');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, attachmentLayouts, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');
