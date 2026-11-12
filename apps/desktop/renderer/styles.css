@@ -989,7 +989,7 @@ kbd {
   max-height: min(240px, 35cqh);
   border: 0;
   background: transparent;
-  padding: 18px 18px 10px;
+  padding: 12px 18px 10px;
   color: var(--text);
   font-size: 16px;
   font-weight: 500;
@@ -999,7 +999,7 @@ kbd {
 .composer-editor p { margin: 0; }
 .composer-placeholder {
   position: absolute;
-  top: 18px;
+  top: 12px;
   left: 18px;
   color: #939393;
   font-size: 16px;
