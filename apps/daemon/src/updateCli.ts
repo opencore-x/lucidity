@@ -7,8 +7,8 @@ import { installUpdateService } from './updates/installService.js';
 
 export async function runUpdateCli(args: string[]) {
   const [command, input, ...extra] = args;
-  if (!input || extra.length || !['prepare', 'install', 'run', 'status'].includes(command ?? ''))
-    throw new Error('Usage: lucidity updates prepare|install|run|status /absolute/path/to/bootstrap.json');
+  if (!input || extra.length || !['prepare', 'setup', 'install', 'run', 'status'].includes(command ?? ''))
+    throw new Error('Usage: lucidity updates prepare|setup|install|run|status /absolute/path/to/bootstrap.json');
   const path = resolve(input), config = readUpdateBootstrap(path);
   if (command === 'status') {
     const status = DaemonUpdateStatusSchema.parse(JSON.parse(readFileSync(join(config.directory, 'status.json'), 'utf8')));
@@ -18,7 +18,11 @@ export async function runUpdateCli(args: string[]) {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   if (manifest.name !== '@opencorelabs/lucidity' || manifest.lucidityUpdate?.protocol !== 1)
     throw new Error('Managed updates require a packaged bootstrap release; source checkouts remain unmanaged');
-  if (command === 'prepare') {
+  if (command === 'setup') {
+    const prepared = await prepareUpdateBootstrap(config);
+    const { runSetup } = await import('./setup/server.js');
+    await runSetup({ background: { install: async () => { await installUpdateService(prepared.configPath); } } });
+  } else if (command === 'prepare') {
     const prepared = await prepareUpdateBootstrap(config);
     console.log(`Prepared ${config.release.version}. No service was started.\nConfiguration: ${prepared.configPath}`);
   } else if (command === 'install') {
