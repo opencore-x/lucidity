@@ -1,3 +1,4 @@
+import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
@@ -11,7 +12,7 @@ import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from '.
 import { ChatActivity } from './ChatActivity';
 import { ChatAurora } from './ChatAurora';
 import { workspaceAurora } from './workspaceStatus';
-import { toolLineLabel } from '@lucidity/shared/chat-activity';
+import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
@@ -1224,8 +1225,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           {message.stopped ? 'Stopped.' : 'No response received.'}
                         </span>
                       ) : null}
-                      {message.live && content === 'conversation' && <ChatActivity compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
+                      {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
                       {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
+                      {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
                     </article>
                   ))}
                   {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}

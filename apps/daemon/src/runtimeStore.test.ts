@@ -103,3 +103,23 @@ test('history pagination follows daemon admission order even when phone clocks d
     assert.equal(f.store.unfinished(key), true);
   } finally { f.close(); }
 });
+
+test('execution timestamps are saved once and survive replay and restart', t => {
+  const f = fixture();
+  t.after(f.close);
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
+  f.store.accept(f.request);
+  now = 10_000;
+  const started = f.store.append(f.request.id, { type: 'queue_state', state: 'running', at: 99 });
+  now = 40_000;
+  const ended = f.store.append(f.request.id, { type: 'done', text: 'Done' });
+  assert.equal(started.at, 10_000);
+  assert.equal(ended.at, 40_000);
+  now = 90_000;
+  const reopened = new RuntimeStore(join(f.dir, 'runtime.sqlite'));
+  try {
+    assert.deepEqual(reopened.read(f.request.id).frames.slice(-2), [started, ended]);
+    assert.deepEqual(reopened.append(f.request.id, { type: 'done' }), ended);
+  } finally { reopened.close(); }
+});

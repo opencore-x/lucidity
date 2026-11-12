@@ -206,6 +206,7 @@ export interface AskCallbacks {
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
+  onTiming?: (frame: import('@lucidity/shared').TurnTimingFrame) => void;
   onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
@@ -1709,6 +1710,7 @@ export class LucidRoomClient {
         this.opts.onObservedEvent?.(ev, seq);
       return;
     }
+    cb.onTiming?.(ev);
     // Proof of life — this request wasn't actually dead. An `error` frame is NOT proof of life,
     // though: it's about to give up (unrecoverable pull) or defer (retryable). Recovering on it
     // logged a phantom `recovered` right before `gaveUp` (the same-millisecond artifact in the

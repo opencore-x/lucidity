@@ -1550,3 +1550,14 @@ test('compaction events reach the active turn without being mistaken for a final
   assert.deepEqual(phases, ['start', 'end']);
   assert.equal(done, false);
 });
+
+test('live and replayed timing callbacks retain the daemon clock', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const frames: { at?: unknown }[] = [];
+  client.code('repo', 'Continue', { ...NOOP, onTiming: frame => frames.push(frame) });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  socket().message({ type: 'queue_state', state: 'running', requestId: sent.id, at: 10_000 });
+  socket().message({ type: 'done', text: 'Done', requestId: sent.id, at: 70_000 });
+  assert.deepEqual(frames.map(frame => frame.at), [10_000, 70_000]);
+});

@@ -564,13 +564,11 @@ function ToolLine({
 /** The monospace `12s` counter pinned to the trailing edge of a live turn's thinking word / tool
  *  line. Deliberately faint — it's a background heartbeat that shouldn't pull the eye off the reply. */
 function ElapsedLabel({ secs }: { secs: number }) {
+  if (secs <= 0) return null;
   return <Text style={styles.elapsed}>{formatElapsed(secs)}</Text>;
 }
 
-/** The frozen total a settled turn took, right-aligned and even fainter than the live counter — the
- *  ticking clock repurposed as a quiet footer once the reply lands, so a slow turn's cost is legible
- *  after the fact. Hidden on turns recovered after relaunch, which never ran the live counter so
- *  `secs` stays 0. */
+/** Persisted execution duration, also available after reopening the conversation. */
 function TotalElapsedLabel({ secs }: { secs: number }) {
   return <Text style={styles.totalElapsed}>{formatElapsed(secs)}</Text>;
 }
@@ -715,7 +713,7 @@ const LucidBubble = React.memo(function LucidBubble({
   const copyText = msg.text;
   const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(isActiveTurn(msg));
+  const elapsed = useElapsedSeconds(isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
@@ -801,7 +799,7 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </View>
         ) : null}
-        {working ? msg.compacting ? <Text style={styles.thinking}>Compacting context…</Text> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {working ? msg.compacting ? <View style={styles.inlineRow}><Text style={styles.thinking}>Compacting context…</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? showConnectionNotice
           ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
           : <WorkingGlyph /> : null}

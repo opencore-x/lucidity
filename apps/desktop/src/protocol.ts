@@ -31,6 +31,8 @@ export interface Message {
   at?: number;
   live?: boolean;
   compacting?: boolean;
+  startedAt?: number;
+  finishedAt?: number;
   stopped?: boolean;
   tools?: ToolMark[];
   images?: MessageImage[];

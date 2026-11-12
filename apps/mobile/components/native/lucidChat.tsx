@@ -589,6 +589,7 @@ function ToolLine({
 /** The monospace `12s` counter pinned to the trailing edge of a live turn's thinking word / tool
  *  line. Deliberately faint — it's a background heartbeat that shouldn't pull the eye off the reply. */
 function ElapsedLabel({ secs }: { secs: number }) {
+  if (secs <= 0) return null;
   return (
     <UIText
       modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), opacity(0.3)]}>
@@ -597,10 +598,7 @@ function ElapsedLabel({ secs }: { secs: number }) {
   );
 }
 
-/** The frozen total a settled turn took, right-aligned and even fainter than the live counter — the
- *  ticking clock repurposed as a quiet footer once the reply lands, so a slow turn's cost is legible
- *  after the fact. Hidden on turns recovered after relaunch, which never ran the live counter so
- *  `secs` stays 0. */
+/** Persisted execution duration, also available after reopening the conversation. */
 function TotalElapsedLabel({ secs }: { secs: number }) {
   return (
     <HStack modifiers={[fullWidthLeading]}>
@@ -731,7 +729,7 @@ const LucidBubble = React.memo(function LucidBubble({
   const copyText = msg.text;
   const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(isActiveTurn(msg));
+  const elapsed = useElapsedSeconds(isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
@@ -832,7 +830,7 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </HStack>
         ) : null}
-        {working ? msg.compacting ? <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>Compacting context…</UIText> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {working ? msg.compacting ? <HStack spacing={7} modifiers={[fullWidthLeading]}><UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>Compacting context…</UIText><Spacer /><ElapsedLabel secs={elapsed} /></HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? showConnectionNotice
           ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
           : <WorkingGlyph /> : null}

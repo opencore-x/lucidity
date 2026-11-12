@@ -1,3 +1,4 @@
+import { applyTurnTiming } from '@lucidity/shared';
 import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
@@ -49,6 +50,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false;
+    let timing: import('@lucidity/shared').TurnTiming = {};
     let compacting = false;
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
@@ -73,6 +75,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         resume = frame.sessionId;
         provider = sessionProvider(resume) ?? provider;
       }
+      timing = applyTurnTiming(timing, frame);
       if (frame.type === 'compaction') compacting = frame.phase === 'start';
       if (frame.type === 'queue_state') {
         state = frame.state === 'running' ? 'running' : 'queued';
@@ -118,7 +121,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', ...userContent(run, run.requestId), at });
       messages.push(...segments);
-      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at,
+      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at, ...timing,
         compacting: !run.terminated && state === 'running' && compacting,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });

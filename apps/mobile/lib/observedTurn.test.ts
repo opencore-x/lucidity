@@ -36,3 +36,11 @@ test('observed output deduplicates replay and resolves an approval once', () => 
   assert.equal(messages[0]!.state, 'done');
   assert.equal(messages.filter((message) => message.role === 'user').length, 0);
 });
+
+test('another device sees the same saved turn timing', () => {
+  const requestId = '01900000-0000-7000-8000-000000000088';
+  let messages = observeTurn([], { type: 'queue_state', state: 'running', requestId, at: 10_000 }, 1);
+  messages = observeTurn(messages, { type: 'done', requestId, text: 'Done', at: 70_000 }, 2);
+  assert.equal(messages.at(-1)?.startedAt, 10_000);
+  assert.equal(messages.at(-1)?.finishedAt, 70_000);
+});
