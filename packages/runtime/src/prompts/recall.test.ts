@@ -38,8 +38,8 @@ test('the executor receives complete memory and recall records, citations and co
   } });
   const sources = [{ id: 'original', revision: 'revision', href: 'lucidity://recall/source?id=original&revision=revision' }];
   const memories = [
-    { id: 'too-large', text: 'Oversized memory '.repeat(1000), sources },
-    ...Array.from({ length: 20 }, (_, id) => ({ id, text: 'A complete preference. '.repeat(8), sources })),
+    { id: 'too-large', text: 'Oversized memory '.repeat(1000), sources, pinned: true },
+    ...Array.from({ length: 20 }, (_, id) => ({ id, text: 'A complete preference. '.repeat(8), sources, pinned: id === 0 })),
   ];
   const evidence = memories.map(m => ({ ...m, excerpt: m.text, authority: 'original', href: sources[0]!.href }));
   const coverage = [{ source: 'conversations', status: 'partial', detail: 'Ask history is not indexed.' }];
@@ -57,6 +57,7 @@ test('the executor receives complete memory and recall records, citations and co
     for (const m of memory.memories) assert.deepEqual(m, memories.find(candidate => candidate.id === m.id));
     for (const e of recall.evidence) assert.deepEqual(e, evidence.find(candidate => candidate.id === e.id));
     assert.equal(memory.omittedRecords + memory.memories.length, memories.length);
+    assert.equal(memory.omittedPinnedRecords, 1);
     assert.equal(recall.omittedRecords + recall.evidence.length, evidence.length);
     assert.deepEqual(recall.coverage, coverage); assert.deepEqual(recall.scope, { repoId: 'fixture/repo' });
     assert.equal(recall.nextOffset, 20); assert.match(recall.continuation, /read_recall_source/);

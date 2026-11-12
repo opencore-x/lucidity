@@ -33,7 +33,10 @@ function boundEvidence(text: string, key: 'memory' | 'recall', limit: number): s
     const priorOmitted = Number.isSafeInteger(packet.omittedRecords) ? packet.omittedRecords : 0;
     const selected: unknown[] = [];
     const serialize = () => JSON.stringify({ ...packet, [field]: selected,
-      omittedRecords: priorOmitted + records.length - selected.length, continuation });
+      omittedRecords: priorOmitted + records.length - selected.length,
+      ...(key === 'memory' ? { omittedPinnedRecords: (packet.omittedPinnedRecords ?? 0) +
+        records.filter(r => r && typeof r === 'object' && 'pinned' in r && r.pinned && !selected.includes(r)).length } : {}),
+      continuation });
     if (serialize().length <= limit) {
       for (const record of records) {
         selected.push(record);

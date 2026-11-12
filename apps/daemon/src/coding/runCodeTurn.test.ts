@@ -54,7 +54,10 @@ test('fresh and resumed Code turns refresh recall without replacing the provider
     const configPath = join(baseDir, 'mcp.json');
     writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_RECALL_CONFIG_PATH: '/fixture/config.json' } } } }));
     const deps = { mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
-      memoryContext: async () => reads < 2 ? 'Prefers mornings' : 'Prefers evenings',
+      memoryContext: async (query?: string) => {
+        assert.equal(query, reads < 2 ? 'What did we decide?' : 'What did we decide now?');
+        return reads < 2 ? 'Prefers mornings' : 'Prefers evenings';
+      },
       recall: async (query: string, repoId: string) => {
         assert.equal(repoId, 'repo'); assert.match(query, /decide/); return ++reads === 1 ? 'Old choice' : 'Corrected choice';
       } };

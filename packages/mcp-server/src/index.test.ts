@@ -126,6 +126,13 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     assert.equal(rejected.isError, true);
   }
   assert.equal(bodies.length, 0, 'invalid limits never reach the daemon');
+  for (const name of ['remember', 'correct_memory']) {
+    const tool = declarations.find(tool => tool.name === name)!;
+    const pinned = tool.inputSchema.properties!.pinned as { type: string; description: string };
+    assert.equal(pinned.type, 'boolean');
+    assert.match(pinned.description, /only when asked/);
+    assert.match(tool.description!, /pinned/);
+  }
 
   const search = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture' } });
   assert.equal(search.isError, undefined, JSON.stringify(search));
@@ -162,7 +169,14 @@ test('private recall is opt-in and searches then reads sources through stdio', {
   const invalid = await coding.client.callTool({ name: 'search_conversations', arguments: { query: 'billing', repoId: 'other/repository', allRepositories: true } });
   assert.equal(invalid.isError, true);
   assert.equal(bodies.length, before);
-
+  for (const pinned of [true, false]) {
+    await enabled.client.callTool({ name: 'correct_memory', arguments: {
+      id: 'fixture-memory', expectedVersion: 1, fact: 'Keep replies concise.', pinned,
+    } });
+    assert.equal(bodies.at(-1).action, 'memory');
+    assert.equal(bodies.at(-1).command.pinned, pinned);
+    assert.equal(bodies.at(-1).command.text, 'Keep replies concise.');
+  }
 });
 
 test(

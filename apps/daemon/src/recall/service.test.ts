@@ -75,6 +75,9 @@ test('note citations bind the exact returned content to its vault, account and o
   writeFileSync(join(vault, path), content);
   const memory = (await service.memory({ action: 'remember', operationId: randomUUID(), key: 'Note choice',
     text: 'Keep the original wording.', certainty: 'explicit', sources: [{ id: result.document.id, revision }] })).memories[0]!;
+  const memoryContext = JSON.parse((await service.memoryContext('original wording'))!);
+  assert.equal(memoryContext.memories[0].sources[0].href, result.document.href);
+  assert.equal(memoryContext.memories[0].sources[0].revision, revision);
   await service.memory({ action: 'forget', operationId: randomUUID(), id: memory.id, expectedVersion: memory.version });
   assert.equal(service.noteSource(path, revision, vault).status, 'unavailable');
   apiKey = 'another-account';

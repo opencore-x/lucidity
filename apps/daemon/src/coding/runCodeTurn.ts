@@ -64,7 +64,7 @@ export interface CodeTurnRequest {
 export interface RunCodeTurnDeps {
   recoveryContext?: (requestId: string) => RunReview | undefined;
   recall?: (query: string, repoId: string) => Promise<string | undefined>;
-  memoryContext?: () => Promise<string | undefined>;
+  memoryContext?: (query?: string) => Promise<string | undefined>;
   progress?: CodingProgressChecks;
   fileContext?: (files: HarnessFile[]) => Promise<string>;
   videoContext?: (ids: string[], signal?: AbortSignal) => Promise<string>;
@@ -219,7 +219,7 @@ export async function runCodeTurn(
   };
   const reviewContext = review ? await reviewDiff(ws).catch((error) => `Git diff is unavailable: ${msg(error)}`) : '';
   const [recalled, memory] = !command ? await Promise.all([
-    deps.recall?.(req.prompt, req.repoId), deps.memoryContext?.(),
+    deps.recall?.(req.prompt, req.repoId), deps.memoryContext?.(req.prompt),
   ]) : [];
   const attachmentContext = [
     req.videos?.length

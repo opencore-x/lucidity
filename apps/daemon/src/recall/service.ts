@@ -23,7 +23,14 @@ export class RecallService {
     return { ...result, memories: result.memories.map(memory => ({ ...memory,
       sources: memory.sources.map(source => ({ ...source, href: this.sourceHref(source.id, source.revision) })) })) };
   }
-  memoryContext() { return this.memories?.context() ?? Promise.resolve(undefined); }
+  async memoryContext(query?: string, projectId?: string) {
+    const text = await this.memories?.context(query, projectId);
+    if (!text) return undefined;
+    const packet = JSON.parse(text);
+    packet.memories = packet.memories.map((memory: { sources: Array<{ id: string; revision: string }> }) => ({ ...memory,
+      sources: memory.sources.map(source => ({ ...source, href: this.sourceHref(source.id, source.revision) })) }));
+    return JSON.stringify(packet);
+  }
   private link<T extends RecallDocument | RecallHit>(doc: T): T {
     if (!this.computerId) return doc;
     return { ...doc, href: this.sourceHref(doc.id, doc.revision) };
