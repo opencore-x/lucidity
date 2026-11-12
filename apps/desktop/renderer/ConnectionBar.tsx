@@ -69,8 +69,13 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   }
   if (!compact) return controls;
   const attention = !!message || !view.connected || !view.presence?.daemonConnected || view.presence.readOnly;
-  const state = message ? 'Connection needs attention' : !view.connected ? 'Connecting…'
-    : !view.presence?.daemonConnected ? 'Computer offline' : 'Viewing';
-  return <Popover label="Account and computer" className={attention ? 'connection-attention' : ''}
-    trigger={<><Monitor size={17} />{attention && <span role="status">{state}</span>}</>}>{controls}</Popover>;
+  return <Popover label="Connected computer" className={`computer-badge${attention ? ' connection-attention' : ''}`}
+    trigger={<><span className="computer-badge-icon"><Monitor size={15} aria-hidden="true" /></span><span className="computer-badge-name">{computer}</span></>}>
+    <div className="computer-explanation">
+      <strong>Your coding computer</strong>
+      <p>This is the paired computer that runs your coding agents and holds your repositories and worktrees.</p>
+      <span role="status">{title}</span>
+      {message && <span className="connection-error" role="alert">{message}</span>}
+    </div>
+  </Popover>;
 }

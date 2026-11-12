@@ -1896,7 +1896,13 @@ kbd {
 .popover-content { position: absolute; top: calc(100% + 8px); right: 0; width: 310px; max-width: calc(100vw - 24px); border: 1px solid var(--overlay-border); border-radius: 8px; background: var(--overlay-surface); box-shadow: var(--overlay-shadow); padding: 6px; z-index: 30; }
 .popover-content .connection-bar { flex-wrap: wrap; border: 0; background: transparent; padding: 10px; }
 .popover-content .connection-description { flex-basis: calc(100% - 30px); gap: 6px; line-height: 1.5; }
-.connection-attention .popover-trigger { color: #e3bb94; font-size: 12px; }
+.computer-badge .popover-trigger { display: inline-flex; align-items: stretch; gap: 0; padding: 0; max-width: 220px; min-height: 28px; border: 1px solid var(--overlay-border); border-radius: 5px; background: var(--surface); color: var(--muted); font-size: 12px; overflow: hidden; -webkit-app-region: no-drag; }
+.computer-badge-icon { display: flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 4px 7px; border-right: 1px solid var(--overlay-border); }
+.computer-badge-name { align-self: center; padding: 4px 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.computer-badge .popover-trigger:hover { background: var(--surface-raised); }
+.computer-badge.connection-attention .popover-trigger { color: #e3bb94; }
+.computer-explanation { display: flex; flex-direction: column; gap: 10px; padding: 10px; font-size: 12px; line-height: 1.5; }
+.computer-explanation p { margin: 0; color: var(--muted); }
 .sidebar-profile { width: 100%; height: 100%; min-width: 0; }
 .sidebar-profile .popover-trigger { width: 100%; height: 100%; gap: 10px; padding: 0 13px; border-radius: 0; text-align: left; }
 .sidebar-profile .popover-trigger:hover { background: var(--surface-raised); }
