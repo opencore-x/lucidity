@@ -18,6 +18,9 @@ let rejectSend = false;
 let holdAcceptance = false, confirmSend;
 let holdStartup = false, startSend;
 const sent = [], attempted = [];
+const modelRequests = [], modelPreferences = new Map();
+let fileReads = 0;
+const fixtureFiles = ['LICENSE', 'apps/mobile/LICENSE', 'apps/web/LICENSE', 'docs/License notes.md', 'src/index.ts'];
 const tableFixture = [
   'Markdown rendering fixture.',
   '',
@@ -61,6 +64,12 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
+  if (request.kind === 'workspace-io') {
+    if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, truncated: false } }; }
+    if (request.command.operation.action === 'info') return { kind: 'workspace-io', result: { path: '/fixture/repo', runCommand: '' } };
+  }
+  if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
+    resolve: models => resolve({ kind: 'models', provider: request.provider, models }), reject }));
   if (request.kind === 'steer') {
     steers.push(request);
     if (holdSteer) await new Promise(resolve => { confirmSteer = resolve; });
@@ -80,6 +89,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
+    if (request.command.action === 'save-model-settings') modelPreferences.set(request.command.provider, request.command.modelPreferences);
+    if (['model-settings', 'save-model-settings'].includes(request.command.action))
+      return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
     if (request.command.action === 'message-image') {
       imageReads++;
       assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
@@ -550,6 +562,107 @@ try {
   await until(() => evaluate(`!document.querySelector('[aria-label="Stop agent"]')`));
   console.log('PASS: send arrow stays visible; Stop appears only for an active turn and disappears on completion.');
   console.log('PASS: queued edit protects an existing draft, locks actions during withdrawal, retains rejected queues and restores exact text/image bytes with focus.');
+  // Use the actual built dialog and host adapter with deliberately reordered model replies.
+  const catalogs = {
+    claude: [{ id: 'opus', label: 'Opus', efforts: ['high'], isDefault: true, defaultEffort: 'high' }, { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'high'] }],
+    codex: [{ id: 'gpt-a', label: 'Codex A', efforts: ['high'], isDefault: true, defaultEffort: 'high' }, { id: 'gpt-b', label: 'Codex B', efforts: ['low'] }],
+  };
+  const select = async (index, value) => evaluate(`(() => { const field = document.querySelectorAll('dialog[open] select')[${index}]; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const options = () => evaluate(`Array.from(document.querySelectorAll('dialog[open] select')[2].options, option => option.value)`);
+  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await until(() => modelRequests.length === 1);
+  assert.equal(modelRequests[0].provider, 'claude', 'opening settings discovers models without a manual check');
+  await select(0, 'codex'); await until(() => modelRequests.length === 2);
+  modelRequests[1].resolve(catalogs.codex);
+  await until(() => evaluate(`document.querySelectorAll('dialog[open] select')[2].value === 'gpt-a'`));
+  modelRequests[0].resolve(catalogs.claude);
+  await evaluate(`new Promise(resolve => setTimeout(resolve, 100))`);
+  assert.deepEqual(await options(), ['gpt-a', 'gpt-b'], 'late Claude discovery cannot replace Codex options');
+  await select(2, 'gpt-b');
+  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[1].value`), 'auto');
+  assert.deepEqual(await options(), ['gpt-a', 'gpt-b'], 'choosing a model leaves the full menu available');
+  await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal(modelPreferences.get('codex').model, 'gpt-b');
+  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await until(() => modelRequests.length === 3);
+  modelRequests[2].resolve(catalogs.codex);
+  await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
+  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[2].value`), 'gpt-b', 'saved choice survives reopening');
+  await select(0, 'claude'); await until(() => modelRequests.length === 4);
+  modelRequests[3].reject(Error('Fixture model discovery failed'));
+  await until(() => evaluate(`!!document.querySelector('dialog[open] [role="alert"]')`));
+  assert.equal(await evaluate(`document.querySelector('dialog[open] .primary-button').disabled`), true);
+  await evaluate(`document.querySelector('dialog[open] .connection-check').click()`);
+  await until(() => modelRequests.length === 5); modelRequests[4].resolve(catalogs.claude);
+  await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
+  assert.deepEqual(await options(), ['opus', 'sonnet']);
+  await select(2, 'sonnet');
+  await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal(modelPreferences.get('claude').model, 'sonnet');
+  console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
+  connection.view.presence.runtime.features.push('workspace-io');
+  receive({ type: 'connection', connected: true, presence: connection.view.presence });
+  await workbench.refresh();
+  const mentionDraft = async text => {
+    await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+    await call('Input.insertText', { text });
+  };
+  const key = async (key, code, keyCode) => {
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
+  };
+  const sentBeforeMention = sent.length;
+  await mentionDraft('Read @license');
+  await until(() => evaluate(`document.querySelectorAll('.file-mentions [role="option"]').length === 4`));
+  assert.equal(await evaluate(`document.querySelector('.file-mentions [role="option"]').title`), 'LICENSE');
+  assert.equal(await evaluate(`!!document.querySelector('.file-mentions [role="option"] svg')`), true);
+  await key('ArrowDown', 'ArrowDown', 40); await enter();
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Read @apps/web/LICENSE '`));
+  assert.equal(sent.length, sentBeforeMention, 'Enter selects a file without submitting the draft');
+  assert.equal(await evaluate(`!!document.querySelector('.file-mentions')`), false);
+  await mentionDraft('Compare @license');
+  await until(() => evaluate(`document.querySelectorAll('.file-mentions [role="option"]').length === 4`));
+  await evaluate(`document.querySelector('.file-mentions [title="docs/License notes.md"]').click()`);
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Compare @"docs/License notes.md" '`));
+  assert.equal((await measure()).focused, true, 'mouse selection retains composer focus');
+  assert.equal(fileReads, 1, 'typing and reopening suggestions share the bounded file index cache');
+  await mentionDraft('Before @license after');
+  await evaluate(`(() => {
+    const root = document.querySelector('.composer-editor');
+    const text = document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode();
+    window.getSelection().setPosition(text, 'Before @license'.length);
+    document.dispatchEvent(new Event('selectionchange'));
+  })()`);
+  await until(() => evaluate(`document.querySelectorAll('.file-mentions [role="option"]').length === 4`));
+  const mentionBounds = await evaluate(`(() => {
+    const menu = document.querySelector('.file-mentions').getBoundingClientRect();
+    const editor = document.querySelector('.composer-editor').getBoundingClientRect();
+    return { top: menu.top, bottom: menu.bottom, editorTop: editor.top };
+  })()`);
+  assert.ok(mentionBounds.top >= 0 && mentionBounds.bottom <= mentionBounds.editorTop, 'file menu stays above the editor and inside the viewport');
+  await enter();
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Before @LICENSE  after'`));
+  assert.equal(sent.length, sentBeforeMention, 'caret selection preserves surrounding text without sending');
+  await mentionDraft('Read @license');
+  await until(() => evaluate(`!!document.querySelector('.file-mentions')`));
+  await key('Tab', 'Tab', 9);
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Read @LICENSE '`));
+  await mentionDraft('Email me@example.com');
+  assert.equal(await evaluate(`!!document.querySelector('.file-mentions')`), false, 'email addresses do not trigger suggestions');
+  await mentionDraft('Read @not-a-file');
+  await until(() => evaluate(`document.querySelector('.file-mentions')?.textContent.includes('No matching files')`));
+  await enter();
+  assert.equal(sent.length, sentBeforeMention, 'empty results cannot accidentally submit a partial mention');
+  await key('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.file-mentions')`));
+  await mentionDraft('Read @license');
+  await until(() => evaluate(`document.querySelectorAll('.file-mentions [role="option"]').length === 4`));
+  await enter(); await until(() => evaluate(`!document.querySelector('.file-mentions')`));
+  await enter(); await until(() => sent.length === sentBeforeMention + 1);
+  assert.equal(sent.at(-1).prompt, 'Read @LICENSE ', 'the exact relative file reference reaches the agent');
+  console.log('PASS: @file discovery, icons, duplicate filenames, keyboard/mouse choice, quoted paths, caching, empty results, Escape and exact delivery.');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, attachmentLayouts, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');

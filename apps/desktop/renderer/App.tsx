@@ -1,3 +1,4 @@
+import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
@@ -7,11 +8,13 @@ import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
+import { ConversationActivity } from './ConversationActivity';
+import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { ChatActivity } from './ChatActivity';
 import { ChatAurora } from './ChatAurora';
 import { workspaceAurora } from './workspaceStatus';
-import { toolLineLabel } from '@lucidity/shared/chat-activity';
+import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
@@ -41,7 +44,7 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react';
-import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
+import { SettingsModal } from './SettingsModal';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
@@ -242,7 +245,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
-  const [error, setError] = useState('');
+  const [error, setError, updateErrorConnection, updateErrorSnapshot] = useWorkbenchError();
+  useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [view, setView] = useState<'files' | 'changes' | 'search'>('files');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
@@ -370,11 +374,17 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       return;
     }
     let windowStateChanged = false;
+    let connectionChanged = false;
+    let active = true;
     const unsubscribe = api.subscribe((event) => {
       if (event.type === 'windowState') { windowStateChanged = true; setFullscreen(event.fullscreen); }
-      if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
+      if (event.type === 'connection') {
+        connectionChanged = true;
+        updateErrorConnection(event.connection);
+        if (event.connection.auth !== 'signed-in') clearFileResources();
+      }
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
-      if (event.type === 'hostError') setError(event.message);
+      if (event.type === 'hostError') setError(event.message, event.workspaceId);
       if (event.type === 'prepareClose')
         void (async () => {
           try {
@@ -390,6 +400,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           }
         })();
     });
+    void api.request('connection', undefined).then(connection => {
+      if (active && !connectionChanged) updateErrorConnection(connection);
+    }).catch(() => {});
     void api.request('windowState', undefined).then(state => {
       if (!windowStateChanged) setFullscreen(state.fullscreen);
     }).catch(() => {});
@@ -399,7 +412,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       setSnapshot(state);
       setReady(true);
     });
-    return () => { windowStateChanged = true; unsubscribe(); };
+    return () => { active = false; windowStateChanged = true; unsubscribe(); };
   }, []);
   useEffect(() => {
     if (!ready || !snapshot?.workspaces.length || navigationRestored.current) return;
@@ -477,8 +490,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       case 'closeTab':
         if (content !== 'editor') break; // The conversation is the workspace's pinned home.
         if (editorView === 'changes') {
-          setDiff(undefined); setEditorView('files');
-          if (!selected) showConversation();
+          closeChanges();
         } else if (selected) closeTab(selected);
         break;
       case 'reopenTab': {
@@ -542,6 +554,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setEditorView('files');
     setCompare(false);
     setQuick(false);
+  }
+  function closeChanges() {
+    setDiff(undefined);
+    if (editorView === 'changes') {
+      setEditorView('files');
+      if (!selected) showConversation();
+    }
   }
   function closeTab(file: string) {
     if (!wsId || !tabs.includes(file)) return;
@@ -852,21 +871,33 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
                   </button>
                   {diff && (
-                    <button
+                    <div
                       className={`file-tab ${content === 'editor' && editorView === 'changes' ? 'active' : ''}`}
-                      aria-pressed={
-                        content === 'editor' && editorView === 'changes'
-                      }
-                      onClick={() => {
-                        setEditorView('changes');
-                        setUI((current) => ({
-                          ...current,
-                          content: { ...current.content, [ws.id]: 'editor' },
-                        }));
-                      }}
                     >
-                      <GitCompareArrows size={13} /> Working changes
-                    </button>
+                      <button
+                        className="tab-select"
+                        aria-pressed={
+                          content === 'editor' && editorView === 'changes'
+                        }
+                        onClick={() => {
+                          setEditorView('changes');
+                          setUI((current) => ({
+                            ...current,
+                            content: { ...current.content, [ws.id]: 'editor' },
+                          }));
+                        }}
+                      >
+                        <GitCompareArrows size={13} /> Working changes
+                      </button>
+                      <button
+                        className="tab-close"
+                        aria-label="Close working changes"
+                        title="Close tab"
+                        onClick={closeChanges}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
                   )}
                   {tabs.map((file) => {
                     const b = getBuffer(bufferKey(ws.id, file));
@@ -1214,7 +1245,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       key={message.id}
                       className={`message ${message.role}`}
                       aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
-                      title={message.at !== undefined ? new Date(message.at).toLocaleString() : undefined}
                     >
                       {!!message.images?.length && <MessageImages workspaceId={ws.id} images={message.images} />}
                       {message.text ? (
@@ -1224,16 +1254,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           {message.stopped ? 'Stopped.' : 'No response received.'}
                         </span>
                       ) : null}
-                      {message.live && content === 'conversation' && <ChatActivity tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
+                      {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
                       {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
+                      {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
                     </article>
                   ))}
                   {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
                   {!!ws.messages.length && ws.preparationError && <p className="turn-error" role="status">{ws.preparationError}</p>}
                   {ws.activity && !ws.messages.some(message => message.live) && (
-                    <div className="activity">
-                      {ws.activity}
-                    </div>
+                    <ConversationActivity key={ws.id} text={ws.activity} />
                   )}
                   {ws.error && (
                     <div className="turn-error" role="status">
@@ -1351,6 +1380,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         </div>
                       )}
                       <ComposerEditor key={ws.id} ref={textarea}
+                        workspaceId={ws.id} filesAvailable={ws.toolsAvailable}
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
@@ -1685,6 +1715,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       {modal === 'appearance' && <SettingsPage onClose={() => setModal(null)} />}
       {modal === 'settings' && ws && (
         <SettingsModal
+          key={ws.id}
           workspace={ws}
           onClose={() => setModal(null)}
           onSave={async (values) => {
@@ -1708,159 +1739,5 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         if (conflicts) setError(`${conflicts} existing file drafts were kept. Their original legacy drafts are also preserved.`);
       }} />}
     </div>
-  );
-}
-function SettingsModal({
-  workspace,
-  onClose,
-  onSave,
-}: {
-  workspace: Workspace;
-  onClose: () => void;
-  onSave: (
-    values: Pick<
-      Workspace,
-      'provider' | 'permissionMode' | 'model' | 'runCommand' | 'effort'
-    >,
-  ) => Promise<void>;
-}) {
-  const [values, setValues] = useState({
-    provider: workspace.provider,
-    permissionMode: workspace.permissionMode,
-    model: workspace.model,
-    runCommand: workspace.runCommand,
-    effort: workspace.effort ?? 'high',
-  });
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [models, setModels] = useState<AgentModelOption[]>([]);
-  const [checking, setChecking] = useState(false);
-  const [connection, setConnection] = useState('');
-  const supportedEfforts = models.find((model) => model.id === values.model)?.efforts;
-  const efforts = supportedEfforts?.length ? EFFORT_LEVELS.filter((effort) => effort === 'auto' || supportedEfforts.includes(effort)) : EFFORT_LEVELS;
-  return (
-    <Modal title={workspace.isolated ? "Worktree settings" : "Main settings"} onClose={onClose}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          setBusy(true);
-          void onSave(values).catch((cause) => {
-            setError(errorText(cause));
-            setBusy(false);
-          });
-        }}
-      >
-        <div className="form-row">
-          <label>
-            Agent
-            <select
-              value={values.provider}
-              onChange={(event) =>
-                setValues({
-                  ...values,
-                  provider: event.target.value as Workspace['provider'],
-                  model: '',
-                })
-              }
-            >
-              <option value="codex">Codex</option>
-              <option value="claude">Claude</option>
-            </select>
-          </label>
-          <label>
-            Effort
-            <select value={values.effort} onChange={(event) => setValues({ ...values, effort: event.target.value })}>
-              {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-            </select>
-          </label>
-        </div>
-        <p className="field-hint">
-          Uses the provider login on your paired computer. Auto uses the
-          provider’s automatic review; requests that still need you appear in
-          chat.
-        </p>
-        <button
-          type="button"
-          className="quiet-button connection-check"
-          disabled={checking}
-          onClick={() => {
-            setChecking(true);
-            setError('');
-            setConnection('');
-            void api
-              .request('providerModels', {
-                workspaceId: workspace.id,
-                provider: values.provider,
-              })
-              .then(
-                (list) => {
-                  setModels(list);
-                  const defaultModel = list.find((model) => model.isDefault) ?? list[0];
-                  if (defaultModel) setValues((current) => current.model ? current : { ...current, model: defaultModel.id, effort: defaultModel.defaultEffort ?? 'auto' });
-                  setConnection(`Connected · ${list.length} models available`);
-                },
-                (cause) => setError(errorText(cause)),
-              )
-              .finally(() => setChecking(false));
-          }}
-        >
-          {checking ? 'Checking connection…' : 'Check provider connection'}
-        </button>
-        {connection && <p className="connection-status">{connection}</p>}
-        <label>
-          Model
-          <input
-            list="provider-models"
-            required
-            placeholder="Provider default"
-            value={values.model}
-            maxLength={100}
-            onChange={(event) =>
-              setValues({ ...values, model: event.target.value })
-            }
-          />
-          <datalist id="provider-models">
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </datalist>
-        </label>
-        <label>
-          Run command
-          <input
-            placeholder="e.g. pnpm dev"
-            disabled={!workspace.toolsAvailable}
-            value={values.runCommand}
-            maxLength={2000}
-            onChange={(event) =>
-              setValues({ ...values, runCommand: event.target.value })
-            }
-          />
-        </label>
-        <p className="field-hint">
-          Runs in the working folder when you press Run. Nothing starts
-          automatically.
-        </p>
-        <div className="settings-path">
-          <span className="section-label">Working folder</span>
-          <code>{workspace.path}</code>
-        </div>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        <footer>
-          <button type="button" className="quiet-button" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="primary-button" disabled={busy || !workspace.writable}>
-            {busy ? 'Saving…' : values.provider !== workspace.provider ? 'Save and switch agent' : 'Save settings'}
-          </button>
-        </footer>
-      </form>
-    </Modal>
   );
 }

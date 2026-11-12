@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { FileStore } from './files/store.js';
 import { AgentMessages } from './coding/agentMessages.js';
 import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
@@ -539,6 +540,7 @@ async function main(): Promise<void> {
     providerRoles: providerRoles(config, movedJobs),
     speech: speech.view(),
   });
+  const files = new FileStore(join(CONFIG_DIR, 'files', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
     desktopImport: (command) => desktopImporter.command(command),
@@ -549,6 +551,7 @@ async function main(): Promise<void> {
     admission,
     updateReadiness: managed ? { version: managedVersion!, changed: (ready) => managed.relayChanged(ready) } : undefined,
     videos,
+    files,
     speech,
     config,
     automations,
@@ -595,6 +598,7 @@ async function main(): Promise<void> {
               recall: (query, repoId) => recallContext(recall, query, repoId),
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
+              uploadedFileContext: ids => files.context(ids),
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
               recoveryContext: (requestId) => workspaces.recoveryContext(requestId),

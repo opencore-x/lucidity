@@ -136,7 +136,7 @@ export class RuntimeStore {
       this.set('protocol-fault', id, { type: event.type, at: new Date().toISOString() });
       return JSON.parse(run.terminal);
     }
-    const frame = { ...event, seq: run.cursor + 1 };
+    const frame = { ...event, at: Date.now(), seq: run.cursor + 1 };
     const serialized = JSON.stringify(frame);
     const terminal = terminalTypes.has(String(event.type));
     const state = terminal ? String(event.type) : event.type === 'accepted' ? 'accepted' : event.type === 'queue_state' ? String(event.state) : 'running';

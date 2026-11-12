@@ -100,22 +100,7 @@ export function useThinkingWord(active: boolean): string {
   return word;
 }
 
-/** Seconds a turn has been processing, ticking once a second while `active` and frozen the moment
- *  it settles — the Claude Code-style elapsed counter beside the thinking word / tool line (#287).
- *  Anchored to the first moment the turn went active (not the message's creation) so time it spent
- *  queued behind an earlier turn isn't counted as processing. */
-export function useElapsedSeconds(active: boolean): number {
-  const [secs, setSecs] = React.useState(0);
-  React.useEffect(() => {
-    if (!active) return;
-    // A fresh bubble mounts at 0 and this fires once a second; the tick recomputes from a captured
-    // start so a dropped frame can't make the counter drift.
-    const startedAt = Date.now();
-    const id = setInterval(() => setSecs(Math.floor((Date.now() - startedAt) / 1000)), 1000);
-    return () => clearInterval(id);
-  }, [active]);
-  return secs;
-}
+export { useElapsedSeconds } from '@/hooks/useElapsedSeconds';
 
 type Segment = { type: 'text'; text: string } | { type: 'tools'; names: string[] };
 

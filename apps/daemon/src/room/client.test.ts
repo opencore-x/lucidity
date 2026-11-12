@@ -512,7 +512,9 @@ test('cancel with an unknown targetId is a no-op', async () => {
   assert.equal(sent.length, 0);
 });
 
-test('pull replays a completed turn from seq 0', async () => {
+test('pull replays a completed turn from seq 0', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(30);
   store.append(target, { type: 'delta', requestId: target, text: 'he' });
@@ -524,6 +526,7 @@ test('pull replays a completed turn from seq 0', async () => {
     sessionId: 's',
   });
   const { deps, sent } = harness({}, store);
+  now = 2_000; // Replaying must retain the original daemon timestamp.
   await dispatchRequest(
     JSON.stringify({
       id: rid(31),
@@ -534,19 +537,22 @@ test('pull replays a completed turn from seq 0', async () => {
     deps,
   );
   assert.deepEqual(sent, [
-    { type: 'delta', requestId: target, text: 'he', seq: 1 },
-    { type: 'delta', requestId: target, text: 'llo', seq: 2 },
-    { type: 'done', requestId: target, text: 'hello', sessionId: 's', seq: 3 },
+    { type: 'delta', requestId: target, text: 'he', seq: 1, at: 1_000 },
+    { type: 'delta', requestId: target, text: 'llo', seq: 2, at: 1_000 },
+    { type: 'done', requestId: target, text: 'hello', sessionId: 's', seq: 3, at: 1_000 },
   ]);
 });
 
-test('pull replays only frames after sinceSeq', async () => {
+test('pull replays only frames after sinceSeq', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(32);
   store.append(target, { type: 'delta', requestId: target, text: 'he' });
   store.append(target, { type: 'delta', requestId: target, text: 'llo' });
   store.append(target, { type: 'done', requestId: target, text: 'hello' });
   const { deps, sent } = harness({}, store);
+  now = 2_000; // Replaying must retain the original daemon timestamp.
   await dispatchRequest(
     JSON.stringify({
       id: rid(33),
@@ -557,7 +563,7 @@ test('pull replays only frames after sinceSeq', async () => {
     deps,
   );
   assert.deepEqual(sent, [
-    { type: 'done', requestId: target, text: 'hello', seq: 3 },
+    { type: 'done', requestId: target, text: 'hello', seq: 3, at: 1_000 },
   ]);
 });
 
@@ -583,25 +589,31 @@ test('pull for a turn with no log → a "no longer available" error', async () =
   ]);
 });
 
-test('pull only observes an open log; startup recovery owns uncertain outcomes', async () => {
+test('pull only observes an open log; startup recovery owns uncertain outcomes', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(42);
   store.append(target, { type: 'delta', requestId: target, text: 'partial' });
   const { deps, sent } = harness({}, store);
+  now = 2_000; // Replaying must retain the original daemon timestamp.
   await dispatchRequest(JSON.stringify({ id: rid(43), kind: 'pull', targetId: target, sinceSeq: 0 }), deps);
-  assert.deepEqual(sent, [{ type: 'delta', requestId: target, text: 'partial', seq: 1 }]);
+  assert.deepEqual(sent, [{ type: 'delta', requestId: target, text: 'partial', seq: 1, at: 1_000 }]);
   assert.equal(store.read(target).terminated, false);
   store.reconcile(() => false);
   assert.equal(store.read(target).terminated, true);
   assert.equal(store.read(target).frames.at(-1)?.code, 'interrupted_unknown');
 });
 
-test('pull for an open turn that is still in-flight replays without a terminal', async () => {
+test('pull for an open turn that is still in-flight replays without a terminal', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(44);
   store.append(target, { type: 'delta', requestId: target, text: 'partial' });
   const { deps, sent } = harness({}, store);
   deps.inFlight?.set(target, new AbortController()); // the run is alive
+  now = 2_000; // Replaying must retain the original daemon timestamp.
   await dispatchRequest(
     JSON.stringify({
       id: rid(45),
@@ -612,7 +624,7 @@ test('pull for an open turn that is still in-flight replays without a terminal',
     deps,
   );
   assert.deepEqual(sent, [
-    { type: 'delta', requestId: target, text: 'partial', seq: 1 },
+    { type: 'delta', requestId: target, text: 'partial', seq: 1, at: 1_000 },
   ]);
   assert.equal(
     store.read(target).terminated,
@@ -621,7 +633,9 @@ test('pull for an open turn that is still in-flight replays without a terminal',
   );
 });
 
-test('pull beyond the last frame republishes only live approvals without rerunning work', async () => {
+test('pull beyond the last frame republishes only live approvals without rerunning work', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(144);
   const { deps, sent } = harness({}, store);
@@ -650,9 +664,10 @@ test('pull beyond the last frame republishes only live approvals without rerunni
         }),
         deps,
       );
+    now = 2_000;
     await pull();
     assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
-      { ...first, seq: first.seq + 1 },
+      { ...first, at: 2_000, seq: first.seq + 1 },
     ]);
     controls.approve(target, first.id as string, true);
     assert.equal(await pending, true);
@@ -822,7 +837,7 @@ test('code → a handoff to the other provider reaches the handler with its conv
 
 test('code → attached photos and documents reach the handler separately', async () => {
   const { deps } = harness();
-  const seen: { images?: unknown[]; files?: unknown[] }[] = [];
+  const seen: { images?: unknown[]; files?: unknown[]; uploadedFiles?: string[] }[] = [];
   deps.codeHandler = async (req) => void seen.push(req);
   const images = [{ mediaType: 'image/png', dataBase64: 'AAAA' }];
   const files = [{ name: 'report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' }];
@@ -834,11 +849,13 @@ test('code → attached photos and documents reach the handler separately', asyn
       prompt: 'fix this',
       images,
       files,
+      uploadedFiles: [rid(777)],
     }),
     deps,
   );
   assert.deepEqual(seen[0]?.images, images);
   assert.deepEqual(seen[0]?.files, files);
+  assert.deepEqual(seen[0]?.uploadedFiles, [rid(777)]);
 });
 
 // A redacted config view the daemon's getConfig/setConfig deps would return.
@@ -1429,4 +1446,14 @@ test('image steering survives wire parsing and delivery retries without duplicat
   await dispatchRequest(JSON.stringify({ ...request, images: [{ ...images[0], dataBase64: 'changed' }] }), deps);
   assert.equal((sent.at(-1) as any).accepted, false);
   assert.equal(calls.length, 1);
+});
+
+test('file chunks return correlated receipts without executing a chat turn', async () => {
+  const { deps, sent } = harness();
+  const commands: unknown[] = [];
+  deps.files = { command: async (command: unknown) => { commands.push(command); return { fileId: rid(1600), offset: 3, ready: false }; } } as any;
+  deps.codeHandler = async () => assert.fail('Uploads must not start a coding turn');
+  await dispatchRequest(JSON.stringify({ id: rid(1601), kind: 'file-upload', command: { action: 'chunk', fileId: rid(1600), offset: 0, base64: 'YWJj' } }), deps);
+  assert.equal(commands.length, 1);
+  assert.deepEqual(sent[0], { kind: 'file-upload', requestId: rid(1601), receipt: { fileId: rid(1600), offset: 3, ready: false } });
 });

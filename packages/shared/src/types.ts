@@ -307,7 +307,7 @@ export type AskResponse = z.infer<typeof AskResponseSchema>;
 export type BriefingResponse = z.infer<typeof BriefingResponseSchema>;
 export type JournalResponse = z.infer<typeof JournalResponseSchema>;
 export type HarnessResponse = z.infer<typeof HarnessResponseSchema>;
-export type HarnessStreamEvent = z.infer<typeof HarnessStreamEventSchema>;
+export type HarnessStreamEvent = z.infer<typeof HarnessStreamEventSchema> & { at?: number };
 export type HarnessMessage = z.infer<typeof HarnessMessageSchema>;
 
 // Server → phone: a second device wants this user's single phone slot (#221).
