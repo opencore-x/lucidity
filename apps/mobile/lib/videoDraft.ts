@@ -1,4 +1,5 @@
-import { FILE_MAX_BYTES, HarnessFileSchema } from '@lucidity/shared';
+import { HarnessFileSchema } from '@lucidity/shared';
+import { validateDocumentInfo } from './documentValidation';
 import { Alert } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { AttachmentEcho, ComposerVideo } from './videoTypes';
@@ -12,8 +13,7 @@ export async function validateLocalVideo(video: ComposerVideo) {
 
 export async function validateLocalDocument(uri: string) {
   const info = await FileSystem.getInfoAsync(uri);
-  if (!info.exists || info.isDirectory || !info.size || info.size > FILE_MAX_BYTES)
-    throw new Error('The local document is missing, empty, or larger than 3 MB. Attach it again.');
+  validateDocumentInfo(info);
 }
 
 /** A retry returns through the composer so the file is rechecked and upload can resume. */

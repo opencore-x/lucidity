@@ -52,6 +52,20 @@ test('rejects paths, invalid mime types, empty, corrupt and oversized payloads b
     await assert.rejects(fileContext([{ ...file, ...bad }], root));
   assert.deepEqual(await readdir(root), []);
 });
+test('larger PDFs survive the wire schema and materialize without losing bytes', async (t) => {
+  const root = await fixture(t);
+  for (const size of [4_365_010, 10 * 1024 * 1024]) {
+    const bytes = Buffer.alloc(size, 0x61);
+    bytes.write('%PDF-1.7\n');
+    const request = CodeRequestSchema.parse({
+      id: '019a1234-1234-7123-8123-123456789012', kind: 'code', senderKind: 'human',
+      repoId: 'repo', prompt: 'Read this', files: [{ ...file, dataBase64: bytes.toString('base64') }],
+    });
+    const context = await fileContext(request.files!, root);
+    const path = JSON.parse(context.split('\n')[1]!.split(' bytes): ')[1]!);
+    assert.deepEqual(await readFile(path), bytes);
+  }
+});
 test('expires old attachments and enforces the total cache quota', async (t) => {
   const root = await fixture(t);
   const old = join(root, 'turn-old');

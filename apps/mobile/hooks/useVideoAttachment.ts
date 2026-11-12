@@ -6,7 +6,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { uuidv7 } from 'uuidv7';
 import NativeVideo from '@/modules/video-attachments';
 import { MAX_IMAGES, prepareImage, type ComposerImage } from '@/lib/imageAttachments';
-import { VIDEO_MAX_CLIPS, FILE_MAX_BYTES, HarnessFileSchema } from '@lucidity/shared';
+import { VIDEO_MAX_CLIPS, HarnessFileSchema } from '@lucidity/shared';
+import { validateDocumentInfo } from '@/lib/documentValidation';
 import { transferVideos } from '@/lib/videoUpload';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { useComputerStore } from '@/stores/computerStore';
@@ -96,8 +97,7 @@ export function useVideoAttachment(
           } else if (kind === 'file') {
             if (!code) throw new Error('Documents are supported in coding chats.');
             const info = await FileSystem.getInfoAsync(asset.uri);
-            if (!info.exists || info.isDirectory || info.size === 0 || info.size > FILE_MAX_BYTES)
-              throw new Error('Choose a nonempty file up to 3 MB.');
+            validateDocumentInfo(info);
             const dataBase64 = await FileSystem.readAsStringAsync(asset.uri, {
               encoding: FileSystem.EncodingType.Base64,
             });
