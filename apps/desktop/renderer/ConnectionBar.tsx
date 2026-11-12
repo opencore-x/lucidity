@@ -56,7 +56,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
       <span className="profile-avatar" aria-hidden="true">{showAvatar
         ? <img src={avatar} alt="" width={28} height={28} referrerPolicy="no-referrer" draggable={false} onError={() => setFailedAvatar(avatar)} />
         : initials}</span>
-      <span className="profile-identity"><strong>{name}</strong></span>
+      <span className="profile-identity"><strong>{name}</strong><span>Profile &amp; settings</span></span>
       <ChevronsUpDown size={14} aria-hidden="true" />
     </>}>{close => <>
       <div className="profile-summary"><strong>{name}</strong><span>{view.account?.email}</span></div>
