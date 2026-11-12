@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { FileImage } from 'lucide-react';
 import type { MessageImage } from '../src/protocol';
 import { api, errorText } from './api';
+import { ImageHoverPreview } from './ImageHoverPreview';
 import { Modal } from './ui';
 
 function Attachment({ workspaceId, image }: { workspaceId: string; image: MessageImage }) {
@@ -22,12 +24,16 @@ function Attachment({ workspaceId, image }: { workspaceId: string; image: Messag
     if (ref.current) observer.observe(ref.current);
     return () => { stale = true; observer.disconnect(); };
   }, [workspaceId, image.requestId, image.steeringId, image.index, image.dataUrl, retry]);
-  const label = `Attached image ${image.index + 1}`;
+  const label = image.name || `Image ${image.index + 1}`;
+  const chip = <button type="button" className="message-image-open" disabled={!dataUrl && !error}
+    aria-label={error ? `Retry ${label}` : dataUrl ? `Open ${label}` : `Loading ${label}`}
+    onClick={() => dataUrl ? setExpanded(true) : setRetry(value => value + 1)}>
+    <FileImage size={15} aria-hidden="true" />
+    <span className="message-image-name">{label}</span>
+    {error && <span className="message-image-retry">Retry</span>}
+  </button>;
   return <div ref={ref} className="message-image">
-    {dataUrl ? <button type="button" className="message-image-open" aria-label={`Open ${label.toLowerCase()}`} onClick={() => setExpanded(true)}>
-      <img src={dataUrl} alt={label} />
-    </button> : error ? <button type="button" title={error} onClick={() => setRetry(value => value + 1)}>Retry image</button>
-      : <span role="status">Loading image…</span>}
+    {dataUrl ? <ImageHoverPreview src={dataUrl}>{chip}</ImageHoverPreview> : chip}
     {expanded && dataUrl && <Modal title={label} className="message-image-modal" onClose={() => setExpanded(false)}>
       <img src={dataUrl} alt={label} />
     </Modal>}

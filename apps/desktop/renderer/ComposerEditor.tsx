@@ -14,6 +14,7 @@ import {
 } from 'lexical';
 import { FileImage, X } from 'lucide-react';
 import type { ComposerImage } from './composerImages';
+import { ImageHoverPreview } from './ImageHoverPreview';
 import { FileMentions } from './FileMentions';
 
 export interface ComposerEditorHandle { focus(): void }
@@ -39,7 +40,7 @@ class ImageNode extends DecoratorNode<ReactNode> {
 function ImageChip({ image, nodeKey }: { image: ComposerImage; nodeKey: NodeKey }) {
   const [editor] = useLexicalComposerContext();
   const locked = useContext(AttachmentLocked);
-  return <span className="composer-image" title={image.name}>
+  return <ImageHoverPreview src={`data:${image.mediaType};base64,${image.dataBase64}`}><span className="composer-image">
     <FileImage size={15} className="composer-image-icon" aria-hidden="true" />
     <span>{image.name}</span>
     <button type="button" className="icon-button" disabled={locked} aria-label={`Remove ${image.name}`} onClick={() => {
@@ -47,7 +48,7 @@ function ImageChip({ image, nodeKey }: { image: ComposerImage; nodeKey: NodeKey 
       editor.update(() => { $getNodeByKey(nodeKey)?.remove(); }, { tag: HISTORY_PUSH_TAG });
       editor.focus();
     }}><X size={12} /></button>
-  </span>;
+  </span></ImageHoverPreview>;
 }
 
 function imageNodes(): ImageNode[] {

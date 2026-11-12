@@ -292,6 +292,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [preparingImages, setPreparingImages] = useState<Record<string, boolean>>({});
   const preparing = useRef(new Set<string>());
   const sending = useRef(false);
+  const seenMessages = useRef<{ workspaceId?: string; ids: Set<string> }>({ ids: new Set() });
+  const [enteringMessages, setEnteringMessages] = useState<Set<string>>(new Set());
   const editingQueue = useRef<string | undefined>(undefined);
   const [editingQueueWorkspace, setEditingQueueWorkspace] = useState<string>();
   const [dropTarget, setDropTarget] = useState<string>();
@@ -473,6 +475,26 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (content === 'conversation' && followChat.current)
       messagesEnd.current?.scrollIntoView({ block: 'end' });
   }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
+  useLayoutEffect(() => {
+    const previous = seenMessages.current;
+    const visible = active && content === 'conversation' && !ws?.historyLoading;
+    const messages = ws?.messages ?? [];
+    seenMessages.current = { workspaceId: visible ? wsId : undefined, ids: new Set(messages.map(message => message.id)) };
+    if (!visible || previous.workspaceId !== wsId) {
+      setEnteringMessages(current => current.size ? new Set() : current);
+      return;
+    }
+    // Older pages and reopened history must not play an entrance animation.
+    const added = messages.filter(message => message.role === 'user' && !previous.ids.has(message.id)
+      && message.at !== undefined && Math.abs(Date.now() - message.at) < 10_000);
+    if (added.length) setEnteringMessages(current => new Set([...current, ...added.map(message => message.id)]));
+  }, [wsId, ws?.messages, ws?.historyLoading, content, active]);
+  useEffect(() => {
+    if (!enteringMessages.size) return;
+    // Reduced Motion disables animationend too; always clear the transient class.
+    const timer = setTimeout(() => setEnteringMessages(new Set()), 400);
+    return () => clearTimeout(timer);
+  }, [enteringMessages]);
   useDesktopCommands(command => {
     if (command === 'settings') { setModal('appearance'); return true; }
     if (command === 'openRepository') { activateCode.current?.(); void openRepo(); return true; }
@@ -717,19 +739,27 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     sending.current = true;
     setBusy(true);
     const input = { workspaceId: id, text,
-      images: attachedImages.map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })) };
+      images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
+    // The workbench publishes the pending turn before the computer acknowledges it.
+    // Move this draft out of the editor now; keep the captured payload for rollback.
+    setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: '' } }));
+    setAttachments(current => ({ ...current, [id]: undefined }));
+    setImages(current => ({ ...current, [id]: [] }));
     const state = await act(() => steer ? api.request('steer', input) : api.request('send', input));
     if (state) {
       setSnapshot(state);
-      setUI((current) => ({
-        ...current,
-        drafts: {
-          ...current.drafts,
-          [id]: current.drafts[id] === draft ? '' : current.drafts[id],
-        },
-      }));
-      setAttachments((current) => ({ ...current, [id]: undefined }));
-      setImages(current => ({ ...current, [id]: (current[id] ?? []).filter(image => !attachedImages.some(sent => sent.id === image.id)) }));
+    } else {
+      setUI(current => {
+        const newerDraft = current.drafts[id] || '';
+        return { ...current, drafts: { ...current.drafts,
+          [id]: text + (text && newerDraft ? '\n\n' : '') + newerDraft } };
+      });
+      // Restore selection context as text so a newly attached selection is not lost.
+      setImages(current => ({ ...current, [id]: [
+        ...attachedImages,
+        ...(current[id] ?? []).filter(image => !attachedImages.some(sent => sent.id === image.id))
+          .map(image => ({ ...image, offset: (text ? text.length + 2 : 0) + (image.offset ?? 0) })),
+      ] }));
     }
     sending.current = false;
     setBusy(false);
@@ -1243,7 +1273,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   {ws.messages.map((message) => (
                     <article
                       key={message.id}
-                      className={`message ${message.role}`}
+                      className={`message ${message.role}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
                       aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                     >
                       {!!message.images?.length && <MessageImages workspaceId={ws.id} images={message.images} />}
@@ -1330,7 +1360,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                             setSnapshot(result.snapshot);
                             setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: result.text } }));
                             setImages(current => ({ ...current, [id]: (result.images ?? []).map((image, index) => ({
-                              ...image, id: crypto.randomUUID(), name: `Image ${index + 1}`,
+                              ...image, id: crypto.randomUUID(), name: image.name || `Image ${index + 1}`,
                             })) }));
                             requestAnimationFrame(() => { if (activeWorkspace.current === id) textarea.current?.focus(); });
                           } finally {

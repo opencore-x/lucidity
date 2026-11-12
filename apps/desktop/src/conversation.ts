@@ -25,10 +25,11 @@ export function mergeRun(previous: ConversationRun | undefined, incoming: Conver
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
 }
 
-function userContent(run: { prompt: string; imageOnly?: boolean; imageCount?: number; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
+function userContent(run: { prompt: string; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
   const count = run.imageCount ?? run.images?.length ?? 0;
   return { text: count > 0 && (run.imageOnly || (run.imageOnly === undefined && run.prompt === 'Please look at the attached images.')) ? '' : run.prompt,
     ...(count ? { images: Array.from({ length: count }, (_, index) => ({ requestId, steeringId, index,
+      ...((run.imageNames?.[index] ?? run.images?.[index]?.name) ? { name: run.imageNames?.[index] ?? run.images?.[index]?.name } : {}),
       ...(run.images?.[index] ? { dataUrl: `data:${run.images[index].mediaType};base64,${run.images[index].dataBase64}` } : {}) })) } : {}) };
 }
 

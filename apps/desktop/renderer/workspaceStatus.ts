@@ -1,6 +1,10 @@
 import type { Workspace } from '../src/protocol';
 
 export type AuroraVariant = 'work' | 'archive' | 'create';
+export function workspaceNeedsAttention(workspace: Pick<Workspace, 'status'>): boolean {
+  return workspace.status === 'needs-approval' || workspace.status === 'failed' || workspace.status === 'interrupted';
+}
+
 export function workspaceAurora(workspace: Pick<Workspace, 'preparing' | 'lifecycle' | 'hasActiveTurn' | 'status'>): AuroraVariant | null {
   if (workspace.lifecycle?.state === 'running') return 'archive';
   if (workspace.preparing) return 'create';

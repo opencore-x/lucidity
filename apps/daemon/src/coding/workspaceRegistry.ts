@@ -18,6 +18,7 @@ import type { RecallDocument } from '@lucidity/shared';
 
 function imageMetadata(input?: { images?: HarnessImage[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
+    ...(input.images.some(image => image.name) ? { imageNames: input.images.map(image => image.name ?? null) } : {}),
     ...(input.imageOnly !== undefined ? { imageOnly: input.imageOnly } : {}) } : {};
 }
 

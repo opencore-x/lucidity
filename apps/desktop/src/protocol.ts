@@ -22,7 +22,7 @@ export type TurnStatus =
   | 'needs-approval'
   | 'interrupted'
   | 'failed';
-export interface MessageImage { requestId: string; steeringId?: string; index: number; dataUrl?: string }
+export interface MessageImage { requestId: string; steeringId?: string; index: number; name?: string; dataUrl?: string }
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'notice';

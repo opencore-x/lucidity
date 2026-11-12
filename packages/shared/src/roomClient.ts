@@ -1,6 +1,42 @@
 import { ComputerPresenceSchema, type ComputerPresence } from './computer.js';
 import { HarnessRequestSchema, HarnessResponseSchema } from './schemas/harness.js';
 import type { HarnessRequestInput, HarnessResponse } from './types.js';
+import { WORKSPACE_IO_READ_ACTIONS } from './workspaceIO.js';
+
+function requestContext(input: HarnessRequestInput): { operation: string; readOnly: boolean } {
+  if (input.kind === 'repos') return { operation: 'repository list', readOnly: true };
+  if (input.kind === 'getConfig') return { operation: 'computer settings', readOnly: true };
+  if (input.kind === 'models') return { operation: 'provider model list', readOnly: true };
+  if (input.kind === 'workspace-io') {
+    const action = input.command.operation.action;
+    const labels: Record<string, string> = { info: 'workspace details', files: 'file list', read: 'file preview', search: 'file search',
+      changes: 'Git changes', diff: 'file diff', terminalRead: 'terminal output', write: 'file save', commit: 'Git commit', push: 'Git push' };
+    return { operation: labels[action] ?? action, readOnly: WORKSPACE_IO_READ_ACTIONS.has(action) };
+  }
+  if (input.kind === 'workspaces') {
+    const action = input.command.action;
+    const labels: Record<string, string> = { list: 'workspace list', history: 'conversation history', settings: 'workspace settings',
+      'model-settings': 'model settings', 'message-image': 'image preview', 'save-model-settings': 'model settings change',
+      create: 'worktree creation', archive: 'worktree archive', delete: 'worktree deletion', 'clear-history': 'history deletion' };
+    return { operation: labels[action] ?? action.replaceAll('-', ' '),
+      readOnly: ['list', 'settings', 'model-settings', 'message-image'].includes(action) || (action === 'history' && !input.command.open) };
+  }
+  return { operation: input.kind.replaceAll('-', ' '), readOnly: false };
+}
+
+/** A missing response is not proof that a mutation failed. Keep its identity for diagnostics. */
+export class RoomRequestTimeoutError extends Error {
+  readonly requestId: string;
+  readonly operation: string;
+  readonly readOnly: boolean;
+  constructor(input: HarnessRequestInput) {
+    const { operation, readOnly } = requestContext(input);
+    super(readOnly ? `Could not load ${operation} from your computer. Try again.`
+      : `Your computer has not confirmed ${operation}. It may still finish; check the result before trying again.`);
+    this.name = 'RoomRequestTimeoutError';
+    this.requestId = input.id; this.operation = operation; this.readOnly = readOnly;
+  }
+}
 
 /** Implemented by browser WebSocket, React Native, and Node ws. Credentials stay
  * in the caller's socket factory; they never enter a URL or an event. */
@@ -102,7 +138,7 @@ export class RoomClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(input.id);
-        reject(new Error('No response received. Check saved history before retrying an operation.'));
+        reject(new RoomRequestTimeoutError(input));
       }, this.options.requestTimeoutMs ?? 30_000);
       this.pending.set(input.id, { resolve, reject, timer });
       try { this.send(input); }

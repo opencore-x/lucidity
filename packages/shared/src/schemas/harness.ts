@@ -66,6 +66,8 @@ const HarnessRequestBase = z.object({
 // before sending; these are the safety ceiling, not the target. Media types are the
 // four Anthropic vision accepts.
 export const HarnessImageSchema = z.object({
+  /** Display only; never interpreted as a computer path. */
+  name: z.string().min(1).max(255).optional(),
   mediaType: z.enum(['image/jpeg', 'image/png', 'image/gif', 'image/webp']),
   /** Raw base64 (no `data:` prefix). ~5M chars ≈ 3.7MB decoded, above any downscaled photo. */
   dataBase64: z.string().min(1).max(5_000_000),
