@@ -19,7 +19,8 @@
     "test:keyboard": "node scripts/keyboard-check.mjs",
     "package": "node scripts/package.mjs",
     "package:installer": "node scripts/installer.mjs",
-    "test:installer": "node --test scripts/installer-config.test.mjs"
+    "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs",
+    "release:assemble": "node scripts/release-assets.mjs"
   },
   "devDependencies": {
     "@electron/get": "5.0.0",
