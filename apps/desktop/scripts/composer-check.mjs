@@ -156,6 +156,8 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  assert.equal(await evaluate(`document.querySelectorAll('.message-entering').length`), 0, 'initial history stays still');
+  await evaluate(`window.messageEntrances = 0; document.addEventListener('animationstart', event => { if (event.animationName === 'message-enter') window.messageEntrances++; });`);
   // A first-ever image-only Enter send must clear its inline decorator too.
   await evaluate(`(() => {
     const canvas = document.createElement('canvas'); canvas.width = 40; canvas.height = 40;
@@ -171,6 +173,8 @@ try {
   await until(() => sent.length === 1);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
   await until(() => evaluate(`!!document.querySelector('.message.user .message-image-open:not(:disabled)')`));
+  await until(() => evaluate(`window.messageEntrances === 1`));
+  await until(() => evaluate(`!document.querySelector('.message-entering')`));
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
   assert.equal(await evaluate(`document.querySelector('.message-image-name').textContent`), 'First screenshot.png');
   assert.equal(await evaluate(`document.querySelectorAll('.message-images img').length`), 0, 'sent images use filename chips, not thumbnails');
@@ -190,6 +194,7 @@ try {
   await evaluate(`document.querySelector('.message-image').scrollIntoView({ block: 'center' })`);
   await until(() => imageReads > 0);
   await until(() => evaluate(`document.querySelectorAll('.message.user .message-image-open:not(:disabled)').length === 2`));
+  assert.equal(await evaluate(`window.messageEntrances`), 1, 'history refresh cannot replay the entrance or animate older messages');
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
   sent.length = 0; attempted.length = 0;
   const markdown = await evaluate(`(() => {
@@ -448,11 +453,16 @@ try {
   assert.equal((await measure()).disabled, true);
   await drop([screenshot]);
   await until(() => evaluate(`Boolean(document.querySelector('.composer-image'))`));
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const entrancesBeforeReducedMotion = await evaluate(`window.messageEntrances`);
   await evaluate(`document.querySelector('.send-button').click()`);
   await until(() => sent.length === 2);
   assert.equal(sent[1].prompt, 'Please look at the attached images.');
   assert.deepEqual(sent[1].images, sent[0].images);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  await until(() => evaluate(`!document.querySelector('.message-entering')`));
+  assert.equal(await evaluate(`window.messageEntrances`), entrancesBeforeReducedMotion, 'Reduce Motion sends without an entrance animation');
+  await call('Emulation.setEmulatedMedia', { features: [] });
   await quickOpenKey('z', 'KeyZ', 90, 4);
   assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'undo cannot resurrect a successfully sent image-only draft');
   await drop(Array(7).fill(screenshot));

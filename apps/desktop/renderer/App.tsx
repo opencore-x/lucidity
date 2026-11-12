@@ -292,6 +292,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [preparingImages, setPreparingImages] = useState<Record<string, boolean>>({});
   const preparing = useRef(new Set<string>());
   const sending = useRef(false);
+  const seenMessages = useRef<{ workspaceId?: string; ids: Set<string> }>({ ids: new Set() });
+  const [enteringMessages, setEnteringMessages] = useState<Set<string>>(new Set());
   const editingQueue = useRef<string | undefined>(undefined);
   const [editingQueueWorkspace, setEditingQueueWorkspace] = useState<string>();
   const [dropTarget, setDropTarget] = useState<string>();
@@ -473,6 +475,26 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (content === 'conversation' && followChat.current)
       messagesEnd.current?.scrollIntoView({ block: 'end' });
   }, [wsId, content, chatDockHeight, ws?.messages.length, ws?.messages.at(-1)?.text.length]);
+  useLayoutEffect(() => {
+    const previous = seenMessages.current;
+    const visible = active && content === 'conversation' && !ws?.historyLoading;
+    const messages = ws?.messages ?? [];
+    seenMessages.current = { workspaceId: visible ? wsId : undefined, ids: new Set(messages.map(message => message.id)) };
+    if (!visible || previous.workspaceId !== wsId) {
+      setEnteringMessages(current => current.size ? new Set() : current);
+      return;
+    }
+    // Older pages and reopened history must not play an entrance animation.
+    const added = messages.filter(message => message.role === 'user' && !previous.ids.has(message.id)
+      && message.at !== undefined && Math.abs(Date.now() - message.at) < 10_000);
+    if (added.length) setEnteringMessages(current => new Set([...current, ...added.map(message => message.id)]));
+  }, [wsId, ws?.messages, ws?.historyLoading, content, active]);
+  useEffect(() => {
+    if (!enteringMessages.size) return;
+    // Reduced Motion disables animationend too; always clear the transient class.
+    const timer = setTimeout(() => setEnteringMessages(new Set()), 250);
+    return () => clearTimeout(timer);
+  }, [enteringMessages]);
   useDesktopCommands(command => {
     if (command === 'settings') { setModal('appearance'); return true; }
     if (command === 'openRepository') { activateCode.current?.(); void openRepo(); return true; }
@@ -1251,7 +1273,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   {ws.messages.map((message) => (
                     <article
                       key={message.id}
-                      className={`message ${message.role}`}
+                      className={`message ${message.role}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
                       aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                     >
                       {!!message.images?.length && <MessageImages workspaceId={ws.id} images={message.images} />}

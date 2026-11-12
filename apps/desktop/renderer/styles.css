@@ -773,6 +773,14 @@ kbd {
   color: var(--text);
 }
 .message.user > :last-child { margin-bottom: 0; }
+.message.user.message-entering { animation: message-enter 200ms cubic-bezier(.2,.8,.2,1); }
+@keyframes message-enter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message.user.message-entering { animation: none; }
+}
 .message p {
   margin-bottom: 9px;
 }
