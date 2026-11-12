@@ -30,6 +30,7 @@ export interface Message {
   provider?: Provider;
   at?: number;
   live?: boolean;
+  compacting?: boolean;
   stopped?: boolean;
   tools?: ToolMark[];
   images?: MessageImage[];

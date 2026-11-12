@@ -1224,7 +1224,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           {message.stopped ? 'Stopped.' : 'No response received.'}
                         </span>
                       ) : null}
-                      {message.live && content === 'conversation' && <ChatActivity tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
+                      {message.live && content === 'conversation' && <ChatActivity compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
                       {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                     </article>
                   ))}

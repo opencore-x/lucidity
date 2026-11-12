@@ -49,6 +49,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false;
+    let compacting = false;
     let queueAction: unknown, freshStart = false, interrupted = false;
     const pending = new Map<string, Approval>();
     let tools: ToolMark[] = [];
@@ -72,6 +73,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         resume = frame.sessionId;
         provider = sessionProvider(resume) ?? provider;
       }
+      if (frame.type === 'compaction') compacting = frame.phase === 'start';
       if (frame.type === 'queue_state') {
         state = frame.state === 'running' ? 'running' : 'queued';
         blocked = typeof frame.blockedBy === 'string';
@@ -117,6 +119,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', ...userContent(run, run.requestId), at });
       messages.push(...segments);
       if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at,
+        compacting: !run.terminated && state === 'running' && compacting,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
       if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });

@@ -921,3 +921,24 @@ test('uploaded files are resolved before inference and unresolved files never re
     assert.equal(executor.calls.length, 1);
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
+
+test('coding turns forward compaction without completing the turn', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-compaction-'));
+  try {
+    const executor = fakeExecutor([[
+      { type: 'compaction', phase: 'start' },
+      { type: 'compaction', phase: 'end' },
+      { type: 'done', text: 'Finished', sessionId: 's' },
+    ]]);
+    const sent: any[] = [];
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Continue' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: o => sent.push(o), baseDir });
+    assert.deepEqual(sent.filter(e => e.type === 'compaction').map(e => e.phase), ['start', 'end']);
+    assert.equal(sent.filter(e => e.type === 'done').length, 1);
+    assert.equal(sent.at(-1).text, 'Finished');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});

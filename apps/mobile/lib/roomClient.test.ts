@@ -1537,3 +1537,16 @@ test('older computers reject uploaded file references before a chat is sent', as
   assert.match(error, /Update Lucidity/);
   await assert.rejects(client.uploadFile({ action: 'finish', fileId: '01900000-0000-7000-8000-000000000088' }), /Update Lucidity/);
 });
+
+test('compaction events reach the active turn without being mistaken for a final answer', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const phases: string[] = [];
+  let done = false;
+  client.code('repo', 'Continue', { ...NOOP, onCompaction: phase => phases.push(phase), onDone: () => { done = true; } });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  for (const phase of ['start', 'invalid', 'end'])
+    socket().message({ type: 'compaction', requestId: sent.id, phase });
+  assert.deepEqual(phases, ['start', 'end']);
+  assert.equal(done, false);
+});

@@ -180,3 +180,10 @@ test('image-only messages show attachments without generated text before and aft
   assert.equal(correction.text, '');
   assert.deepEqual(correction.images, [{ requestId: first, steeringId: second, index: 0 }]);
 });
+
+test('compaction is projected for a running turn and never left on a finished reply', () => {
+  const frames = [{ seq: 1, type: 'queue_state', state: 'running' }, { seq: 2, type: 'compaction', phase: 'start' }];
+  assert.equal(conversationView('workspace', [run(frames)]).messages.at(-1)?.compacting, true);
+  assert.equal(conversationView('workspace', [run([...frames, { seq: 3, type: 'compaction', phase: 'end' }])]).messages.at(-1)?.compacting, false);
+  assert.equal(conversationView('workspace', [run([...frames, { seq: 3, type: 'done', text: 'Done' }], true)]).messages.at(-1)?.compacting, false);
+});

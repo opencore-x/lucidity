@@ -32,6 +32,8 @@ export function workerRunMessages(
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
     message.lastSeq = seq;
+    if (frame.type === 'compaction') message.compacting = frame.phase === 'start';
+    if (['done', 'error', 'cancelled'].includes(String(frame.type))) message.compacting = false;
     if (frame.type === 'coding_progress') {
       const progress = CodingProgressSchema.safeParse(frame.progress);
       if (progress.success) message.progress = progress.data;

@@ -206,6 +206,7 @@ export interface AskCallbacks {
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
+  onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
@@ -361,10 +362,11 @@ type RNWebSocketCtor = new (
 function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
   if (t === 'coding_progress' && !CodingProgressSchema.safeParse(m.progress).success) return null;
+  if (t === 'compaction' && m.phase !== 'start' && m.phase !== 'end') return null;
   if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
     typeof m.requestId === 'string' &&
-    (t === 'accepted' ||
+    (t === 'compaction' || t === 'accepted' ||
       t === 'queue_state' ||
       t === 'session' ||
       t === 'approval_request' ||
@@ -1727,7 +1729,10 @@ export class LucidRoomClient {
       ev.type === 'clone_result'
     )
       this.recorder.frame(ev.requestId, seq);
-    if (ev.type === 'queue_state') {
+    if (ev.type === 'compaction') {
+      this.clearTimeout(ev.requestId);
+      cb.onCompaction?.(ev.phase, seq);
+    } else if (ev.type === 'queue_state') {
       this.clearTimeout(ev.requestId);
       cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message });
       // Not for a turn the watchdog asked about: its `running` is the answer to a question,

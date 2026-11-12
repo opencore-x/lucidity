@@ -717,6 +717,8 @@ export class CodexExecutor implements AgentExecutor {
                         : item.type === 'dynamicToolCall'
                           ? (item.tool ?? 'Dynamic tool')
                           : undefined;
+          if (item.type === 'contextCompaction')
+            yield { type: 'compaction', phase: event.method === 'item/started' ? 'start' : 'end' };
           if (name)
             yield {
               type: 'tool_call',

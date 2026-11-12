@@ -187,7 +187,7 @@ export async function runCodeTurn(
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
     } else if (ev.type === 'delta') {
       send({ type: 'delta', requestId: req.id, text: ev.text });
-    } else if (ev.type === 'tool_call' || ev.type === 'artifact') {
+    } else if (ev.type === 'tool_call' || ev.type === 'artifact' || ev.type === 'compaction') {
       send({
         ...ev,
         requestId: req.id,

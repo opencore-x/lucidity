@@ -729,7 +729,7 @@ const LucidBubble = React.memo(function LucidBubble({
   // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
   // bails, same as a truly empty reply.
   const copyText = msg.text;
-  const thinkingWord = useThinkingWord(working && !hasBody);
+  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
   const elapsed = useElapsedSeconds(isActiveTurn(msg));
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
@@ -771,7 +771,7 @@ const LucidBubble = React.memo(function LucidBubble({
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
         <UIText
-          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
+          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : `${thinkingWord}…`}</UIText>
         <Spacer />
         <ElapsedLabel secs={elapsed} />
       </HStack>
@@ -832,7 +832,7 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </HStack>
         ) : null}
-        {working ? <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {working ? msg.compacting ? <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>Compacting context…</UIText> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? showConnectionNotice
           ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
           : <WorkingGlyph /> : null}

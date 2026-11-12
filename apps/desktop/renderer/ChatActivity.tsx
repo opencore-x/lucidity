@@ -3,8 +3,8 @@ import { THINKING_WORDS, formatElapsed, orbStateForTurn, toolLineLabel, type Too
 import { ThinkingOrb } from './ThinkingOrb';
 import { observeVisibility } from './visibility';
 
-export function ChatActivity({ tools, hasText, paused = false }: {
-  tools: ToolMark[]; hasText: boolean; paused?: boolean;
+export function ChatActivity({ tools, hasText, paused = false, compacting = false }: {
+  tools: ToolMark[]; hasText: boolean; paused?: boolean; compacting?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const started = useRef(Date.now());
@@ -25,8 +25,8 @@ export function ChatActivity({ tools, hasText, paused = false }: {
     }), 1800);
     return () => clearInterval(timer);
   }, [visible, paused, hasText]);
-  const label = paused ? 'Needs you' : !hasText ? `${word}…` : tools.length ? toolLineLabel(tools, true) : '';
-  return <div ref={root} className="chat-activity" role="status" aria-label={paused ? 'Needs you' : 'Lucid is working'}>
+  const label = paused ? 'Needs you' : compacting ? 'Compacting context…' : !hasText ? `${word}…` : tools.length ? toolLineLabel(tools, true) : '';
+  return <div ref={root} className="chat-activity" role="status" aria-label={paused ? 'Needs you' : compacting ? 'Compacting context' : 'Lucid is working'}>
     <ThinkingOrb state={orbStateForTurn(tools, hasText)} paused={paused} />
     <span className={hasText && tools.length ? 'tool-label' : undefined} aria-hidden="true">{label}</span>
     <span className="activity-elapsed" aria-hidden="true">{formatElapsed(seconds)}</span>

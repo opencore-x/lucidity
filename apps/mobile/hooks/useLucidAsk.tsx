@@ -63,6 +63,7 @@ export interface AskMessage {
    *  export) need to know it exists. */
   role: 'user' | 'lucid' | 'notice';
   text: string;
+  compacting?: boolean;
   /** App context carried with a Fast AI request, retained for retries and provider switches. */
   handoffContext?: string;
   /** Accepted live correction, anchored to the response as it looked when picked up. */
@@ -635,6 +636,10 @@ function useLucidAskState() {
       };
 
       return {
+        onCompaction: (phase, seq) => {
+          flush();
+          patch(m => ({ ...m, compacting: phase === 'start', state: 'streaming', lastSeq: seq ?? m.lastSeq }));
+        },
         onQueueState: (state, seq, held) => {
           if (state === 'running') runningRef.current[session] = lucidId;
           patch((m) => ({

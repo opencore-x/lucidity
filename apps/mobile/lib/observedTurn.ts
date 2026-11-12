@@ -10,6 +10,7 @@ export function observeTurn(
 ): AskMessage[] {
   if (
     ![
+      'compaction',
       'delta',
       'session',
       'tool_call',
@@ -39,6 +40,8 @@ export function observeTurn(
     lastSeq: seq ?? previous?.lastSeq,
     note: 'Work started on another device. This view does not resend it.',
   };
+  if (event.type === 'compaction') message.compacting = event.phase === 'start';
+  if (['done', 'error', 'cancelled'].includes(event.type)) message.compacting = false;
   if (event.type === 'delta') message.text += event.text;
   if (event.type === 'artifact') message.artifacts = withArtifact(message.artifacts, event.artifact);
   if (event.type === 'done')

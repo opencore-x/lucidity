@@ -856,6 +856,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // kept OUT of this schema (the relay forwards frames verbatim and never validates them
 // through here), so it isn't a member below.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('compaction'), requestId: z.uuidv7(), phase: z.enum(['start', 'end']) }),
   CodingProgressEventSchema,
   z.object({ type: z.literal('artifact'), requestId: z.uuidv7(), artifact: ArtifactSchema }),
   z.object({

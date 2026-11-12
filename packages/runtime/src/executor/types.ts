@@ -96,6 +96,7 @@ export interface ExecutorRunInput {
 
 /** Streaming event from {@link AgentExecutor.runStream}. */
 export type ExecutorStreamEvent =
+  | { type: 'compaction'; phase: 'start' | 'end' }
   | { type: 'artifact'; artifact: import('@lucidity/shared').Artifact }
   | { type: 'session'; sessionId: string }
   | { type: 'delta'; text: string }

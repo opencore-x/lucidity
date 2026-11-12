@@ -223,7 +223,7 @@ function sendStreamEvent(
     send({ type: 'session', requestId, sessionId: ev.sessionId });
   else if (ev.type === 'delta')
     send({ type: 'delta', requestId, text: ev.text });
-  else if (ev.type === 'tool_call' || ev.type === 'artifact')
+  else if (ev.type === 'tool_call' || ev.type === 'artifact' || ev.type === 'compaction')
     send({ ...ev, requestId });
   else
     send({
