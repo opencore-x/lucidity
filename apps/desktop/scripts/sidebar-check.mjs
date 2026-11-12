@@ -118,6 +118,20 @@ try {
     const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
     await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
   };
+  // Exercise the factory defaults against active work and worktree creation.
+  const originalSnapshot = workbench.snapshot;
+  const auroraSnapshot = structuredClone(originalSnapshot);
+  const activeAuroraWorkspace = auroraSnapshot.workspaces.find(workspace => workspace.id === auroraSnapshot.activeId);
+  const publishAurora = snapshot => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot })}\n\n`); };
+  activeAuroraWorkspace.hasActiveTurn = true; activeAuroraWorkspace.status = 'running';
+  publishAurora(auroraSnapshot);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await evaluate(`document.querySelectorAll('.aurora-curtain').length`), 0, 'regular coding and thinking do not animate a green aurora by default');
+  activeAuroraWorkspace.preparing = true; publishAurora(auroraSnapshot);
+  await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'create'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.aurora-curtain').length`), 3, 'gold creation aurora remains enabled by default');
+  publishAurora(originalSnapshot);
+  await until(() => evaluate(`!document.querySelector('.chat-aurora')?.dataset.variant`));
   const action = label => `[aria-label="${label}"]`;
   const archive = action('Archive Sidebar navigation and archive controls');
   const row = '.repository-group:first-child .repository-row';
