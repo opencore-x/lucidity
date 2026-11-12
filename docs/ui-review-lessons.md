@@ -524,3 +524,7 @@ The 11 November aurora review found that desktop discarded worker creation/setup
 ## Keep chat history outside the typing render path
 
 The 12 November production-renderer investigation found that draft updates reparsed every historical Markdown message and recreated inline link components. Memoize message Markdown by text and keep its renderer components stable across updates, including fresh objects received over IPC. Compare the same typing workload with short and long histories, and verify existing message links retain their DOM identity through typing and a completed workspace refresh. A faster JavaScript benchmark does not establish smooth scrolling: measure frame delivery separately in the app and a minimal native window.
+
+## Bound desktop capture checks and render a Windows window
+
+On 13 November, the packaged Windows app answered renderer and IPC checks while its hidden test window left `Page.captureScreenshot` pending indefinitely. A visible isolated test window captured successfully through both SSH and an interactive scheduled task. Show the Windows smoke window, bound DevTools connection/command waits and local HTTP requests, and retain logs on failure. A responsive DOM does not prove screenshot capture completed; keep both assertions. These functional captures do not establish interactive frame pacing.
