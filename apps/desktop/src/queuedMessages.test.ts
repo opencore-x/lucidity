@@ -7,7 +7,7 @@ import type { Workspace } from './protocol';
 
 test('queued actions serialize before rerender, retain messages until confirmed and allow retry', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  const workspace = { id: 'one', writable: true, canSteerQueued: true, canEditQueued: true, queuePaused: false,
+  const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true, canEditQueued: true, queuePaused: false,
     queue: [{ id: 'first', text: 'First follow-up' }, { id: 'second', text: 'Second follow-up' }] } as Workspace;
   const requests: string[] = [];
   let finish!: () => void;
@@ -19,7 +19,7 @@ test('queued actions serialize before rerender, retain messages until confirmed 
   let renderer!: ReactTestRenderer;
   const buttons = (label: string) => renderer.root.findAllByType('button').filter(b => b.props['aria-label'] === label);
   try {
-    await act(async () => { renderer = create(createElement(QueuedMessages, { workspace, onAction })); });
+    await act(async () => { renderer = create(createElement(QueuedMessages, { workspace, onAction, batchMode: false, onBatchMode: async () => {} })); });
     const send = buttons('Send to current turn')[0].props.onClick;
     const removeOther = buttons('Remove queued message')[1].props.onClick;
     await act(async () => { send(); send(); removeOther(); });
@@ -33,12 +33,41 @@ test('queued actions serialize before rerender, retain messages until confirmed 
     await act(async () => { buttons('Send to current turn')[0].props.onClick(); });
     assert.deepEqual(requests, ['steerQueued:first', 'steerQueued:first']);
     await act(async () => {
-      renderer.update(createElement(QueuedMessages, { workspace: { ...workspace, queue: workspace.queue.slice(1) }, onAction }));
+      renderer.update(createElement(QueuedMessages, { workspace: { ...workspace, queue: workspace.queue.slice(1) }, onAction, batchMode: false, onBatchMode: async () => {} }));
       finish();
     });
     assert.equal(renderer.root.findAllByProps({ className: 'queue-message' }).length, 1);
     await act(async () => { buttons('Remove queued message')[0].props.onClick(); });
     assert.equal(requests.at(-1), 'dropQueued:second', 'the remaining row retains its own identity');
     await act(async () => { finish(); });
+  } finally { await act(async () => renderer?.unmount()); }
+});
+
+
+test('batch toggle is off by default, serializes changes and waits for acknowledgement', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true,
+    queue: [{ id: 'edit', text: 'Next edit' }] } as Workspace;
+  let finish!: () => void;
+  const calls: boolean[] = [];
+  const onBatchMode = async (enabled: boolean) => { calls.push(enabled); await new Promise<void>(resolve => { finish = resolve; }); };
+  const props = { workspace, onAction: async () => {}, batchMode: false, onBatchMode };
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(createElement(QueuedMessages, props)); });
+    const toggle = () => renderer.root.findByProps({ role: 'switch' });
+    assert.equal(toggle().props['aria-checked'], false);
+
+    const click = toggle().props.onClick;
+    await act(async () => { click(); click(); });
+    assert.deepEqual(calls, [true]);
+    assert.equal(toggle().props.disabled, true);
+    assert.equal(toggle().props['aria-checked'], false);
+    await act(async () => { finish(); });
+    assert.equal(toggle().props['aria-checked'], false, 'a rejected parent operation does not flip the switch');
+    await act(async () => { renderer.update(createElement(QueuedMessages, { ...props, batchMode: true, workspace: { ...workspace, queue: [] } })); });
+    assert.equal(toggle().props['aria-checked'], true);
+    assert.equal(toggle().props.disabled, false, 'can finish a batch even after the queue drains');
+    assert.equal(renderer.root.findByProps({ className: 'queue-heading' }).findAllByType('span').some(s => s.children.includes('Up next')), false);
   } finally { await act(async () => renderer?.unmount()); }
 });

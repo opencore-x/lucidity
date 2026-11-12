@@ -74,11 +74,13 @@ import { ConnectionBar } from './ConnectionBar';
 import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
+import { BATCH_OFF, requestBatchMode } from './batchMode';
 
 interface UIState {
   tabs: Record<string, string[]>;
   selected: Record<string, string>;
   drafts: Record<string, string>;
+  batchModes: Record<string, boolean>;
   terminal: boolean;
   left: boolean;
   right: boolean;
@@ -96,6 +98,7 @@ const defaultUI: UIState = {
   tabs: {},
   selected: {},
   drafts: {},
+  batchModes: {},
   terminal: false,
   left: true,
   right: true,
@@ -1279,7 +1282,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>
-                  {(approval || ws.queue.length > 0) && <div className="conversation-controls">
+                  {(approval || ws.queue.length > 0 || ui.batchModes[ws.id]) && <div className="conversation-controls">
                     {approval && (
                       <div className="approval">
                         <strong>Permission needed · {approval.toolName}</strong>
@@ -1323,7 +1326,23 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         </div>
                       </div>
                     )}
-                    {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
+                    {(ws.queue.length > 0 || ui.batchModes[ws.id]) && <QueuedMessages key={ws.id} workspace={ws}
+                      batchMode={!!ui.batchModes[ws.id]}
+                      onBatchMode={async enabled => {
+                        if (sending.current || busy) return;
+                        const id = ws.id;
+                        sending.current = true; setBusy(true);
+                        try {
+                          const state = await act(() => requestBatchMode(ws, enabled, {
+                            send: text => api.request('send', { workspaceId: id, text }),
+                            steer: text => api.request('steer', { workspaceId: id, text }),
+                          }));
+                          if (state) {
+                            setSnapshot(state);
+                            setUI(current => ({ ...current, batchModes: { ...current.batchModes, [id]: enabled } }));
+                          }
+                        } finally { sending.current = false; setBusy(false); }
+                      }}
                       editBlocked={busy || !!editingQueueWorkspace || !!ui.drafts[ws.id] || !!images[ws.id]?.length || !!attachments[ws.id] || preparingImages[ws.id]}
                       onAction={async (action, promptId) => {
                         if (action === 'editQueued') {
@@ -1346,7 +1365,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           }
                           return;
                         }
-                        await act(async () => setSnapshot(await api.request(action, { workspaceId: ws.id, promptId })));
+                        await act(async () => {
+                          const state = await api.request(action, { workspaceId: ws.id, promptId });
+                          setSnapshot(state);
+                          if (action === 'dropQueued' && ws.queue.find(prompt => prompt.id === promptId)?.text === BATCH_OFF)
+                            setUI(current => ({ ...current, batchModes: { ...current.batchModes, [ws.id]: true } }));
+                        });
                       }} />}
                   </div>}
                   <div className={`composer${dropTarget === ws.id ? ' composer-drop-target' : ''}`}

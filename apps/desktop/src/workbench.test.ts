@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { RoomClient, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
 import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
+import { BATCH_ON, BATCH_OFF, requestBatchMode } from '../renderer/batchMode';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
 
@@ -1323,5 +1324,32 @@ for (const archived of [false, true]) test(`history errors ${archived ? 'are dis
     const error = await outcome;
     if (archived) assert.equal(error, undefined);
     else assert.match(error.message, /not ready for editing/);
+  } finally { await f.close(); }
+});
+
+
+test('batch mode steers the live agent and queues final validation behind all accepted edits', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const actions = {
+      send: (text: string) => d.workbench.call('send', { workspaceId, text }) as Promise<Snapshot>,
+      steer: (text: string) => d.workbench.call('steer', { workspaceId, text }) as Promise<Snapshot>,
+    };
+    await actions.send('First edit');
+    await actions.send('Second edit');
+    const original = f.requests.filter(r => r.kind === 'code');
+    await requestBatchMode(d.current(), true, actions);
+    const instruction = f.requests.find(r => r.kind === 'steer')!;
+    assert.equal(instruction.targetId, original[0].id);
+    assert.equal(instruction.prompt, BATCH_ON);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 2);
+    await requestBatchMode(d.current(), false, actions);
+    const final = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    assert.equal(final.prompt, BATCH_OFF);
+    assert.equal(final.afterRequestId, original[1].id);
+    assert.deepEqual(d.current().queue.map(p => p.text), ['Second edit', BATCH_OFF]);
   } finally { await f.close(); }
 });
