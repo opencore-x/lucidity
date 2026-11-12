@@ -41,6 +41,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
+  let holdModelPreferences: ((release: () => void) => void) | undefined;
   let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
@@ -57,7 +58,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   };
   const accept = (request: RoomFrame, state = request.afterRequestId ? 'queued' : 'running') => {
     const id = String(request.id);
-    runs.set(id, { requestId: id, prompt: String(request.prompt), frames: [], terminated: false });
+    runs.set(id, { requestId: id, prompt: String(request.prompt), frames: [], terminated: false,
+      ...(request.handoff ? { handoff: { from: (request.handoff as { from: 'claude' | 'codex' }).from, to: request.provider as 'claude' | 'codex' } } : {}) });
     if (request.recoveryOf) {
       runs.get(String(request.recoveryOf))!.reviewedContinuationId = id;
       recoveries.get(String(request.recoveryOf))!.continuedAt = new Date().toISOString();
@@ -124,7 +126,11 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 }, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
-          reply({ kind: 'workspaces', snapshot: { workers: [], modelPreferences: preferences.get(command.provider) ?? null } });
+          const snapshot = structuredClone({ workers: [], modelPreferences: preferences.get(command.provider) ?? null });
+          const release = () => reply({ kind: 'workspaces', snapshot });
+          if (command.action === 'model-settings' && holdModelPreferences) {
+            const hold = holdModelPreferences; holdModelPreferences = undefined; hold(release);
+          } else release();
         } else reply({ type: 'error', message: 'Unsupported fixture command' });
       }
       if (request.kind === 'code' && !holdAcceptance) {
@@ -185,6 +191,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
+    holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
     yieldControl: () => broadcast(presence(true)),
     setInspectError: (message?: string) => { inspectError = message; },
     holdInspection: (callback: (release: () => void) => void) => { holdInspection = callback; },
@@ -1174,5 +1181,56 @@ test('composer image steering validates the host and preserves images including 
     assert.deepEqual(corrections.map(r => r.images), [images, images]);
     assert.deepEqual(corrections.map(r => r.prompt), ['Look here', 'Please look at the attached images.']);
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
+  } finally { await f.close(); }
+});
+
+test('accepted agent handoffs stay selected before the new provider emits a session', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('settings', { workspaceId, provider: 'codex', model: 'gpt-fixture', effort: 'high', permissionMode: 'auto', runCommand: '' });
+    await d.workbench.call('send', { workspaceId, text: 'Switch to Codex' });
+    assert.equal(d.current().provider, 'codex', 'acceptance does not restore the old Claude session');
+    await d.workbench.refresh();
+    assert.equal(d.current().provider, 'codex'); assert.equal(d.current().model, 'gpt-fixture');
+    const observer = f.desktop(); await until(() => !!observer.current() && !observer.current().historyLoading);
+    assert.equal(observer.current().provider, 'codex', 'reopening recovers the accepted switch from durable history');
+    assert.equal(observer.current().model, 'gpt-fixture');
+    await d.workbench.call('send', { workspaceId, text: 'Follow up' });
+    const followup = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    assert.equal(followup.provider, undefined, 'follow-ups leave provider continuation to the daemon');
+    assert.equal(followup.handoff, undefined, 'the accepted handoff is not sent again');
+    const first = f.requests.find(r => r.kind === 'code')!;
+    const sessionId = `lucidity-session:${Buffer.from(JSON.stringify({ provider: 'codex', id: 'new-codex-session' })).toString('base64url')}`;
+    f.append(String(first.id), { type: 'done', text: 'Completed with Codex', sessionId });
+    await until(() => !d.current().messages.some(message => message.live));
+    await d.workbench.refresh();
+    assert.equal(d.current().provider, 'codex', 'new session frames outrank a stale checkout session');
+    assert.equal(d.current().model, 'gpt-fixture');
+    await d.workbench.call('settings', { workspaceId, provider: 'claude', model: 'sonnet', effort: 'high', permissionMode: 'auto', runCommand: '' });
+    assert.equal(d.current().provider, 'claude', 'an explicit switch back overrides the current active provider');
+    assert.equal(d.current().model, 'sonnet');
+  } finally { await f.close(); }
+});
+
+test('late model preference reads cannot overwrite a newly saved model or agent', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    for (const provider of ['claude', 'codex'] as const) {
+      let release: (() => void) | undefined;
+      f.holdModelPreferences(finish => { release = finish; });
+      const reading = d.workbench.refresh(); await until(() => !!release);
+      const model = provider === 'claude' ? 'sonnet' : 'gpt-fixture';
+      await d.workbench.call('settings', { workspaceId, provider, model, effort: 'low', permissionMode: 'auto', runCommand: '' });
+      release!(); await reading;
+      assert.equal(d.current().provider, provider);
+      assert.equal(d.current().model, model);
+      assert.equal(d.current().effort, 'low');
+    }
   } finally { await f.close(); }
 });

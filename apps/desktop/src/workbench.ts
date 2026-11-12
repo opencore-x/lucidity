@@ -19,6 +19,7 @@ interface Conversation {
   revision?: string;
   resume?: string;
   providerChoice?: Provider;
+  preferencesRevision?: number;
   loading?: Promise<void>;
   loaded: boolean;
 }
@@ -72,7 +73,7 @@ export class RemoteWorkbench {
     const workspaces = [...this.entries.values()].map((entry) => {
       const view = this.project(entry);
       approvals.push(...view.approvals);
-      const provider = entry.providerChoice ?? sessionProvider(entry.resume ?? view.resume) ?? entry.workspace.provider;
+      const provider = entry.providerChoice ?? this.provider(entry);
       return { ...entry.workspace, ...view, provider,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
@@ -143,6 +144,25 @@ export class RemoteWorkbench {
   }
   private project(entry: Conversation) {
     return conversationView(entry.workspace.id, [...entry.runs.values()], entry.legacy, entry.workspace.provider);
+  }
+  private provider(entry: Conversation, fallback?: Provider): Provider {
+    // A newly accepted handoff precedes its first provider session ID. The
+    // checkout can still report the old session during that interval.
+    let latestId = '', latestProvider: Provider | undefined;
+    for (const run of entry.runs.values()) {
+      if (run.requestId <= latestId) continue;
+      let provider: Provider | undefined;
+      for (let i = run.frames.length - 1; i >= 0; i--) {
+        const frame = run.frames[i];
+        if (typeof frame.sessionId === 'string') {
+          provider = sessionProvider(frame.sessionId);
+          if (provider) break;
+        }
+      }
+      if (!provider && !run.terminated && run.handoff && run.frames.some(frame => frame.type === 'accepted')) provider = run.handoff.to;
+      if (provider) { latestId = run.requestId; latestProvider = provider; }
+    }
+    return latestProvider ?? sessionProvider(entry.resume) ?? fallback ?? entry.workspace.provider;
   }
   private scope(entry: Conversation) {
     return { repoId: entry.workspace.repoId!, ...(entry.workspace.workerId ? { workerId: entry.workspace.workerId } : { checkout: true }) };
@@ -295,6 +315,7 @@ export class RemoteWorkbench {
     try { await operation; } finally { if (entry.loading === operation) entry.loading = undefined; this.publish(); }
   }
   private async loadHistory(entry: Conversation, older: boolean, open: boolean): Promise<void> {
+    const preferencesRevision = entry.preferencesRevision;
     const before = older ? entry.workspace.nextBefore : undefined;
     const saved = await this.command({ action: 'history', ...this.scope(entry), before, ...(open ? { open: true } : {}) });
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
@@ -315,14 +336,16 @@ export class RemoteWorkbench {
       const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
       entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
     }
-    const provider = entry.providerChoice ?? sessionProvider(entry.resume) ?? saved.continuationProvider ?? entry.workspace.provider;
-    entry.workspace.provider = provider;
+    const provider = entry.providerChoice ?? this.provider(entry, saved.continuationProvider);
     const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider });
-    if (preferences.modelPreferences) {
-      entry.workspace.model = preferences.modelPreferences.model; entry.workspace.effort = preferences.modelPreferences.effort;
-    } else {
-      entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : '';
-      entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : undefined;
+    if (preferencesRevision === entry.preferencesRevision && provider === (entry.providerChoice ?? this.provider(entry, saved.continuationProvider))) {
+      entry.workspace.provider = provider;
+      if (preferences.modelPreferences) {
+        entry.workspace.model = preferences.modelPreferences.model; entry.workspace.effort = preferences.modelPreferences.effort;
+      } else {
+        entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : '';
+        entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : undefined;
+      }
     }
     this.watchActive();
   }
@@ -395,7 +418,7 @@ export class RemoteWorkbench {
   private async prepareProvider(entry: Conversation): Promise<void> {
     const runtime = this.connection.view.presence?.runtime;
     if (!runtime) return;
-    const selected = entry.providerChoice ?? sessionProvider(entry.resume) ?? entry.workspace.provider;
+    const selected = entry.providerChoice ?? this.provider(entry);
     // Session-free continuations also pass the daemon's default-provider gate.
     const providers = new Set([selected, entry.providerChoice ?? runtime.defaults.code]);
     for (const provider of providers) {
@@ -456,7 +479,7 @@ export class RemoteWorkbench {
     const id = recovery?.continuationId ?? uuidv7();
     const previous = [...entry.runs.values()].filter((run) => !run.terminated &&
       typeof run.frames.slice().reverse().find(frame => frame.type === 'queue_state')?.blockedBy !== 'string').sort((a, b) => a.requestId.localeCompare(b.requestId)).at(-1);
-    const from = sessionProvider(entry.resume) ?? entry.workspace.provider;
+    const from = this.provider(entry);
     const provider = entry.providerChoice;
     // Switching providers is explicit. Normal continuation leaves session selection
     // to the daemon, including messages queued from another device.
@@ -554,7 +577,8 @@ export class RemoteWorkbench {
       if (values.permissionMode !== 'auto') throw new Error('The paired computer uses automatic approval review.');
       const preferences = WorkspaceModelPreferencesSchema.parse({ provider: values.provider, model: values.model, effort: values.effort });
       await this.command({ action: 'save-model-settings', ...this.scope(entry), provider: preferences.provider, modelPreferences: preferences });
-      if (preferences.provider !== (sessionProvider(entry.resume) ?? entry.workspace.provider)) entry.providerChoice = preferences.provider;
+      entry.preferencesRevision = (entry.preferencesRevision ?? 0) + 1;
+      if (preferences.provider !== this.provider(entry)) entry.providerChoice = preferences.provider;
       else entry.providerChoice = undefined;
       entry.workspace = { ...entry.workspace, ...preferences };
       if (values.runCommand !== entry.workspace.runCommand) {
