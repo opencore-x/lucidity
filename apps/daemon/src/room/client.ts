@@ -276,7 +276,7 @@ export async function dispatchRequest(
   if (!deps.admission) return execute();
   try {
     const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check'].includes(req.kind)
-      || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun'].includes(req.command.operation.action))
+      || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun', 'shellList', 'shellStop'].includes(req.command.operation.action))
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
     else await deps.admission.run(execute);

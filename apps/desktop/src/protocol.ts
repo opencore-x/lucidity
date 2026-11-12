@@ -1,6 +1,6 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
-import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, WorktreeOperation } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, WorktreeOperation, ShellCommand } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -36,6 +36,7 @@ export interface Message {
   stopped?: boolean;
   tools?: ToolMark[];
   images?: MessageImage[];
+  shell?: ShellCommand;
 }
 export interface QueuedPrompt {
   imageCount?: number;
@@ -82,6 +83,8 @@ export interface Workspace {
   composerNotice?: string;
   toolsAvailable?: boolean;
   imagePreviewsAvailable?: boolean;
+  shellCommandsAvailable?: boolean;
+  canStopShell?: boolean;
   /** Catalog entries stay available to Open, without filling the sidebar. */
   opened?: boolean;
   reviewRequestId?: string;
@@ -129,6 +132,8 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
+  shellStart: { input: { workspaceId: string; command: string }; output: Snapshot };
+  shellStop: { input: { workspaceId: string; id: string }; output: Snapshot };
   windowState: { input: void; output: { fullscreen: boolean } };
   connection: { input: void; output: ConnectionView };
   signIn: { input: void; output: ConnectionView };

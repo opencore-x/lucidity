@@ -112,6 +112,8 @@ const rendererMethods = new Set([
   'terminalRestart',
   'run',
   'stopRun',
+  'shellStart',
+  'shellStop',
 ]);
 function broadcast(event: HostEvent) {
   if (window && !window.isDestroyed())

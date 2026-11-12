@@ -52,7 +52,7 @@ export class WorkspaceRegistry {
   private listeners = new Set<() => void>();
   private processing = false;
   private archiving = new Set<string>();
-  private editorGuards = new Set<(repoId: string, workerId: string) => boolean>();
+  private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
     private readonly overviews?: WorkspaceOverviews) {
     // An archive hook may have run before the crash. Never replay an uncertain mutation.
@@ -118,6 +118,7 @@ export class WorkspaceRegistry {
     if (!scope.workerId && !scope.checkout) throw new Error('Select Main checkout or a registered worktree.');
     const conversation = conversationKey({ kind: 'code', repoId: scope.repoId, workerId: scope.workerId, mode: scope.checkout ? 'in-place' : 'worktree' });
     return { path: realpathSync(worker?.path ?? repo.root), branch: worker?.branch ?? '',
+      revision: worker ? '0' : this.store.get<SavedCheckout>('checkout-conversations', conversation)?.revision ?? '0',
       status: this.store.unfinished(conversation) ? 'running' as const : 'idle' as const };
   }
   /** File/Git mutations cannot race worktree archive, restore, or deletion. */
@@ -125,7 +126,7 @@ export class WorkspaceRegistry {
     const repo = this.repo(scope.repoId);
     return this.lanes.run(repo.root, async () => { this.editorWorkspace(scope, allowPending); return action(); });
   }
-  guardEditorLifetime(guard: (repoId: string, workerId: string) => boolean): () => void {
+  guardEditorLifetime(guard: (repoId: string, workerId?: string) => boolean): () => void {
     this.editorGuards.add(guard); return () => { this.editorGuards.delete(guard); };
   }
   private editorActive(worker: SavedWorker): boolean { return [...this.editorGuards].some((guard) => guard(worker.repoId, worker.workerId)); }
@@ -617,6 +618,7 @@ export class WorkspaceRegistry {
           throw new Error('This conversation changed on the computer. Refresh before changing its history.');
         if (command.action === 'clear-history') {
           if (this.store.unfinished(conversationId)) throw new Error('Finish or stop active and queued messages before clearing this conversation.');
+          if ([...this.editorGuards].some(guard => guard(command.repoId!))) throw new Error('Stop active terminals and shell commands before clearing this conversation.');
           this.store.set('checkout-conversations', conversationId, {
             revision: commandId ?? `${Date.now()}:${checkout.revision}`,
             clearedThrough: this.store.lastCommand(conversationId),

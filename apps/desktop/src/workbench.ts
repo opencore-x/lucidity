@@ -1,7 +1,7 @@
 import { uuidv7 } from 'uuidv7';
-import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS,
+import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
-  type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand } from '@lucidity/shared';
+  type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
@@ -22,6 +22,9 @@ interface Conversation {
   preferencesRevision?: number;
   loading?: Promise<void>;
   loaded: boolean;
+  shell?: ShellCommand[];
+  shellLoading?: Promise<void>;
+  shellReadAt?: number;
 }
 interface Receipt { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
@@ -51,6 +54,7 @@ export class RemoteWorkbench {
   private config?: Extract<HarnessResponse, { kind: 'config' }>['config'];
   private unsubscribe: () => void;
   private poll: ReturnType<typeof setInterval>;
+  private shellPoll: ReturnType<typeof setInterval>;
   private painting?: ReturnType<typeof setTimeout>;
   constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void,
     visible: () => boolean = () => true) {
@@ -61,10 +65,19 @@ export class RemoteWorkbench {
       if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.history(entry), entry);
     }, 60_000);
     this.poll.unref?.();
+    this.shellPoll = setInterval(() => {
+      if (!visible() || !this.online || !this.ready || !this.activeId || !this.shellAvailable) return;
+      const entry = this.entry(this.activeId);
+      if (!entry.loaded || entry.workspace.preparing || entry.shellLoading || this.sending.has(entry)) return;
+      const running = entry.shell?.some(command => ['running', 'stopping'].includes(command.state));
+      if (Date.now() - (entry.shellReadAt ?? 0) >= (running ? 450 : 5000))
+        this.background(this.readShell(entry), entry);
+    }, 500);
+    this.shellPoll.unref?.();
   }
   close(): void {
     this.closed = true;
-    clearInterval(this.poll); clearTimeout(this.painting); this.unsubscribe();
+    clearInterval(this.poll); clearInterval(this.shellPoll); clearTimeout(this.painting); this.unsubscribe();
     for (const timer of this.refreshes.values()) clearTimeout(timer);
     for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The editor closed. Check saved history before sending again.'));
   }
@@ -80,6 +93,8 @@ export class RemoteWorkbench {
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
+        shellCommandsAvailable: this.shellAvailable,
+        canStopShell: this.ready && control,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
         writable: control && entry.workspace.writable && !this.archiving.has(entry),
         canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry),
@@ -149,7 +164,52 @@ export class RemoteWorkbench {
     return this.entries.get(id)!;
   }
   private project(entry: Conversation) {
-    return conversationView(entry.workspace.id, [...entry.runs.values()], entry.legacy, entry.workspace.provider);
+    const view = conversationView(entry.workspace.id, [...entry.runs.values()], entry.legacy, entry.workspace.provider);
+    if (entry.shell?.length) view.messages = [...view.messages, ...entry.shell.map(shell => ({
+      id: `shell:${shell.id}`, role: 'notice' as const, text: '', at: shell.startedAt, shell,
+    }))].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    return view;
+  }
+  private get shellAvailable() { return this.connection.view.presence?.runtime?.features.includes('shell-commands') ?? false; }
+  private async readShell(entry: Conversation): Promise<void> {
+    if (!this.shellAvailable) return;
+    if (entry.shellLoading) return entry.shellLoading;
+    const operation = (async () => {
+      const result = ShellCommandSchema.array().parse(await this.io(entry, { action: 'shellList' }));
+      if (this.entries.get(entry.workspace.id) !== entry) return;
+      if (JSON.stringify(entry.shell) !== JSON.stringify(result)) { entry.shell = result; this.publish(); }
+    })();
+    entry.shellLoading = operation;
+    try { await operation; } finally { entry.shellLoading = undefined; entry.shellReadAt = Date.now(); }
+  }
+  private async startShell(entry: Conversation, command: unknown): Promise<void> {
+    this.requireControl(entry);
+    if (!this.ready || !entry.loaded) throw new Error('Wait for this conversation to reconnect.');
+    if (!this.shellAvailable) throw new Error('Update Lucidity on your paired computer to run !commands.');
+    const op = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { action: 'shellStart', id: uuidv7(), command } }).operation;
+    if (op.action !== 'shellStart') return;
+    if (this.sending.has(entry)) throw new Error('A command is already being sent.');
+    this.sending.add(entry);
+    try {
+      // Finish a read started before this mutation so it cannot overwrite the receipt.
+      await entry.shellLoading;
+      this.requireControl(entry);
+      if (!this.ready || this.entries.get(entry.workspace.id) !== entry)
+        throw new Error('The connection changed. Reopen the conversation before running a command.');
+      let record: ShellCommand;
+      try { record = ShellCommandSchema.parse(await this.io(entry, op)); }
+      catch (error) {
+        // Reconcile a lost acknowledgement; never replay the command itself.
+        if (this.entries.get(entry.workspace.id) !== entry) throw error;
+        await this.readShell(entry).catch(() => {});
+        const saved = entry.shell?.find(item => item.id === op.id);
+        if (!saved) throw error;
+        record = saved;
+      }
+      if (this.entries.get(entry.workspace.id) !== entry) return;
+      entry.shell = [...(entry.shell ?? []).filter(item => item.id !== record.id), record];
+      this.publish();
+    } finally { this.sending.delete(entry); }
   }
   private provider(entry: Conversation, fallback?: Provider): Provider {
     // A newly accepted handoff precedes its first provider session ID. The
@@ -345,7 +405,7 @@ export class RemoteWorkbench {
     if (this.entries.get(entry.workspace.id) !== entry) return;
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
       for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
-      entry.runs.clear(); entry.legacy = []; entry.resume = undefined;
+      entry.runs.clear(); entry.legacy = []; entry.shell = []; entry.resume = undefined;
       entry.loaded = false; entry.workspace.nextBefore = undefined;
     }
     entry.revision = saved.checkout?.revision;
@@ -357,6 +417,7 @@ export class RemoteWorkbench {
     }
     if (older || !entry.loaded) entry.workspace.nextBefore = saved.nextBefore;
     entry.loaded = true;
+    if (!older && !entry.workspace.preparing) await this.readShell(entry);
     if (!entry.workspace.preparing && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
       const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
       if (this.entries.get(entry.workspace.id) !== entry) return;
@@ -546,6 +607,15 @@ export class RemoteWorkbench {
     const entry = this.entry(args.workspaceId);
     if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.history(entry, false, true); }
     else if (method === 'olderHistory') await this.history(entry, true);
+    else if (method === 'shellStart') await this.startShell(entry, args.command);
+    else if (method === 'shellStop') {
+      this.requireControl();
+      if (!this.shellAvailable) throw new Error('Update Lucidity on your paired computer to stop shell commands.');
+      const command = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { action: 'shellStop', id: args.id } });
+      await this.io(entry, command.operation);
+      await entry.shellLoading;
+      await this.readShell(entry);
+    }
     else if (method === 'messageImage') {
       const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),
         steeringId: typeof args.steeringId === 'string' ? args.steeringId : undefined, imageIndex: Number(args.index) });

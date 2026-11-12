@@ -75,6 +75,7 @@ import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, work
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
 import { BATCH_OFF, requestBatchMode } from './batchMode';
+import { ShellCommandCard } from './ShellCommandCard';
 
 interface UIState {
   tabs: Record<string, string[]>;
@@ -325,6 +326,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
   const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
   const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
@@ -726,6 +728,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     const attached = attachments[id];
     const attachedImages = images[id] ?? [];
     if (!draft.trim() && !attachedImages.length) return;
+    const shellCommand = draft.trimStart().startsWith('!') ? draft.trimStart().slice(1).trim() : undefined;
+    if (shellCommand !== undefined) {
+      if (!shellCommand) { setError('Type a shell command after !.'); return; }
+      if (attached || attachedImages.length) { setError('Remove attachments before running a shell command.'); return; }
+      if (!ws.shellCommandsAvailable) { setError('Update Lucidity on your paired computer to run !commands.'); return; }
+    }
     const text = attached
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
       : draft;
@@ -739,7 +747,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: '' } }));
     setAttachments(current => ({ ...current, [id]: undefined }));
     setImages(current => ({ ...current, [id]: [] }));
-    const state = await act(() => steer ? api.request('steer', input) : api.request('send', input));
+    const state = await act(() => shellCommand !== undefined
+      ? api.request('shellStart', { workspaceId: id, command: shellCommand })
+      : steer ? api.request('steer', input) : api.request('send', input));
     if (state) {
       setSnapshot(state);
     } else {
@@ -1250,7 +1260,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         <p role="status">{worktreeActivity || ws.preparationError || (ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.')}</p>
                       </div>
                     )}
-                    {ws.messages.map((message) => (
+                    {ws.messages.map((message) => message.shell ? (
+                      <ShellCommandCard key={`${ws.id}:${message.id}`} command={message.shell} writable={!!ws.canStopShell}
+                        onStop={async () => { const state = await act(() => api.request('shellStop', { workspaceId: ws.id, id: message.shell!.id })); if (state) setSnapshot(state); }} />
+                    ) : (
                       <article
                         key={`${ws.id}:${message.id}`}
                         className={`message ${message.role}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
@@ -1390,6 +1403,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       void attachImages(Array.from(event.dataTransfer.files));
                     }}>
                     <div className="composer-input">
+                      {shellDraft && <div className="composer-shell-hint"><TerminalSquare size={13} />Shell command · runs directly in this worktree</div>}
                       {attachment && (
                         <div className="attachment">
                           <FileCode2 size={12} />
@@ -1454,9 +1468,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         )}
                         <button
                           className="send-button"
-                          title={working ? `Queue follow-up · Enter${ws.hasActiveTurn ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                          title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
                           aria-label={
-                            working ? 'Queue follow-up' : 'Send message'
+                            shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                           }
                           disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !ws.canSend || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}

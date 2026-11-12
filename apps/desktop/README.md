@@ -23,6 +23,17 @@ The terminal stays below either central view. `Cmd/Ctrl+B` toggles worktrees,
 `Cmd/Ctrl+Alt+B` toggles files, and `Cmd/Ctrl+Shift+F` opens search on the right.
 Switching tabs preserves the conversation draft and editor state.
 
+Prefix a chat message with `!` to run a noninteractive shell command, for example
+`!git status`. It runs immediately in the selected checkout on the paired computer,
+independently of Claude or Codex, and shows output, exit status and a Stop action
+in the conversation. It requires control of that computer and permission to edit
+the checkout. Commands are not queued as agent turns or added to model context.
+Use the terminal for interactive programs. Recent command cards survive reconnects;
+the latest 20 are shown, with up to 16,000 characters of output each. An uncertain
+response never automatically replays a command. Both desktop and daemon need
+this version; older computers display an update message instead of sending `!`
+to the model.
+
 Before changing the desktop layout, inspect the [Conductor screenshot reference](../../docs/design-references/conductor.md) and [confirmed taste guidance](../../docs/taste.md#desktop-layout-8-november-2026). The reference records the desired minimal UI; it does not replace Lucidity's branding, terminology or paired-computer behavior.
 
 ## Development

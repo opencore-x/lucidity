@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import type { IPty } from 'node-pty';
-import type { ImagePreview, WorkspaceIOCommand } from '@lucidity/shared';
+import type { ImagePreview, WorkspaceIOCommand, ShellCommand } from '@lucidity/shared';
 import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { LaneQueue } from '../queue.js';
@@ -89,5 +89,26 @@ test('worktree lifetime waits for editor operations and active terminals, includ
     await f.registry.processLifecycle();
     assert.equal(f.registry.snapshot().operations?.find((item) => item.id === operation.id)?.state, 'done');
     await assert.rejects(f.call({ action: 'read', path: 'file.txt' }, scope), /not ready/);
+  } finally { await f.close(); }
+});
+
+test('shell commands respect Main editing permission and block archive until stopped', { skip: process.platform === 'win32' }, async () => {
+  const f = await fixture();
+  try {
+    f.disableMain();
+    await assert.rejects(f.call({ action: 'shellStart', id: uuidv7(), command: 'echo denied' }), /disabled/);
+    const workerId = uuidv7(), scope = { repoId: 'repo', workerId };
+    await f.registry.command({ action: 'create', ...scope, title: 'Shell worker' });
+    const id = uuidv7();
+    await f.call({ action: 'shellStart', id, command: 'sleep 30' }, scope);
+    await assert.rejects(f.registry.command({ action: 'archive', ...scope }), /terminal/);
+    await f.call({ action: 'shellStop', id }, scope);
+    for (let i = 0; i < 500; i++) {
+      const commands = await f.call({ action: 'shellList' }, scope) as ShellCommand[];
+      if (commands[0]!.state === 'cancelled') break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal((await f.call({ action: 'shellList' }, scope) as ShellCommand[])[0]!.state, 'cancelled');
+    await f.registry.command({ action: 'archive', ...scope });
   } finally { await f.close(); }
 });

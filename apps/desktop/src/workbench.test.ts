@@ -4,7 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { RoomClient, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation } from '@lucidity/shared';
+import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { BATCH_ON, BATCH_OFF, requestBatchMode } from '../renderer/batchMode';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
@@ -21,13 +21,14 @@ async function until(condition: () => boolean) {
   for (let i = 0; i < 300; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
-async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session') {
+async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>((resolve) => wss.once('listening', resolve));
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
   const port = address.port;
   const requests: RoomFrame[] = [], runs = new Map<string, WorkspaceRun>();
   const preferences = new Map<string, WorkspaceModelPreferences>();
+  const shellCommands: ShellCommand[] = [];
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
   let archiveError: string | undefined;
@@ -48,7 +49,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', 'models', 'workspace-io', 'queue-control', ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', 'models', 'workspace-io', 'queue-control', ...(shellSupport ? ['shell-commands'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -140,6 +141,14 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'workspace-io') {
         const op = request.command.operation;
         if (op.action === 'info') reply({ kind: 'workspace-io', result: { path: '/fixture/repo', runCommand } });
+        else if (op.action === 'shellList') reply({ kind: 'workspace-io', result: shellCommands });
+        else if (op.action === 'shellStart') {
+          const command: ShellCommand = { id: op.id, command: op.command, output: 'first output', state: 'running', startedAt: Date.now(), truncated: false };
+          shellCommands.push(command); reply({ kind: 'workspace-io', result: command });
+        } else if (op.action === 'shellStop') {
+          const command = shellCommands.find(item => item.id === op.id)!;
+          command.state = 'cancelled'; command.finishedAt = Date.now(); reply({ kind: 'workspace-io', result: null });
+        }
         else if (op.action === 'read') reply({ kind: 'workspace-io', result: op.format === 'image' ? { path: op.path, dataUrl: 'data:image/png;base64,fixture' } : file() });
         else if (op.action === 'save') {
           if (op.version !== file().version) reply({ kind: 'workspace-io', result: { ok: false, disk: file() } });
@@ -185,7 +194,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
-  return { desktop, requests, runs, append, accept, initial, workers,
+  return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
     holdCreate: (callback: (release: () => void) => void) => { holdCreate = callback; },
     workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
@@ -1351,5 +1360,51 @@ test('batch mode steers the live agent and queues final validation behind all ac
     assert.equal(final.prompt, BATCH_OFF);
     assert.equal(final.afterRequestId, original[1].id);
     assert.deepEqual(d.current().queue.map(p => p.text), ['Second edit', BATCH_OFF]);
+  } finally { await f.close(); }
+});
+
+test('shell commands require control, stream in chat, reopen and stop without an AI turn', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const input = { workspaceId: d.current().id, command: 'git status' };
+    await assert.rejects(d.workbench.call('shellStart', input), /Use on this device/);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('shellStart', input);
+    assert.equal(d.current().messages.find(message => message.shell)?.shell?.command, 'git status');
+    f.shellCommands[0]!.output = 'later output';
+    await until(() => d.current().messages.some(message => message.shell?.output === 'later output'));
+    const reopened = f.desktop(); await until(() => reopened.current()?.messages.some(message => message.shell?.output === 'later output'));
+    await d.workbench.call('shellStop', { workspaceId: input.workspaceId, id: f.shellCommands[0]!.id });
+    assert.equal(d.current().messages.find(message => message.shell)?.shell?.state, 'cancelled');
+    assert.equal(f.requests.some(request => request.kind === 'code' || request.kind === 'steer'), false);
+  } finally { await f.close(); }
+});
+
+test('a lost shell acknowledgement is reconciled from saved output without executing twice', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const original = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      const result = await original(input);
+      if (input.kind === 'workspace-io' && input.command.operation.action === 'shellStart') throw new RoomRequestTimeoutError(input);
+      return result;
+    };
+    await d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'git status' });
+    assert.equal(f.shellCommands.length, 1);
+    assert.equal(d.current().messages.filter(message => message.shell).length, 1);
+    assert.equal(f.requests.filter(request => request.kind === 'workspace-io' && (request.command as { operation: { action: string } }).operation.action === 'shellStart').length, 1);
+  } finally { await f.close(); }
+});
+
+test('older computers reject shell commands without submitting them to the model', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await assert.rejects(d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'git status' }), /Update Lucidity/);
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
   } finally { await f.close(); }
 });

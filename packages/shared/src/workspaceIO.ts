@@ -30,12 +30,22 @@ export const WorkspaceIOCommandSchema = z.object({
     z.object({ action: z.literal('terminalRestart'), ...dimensions }),
     z.object({ action: z.literal('run') }),
     z.object({ action: z.literal('stopRun') }),
+    z.object({ action: z.literal('shellStart'), id: z.uuidv7(), command: z.string().trim().min(1).max(10000) }),
+    z.object({ action: z.literal('shellList') }),
+    z.object({ action: z.literal('shellStop'), id: z.uuidv7() }),
   ]),
 }).refine((command) => command.workerId ? !command.checkout : command.checkout === true,
   'Select a registered worktree or Main checkout.');
 export type WorkspaceIOCommand = z.infer<typeof WorkspaceIOCommandSchema>;
 export type WorkspaceIOOperation = WorkspaceIOCommand['operation'];
-export const WORKSPACE_IO_READ_ACTIONS: ReadonlySet<string> = new Set(['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead']);
+export const WORKSPACE_IO_READ_ACTIONS: ReadonlySet<string> = new Set(['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead', 'shellList']);
+export const ShellCommandSchema = z.object({
+  id: z.uuidv7(), command: z.string(), output: z.string(),
+  state: z.enum(['running', 'stopping', 'done', 'failed', 'cancelled', 'interrupted']),
+  startedAt: z.number(), finishedAt: z.number().optional(), exitCode: z.number().nullable().optional(),
+  truncated: z.boolean(),
+});
+export type ShellCommand = z.infer<typeof ShellCommandSchema>;
 export interface ImagePreview { path: string; dataUrl: string; }
 export interface TerminalOutput {
   output: string; running: boolean; exitCode?: number;
