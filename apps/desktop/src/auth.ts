@@ -3,7 +3,9 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
-const AccountSchema = z.object({ id: z.string().uuid(), name: z.string(), email: z.string() });
+const AccountSchema = z.object({ id: z.string().uuid(), name: z.string(), email: z.string(),
+  avatarUrl: z.string().nullable().optional(),
+});
 const PairingSchema = z.object({ id: z.string().uuid(), code: z.string().regex(/^[A-F0-9]{24}$/), expiresAt: z.string().datetime() });
 const StoredSchema = PairingSchema.extend({
   apiUrl: z.string().url(), secret: z.string().regex(/^[a-f0-9]{64}$/),
@@ -93,6 +95,27 @@ export class DesktopAuth {
       }
     }
     this.publish();
+    await this.refreshAccount();
+  }
+
+  /** Refresh existing sign-ins too; a missing photo or offline API must not block saved work. */
+  async refreshAccount(): Promise<void> {
+    const saved = this.saved, generation = this.generation;
+    if (!saved?.account) return;
+    try {
+      const response = await this.fetch(new URL('/api/users/me', this.options.apiUrl), {
+        headers: { Authorization: `Bearer ${saved.key}` }, redirect: 'error', signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) return;
+      const account = AccountSchema.parse(await response.json());
+      if (generation !== this.generation || this.saved !== saved || account.id !== saved.account.id) return;
+      if (JSON.stringify(account) === JSON.stringify(saved.account)) return;
+      const updated = { ...saved, account };
+      await this.persist(updated);
+      if (generation !== this.generation || this.saved !== saved) return;
+      this.saved = updated;
+      this.publish();
+    } catch { /* Keep the cached profile and connection available while offline. */ }
   }
 
   begin(): Promise<void> {

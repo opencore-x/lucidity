@@ -27,7 +27,6 @@ import {
   FileCode2,
   Folder,
   FolderOpen,
-  FolderInput,
   GitBranch,
   GitCompareArrows,
   MessageSquare,
@@ -39,7 +38,6 @@ import {
   Pencil,
   Trash2,
   Search,
-  Settings,
   Settings2,
   Square,
   TerminalSquare,
@@ -831,8 +829,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onBrowse={() => void openRepo()}
             />
             <footer className="sidebar-footer">
-              <button className="sidebar-import" title="Import desktop work" onClick={() => setModal('import')}><FolderInput size={15} /><span>Import desktop work</span></button>
-              <IconButton label="Settings" onClick={() => setModal('appearance')}><Settings size={16} /></IconButton>
+              <ConnectionBar profile onSettings={() => setModal('appearance')} onImport={() => setModal('import')} />
             </footer>
           </aside>
         )}

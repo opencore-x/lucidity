@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Monitor, LogIn } from 'lucide-react';
+import { Monitor, LogIn, Settings, FolderInput, ChevronsUpDown } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
 
 const initial: ConnectionView = { auth: 'signed-out', connected: false, presence: null };
-export function ConnectionBar({ compact = false }: { compact?: boolean }) {
+export function ConnectionBar({ compact = false, profile, onSettings, onImport }: {
+  compact?: boolean;
+  profile?: boolean;
+  onSettings?: () => void;
+  onImport?: () => void;
+}) {
   const [view, setView] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [failedAvatar, setFailedAvatar] = useState<string>();
   useEffect(() => {
     let active = true;
     const unsubscribe = api.subscribe((event) => { if (active && event.type === 'connection') setView(event.connection); });
@@ -32,7 +38,7 @@ export function ConnectionBar({ compact = false }: { compact?: boolean }) {
     <Monitor size={15} aria-hidden="true" />
     <div className="connection-description">
       <strong>{title}</strong>
-      <span>{view.account?.email ?? (view.auth === 'waiting' ? `Request ${view.approvalCode}` : 'Sign in to access your repositories and conversations.')}</span>
+      {!profile && <span>{view.account?.email ?? (view.auth === 'waiting' ? `Request ${view.approvalCode}` : 'Sign in to access your repositories and conversations.')}</span>}
       {message && <span className="connection-error" role="alert">{message}</span>}
     </div>
     {view.auth === 'signed-out' && <button className="primary-button" disabled={busy} onClick={() => void act('signIn')}><LogIn size={14} /> Sign in</button>}
@@ -42,6 +48,26 @@ export function ConnectionBar({ compact = false }: { compact?: boolean }) {
       <button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Sign out</button>
     </>}
   </div>;
+  if (profile) {
+    const name = view.account?.name.trim() || 'Your account';
+    const initials = name.split(/\s+/u).filter(Boolean).slice(0, 2).map(part => Array.from(part)[0]).join('').toLocaleUpperCase();
+    const avatar = view.account?.avatarUrl ?? undefined;
+    const showAvatar = avatar?.startsWith('https://') && failedAvatar !== avatar;
+    return <Popover label="Profile and settings" className="sidebar-profile" trigger={<>
+      <span className="profile-avatar" aria-hidden="true">{showAvatar
+        ? <img src={avatar} alt="" width={28} height={28} referrerPolicy="no-referrer" draggable={false} onError={() => setFailedAvatar(avatar)} />
+        : initials}</span>
+      <span className="profile-identity"><strong>{name}</strong></span>
+      <ChevronsUpDown size={14} aria-hidden="true" />
+    </>}>{close => <>
+      <div className="profile-summary"><strong>{name}</strong><span>{view.account?.email}</span></div>
+      <div className="profile-actions">
+        {onSettings && <button onClick={() => { close(); onSettings(); }}><Settings size={16} />Settings</button>}
+        {onImport && <button onClick={() => { close(); onImport(); }}><FolderInput size={16} />Import old desktop work</button>}
+      </div>
+      {controls}
+    </>}</Popover>;
+  }
   if (!compact) return controls;
   const attention = !!message || !view.connected || !view.presence?.daemonConnected || view.presence.readOnly;
   const state = message ? 'Connection needs attention' : !view.connected ? 'Connecting…'

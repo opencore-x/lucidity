@@ -7,7 +7,7 @@ import type { NotesRequests } from './notesService.js';
 import type { ComputerSettingsRequests } from './computerSettings.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
-  account?: { id: string; name: string; email: string };
+  account?: { id: string; name: string; email: string; avatarUrl?: string | null };
   approvalCode?: string;
   connected: boolean;
   workReady?: boolean;
