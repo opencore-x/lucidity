@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { RecallDocument } from '@lucidity/shared';
-import { recallContext } from './context.js';
+import { recallContext, needsRecall } from './context.js';
 import { hit } from './documents.js';
 
 test('automatic recall is scoped, bounded, includes later corrections and logs no private text', async () => {
@@ -26,7 +26,22 @@ test('automatic recall is scoped, bounded, includes later corrections and logs n
 
 test('recall failure supplies a coverage notice instead of breaking the current chat', async () => {
   const packet = await recallContext({ search: () => { throw new Error('Private error body'); }, read: async () => { throw new Error('unused'); } },
-    'Why did we decide this?', undefined, () => {});
+    'Why did we decide on storage?', undefined, () => {});
   assert.match(packet!, /unavailable, not empty/);
   assert.doesNotMatch(packet!, /Private error body/);
+});
+
+test('status questions trigger recall and vague follow-ups require a subject instead of unrelated matches', async () => {
+  for (const query of ['Was this already fixed?', 'Did we ship the billing fix?', 'Has the billing change been merged?',
+    'Was billing deferred?', 'Is billing resolved yet?']) assert.equal(needsRecall(query), true, query);
+  assert.equal(needsRecall('Format this function'), false);
+  const searches: unknown[] = [];
+  const service = { search: (query: unknown) => { searches.push(query); return { hits: [], coverage: [] }; },
+    read: async () => { throw new Error('No sources to read'); } };
+  const vague = JSON.parse((await recallContext(service, 'Was this already fixed?', 'repo', () => {}))!);
+  assert.equal(searches.length, 0);
+  assert.match(vague.coverage, /subject is unspecified/);
+  assert.deepEqual(vague.scope, { repoId: 'repo' });
+  await recallContext(service, 'Did we ship the billing fix?', 'repo', () => {});
+  assert.deepEqual(searches, [{ query: 'billing', repoId: 'repo', limit: 3 }]);
 });

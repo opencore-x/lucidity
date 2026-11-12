@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { recallTerms, type RecallHit } from '@lucidity/shared';
+import type { RecallHit } from '@lucidity/shared';
 import type { RecallService } from './service.js';
+import { needsRecall, recallSubjectTerms } from './query.js';
 
-export const needsRecall = (query: string) => /\b(remember|recall|decid\w*|previous\w*|earlier|last time|leave|left|context|history|why|resume|continue|agreed?|unfinished|still|next)\b/i.test(query);
+export { needsRecall } from './query.js';
 
 /** Read only bounded evidence; the provider can use the same tools to investigate beyond this initial packet. */
 export async function recallContext(service: Pick<RecallService, 'search' | 'read'>, query: string, repoId?: string,
@@ -12,8 +13,9 @@ export async function recallContext(service: Pick<RecallService, 'search' | 'rea
   const evidence: Array<Pick<RecallHit, 'id' | 'revision' | 'authority' | 'kind' | 'recordedAt' | 'excerpt' | 'href'>> = [];
   let coverage: unknown;
   try {
-    const terms = recallTerms(query).join(' ').slice(0, 500);
-    if (!terms) return undefined;
+    const terms = recallSubjectTerms(query).join(' ').slice(0, 500);
+    if (!terms) return JSON.stringify({ retrievalId: id, scope: repoId ? { repoId } : 'personal', evidence: [],
+      coverage: 'Automatic recall did not search because the subject is unspecified. Resolve references such as "this" from the current conversation, then use search_conversations. This is not evidence of absence.' });
     const result = service.search({ query: terms, repoId, limit: 3 });
     coverage = result.coverage;
     const add = (source: RecallHit) => {
