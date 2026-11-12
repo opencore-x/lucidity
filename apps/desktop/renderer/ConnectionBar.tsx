@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Monitor, LogIn, Settings, ChevronsUpDown } from 'lucide-react';
+import { Monitor, LogIn, Settings, ChevronsUpDown, LogOut } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
@@ -44,7 +44,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
     {view.auth === 'waiting' && <><button className="quiet-button" disabled={busy} onClick={() => void act('signIn')}>Open browser</button><button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Cancel</button></>}
     {view.auth === 'signed-in' && <>
       {view.connected && view.workReady !== false && view.presence?.daemonConnected && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use on this device</button>}
-      <button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Sign out</button>
+      {!compact && !profile && <button className="quiet-button" disabled={busy} onClick={() => void act('signOut')}>Sign out</button>}
     </>}
   </div>;
   if (profile) {
@@ -62,6 +62,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
       <div className="profile-summary"><strong>{name}</strong><span>{view.account?.email}</span></div>
       <div className="profile-actions">
         {onSettings && <button onClick={() => { close(); onSettings(); }}><Settings size={16} />Settings</button>}
+        {view.auth === 'signed-in' && <button className="profile-sign-out" disabled={busy} onClick={() => void act('signOut')}><LogOut size={16} />Sign out</button>}
       </div>
       {controls}
     </>}</Popover>;

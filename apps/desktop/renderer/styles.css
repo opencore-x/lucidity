@@ -1913,6 +1913,10 @@ kbd {
 .profile-actions { padding: 4px 0; border-block: 1px solid var(--line); }
 .profile-actions button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 5px; text-align: left; font-size: 12px; color: var(--text); }
 .profile-actions button:hover { background: var(--surface-raised); }
+.sidebar-profile .connection-bar { padding: 10px 0 0; }
+.sidebar-profile .connection-bar > svg { margin-left: 10px; }
+.sidebar-profile .connection-description { flex-basis: calc(100% - 50px); }
+.profile-sign-out:hover:not(:disabled) { background: #ef444414; color: #f29b92; }
 @media (max-width: 1000px) {
   .status-label > span:last-child { display: none; }
 }
