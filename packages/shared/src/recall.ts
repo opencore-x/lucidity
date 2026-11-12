@@ -7,6 +7,8 @@ export const RecallQuerySchema = z.object({
   repoId: z.string().max(300).optional(),
   projectId: z.string().max(300).optional(),
   conversationId: z.string().max(1000).optional(),
+  order: z.enum(['relevance', 'newest']).optional(),
+  messagesOnly: z.boolean().optional(),
   limit: z.number().int().min(1).max(20).default(8),
   offset: z.number().int().min(0).max(10_000).default(0),
 });

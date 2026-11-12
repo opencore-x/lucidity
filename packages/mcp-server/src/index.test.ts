@@ -150,6 +150,17 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     { isError: false, data: read.structuredContent });
   assert.deepEqual(bodies, [{ action: 'search', query: { query: 'architecture' } }, { action: 'read', id: 'original', revision: 'one' }]);
   assert.deepEqual((search.structuredContent as any).effectiveScope, { repositories: 'all', defaulted: false });
+  const searchTool = declarations.find(tool => tool.name === 'search_conversations')!;
+  assert.deepEqual((searchTool.inputSchema.properties!.order as any).enum, ['relevance', 'newest']);
+  assert.match(searchTool.description!, /order=newest and messagesOnly=true/);
+  const latest = await enabled.client.callTool({ name: 'search_conversations', arguments: {
+    query: 'billing', repoId: 'fixture/repo', order: 'newest', messagesOnly: true, offset: 3,
+  } });
+  assert.deepEqual(bodies.at(-1), { action: 'search', query: {
+    query: 'billing', repoId: 'fixture/repo', order: 'newest', messagesOnly: true, offset: 3,
+  } });
+  assert.equal((latest.structuredContent as any).searchOrder, 'newest');
+  assert.equal((latest.structuredContent as any).messagesOnly, true);
   const coding = await connect(t, { recallConfig: config, recallRepoId: 'flowbi/web-services' });
   const cases = [
     [{}, { repoId: 'flowbi/web-services' }, true],

@@ -66,12 +66,16 @@ export class RecallIndex {
     const terms = recallTerms(query.query);
     if (!terms.length) return { hits: [] };
     const match = terms.map(t => `"${t.replaceAll('"', '""')}"`).join(' OR ');
+    const order = query.order === 'newest'
+      ? "julianday(COALESCE(json_extract(d.document,'$.recordedAt'),json_extract(d.document,'$.savedAt'))) DESC, d.rowid DESC"
+      : 'bm25(recall_fts), d.id';
     const rows = this.db.prepare(`SELECT document, snippet(recall_fts,1,'','',' … ',64) AS excerpt
       FROM recall_fts JOIN recall_documents d ON d.id=recall_fts.id
       WHERE recall_fts MATCH ? AND (? IS NULL OR repo=?) AND (? IS NULL OR project=?) AND (? IS NULL OR conversation=?)
-      ORDER BY bm25(recall_fts), d.id LIMIT ? OFFSET ?`)
+      AND (?=0 OR json_extract(d.document,'$.kind')='message')
+      ORDER BY ${order} LIMIT ? OFFSET ?`)
       .all(match, query.repoId ?? null, query.repoId ?? null, query.projectId ?? null, query.projectId ?? null,
-        query.conversationId ?? null, query.conversationId ?? null, query.limit + 1, query.offset);
+        query.conversationId ?? null, query.conversationId ?? null, Number(!!query.messagesOnly), query.limit + 1, query.offset);
     return {
       hits: rows.slice(0, query.limit).map((r: { document: string; excerpt: string }) => {
         const { text: _, ...document } = JSON.parse(r.document) as RecallDocument;

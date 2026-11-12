@@ -44,7 +44,8 @@ test('status questions trigger recall and vague follow-ups require a subject ins
   assert.match(vague.coverage, /subject is unspecified/);
   assert.deepEqual(vague.scope, { repoId: 'repo' });
   await recallContext(service, 'Did we ship the billing fix?', 'repo', () => {});
-  assert.deepEqual(searches, [{ query: 'billing', repoId: 'repo', limit: 3 }]);
+  assert.deepEqual(searches, [{ query: 'billing', repoId: 'repo', limit: 3 },
+    { query: 'billing', repoId: 'repo', limit: 3, order: 'newest', messagesOnly: true }]);
 });
 
 test('source speakers and excerpt limits survive the actual model prompt without inventing verification', async () => {
@@ -67,4 +68,15 @@ test('source speakers and excerpt limits survive the actual model prompt without
     return { text: 'fixture' };
   } } });
   await harness.ask({ user: { name: 'Fixture' }, prompt: 'Was billing fixed?', recall });
+});
+
+test('expanding a derived topic cannot displace the recent correction with another old original', async () => {
+  const documents: RecallDocument[] = ['old-one', 'old-two', 'new'].map(id => ({ id, revision: 'one', title: id,
+    kind: 'message', authority: 'original', text: 'Billing details. '.repeat(200), location: {},
+    href: `lucidity://recall/source?id=${id}&revision=one&owner=${'a'.repeat(64)}` }));
+  const topic: RecallDocument = { ...documents[0]!, id: 'topic', kind: 'topic', authority: 'derived',
+    sourceIds: documents.slice(0, 2).map(d => ({ id: d.id, revision: d.revision })) };
+  const packet = JSON.parse((await recallContext({ search: (query: any) => ({ hits: query.order === 'newest' ? [hit(documents[2]!)] : [hit(topic)], coverage: [] }),
+    read: async id => ({ status: 'available', document: documents.find(d => d.id === id)! }) }, 'Was billing fixed?', 'repo', () => {}))!);
+  assert.deepEqual(packet.evidence.slice(0, 2).map((e: any) => e.id), ['old-one', 'new']);
 });
