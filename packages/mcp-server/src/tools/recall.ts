@@ -1,3 +1,4 @@
+import { RECALL_OUTPUT_GUIDANCE } from '@lucidity/runtime';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -32,7 +33,7 @@ export async function recallRequest(body: unknown, request = fetch) {
 
 const pageLimit = z.number().int().min(1).max(20).optional().describe('Results per page: integer 1-20 (default 8).');
 const pageOffset = z.number().int().min(0).max(10000).optional().describe('Pagination offset: integer 0-10000 (default 0); use nextOffset.');
-const pageHelp = ' Limit: integer 1-20 (default 8); offset: integer 0-10000 (default 0).';
+const pageHelp = ' Limit: integer 1-20 (default 8); offset: integer 0-10000 (default 0). ' + RECALL_OUTPUT_GUIDANCE;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 async function result(body: unknown, metadata: Record<string, unknown> = {}) {
@@ -77,7 +78,7 @@ export function registerRecallTools(server: McpServer) {
           ...(query.conversationId ? { conversationId: query.conversationId } : {}), defaulted },
       });
     });
-  server.tool('read_recall_source', 'Read an exact saved recall source and revision. Changed, deleted or inaccessible sources are reported explicitly. Long originals are paginated by character offset (integer 0-10000000, default 0).',
+  server.tool('read_recall_source', 'Read an exact saved recall source and revision. Changed, deleted or inaccessible sources are reported explicitly. Long originals are paginated by character offset (integer 0-10000000, default 0). ' + RECALL_OUTPUT_GUIDANCE,
     { id: z.string(), revision: z.string(), offset: z.number().int().min(0).max(10000000).optional().describe('Character offset: integer 0-10000000 (default 0).') }, readOnly,
     async input => result({ action: 'read', ...input }));
 }

@@ -1,3 +1,4 @@
+import { RECALL_OUTPUT_GUIDANCE } from '@lucidity/runtime';
 import { createHash } from 'node:crypto';
 import { recallRequest } from './recall.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -98,7 +99,7 @@ export function registerNoteTools(server: McpServer) {
 
   server.tool(
     'read_note',
-    'Read a note by its vault-relative path. Returns the full note and canonical source id, revision and href when private recall is available. Citation status reports changed or unavailable sources; never invent a missing link.',
+    'Read a note by its vault-relative path. Returns the full note and canonical source id, revision and href when private recall is available. Citation status reports changed or unavailable sources; never invent a missing link. ' + RECALL_OUTPUT_GUIDANCE,
     {
       path: z
         .string()

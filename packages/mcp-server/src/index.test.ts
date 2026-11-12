@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
@@ -74,6 +75,16 @@ async function connect(
   return { client, root };
 }
 
+/** Exercise the exact recipe advertised to orchestration callers, using real MCP envelopes. */
+function emitAsAdvertised(description: string, result: unknown) {
+  const recipe = description.match(/`(text\([^`]+)`/)?.[1];
+  assert.ok(recipe, 'the rendered declaration must include the single-payload recipe');
+  const output: string[] = [];
+  runInNewContext(recipe, { result, text: (value: unknown) => output.push(JSON.stringify(value)) }, { timeout: 1000 });
+  assert.equal(output.length, 1);
+  return JSON.parse(output[0]!);
+}
+
 test('private recall is opt-in and searches then reads sources through stdio', { timeout: 30000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'recall-stdio-'));
   const bodies: any[] = [];
@@ -82,7 +93,9 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     const body = JSON.parse(Buffer.concat(chunks).toString()); bodies.push(body);
     assert.equal(req.url, '/recall'); assert.equal(req.headers.authorization, 'Bearer local-token');
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(body.action === 'search' ? { hits: [{ id: 'original', revision: 'one', excerpt: 'Keep our architecture.' }], coverage: [] }
+    res.end(JSON.stringify(body.action === 'search' ? { hits: [{ id: 'original', revision: 'one', excerpt: 'Keep our architecture.', authority: 'original', href: 'lucidity://recall/source?id=original&revision=one' },
+        { id: 'topic', revision: 'two', excerpt: 'Generated navigation.', authority: 'derived' }], nextOffset: 8,
+        coverage: [{ source: 'conversations', status: 'partial', detail: 'Unimported history is excluded.' }] }
       : { status: 'available', document: { id: 'original', text: 'Keep our architecture.' } }));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -105,6 +118,8 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     assert.match(limit.description, new RegExp(`1-${maximum}`));
     // Some agent declaration renderers retain descriptions but drop JSON Schema bounds.
     assert.match(tool.description!, new RegExp(`1-${maximum}`));
+    const error = { isError: true, content: [{ type: 'text', text: 'Source unavailable.' }] };
+    assert.deepEqual(emitAsAdvertised(tool.description!, error), { isError: true, data: error.content });
   }
   for (const limit of [0, 21, 1.5]) {
     const rejected = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture', limit } });
@@ -114,8 +129,16 @@ test('private recall is opt-in and searches then reads sources through stdio', {
 
   const search = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture' } });
   assert.equal(search.isError, undefined, JSON.stringify(search));
+  const description = declarations.find(tool => tool.name === 'search_conversations')!.description!;
+  const shown = emitAsAdvertised(description, search);
+  assert.deepEqual(shown, { isError: false, data: search.structuredContent });
+  assert.equal(JSON.stringify(shown).split('Keep our architecture.').length - 1, 1);
+  const fallback = emitAsAdvertised(description, { content: search.content });
+  assert.deepEqual(JSON.parse(fallback.data[0].text), search.structuredContent);
   const read = await enabled.client.callTool({ name: 'read_recall_source', arguments: { id: 'original', revision: 'one' } });
   assert.equal(read.isError, undefined, JSON.stringify(read));
+  assert.deepEqual(emitAsAdvertised(declarations.find(tool => tool.name === 'read_recall_source')!.description!, read),
+    { isError: false, data: read.structuredContent });
   assert.deepEqual(bodies, [{ action: 'search', query: { query: 'architecture' } }, { action: 'read', id: 'original', revision: 'one' }]);
   assert.deepEqual((search.structuredContent as any).effectiveScope, { repositories: 'all', defaulted: false });
   const coding = await connect(t, { recallConfig: config, recallRepoId: 'flowbi/web-services' });
@@ -133,6 +156,7 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     const payload = response.structuredContent as any;
     assert.deepEqual(payload.effectiveScope, { repositories: 'repoId' in filters ? 'repository' : 'all', ...filters, defaulted });
     assert.deepEqual(JSON.parse((response.content as any)[0].text), payload);
+    assert.deepEqual(emitAsAdvertised(description, response), { isError: false, data: payload });
   }
   const before = bodies.length;
   const invalid = await coding.client.callTool({ name: 'search_conversations', arguments: { query: 'billing', repoId: 'other/repository', allRepositories: true } });
@@ -841,6 +865,10 @@ test('read_note exposes a citation for the returned revision over stdio and keep
   const result = await read();
   assert.equal(result.isError, false);
   const payload = result.structuredContent as any;
+  const description = (await connected.client.listTools()).tools.find(tool => tool.name === 'read_note')!.description!;
+  const shown = emitAsAdvertised(description, result);
+  assert.deepEqual(shown, { isError: false, data: payload });
+  assert.equal(JSON.stringify(shown).split('Keep the original.').length - 1, 1);
   assert.equal(payload.path, path);
   assert.equal(payload.content, content);
   assert.ok(payload.mtime);
@@ -857,6 +885,7 @@ test('read_note exposes a citation for the returned revision over stdio and keep
     assert.equal(data.content, content);
     assert.equal(data.source.status, failure === 'mismatch' ? 'changed' : failure === 'offline' ? 'unavailable' : failure);
     assert.equal(data.source.href, undefined);
+    assert.deepEqual(emitAsAdvertised(description, response), { isError: false, data });
     assert.ok(!(response.content as any)[0].text.includes(href));
   }
   const before = calls;

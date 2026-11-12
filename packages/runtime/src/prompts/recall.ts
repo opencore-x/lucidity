@@ -1,5 +1,9 @@
+/** MCP retains a text fallback; orchestration should expose only one payload to the model. */
+export const RECALL_OUTPUT_GUIDANCE = 'When printing recall, memory or read_note results from an orchestration tool, emit one representation: `text({ isError: result.isError ?? false, data: result.structuredContent ?? result.content })`. Keep the complete payload, including source links, coverage warnings, pagination and authority labels.';
+
 /** Stable policy; changing evidence belongs in the user turn, never the retained session binding. */
-export const RECALL_GUIDANCE = `When a question depends on earlier work, use available recall tools to find evidence across conversations.
+export const RECALL_GUIDANCE = `${RECALL_OUTPUT_GUIDANCE}
+When a question depends on earlier work, use available recall tools to find evidence across conversations.
 Read original sources before explaining a decision. A recorded choice alone does not establish its reason; distinguish an explicit reason from your inference.
 Do not expand a recorded reason with unstated benefits, costs or risks. If you add such an interpretation, label that sentence as an inference rather than part of the recorded decision.
 For a why question, the Recorded reason must contain only a short exact source quotation and its citation. Stop after that evidence; do not append a paraphrase, a core rationale, or an explanation of what the choice would avoid. Include Interpretation only when the user explicitly requests your own analysis, and label each inferred claim there.
