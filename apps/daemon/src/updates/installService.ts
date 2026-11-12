@@ -9,6 +9,7 @@ import { preparedDaemonRuntime } from './installer.js';
 import { UpdateJournal } from './journal.js';
 import { updateServicePlan, UPDATE_SERVICE_LABEL, UPDATE_SERVICE_UNIT, type ServiceCommand } from './servicePlan.js';
 import { registerUpdateService } from './registerService.js';
+import { acceptBootstrapCatalog, assertBootstrapRuntime } from './bootstrap.js';
 export { registerUpdateService } from './registerService.js';
 
 const execute = ({ command, args }: ServiceCommand) => {
@@ -17,6 +18,7 @@ const execute = ({ command, args }: ServiceCommand) => {
 
 export async function installUpdateService(configPath: string) {
   const config = readUpdateBootstrap(configPath);
+  assertBootstrapRuntime(config);
   if (resolve(configPath) !== join(resolve(config.directory), 'bootstrap.json')) throw new Error('Install from the prepared bootstrap.json');
   loadConfig(); // Pairing must already have completed through ordinary setup.
   const runtime = await preparedDaemonRuntime(join(config.directory, 'runtimes'), config.release);
@@ -39,6 +41,12 @@ export async function installUpdateService(configPath: string) {
   let lease: DaemonLease | undefined;
   try {
     lease = new DaemonLease(CONFIG_DIR);
+    // Preparation and installation can happen days apart. Do not register a
+    // withdrawn supervisor or reset a partially completed update transaction.
+    const state = journal.read();
+    if (state.pending || state.current.version !== config.release.version || state.current.stateEpoch !== config.release.stateEpoch)
+      throw new Error('Existing updater state requires recovery or migration before service installation');
+    await acceptBootstrapCatalog(config, journal);
     await mkdir(LOGS_DIR, { recursive: true, mode: 0o700 });
     await registerUpdateService(plan);
   } finally { lease?.close(); journal.close(); }

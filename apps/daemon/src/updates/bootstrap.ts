@@ -14,6 +14,17 @@ export function assertBootstrapRuntime(config: UpdateBootstrap, platform = `${pr
     throw new Error('Bootstrap release does not support this computer, Node version or updater');
 }
 
+/** Refresh policy even when setup is retrying an already prepared installation. */
+export async function acceptBootstrapCatalog(config: UpdateBootstrap, journal: UpdateJournal,
+  options: { fetch?: typeof fetch; signal?: AbortSignal; now?: () => number } = {}) {
+  const raw = await fetchReleaseCatalog(config.feedUrl, options);
+  journal.acceptManifest(raw, config.keys, options.now?.());
+  const policy = journal.read().policy;
+  if (policy?.schema !== 2 || policy.distributionPaused || !catalogDaemonSupported(policy, config.release.version) ||
+      !isDeepStrictEqual(policy.daemons.find((item) => item.artifact.version === config.release.version)?.artifact, config.release))
+    throw new Error('Bootstrap release is not approved by the current signed catalog');
+}
+
 /** Prepares only private files. Never starts, stops or replaces an installed OS service. */
 export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: typeof fetch; signal?: AbortSignal; now?: () => number } = {}) {
   const config = UpdateBootstrapSchema.parse(input);
@@ -31,20 +42,14 @@ export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: 
       if (!isDeepStrictEqual(existing, config)) throw new Error('An existing bootstrap cannot be overwritten; use its configuration');
       const runtime = await preparedDaemonRuntime(runtimes, config.release);
       if (!(await stat(join(runtime.cwd, 'dist/updateService.js'))).isFile()) throw new Error('Prepared package has no updater entry');
+      await acceptBootstrapCatalog(config, journal, options);
+      options.signal?.throwIfAborted();
       return { configPath, runtime, supervisorEntry: join(runtime.cwd, 'dist/updateService.js') };
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     const state = journal.read();
     if (state.pending || state.current.version !== config.release.version || state.current.stateEpoch !== config.release.stateEpoch)
       throw new Error('Existing updater state cannot be reset by bootstrap');
-    const acceptCatalog = async () => {
-      const raw = await fetchReleaseCatalog(config.feedUrl, options);
-      journal.acceptManifest(raw, config.keys, options.now?.());
-      const policy = journal.read().policy;
-      if (policy?.schema !== 2 || policy.distributionPaused || !catalogDaemonSupported(policy, config.release.version) ||
-          !isDeepStrictEqual(policy.daemons.find((item) => item.artifact.version === config.release.version)?.artifact, config.release))
-        throw new Error('Bootstrap release is not approved by the current signed catalog');
-    };
-    await acceptCatalog();
+    await acceptBootstrapCatalog(config, journal, options);
     let runtime;
     try { runtime = await preparedDaemonRuntime(runtimes, config.release); }
     catch (error) {
@@ -54,7 +59,7 @@ export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: 
     const supervisorEntry = join(runtime.cwd, 'dist/updateService.js');
     if (!(await stat(supervisorEntry)).isFile()) throw new Error('Prepared package has no updater entry');
     // Preparation can take minutes. A withdrawal during download must prevent activation.
-    await acceptCatalog();
+    await acceptBootstrapCatalog(config, journal, options);
     options.signal?.throwIfAborted();
     const file = await open(temporary, 'wx', 0o600);
     try { await file.writeFile(`${JSON.stringify(config, null, 2)}\n`); await file.sync(); }
