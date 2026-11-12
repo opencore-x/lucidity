@@ -3,6 +3,7 @@ import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
 import { MarkdownCodeBlock } from './CodeBlock';
+import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
@@ -1225,6 +1226,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       title={message.at !== undefined ? new Date(message.at).toLocaleString() : undefined}
                     >
+                      {!!message.images?.length && <MessageImages workspaceId={ws.id} images={message.images} />}
                       {message.text ? (
                         <Markdown
                           remarkPlugins={[remarkGfm]}
@@ -1252,7 +1254,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         >
                           {message.text}
                         </Markdown>
-                      ) : !message.live && !message.tools?.length ? (
+                      ) : !message.images?.length && !message.live && !message.tools?.length ? (
                         <span className="thinking">
                           {message.stopped ? 'Stopped.' : 'No response received.'}
                         </span>

@@ -109,7 +109,7 @@ export type DesktopImportResult = z.infer<typeof DesktopImportResultSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings', 'desktop-import-list', 'desktop-import']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings', 'desktop-import-list', 'desktop-import', 'message-image']),
   desktopImport: z.object({
     profile: z.enum(['default', 'preview']), sourceId: z.string().uuid(), version: z.string().regex(/^[a-f0-9]{64}$/),
     sessionPolicy: z.enum(['resume', 'transcript']), confirmStopped: z.boolean().optional(),
@@ -117,6 +117,7 @@ export const WorkspaceCommandSchema = z.object({
   source: ConversationSourceSchema.optional(),
   /** Retry a failed overview without discarding the last saved one. */
   retry: z.boolean().optional(),
+  imageIndex: z.number().int().min(0).max(5).optional(), steeringId: z.string().optional(),
   requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
   instruction: z.string().trim().min(1).max(8000).optional(),
   repoId: z.string().min(1).optional(), workerId: z.uuidv7().optional(),
@@ -147,7 +148,9 @@ export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
   steering: z.array(z.object({ id: z.string(), prompt: z.string(),
+    imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
     /** Last output frame when the provider accepted this instruction. */
     afterSeq: z.number().int().min(0).optional(),
   })).optional(),
@@ -206,6 +209,7 @@ export const WorkspaceSnapshotSchema = z.object({
     resume: z.string().optional(),
   }).optional(),
   runs: z.array(WorkspaceRunSchema).optional(),
+  messageImage: z.string().max(5_000_100).optional(),
   legacyMessages: z.array(SavedChatMessageSchema).optional(),
   nextBefore: z.string().optional(),
   settings: RepoSettingsSchema.optional(),

@@ -598,3 +598,31 @@ test('steering history retains acknowledgement boundaries across later output an
     ]);
   } finally { f.close(); }
 });
+
+test('message images survive history and steering without embedding bytes in history or crossing scope', async () => {
+  const f = fixture();
+  try {
+    const image = { mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
+      repoId: 'repo', prompt: 'Please look at the attached images.', images: [image], imageOnly: true, stream: true };
+    f.store.accept(request);
+    f.store.append(request.id, { type: 'done', requestId: request.id, text: 'Seen.' });
+    const correction = uuidv7();
+    f.registry.recordOverviewSteering(request.id, correction, request.prompt, [image], true);
+    const scope = { repoId: 'repo', checkout: true };
+    const history = await f.registry.command({ action: 'history', ...scope });
+    assert.equal(history.runs?.[0]?.imageCount, 1);
+    assert.equal(history.runs?.[0]?.imageOnly, true);
+    assert.equal(history.runs?.[0]?.steering?.[0]?.imageCount, 1);
+    assert.ok(!JSON.stringify(history).includes(image.dataBase64));
+    for (const steeringId of [undefined, correction]) {
+      const result = await f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0, steeringId });
+      assert.equal(result.messageImage, 'data:image/png;base64,cGljdHVyZQ==');
+    }
+    await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 1 }), /unavailable/);
+    await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0, workerId: uuidv7() }), /unavailable/);
+    await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0, steeringId: uuidv7() }), /unavailable/);
+    await f.registry.command({ action: 'clear-history', ...scope });
+    await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0 }), /cleared/);
+  } finally { f.close(); }
+});

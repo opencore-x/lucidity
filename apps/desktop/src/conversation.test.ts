@@ -158,3 +158,25 @@ test('steering before output and multiple instructions at one boundary produce n
   const failed = mergeRun(current, run([{ seq: 2, type: 'error', message: 'Failed' }], true));
   assert.equal(conversationView('workspace', [failed]).messages.some(m => m.live), false);
 });
+
+test('image-only messages show attachments without generated text before and after history reload', () => {
+  const image = { mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
+  const current: ConversationRun = { ...run([{ seq: 1, type: 'done', text: 'Seen.' }], true),
+    prompt: 'Please look at the attached images.', imageOnly: true, imageCount: 1, images: [image] };
+  const live = conversationView('workspace', [current]).messages[0];
+  assert.equal(live.text, '');
+  assert.equal(live.images?.[0].dataUrl, 'data:image/png;base64,cGljdHVyZQ==');
+  const { images, ...saved } = current;
+  const restored = conversationView('workspace', [saved]).messages[0];
+  assert.equal(restored.text, '');
+  assert.deepEqual(restored.images, [{ requestId: first, steeringId: undefined, index: 0 }]);
+  assert.equal(conversationView('workspace', [{ ...saved, imageOnly: false }]).messages[0].text, current.prompt,
+    'Explicitly typed text must not be hidden');
+  assert.equal(conversationView('workspace', [{ ...saved, imageOnly: undefined }]).messages[0].text, '',
+    'Older image-only requests also hide their generated prompt');
+  const steering = conversationView('workspace', [{ ...run([{ seq: 1, type: 'delta', text: 'Before' }]),
+    steering: [{ id: second, prompt: current.prompt, imageOnly: true, imageCount: 1, afterSeq: 1 }] }]);
+  const correction = steering.messages.find(message => message.id === `${second}:user`)!;
+  assert.equal(correction.text, '');
+  assert.deepEqual(correction.images, [{ requestId: first, steeringId: second, index: 0 }]);
+});

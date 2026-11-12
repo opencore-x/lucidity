@@ -41,6 +41,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0;
+let historyImage, imageReads = 0;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
@@ -79,6 +80,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
+    if (request.command.action === 'message-image') {
+      imageReads++;
+      assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
+      return { kind: 'workspaces', snapshot: { workers: [], messageImage: `data:${historyImage.mediaType};base64,${historyImage.dataBase64}` } };
+    }
     if (request.command.action === 'history') {
       historyReads++;
       if (hold) await new Promise(resolve => { release = resolve; });
@@ -138,6 +144,35 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  // A first-ever image-only Enter send must clear its inline decorator too.
+  await evaluate(`(() => {
+    const canvas = document.createElement('canvas'); canvas.width = 40; canvas.height = 40;
+    canvas.getContext('2d').fillRect(0, 0, 40, 40);
+    const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+    const transfer = new DataTransfer(); transfer.items.add(new File([bytes], 'First screenshot.png', { type: 'image/png' }));
+    document.querySelector('.composer-input').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
+  })()`);
+  await until(() => evaluate(`!!document.querySelector('.composer-image')`));
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => sent.length === 1);
+  await until(() => evaluate(`!document.querySelector('.composer-image')`));
+  await until(() => evaluate(`!!document.querySelector('.message.user .message-images img')`));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
+  await evaluate(`document.querySelector('.message-image-open').click()`);
+  await until(() => evaluate(`!!document.querySelector('.message-image-modal img')`));
+  await evaluate(`document.querySelector('.message-image-modal [aria-label="Close dialog"]').click()`);
+  historyImage = sent[0].images[0];
+  queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: sent[0].prompt,
+    imageCount: 1, imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelectorAll('.message-image').length === 2`));
+  await evaluate(`document.querySelector('.message-image').scrollIntoView({ block: 'center' })`);
+  await until(() => imageReads > 0);
+  await until(() => evaluate(`document.querySelectorAll('.message.user .message-images img').length === 2 && [...document.querySelectorAll('.message-images img')].every(image => image.naturalWidth > 0)`));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
+  sent.length = 0; attempted.length = 0;
   const markdown = await evaluate(`(() => {
     const tables = [...document.querySelectorAll('.message table')];
     return {

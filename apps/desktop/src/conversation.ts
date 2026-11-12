@@ -1,12 +1,14 @@
-import { sessionProvider, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
+import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
 
 export interface ConversationRun extends WorkspaceRun {
+  images?: HarnessImage[];
+  steering?: (NonNullable<WorkspaceRun['steering']>[number] & { images?: HarnessImage[] })[];
   submittedWhileIdle?: boolean;
 }
 
-export function mergeRun(previous: ConversationRun | undefined, incoming: WorkspaceRun): ConversationRun {
+export function mergeRun(previous: ConversationRun | undefined, incoming: ConversationRun): ConversationRun {
   const frames = new Map<number, Record<string, unknown>>();
   for (const frame of [...(previous?.frames ?? []), ...incoming.frames])
     if (Number.isSafeInteger(frame.seq) && Number(frame.seq) > 0) frames.set(Number(frame.seq), frame);
@@ -20,6 +22,13 @@ export function mergeRun(previous: ConversationRun | undefined, incoming: Worksp
   const steering = [...instructions.values()];
   return { ...previous, ...incoming, ...(steering.length ? { steering } : {}), prompt: incoming.prompt || previous?.prompt || '', frames: ordered,
     terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
+}
+
+function userContent(run: { prompt: string; imageOnly?: boolean; imageCount?: number; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
+  const count = run.imageCount ?? run.images?.length ?? 0;
+  return { text: count > 0 && (run.imageOnly || (run.imageOnly === undefined && run.prompt === 'Please look at the attached images.')) ? '' : run.prompt,
+    ...(count ? { images: Array.from({ length: count }, (_, index) => ({ requestId, steeringId, index,
+      ...(run.images?.[index] ? { dataUrl: `data:${run.images[index].mediaType};base64,${run.images[index].dataBase64}` } : {}) })) } : {}) };
 }
 
 function timestamp(id: string): number | undefined {
@@ -53,7 +62,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         const instruction = instructions[nextInstruction++];
         if (text || tools.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
           text, tools, provider, at: timestamp(run.requestId), live: false });
-        segments.push({ id: `${instruction.id}:user`, role: 'user', text: instruction.prompt, at: timestamp(instruction.id) });
+        segments.push({ id: `${instruction.id}:user`, role: 'user', ...userContent(instruction, run.requestId, instruction.id), at: timestamp(instruction.id) });
         text = ''; tools = [];
       }
     };
@@ -102,10 +111,10 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const waiting = state === 'queued' && !run.terminated;
     if (waiting) activity = progress ?? 'Waiting for computer…';
     if (waiting && (!run.submittedWhileIdle || blocked)) {
-      if (run.prompt) queue.push({ id: run.requestId, text: run.prompt });
+      if (run.prompt) queue.push({ id: run.requestId, text: userContent(run, run.requestId).text, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked;
     } else {
-      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', text: run.prompt, at });
+      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', ...userContent(run, run.requestId), at });
       messages.push(...segments);
       if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
