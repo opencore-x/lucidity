@@ -20,6 +20,34 @@ Before returning an answer, include the exact supplied source link beside each r
 export interface CurrentContext {
   memory?: string; notes?: string; journal?: string; context?: string; recall?: string;
 }
+
+function boundEvidence(text: string, key: 'memory' | 'recall', limit: number): string {
+  const field = key === 'memory' ? 'memories' : 'evidence';
+  const continuation = key === 'memory'
+    ? 'Use read_memory for additional records in the selected scope.'
+    : 'Use recall search and read_recall_source for additional evidence in the selected scope.';
+  try {
+    const packet = JSON.parse(text);
+    if (!packet || typeof packet !== 'object' || !Array.isArray(packet[field])) throw new Error('Unknown packet');
+    const records: unknown[] = packet[field];
+    const priorOmitted = Number.isSafeInteger(packet.omittedRecords) ? packet.omittedRecords : 0;
+    const selected: unknown[] = [];
+    const serialize = () => JSON.stringify({ ...packet, [field]: selected,
+      omittedRecords: priorOmitted + records.length - selected.length, continuation });
+    if (serialize().length <= limit) {
+      for (const record of records) {
+        selected.push(record);
+        if (serialize().length > limit) selected.pop();
+      }
+      return serialize();
+    }
+  } catch {
+    // Plain-text callers remain supported; structured evidence must never be cut mid-record.
+    if (!/^[{[]/.test(text)) return text.slice(0, limit);
+  }
+  return JSON.stringify({ [field]: [], coverage: 'Context omitted because its metadata is oversized or invalid.', continuation });
+}
+
 /** A bounded, freshly supplied context packet keeps resumed turns and provider switches current. */
 export function withCurrentContext(prompt: string, input: CurrentContext): string {
   const limits = { memory: 2000, notes: 1500, journal: 2500, context: 1500, recall: 4500 };
@@ -28,7 +56,8 @@ export function withCurrentContext(prompt: string, input: CurrentContext): strin
   for (const [key, limit] of Object.entries(limits)) {
     const text = input[key as keyof CurrentContext]?.trim();
     if (!text) continue;
-    data[key] = text.slice(0, limit);
+    data[key] = text.length > limit && (key === 'memory' || key === 'recall')
+      ? boundEvidence(text, key, limit) : text.slice(0, limit);
     if (text.length > limit) truncated.push(key);
   }
   if (!Object.keys(data).length) return prompt;
