@@ -769,7 +769,7 @@ kbd {
   border: 1px solid #ffffff1f;
   box-shadow: inset 0 1px 0 #ffffff08;
   backdrop-filter: blur(8px) saturate(120%);
-  border-radius: 16px;
+  border-radius: 10px;
   color: var(--text);
 }
 .message.user > :last-child { margin-bottom: 0; }
