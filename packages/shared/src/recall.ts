@@ -44,6 +44,8 @@ export const RecallCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('search'), query: RecallQuerySchema }),
   z.object({ action: z.literal('project'), query: RecallQuerySchema }),
   z.object({ action: z.literal('personal'), source: z.enum(['notes', 'journal']), query: RecallQuerySchema }),
+  z.object({ action: z.literal('note-source'), path: z.string().min(1).max(1000),
+    vaultPath: z.string().min(1).max(4000), revision: z.string().min(1).max(100) }),
   z.object({ action: z.literal('read'), id: z.string().min(1).max(4000), revision: z.string().min(1).max(100),
     owner: z.string().max(100).optional(), offset: z.number().int().min(0).max(10_000_000).default(0) }),
 ]);

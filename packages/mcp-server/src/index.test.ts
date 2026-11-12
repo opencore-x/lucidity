@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
@@ -809,4 +810,63 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   assert.ok(!result.isError);
   assert.match(JSON.stringify(result.content), /waiting/);
   assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id }]);
+});
+
+test('read_note exposes a citation for the returned revision over stdio and keeps legacy text', { timeout: 30000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'note-citation-stdio-'));
+  const path = 'Choice.md', content = '# Choice\nKeep the original.\n' + 'Long note. '.repeat(1500);
+  const revision = createHash('sha256').update(content).digest('hex');
+  const id = `live:${encodeURIComponent(JSON.stringify({ kind: 'note', entityId: path }))}`;
+  const href = `lucidity://recall/source?${new URLSearchParams({ id, revision, computer: 'computer', owner: 'owner' })}`;
+  let mode = 'available', calls = 0, vaultPath = '';
+  const server = createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString()); calls++;
+    assert.deepEqual(body, { action: 'note-source', path, revision, vaultPath });
+    res.setHeader('Content-Type', 'application/json');
+    if (mode === 'offline') { res.statusCode = 503; res.end(JSON.stringify({ error: 'Recall unavailable.' })); return; }
+    res.end(JSON.stringify(['changed', 'unavailable'].includes(mode)
+      ? { status: mode, message: `Source ${mode}.` }
+      : { status: 'available', document: { id, revision, href, kind: 'note', authority: 'original', text: mode === 'mismatch' ? 'Other content' : content } }));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
+  const config = join(root, 'config.json');
+  writeFileSync(config, JSON.stringify({ apiKey: 'luc_test_key_not_a_real_credential', apiUrl: 'http://127.0.0.1:1', chatPort: (server.address() as any).port }));
+  writeFileSync(join(root, 'chat-token'), 'local-token');
+  const connected = await connect(t, { notes: true, recallConfig: config });
+  vaultPath = connected.root;
+  writeFileSync(join(vaultPath, path), content);
+  const read = () => connected.client.callTool({ name: 'read_note', arguments: { path } });
+  const result = await read();
+  assert.equal(result.isError, false);
+  const payload = result.structuredContent as any;
+  assert.equal(payload.path, path);
+  assert.equal(payload.content, content);
+  assert.ok(payload.mtime);
+  assert.deepEqual(payload.source, { status: 'available', id, revision, href, kind: 'note', authority: 'original' });
+  const fallback = (result.content as any)[0].text as string;
+  assert.ok(fallback.startsWith(`# Choice\n(${path}, modified `));
+  assert.ok(fallback.includes(content));
+  assert.ok(fallback.includes(`[Source](${href})`));
+  for (const failure of ['changed', 'unavailable', 'mismatch', 'offline']) {
+    mode = failure;
+    const response = await read();
+    const data = response.structuredContent as any;
+    assert.equal(response.isError, false, 'a successful local note read remains compatible');
+    assert.equal(data.content, content);
+    assert.equal(data.source.status, failure === 'mismatch' ? 'changed' : failure === 'offline' ? 'unavailable' : failure);
+    assert.equal(data.source.href, undefined);
+    assert.ok(!(response.content as any)[0].text.includes(href));
+  }
+  const before = calls;
+  const rejected = await connected.client.callTool({ name: 'read_note', arguments: { path: '../outside.md' } });
+  assert.equal(rejected.isError, true);
+  assert.equal(calls, before, 'invalid local paths never request citation metadata');
+  const standalone = await connect(t, { notes: true });
+  writeFileSync(join(standalone.root, path), content);
+  const local = await standalone.client.callTool({ name: 'read_note', arguments: { path } });
+  assert.equal((local.structuredContent as any).source.status, 'unavailable');
+  assert.equal((local.structuredContent as any).content, content);
+  assert.equal(calls, before);
 });

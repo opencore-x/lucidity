@@ -51,8 +51,17 @@ export class RecallService {
     this.conversations.assertAccount();
     return result;
   }
+  noteSource(path: string, revision: string, vaultPath: string): RecallReadResult {
+    this.conversations.assertAccount();
+    const result = this.personal?.noteSource(path, revision, vaultPath) ?? checked(undefined, revision);
+    this.conversations.assertAccount();
+    return this.visibleRead(result);
+  }
   async read(id: string, revision: string): Promise<RecallReadResult> {
     const result = id.startsWith('live:') ? await this.original(id, revision) : this.conversations.read(id, revision);
+    return this.visibleRead(result);
+  }
+  private visibleRead(result: RecallReadResult): RecallReadResult {
     if (result.status === 'available' && this.memories && !this.memories.store.allows(result.document))
       return { status: 'unavailable', message: 'This source was suppressed by a memory you asked Lucid to forget. The original remains in its conversation or document.' };
     return result.status === 'available' ? { ...result, document: this.link(result.document),
