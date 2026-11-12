@@ -492,7 +492,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   useEffect(() => {
     if (!enteringMessages.size) return;
     // Reduced Motion disables animationend too; always clear the transient class.
-    const timer = setTimeout(() => setEnteringMessages(new Set()), 250);
+    const timer = setTimeout(() => setEnteringMessages(new Set()), 400);
     return () => clearTimeout(timer);
   }, [enteringMessages]);
   useDesktopCommands(command => {
