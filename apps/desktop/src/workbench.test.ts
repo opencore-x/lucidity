@@ -36,7 +36,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const providers: Record<'claude' | 'codex', ProviderHealth> = {
     claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
   };
-  let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean) => void) => void) | undefined;
+  let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
@@ -78,11 +78,11 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
       if (request.kind === 'getConfig') reply({ kind: 'config', config });
       if (request.kind === 'models') {
-        const finish = (error?: string, publish = true) => {
+        const finish = (error?: string, publish = true, responseProvider = request.provider) => {
           if (error) { reply({ type: 'error', message: error }); return; }
           providers[request.provider as 'claude' | 'codex'] = { auth: 'authenticated', allowance: 'unknown' };
           if (publish) broadcast(presence(false));
-          reply({ kind: 'models', provider: request.provider, models: [{ id: request.provider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
+          reply({ kind: 'models', provider: responseProvider, models: [{ id: responseProvider === 'claude' ? 'opus' : 'gpt-fixture', label: 'Fixture model', efforts: ['high'], isDefault: true, defaultEffort: 'high' }] });
         };
         if (modelCheck) modelCheck(request.provider, finish); else finish();
       }
@@ -843,16 +843,33 @@ test('a lost acceptance never replays a prompt or clears it as successful', asyn
   } finally { await f.close(); }
 });
 
+test('model discovery rejects catalogs from a different provider', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const input = { workspaceId: d.current().id, provider: 'codex' };
+    f.onModelCheck((_provider, finish) => finish(undefined, false, 'claude'));
+    await assert.rejects(d.workbench.call('providerModels', input), /different agent/);
+    f.onModelCheck(undefined);
+    const models = await d.workbench.call('providerModels', input) as { id: string }[];
+    assert.deepEqual(models.map(model => model.id), ['gpt-fixture']);
+  } finally { await f.close(); }
+});
+
 test('provider switching saves conversation settings and sends an explicit transcript handoff', async () => {
   const f = await fixture();
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
     await d.workbench.call('settings', { workspaceId: d.current().id, provider: 'codex', model: 'gpt-fixture', effort: 'high', permissionMode: 'auto', runCommand: '' });
+    await d.workbench.refresh();
+    assert.equal(d.current().model, 'gpt-fixture'); assert.equal(d.current().effort, 'high');
     const result = await d.workbench.call('send', { workspaceId: d.current().id, text: 'Continue with Codex' }) as Snapshot;
     assert.ok(result.workspaces.length);
     const request = f.requests.find((r) => r.kind === 'code')!;
     assert.equal(request.provider, 'codex'); assert.equal(request.resume, undefined);
+    const settings = f.requests.find(r => r.kind === 'workspaces' && (r.command as any).action === 'save-model-settings')!;
+    assert.deepEqual((settings.command as any).modelPreferences, { provider: 'codex', model: 'gpt-fixture', effort: 'high' });
     assert.equal((request.handoff as { from: string }).from, 'claude');
     assert.match((request.handoff as { transcript: string }).transcript, /Saved answer from mobile/);
     assert.equal(f.requests.filter((r) => r.kind === 'code').length, 1);

@@ -546,7 +546,7 @@ export class RemoteWorkbench {
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
     } else if (method === 'providerModels') {
       const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider });
-      if (response.kind !== 'models') throw new Error('The computer could not load models.');
+      if (response.kind !== 'models' || response.provider !== args.provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
       return response.models;
     } else if (method === 'settings') {
       this.requireControl(entry);

@@ -43,7 +43,7 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react';
-import { EFFORT_LEVELS, type AgentModelOption } from '@lucidity/shared';
+import { SettingsModal } from './SettingsModal';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
@@ -1697,6 +1697,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       {modal === 'appearance' && <SettingsPage onClose={() => setModal(null)} />}
       {modal === 'settings' && ws && (
         <SettingsModal
+          key={ws.id}
           workspace={ws}
           onClose={() => setModal(null)}
           onSave={async (values) => {
@@ -1720,159 +1721,5 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         if (conflicts) setError(`${conflicts} existing file drafts were kept. Their original legacy drafts are also preserved.`);
       }} />}
     </div>
-  );
-}
-function SettingsModal({
-  workspace,
-  onClose,
-  onSave,
-}: {
-  workspace: Workspace;
-  onClose: () => void;
-  onSave: (
-    values: Pick<
-      Workspace,
-      'provider' | 'permissionMode' | 'model' | 'runCommand' | 'effort'
-    >,
-  ) => Promise<void>;
-}) {
-  const [values, setValues] = useState({
-    provider: workspace.provider,
-    permissionMode: workspace.permissionMode,
-    model: workspace.model,
-    runCommand: workspace.runCommand,
-    effort: workspace.effort ?? 'high',
-  });
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [models, setModels] = useState<AgentModelOption[]>([]);
-  const [checking, setChecking] = useState(false);
-  const [connection, setConnection] = useState('');
-  const supportedEfforts = models.find((model) => model.id === values.model)?.efforts;
-  const efforts = supportedEfforts?.length ? EFFORT_LEVELS.filter((effort) => effort === 'auto' || supportedEfforts.includes(effort)) : EFFORT_LEVELS;
-  return (
-    <Modal title={workspace.isolated ? "Worktree settings" : "Main settings"} onClose={onClose}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          setBusy(true);
-          void onSave(values).catch((cause) => {
-            setError(errorText(cause));
-            setBusy(false);
-          });
-        }}
-      >
-        <div className="form-row">
-          <label>
-            Agent
-            <select
-              value={values.provider}
-              onChange={(event) =>
-                setValues({
-                  ...values,
-                  provider: event.target.value as Workspace['provider'],
-                  model: '',
-                })
-              }
-            >
-              <option value="codex">Codex</option>
-              <option value="claude">Claude</option>
-            </select>
-          </label>
-          <label>
-            Effort
-            <select value={values.effort} onChange={(event) => setValues({ ...values, effort: event.target.value })}>
-              {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-            </select>
-          </label>
-        </div>
-        <p className="field-hint">
-          Uses the provider login on your paired computer. Auto uses the
-          provider’s automatic review; requests that still need you appear in
-          chat.
-        </p>
-        <button
-          type="button"
-          className="quiet-button connection-check"
-          disabled={checking}
-          onClick={() => {
-            setChecking(true);
-            setError('');
-            setConnection('');
-            void api
-              .request('providerModels', {
-                workspaceId: workspace.id,
-                provider: values.provider,
-              })
-              .then(
-                (list) => {
-                  setModels(list);
-                  const defaultModel = list.find((model) => model.isDefault) ?? list[0];
-                  if (defaultModel) setValues((current) => current.model ? current : { ...current, model: defaultModel.id, effort: defaultModel.defaultEffort ?? 'auto' });
-                  setConnection(`Connected · ${list.length} models available`);
-                },
-                (cause) => setError(errorText(cause)),
-              )
-              .finally(() => setChecking(false));
-          }}
-        >
-          {checking ? 'Checking connection…' : 'Check provider connection'}
-        </button>
-        {connection && <p className="connection-status">{connection}</p>}
-        <label>
-          Model
-          <input
-            list="provider-models"
-            required
-            placeholder="Provider default"
-            value={values.model}
-            maxLength={100}
-            onChange={(event) =>
-              setValues({ ...values, model: event.target.value })
-            }
-          />
-          <datalist id="provider-models">
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </datalist>
-        </label>
-        <label>
-          Run command
-          <input
-            placeholder="e.g. pnpm dev"
-            disabled={!workspace.toolsAvailable}
-            value={values.runCommand}
-            maxLength={2000}
-            onChange={(event) =>
-              setValues({ ...values, runCommand: event.target.value })
-            }
-          />
-        </label>
-        <p className="field-hint">
-          Runs in the working folder when you press Run. Nothing starts
-          automatically.
-        </p>
-        <div className="settings-path">
-          <span className="section-label">Working folder</span>
-          <code>{workspace.path}</code>
-        </div>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        <footer>
-          <button type="button" className="quiet-button" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="primary-button" disabled={busy || !workspace.writable}>
-            {busy ? 'Saving…' : values.provider !== workspace.provider ? 'Save and switch agent' : 'Save settings'}
-          </button>
-        </footer>
-      </form>
-    </Modal>
   );
 }

@@ -18,6 +18,7 @@ let rejectSend = false;
 let holdAcceptance = false, confirmSend;
 let holdStartup = false, startSend;
 const sent = [], attempted = [];
+const modelRequests = [], modelPreferences = new Map();
 const tableFixture = [
   'Markdown rendering fixture.',
   '',
@@ -61,6 +62,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
+  if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
+    resolve: models => resolve({ kind: 'models', provider: request.provider, models }), reject }));
   if (request.kind === 'steer') {
     steers.push(request);
     if (holdSteer) await new Promise(resolve => { confirmSteer = resolve; });
@@ -80,6 +83,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
+    if (request.command.action === 'save-model-settings') modelPreferences.set(request.command.provider, request.command.modelPreferences);
+    if (['model-settings', 'save-model-settings'].includes(request.command.action))
+      return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
     if (request.command.action === 'message-image') {
       imageReads++;
       assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
@@ -550,6 +556,46 @@ try {
   await until(() => evaluate(`!document.querySelector('[aria-label="Stop agent"]')`));
   console.log('PASS: send arrow stays visible; Stop appears only for an active turn and disappears on completion.');
   console.log('PASS: queued edit protects an existing draft, locks actions during withdrawal, retains rejected queues and restores exact text/image bytes with focus.');
+  // Use the actual built dialog and host adapter with deliberately reordered model replies.
+  const catalogs = {
+    claude: [{ id: 'opus', label: 'Opus', efforts: ['high'], isDefault: true, defaultEffort: 'high' }, { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'high'] }],
+    codex: [{ id: 'gpt-a', label: 'Codex A', efforts: ['high'], isDefault: true, defaultEffort: 'high' }, { id: 'gpt-b', label: 'Codex B', efforts: ['low'] }],
+  };
+  const select = async (index, value) => evaluate(`(() => { const field = document.querySelectorAll('dialog[open] select')[${index}]; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const options = () => evaluate(`Array.from(document.querySelectorAll('dialog[open] select')[2].options, option => option.value)`);
+  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await until(() => modelRequests.length === 1);
+  assert.equal(modelRequests[0].provider, 'claude', 'opening settings discovers models without a manual check');
+  await select(0, 'codex'); await until(() => modelRequests.length === 2);
+  modelRequests[1].resolve(catalogs.codex);
+  await until(() => evaluate(`document.querySelectorAll('dialog[open] select')[2].value === 'gpt-a'`));
+  modelRequests[0].resolve(catalogs.claude);
+  await evaluate(`new Promise(resolve => setTimeout(resolve, 100))`);
+  assert.deepEqual(await options(), ['gpt-a', 'gpt-b'], 'late Claude discovery cannot replace Codex options');
+  await select(2, 'gpt-b');
+  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[1].value`), 'auto');
+  assert.deepEqual(await options(), ['gpt-a', 'gpt-b'], 'choosing a model leaves the full menu available');
+  await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal(modelPreferences.get('codex').model, 'gpt-b');
+  await evaluate(`document.querySelector('[aria-label="Main settings"]').click()`);
+  await until(() => modelRequests.length === 3);
+  modelRequests[2].resolve(catalogs.codex);
+  await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
+  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] select')[2].value`), 'gpt-b', 'saved choice survives reopening');
+  await select(0, 'claude'); await until(() => modelRequests.length === 4);
+  modelRequests[3].reject(Error('Fixture model discovery failed'));
+  await until(() => evaluate(`!!document.querySelector('dialog[open] [role="alert"]')`));
+  assert.equal(await evaluate(`document.querySelector('dialog[open] .primary-button').disabled`), true);
+  await evaluate(`document.querySelector('dialog[open] .connection-check').click()`);
+  await until(() => modelRequests.length === 5); modelRequests[4].resolve(catalogs.claude);
+  await until(() => evaluate(`!document.querySelectorAll('dialog[open] select')[2].disabled`));
+  assert.deepEqual(await options(), ['opus', 'sonnet']);
+  await select(2, 'sonnet');
+  await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  assert.equal(modelPreferences.get('claude').model, 'sonnet');
+  console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, attachmentLayouts, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');
