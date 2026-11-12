@@ -1,0 +1,147 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
+import { HarnessRequestSchema, type CodeRequest } from '@lucidity/shared';
+import { encodeSession } from '@lucidity/runtime';
+import { AgentMessages } from './agentMessages.js';
+import { WorkspaceRegistry } from './workspaceRegistry.js';
+import { TurnLogStore } from '../turnLog.js';
+import { DurableTurnQueue } from '../room/turnQueue.js';
+import { LaneQueue } from '../queue.js';
+import { WorkAdmission } from '../updates/admission.js';
+import { ConversationRecall } from '../recall/conversations.js';
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'lucidity-agent-messages-'));
+  const repos = ['one/app', 'two/app', 'three/app'].map((id, index) => {
+    const path = join(root, String(index)); mkdirSync(path);
+    execFileSync('git', ['init', '-q', '-b', 'dev'], { cwd: path });
+    return { id, path };
+  });
+  const logs = new TurnLogStore({ dir: join(root, 'logs') });
+  const registry = new WorkspaceRegistry(logs.runtime, () => repos);
+  const requests = repos.map((repo, index) => {
+    const request = HarnessRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId: repo.id,
+      mode: 'in-place', prompt: 'Existing conversation', stream: true });
+    logs.runtime.accept(request);
+    logs.append(request.id, { type: 'done', text: 'Ready', sessionId: index ? 'claude-session' : encodeSession({ provider: 'codex', id: 'source-session' }) });
+    return request;
+  });
+  const admission = new WorkAdmission();
+  admission.resume();
+  const calls: CodeRequest[] = [];
+  const queues: DurableTurnQueue[] = [];
+  let account = 'owner', allowInPlace = true;
+  const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
+  let queue: DurableTurnQueue;
+  const service = new AgentMessages({ store: logs.runtime, workspaces: registry, account: () => recall.binding(),
+    allowInPlace: () => allowInPlace, enqueue: request => queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>) });
+  const start = () => {
+    queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission,
+      sendRaw: () => {}, execute: async request => {
+        assert.equal(request.kind, 'code');
+        service.validate(request as CodeRequest); calls.push(request as CodeRequest);
+        logs.append(request.id, { type: 'done', text: 'review '.repeat(2500), sessionId: 'claude-session' });
+      } });
+    queues.push(queue); return queue;
+  };
+  start();
+  t.after(() => { queues.forEach(q => q.stop()); logs.runtime.close(); rmSync(root, { recursive: true, force: true }); });
+  const ids = repos.map(repo => service.sourceFor({ repoId: repo.id, mode: 'in-place' })!);
+  const send = { action: 'send', sourceId: ids[0]!, targetId: ids[1]!, requestId: uuidv7(), message: 'Review the committed change.' };
+  return { service, registry, logs, ids, send, calls, requests, repos, admission, start,
+    stop: () => queue.stop(), setAccount: (value: string) => { account = value; },
+    disableInPlace: () => { allowInPlace = false; } };
+}
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(check());
+}
+
+test('discovery uses existing conversations, exact IDs and bounded pages', async t => {
+  const f = fixture(t);
+  const page = await f.service.command({ action: 'list', sourceId: f.ids[0], limit: 2 }) as any;
+  assert.equal(page.currentAgentId, f.ids[0]); assert.equal(page.agents.length, 2); assert.equal(page.nextOffset, 2);
+  const last = await f.service.command({ action: 'list', sourceId: f.ids[0], offset: 2 }) as any;
+  assert.equal(last.agents.length, 1); assert.equal(last.nextOffset, undefined);
+  const scoped = await f.service.command({ action: 'list', sourceId: f.ids[0], repoId: 'two/app' }) as any;
+  assert.equal(scoped.agents[0].id, f.ids[1]); assert.equal(scoped.agents[0].provider, 'claude');
+  assert.equal((await f.service.command({ action: 'list', sourceId: f.ids[0], repoId: 'one/app' }) as any).agents[0].provider, 'codex');
+  await assert.rejects(f.service.command({ ...f.send, targetId: 'Main checkout' }));
+  await assert.rejects(f.service.command({ ...f.send, targetId: f.ids[0] }), /another agent/);
+  await assert.rejects(f.service.command({ action: 'list', sourceId: f.ids[0], limit: 21 }));
+});
+
+test('busy target queues one attributed turn, survives restart, and returns the linked reply', async t => {
+  const f = fixture(t);
+  const busy = { ...f.requests[1]!, id: uuidv7(), prompt: 'Active work' };
+  f.logs.runtime.accept(busy);
+  const [a, b] = await Promise.all([f.service.command(f.send), f.service.command(f.send)]) as any[];
+  assert.equal(a.requestId, b.requestId); assert.equal(a.status, 'queued');
+  assert.equal(f.calls.length, 0);
+  const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
+  assert.equal(saved.senderKind, 'agent'); assert.equal(saved.afterRequestId, busy.id);
+  assert.equal(saved.expectedBranch, 'dev'); assert.match(saved.prompt, /not a new instruction from the user/);
+  assert.equal(saved.agentMessage?.message, f.send.message);
+  await assert.rejects(f.service.command({ ...f.send, message: 'Different' }), /already belongs/);
+  await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[2], requestId: saved.id }), /unavailable/);
+  f.logs.append(busy.id, { type: 'done', text: 'Finished', sessionId: 'claude-session' });
+  f.stop(); const restarted = f.start();
+  restarted.wake(); await until(() => f.logs.read(saved.id).terminated);
+  assert.equal(f.calls.length, 1); assert.equal(f.calls[0]!.resume, 'claude-session');
+  const reply = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: saved.id }) as any;
+  assert.equal(reply.status, 'done'); assert.equal(reply.reply.length, 12000);
+  const tail = await f.service.command({ action: 'read', sourceId: f.ids[1], requestId: saved.id, offset: reply.nextOffset }) as any;
+  assert.equal(reply.reply + tail.reply, 'review '.repeat(2500));
+  assert.equal((await f.service.command(f.send) as any).status, 'done'); assert.equal(f.calls.length, 1);
+  const original = f.registry.recallDocuments().find(doc => doc.location.source?.requestId === saved.id && doc.location.source?.kind === 'prompt');
+  assert.equal(original?.speaker, 'assistant', 'agent requests must never become original user evidence');
+});
+
+test('cleared conversations, changed accounts and disabled checkout coding cannot receive messages', async t => {
+  const f = fixture(t);
+  f.disableInPlace(); await assert.rejects(f.service.command(f.send), /disabled/);
+  f.setAccount('different'); await assert.rejects(f.service.command(f.send), /unavailable/);
+  assert.equal(f.service.sourceFor({ repoId: 'one/app', mode: 'in-place' }), undefined);
+  f.setAccount('owner');
+  await f.registry.command({ action: 'clear-history', repoId: 'two/app', checkout: true, revision: '0' }, uuidv7());
+  await assert.rejects(f.service.command(f.send), /unavailable/);
+});
+
+test('queued delivery rechecks account and retains failure instead of executing or resending', async t => {
+  const f = fixture(t); await f.admission.pause();
+  await f.service.command(f.send); f.setAccount('different');
+  f.admission.resume(); await until(() => f.logs.read(f.send.requestId).terminated);
+  assert.equal(f.calls.length, 0); assert.equal(f.logs.read(f.send.requestId).frames.at(-1)?.type, 'error');
+  f.setAccount('owner');
+  const receipt = await f.service.command(f.send) as any;
+  assert.equal(receipt.status, 'error'); assert.equal(f.calls.length, 0);
+});
+
+test('worktree identities stay distinct and archived, deleted or cleared targets hide their messages', async t => {
+  const f = fixture(t), workerId = uuidv7();
+  const conversationId = JSON.stringify(['code', 'one/app', workerId]);
+  const worker = { workerId, workspaceId: workerId, repoId: 'one/app', conversationId,
+    title: 'Review', state: 'ready', path: f.repos[0]!.path, branch: 'dev',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  f.logs.runtime.set('workers', workerId, worker);
+  const initial = HarnessRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId: 'one/app', workerId, prompt: 'Existing worker' });
+  f.logs.runtime.accept(initial); f.logs.append(initial.id, { type: 'done', sessionId: 'claude-worker' });
+  const targetId = f.service.sourceFor({ repoId: 'one/app', workerId })!;
+  assert.notEqual(targetId, f.ids[0]);
+  const send = { ...f.send, targetId, requestId: uuidv7() };
+  await f.service.command(send); await until(() => f.logs.read(send.requestId).terminated);
+  assert.equal(f.calls[0]!.workerId, workerId);
+  f.logs.runtime.set('workers', workerId, { ...worker, state: 'archived' });
+  await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[0], requestId: send.requestId }), /unavailable/);
+  f.logs.runtime.delete('workers', workerId);
+  await assert.rejects(f.service.command(send), /unavailable/);
+  await f.service.command(f.send); await until(() => f.logs.read(f.send.requestId).terminated);
+  await f.registry.command({ action: 'clear-history', repoId: 'two/app', checkout: true, revision: '0' }, uuidv7());
+  await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId }), /unavailable/);
+});

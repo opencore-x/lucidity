@@ -10,13 +10,16 @@ import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { uuidv7 } from 'uuidv7';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
+import { encodeSession } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { startRoomClient } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { SpeechService } from '../speech/service.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { AgentMessages } from '../coding/agentMessages.js';
+import { createChatServer } from '../chat/server.js';
 import type { VoiceCaptureReceipt } from '@lucidity/shared';
 
 /** A turn-log store on a throwaway dir, cleaned up after the test file. */
@@ -35,6 +38,66 @@ function tmpTurnStore(): TurnLogStore {
 
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+test('local agent messages use the room queue and canonical provider session without a controller client', { timeout: 15000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const root = mkdtempSync(join(tmpdir(), 'agent-room-'));
+  const repos = ['source', 'target'].map(id => {
+    const path = join(root, id); mkdirSync(path);
+    execFileSync('git', ['init', '-q', '-b', 'dev'], { cwd: path }); return { id, path };
+  });
+  const config = { ...baseConfig(port), repos, vaultPath: root };
+  const logs = new TurnLogStore({ dir: join(root, 'turns') });
+  const workspaces = new WorkspaceRegistry(logs.runtime, () => repos);
+  for (const repo of repos) {
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const,
+      repoId: repo.id, mode: 'in-place' as const, prompt: 'Existing session', stream: true };
+    logs.runtime.accept(request);
+    logs.append(request.id, { type: 'done', text: 'Ready', sessionId: repo.id === 'source' ? encodeSession({ provider: 'codex', id: 'source' }) : 'claude-target' });
+  }
+  const roles: Array<string | null> = [];
+  wss.on('connection', (_socket, request) => { roles.push(new URL(request.url!, 'http://fixture').searchParams.get('role')); });
+  const owner = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+  const agents = new AgentMessages({ store: logs.runtime, workspaces, account: () => owner,
+    allowInPlace: () => true, enqueue: request => daemon.enqueueCode(request) });
+  let calls = 0;
+  const daemon = startRoomClient({ config, computerId: 'agent-fixture', harness: fakeHarness, vault: fakeVault,
+    turnLogs: logs, workspaces, logger: () => {}, codeHandler: async (request, { send }) => {
+      agents.validate({ ...request, kind: 'code' }); calls++;
+      assert.equal(request.senderKind, 'agent'); assert.equal(request.resume, 'claude-target');
+      assert.equal(request.agentMessage?.message, 'Please review.');
+      send({ type: 'done', requestId: request.id, text: 'Review completed.', sessionId: request.resume });
+    } });
+  const http = createChatServer({ config, token: 'local-token', agents,
+    executor: { name: 'unused', run: async () => { throw new Error('No Ask turn'); } } });
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  try {
+    const sourceId = agents.sourceFor({ repoId: 'source', mode: 'in-place' })!;
+    const targetId = agents.sourceFor({ repoId: 'target', mode: 'in-place' })!;
+    const command = async (body: object) => {
+      const response = await fetch(`http://127.0.0.1:${(http.address() as any).port}/agents`, {
+        method: 'POST', headers: { Authorization: 'Bearer local-token', 'X-Lucidity-Account': owner },
+        body: JSON.stringify({ ...body, sourceId }),
+      });
+      assert.equal(response.status, 200); return response.json() as Promise<any>;
+    };
+    const directory = await command({ action: 'list' });
+    const request = { action: 'send', targetId, requestId: directory.nextRequestId, message: 'Please review.' };
+    await command(request);
+    for (let i = 0; i < 100 && !logs.read(request.requestId).terminated; i++) await new Promise(r => setTimeout(r, 10));
+    const reply = await command({ action: 'read', requestId: request.requestId });
+    assert.equal(reply.status, 'done', JSON.stringify(reply)); assert.equal(reply.reply, 'Review completed.');
+    assert.equal((await command(request)).requestId, request.requestId); assert.equal(calls, 1);
+    assert.ok(roles.every(role => role === 'daemon'), 'delivery never opens a phone/controller connection');
+    daemon.stop(); assert.throws(() => daemon.enqueueCode(logs.runtime.command(request.requestId) as any), /stopping/);
+  } finally {
+    daemon.stop(); await daemon.drain();
+    http.closeAllConnections(); await new Promise<void>(r => http.close(() => r()));
+    for (const client of wss.clients) client.terminate();
+    await new Promise<void>(r => wss.close(() => r())); await new Promise<void>(r => server.close(() => r()));
+    logs.runtime.close(); rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('two UI clients share daemon history and resume its session after both disconnect', { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();

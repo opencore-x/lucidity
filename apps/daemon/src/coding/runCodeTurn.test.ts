@@ -5,7 +5,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
+import { encodeSession } from '@lucidity/runtime';
 import { runCodeTurn } from './runCodeTurn.js';
+import { buildCodingMcpConfig } from '../mcp/config.js';
+import type { DaemonConfig } from '../config.js';
 import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { claudeSessionExists } from './claudeSession.js';
@@ -43,6 +46,27 @@ function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+test('agent turns retain attribution and get their own conversation MCP context on resume', async () => {
+  const repo = initRepo();
+  try {
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, repo);
+    const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);
+    for (const resume of [encodeSession({ provider: 'codex', id: 'existing' }), 'claude-existing']) {
+      const executor = fakeExecutor([[{ type: 'done', text: 'Reviewed', sessionId: resume }]]);
+      await runCodeTurn({ id: UUID, repoId: 'osm', mode: 'in-place', resume, senderKind: 'agent',
+        agentMessage: { sourceId, targetId, message: 'Review' }, prompt: 'Agent message: review the commit.' }, {
+        repos: [{ id: 'osm', path: repo }], executor, send: () => {}, allowInPlace: true, mcp, agentSourceId: () => targetId,
+      });
+      assert.equal(executor.calls.length, 1);
+      assert.match(executor.calls[0]!.userPrompt, /Request from another agent:\nAgent message/);
+      assert.equal(executor.calls[0]!.resume, resume);
+      const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+      assert.equal(env.LUCIDITY_AGENT_SOURCE_ID, targetId);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
 
 const UUID = '00000000-0000-7000-8000-000000000000';
 

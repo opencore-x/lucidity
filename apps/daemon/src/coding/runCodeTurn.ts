@@ -37,6 +37,8 @@ When delivering screenshots, PDFs, images or other generated files, use the Luci
 When the user explicitly asks to archive or delete a worktree, use Lucidity get_worktrees to match this checkout, then manage_worktree. Never remove its folder or Git worktree manually. The daemon waits for active and queued work to finish and updates the app. A waiting receipt is not completion: finish your reply so the operation can proceed. Only force deletion after the user approves losing the reported unmerged work.`;
 
 export interface CodeTurnRequest {
+  senderKind?: 'human' | 'agent';
+  agentMessage?: import('@lucidity/shared').AgentMessage;
   recoveryOf?: string;
   id: string;
   repoId: string;
@@ -63,6 +65,7 @@ export interface CodeTurnRequest {
 }
 
 export interface RunCodeTurnDeps {
+  agentSourceId?: () => string | undefined;
   recoveryContext?: (requestId: string) => RunReview | undefined;
   recall?: (query: string, repoId: string) => Promise<string | undefined>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
@@ -248,7 +251,7 @@ export async function runCodeTurn(
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}\n\nUser request:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}\n\n${req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
@@ -261,7 +264,7 @@ export async function runCodeTurn(
       cwd: ws.path,
       env: ws.env,
       permissionMode: review ? 'plan' : 'auto',
-      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId) : undefined }),
+      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId, deps.agentSourceId?.()) : undefined }),
       model,
       effort,
       modelPreferences: deps.modelPreferences,

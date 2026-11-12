@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { FileStore } from './files/store.js';
+import { AgentMessages } from './coding/agentMessages.js';
 import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
@@ -484,7 +485,13 @@ async function main(): Promise<void> {
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
   });
+  const agents = new AgentMessages({ store: turnLogs.runtime, workspaces,
+    account: () => recall.binding(),
+    allowInPlace: () => config.allowInPlace,
+    enqueue: request => roomClient.enqueueCode(request),
+  });
   const chatServer = createChatServer({
+    agents,
     memoryContext: query => recall.memoryContext(query),
     recall,
     recallContext: query => recallContext(recall, query),
@@ -585,7 +592,9 @@ async function main(): Promise<void> {
     codeHandler:
       config.repos.length || config.repoRoots.length
         ? (request, ctx) => {
+            agents.validate({ ...request, kind: 'code' });
             return runCodeTurn(request, {
+              agentSourceId: () => agents.sourceFor(request),
               recall: (query, repoId) => recallContext(recall, query, repoId),
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,

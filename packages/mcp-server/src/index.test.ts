@@ -28,6 +28,7 @@ async function connect(
     recallConfig?: string;
     recallRepoId?: string;
     worktrees?: boolean;
+    agentSourceId?: string;
     clientName?: string;
   } = {},
 ) {
@@ -60,6 +61,7 @@ async function connect(
       LUCIDITY_RECALL_CONFIG_PATH: options.recallConfig ?? '',
       LUCIDITY_RECALL_REPO_ID: options.recallRepoId ?? '',
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
+      LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
     },
     stderr: 'pipe',
   });
@@ -84,6 +86,67 @@ function emitAsAdvertised(description: string, result: unknown) {
   assert.equal(output.length, 1);
   return JSON.parse(output[0]!);
 }
+
+test('agent tools expose bounded inputs and one payload through real MCP stdio', { timeout: 30000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-stdio-'));
+  const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);
+  const requestId = '0190bd5e-6c3f-7abc-8def-000000000001';
+  const bodies: any[] = [];
+  let pairedKey = 'luc_test_key_not_a_real_credential';
+  const config = join(root, 'config.json');
+  let port: number;
+  const saveConfig = () => writeFileSync(config, JSON.stringify({ apiKey: pairedKey, apiUrl: 'http://127.0.0.1:1', chatPort: port }));
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString()); bodies.push(body);
+    assert.equal(req.url, '/agents'); assert.equal(req.headers.authorization, 'Bearer local-token');
+    assert.equal(req.headers['x-lucidity-account'], createHash('sha256').update('http://127.0.0.1:1\nluc_test_key_not_a_real_credential').digest('hex'));
+    assert.equal(body.sourceId, sourceId, 'source is supplied by Code wiring, never a tool argument');
+    res.setHeader('Content-Type', 'application/json');
+    if (body.offset === 42) { pairedKey = 'changed'; saveConfig(); }
+    res.end(JSON.stringify(body.action === 'list'
+      ? { currentAgentId: sourceId, nextRequestId: requestId, agents: [{ id: targetId, repoId: 'repo', title: 'Main checkout', provider: 'claude' }], coverage: 'Existing Code conversations', nextOffset: 10 }
+      : { requestId: body.requestId, sourceId, targetId, status: body.action === 'send' ? 'queued' : 'done',
+          ...(body.action === 'read' ? { reply: 'Review result', nextOffset: 12000 } : {}), notice: 'Agent statement, not verified truth.' }));
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); port = (server.address() as any).port;
+  t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
+  saveConfig(); writeFileSync(join(root, 'chat-token'), 'local-token');
+  const disabled = await connect(t, { daemonConfig: config });
+  assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'list_agents'), false);
+  const { client } = await connect(t, { daemonConfig: config, agentSourceId: sourceId });
+  const tools = (await client.listTools()).tools;
+  const list = tools.find(tool => tool.name === 'list_agents')!;
+  assert.equal((list.inputSchema.properties!.limit as any).maximum, 20);
+  assert.match(list.description!, /1-20/);
+  const send = tools.find(tool => tool.name === 'send_agent_message')!;
+  assert.equal(send.inputSchema.properties!.source_id, undefined);
+  assert.equal((send.inputSchema.properties!.message as any).maxLength, 6000);
+  assert.match(send.description!, /Only when the user asks/);
+  assert.match(send.description!, /nextRequestId/);
+  assert.equal(send.annotations?.readOnlyHint, false);
+  assert.equal((await client.callTool({ name: 'list_agents', arguments: { limit: 21 } })).isError, true);
+  assert.equal(bodies.length, 0);
+  const listed = await client.callTool({ name: 'list_agents', arguments: {} });
+  assert.equal(listed.structuredContent, undefined); assert.equal((listed.content as any[]).length, 1);
+  const data = JSON.parse((listed.content as any)[0].text);
+  assert.equal(data.agents[0].id, targetId); assert.equal(data.coverage, 'Existing Code conversations'); assert.equal(data.nextOffset, 10);
+  const input = { target_id: targetId, request_id: data.nextRequestId, message: 'Review this change.' };
+  for (let i = 0; i < 2; i++) {
+    const response = await client.callTool({ name: 'send_agent_message', arguments: input });
+    assert.equal(response.isError, undefined);
+    assert.equal(JSON.parse((response.content as any)[0].text).status, 'queued');
+  }
+  assert.deepEqual(bodies[1], bodies[2], 'retry keeps the same request ID and sender');
+  const read = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId } });
+  const reply = JSON.parse((read.content as any)[0].text);
+  assert.equal(reply.reply, 'Review result'); assert.equal(reply.requestId, requestId); assert.equal(reply.nextOffset, 12000);
+  const changed = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId, offset: 42 } });
+  assert.equal(changed.isError, true); assert.doesNotMatch((changed.content as any)[0].text, /Review result/);
+  const count = bodies.length;
+  assert.equal((await client.callTool({ name: 'list_agents', arguments: {} })).isError, true);
+  assert.equal(bodies.length, count, 'stale-account clients cannot send another request');
+});
 
 test('private recall is opt-in and searches then reads sources through stdio', { timeout: 30000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'recall-stdio-'));
