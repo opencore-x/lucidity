@@ -6,8 +6,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, Platform, Arch } from 'electron-builder';
 import { installerConfig, updateMetadataName } from './installer-config.mjs';
+import { verifyInstallerArchive } from './installer-archive.mjs';
 
 const require = createRequire(import.meta.url);
+// Read using the same pinned ASAR implementation that writes the installer.
+const { readAsar } = createRequire(require.resolve('electron-builder'))('app-builder-lib/out/asar/asar.js');
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const root = path.resolve(desktop, '../..');
 const args = process.argv.slice(2);
@@ -43,7 +46,12 @@ try {
   const metadata = { releaseId, platform: target === 'darwin' ? 'macos' : 'windows', signing: unsignedTest ? 'test-only' : 'distribution', arch, version: manifest.version, electronVersion, commit, tree, protocols: [1] };
   await fs.writeFile(path.join(staging, 'build.json'), JSON.stringify(metadata, null, 2));
   // Only the bundled application is packaged. Workspace dependencies and local credentials are excluded.
-  const artifacts = await build({ projectDir: desktop, config: { ...config, directories: { ...config.directories, app: staging } },
+  const artifacts = await build({ projectDir: desktop, config: { ...config, directories: { ...config.directories, app: staging },
+    afterPack: async context => {
+      const archive = path.join(context.packager.getResourcesDir(context.appOutDir), 'app.asar');
+      const count = verifyInstallerArchive((await readAsar(archive)).header);
+      console.log(`Verified ${count} bundled application files; no workspace dependencies or source maps.`);
+    } },
     targets: (target === 'darwin' ? Platform.MAC : Platform.WINDOWS).createTarget(target === 'darwin' ? ['dmg', 'zip'] : ['nsis'], arch === 'x64' ? Arch.x64 : Arch.arm64), publish: 'never' });
   const files = [];
   const metadataFile = path.join(output, updateMetadataName(target, arch));

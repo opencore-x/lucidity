@@ -13,8 +13,11 @@ export function installerConfig({ desktop, application, output, electronVersion,
   return {
     appId: 'com.opencore.lucidity.code', productName: 'Lucidity Code', electronVersion,
     directories: { app: application, output },
-    files: ['dist/**/*', 'dist-main/**/*', 'assets/**/*', 'build.json', 'package.json', '!**/*.map'],
-    asar: true, npmRebuild: false, forceCodeSigning: !unsignedTest,
+    files: ['dist/**/*', 'dist-main/**/*', 'assets/**/*', 'build.json', 'package.json', '!**/*.map', '!**/node_modules/**'],
+    // All dependencies are bundled by Vite/esbuild. This hook tells the pinned
+    // builder not to collect dependencies from ancestor workspace manifests.
+    // npmRebuild must be true for beforeBuild to run; returning false skips it.
+    asar: true, npmRebuild: true, beforeBuild: async () => false, forceCodeSigning: !unsignedTest,
     publish: [{ provider: 'generic', url: url.href, channel }],
     generateUpdatesFilesForAllChannels: false,
     artifactName: `Lucidity-Code-\${version}-${platform}-\${arch}.\${ext}`,

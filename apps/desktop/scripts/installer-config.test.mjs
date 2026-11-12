@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS } from './installer-config.mjs';
+import { verifyInstallerArchive } from './installer-archive.mjs';
 const base = { desktop: '/desktop', application: '/stage', output: '/output', electronVersion: '42.5.0', platform: 'win32', arch: 'x64' };
 test('unsigned acceptance is explicit; signed distribution uses the fixed public feed', () => {
   assert.throws(() => installerConfig(base), /PUBLISHER/);
@@ -15,6 +16,27 @@ test('unsigned acceptance is explicit; signed distribution uses the fixed public
   assert.throws(() => installerConfig({ ...base, publisher: 'OpenCore', feed: 'https://other.example/' }), /release repository/);
   for (const feed of ['http://localhost/', 'https://user:pass@example.com/', 'https://example.com/?token=secret'])
     assert.throws(() => installerConfig({ ...base, unsignedTest: true, feed }), /HTTPS/);
+});
+test('bundled installers bypass ancestor dependency collection and reject leaked files before signing', async () => {
+  const config = installerConfig({ ...base, unsignedTest: true });
+  assert.equal(config.npmRebuild, true);
+  assert.equal(await config.beforeBuild(), false);
+  const valid = () => ({ files: {
+    'package.json': {}, 'build.json': {}, dist: { files: { 'index.html': {} } },
+    'dist-main': { files: { 'main.cjs': {}, 'preload.cjs': {} } },
+  } });
+  assert.equal(verifyInstallerArchive(valid()), 5);
+  for (const leak of ['node_modules', 'src', '.env', 'main.cjs.map', 'main.ts']) {
+    const header = valid();
+    header.files.dist.files[leak] = {};
+    assert.throws(() => verifyInstallerArchive(header), /Unbundled/);
+  }
+  const header = valid();
+  header.files.node_modules = { files: { 'private-source.ts': {} } };
+  assert.throws(() => verifyInstallerArchive(header), /Unexpected/);
+  delete header.files.node_modules;
+  delete header.files['dist-main'];
+  assert.throws(() => verifyInstallerArchive(header), /Missing/);
 });
 test('Mac distribution includes the updater ZIP and requires notarization; platform metadata cannot collide', () => {
   const config = installerConfig({ ...base, platform: 'darwin', arch: 'arm64' });
