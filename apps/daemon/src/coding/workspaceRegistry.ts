@@ -86,6 +86,27 @@ export class WorkspaceRegistry {
     return this.store.list<SavedWorker>('workers').filter(w => this.repos().some(r => r.id === w.repoId))
       .map(w => ({ workerId: w.workerId, repoId: w.repoId, path: w.path }));
   }
+  /** Existing Code conversations only; discovery never creates or restores a workspace. */
+  agentConversations() {
+    return this.repos().flatMap(repo => {
+      if (!resolveRepo(repo.id, this.repos())) return [];
+      const scopes = [{ repoId: repo.id, workerId: undefined as string | undefined, title: 'Main checkout' },
+        ...this.list(repo.id).filter(w => w.state === 'ready').map(w => ({ repoId: repo.id, workerId: w.workerId, title: w.title }))];
+      return scopes.flatMap(scope => {
+        try {
+          const workspace = this.editorWorkspace({ ...scope, checkout: !scope.workerId });
+          const mode = scope.workerId ? 'worktree' as const : 'in-place' as const;
+          const conversationId = conversationKey({ ...scope, kind: 'code', mode });
+          const checkout = scope.workerId ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
+          const resume = this.resume({ ...scope, mode, id: '', prompt: '' });
+          if (!resume && !this.store.unfinished(conversationId)) return [];
+          return [{ ...scope, mode, conversationId, revision: checkout?.revision ?? '0',
+            path: workspace.path, provider: resume ? sessionProvider(resume) : undefined,
+            status: workspace.status, lastRequestId: this.store.lastCommand(conversationId) }];
+        } catch { return []; }
+      });
+    });
+  }
   /** Read only the registered checkout; an editor request never creates one. */
   editorWorkspace(scope: { repoId: string; workerId?: string; checkout?: boolean }, allowPending = false) {
     const repo = this.repo(scope.repoId);
@@ -204,7 +225,7 @@ export class WorkspaceRegistry {
       if (run.queueAction === 'cancel') continue;
       const identity = { conversationId: key, requestId: run.id };
       const savedAt = new Date(run.completedAt).toISOString();
-      entries.push({ ...overviewEntry({ ...identity, kind: 'prompt', messageId: run.id }, 'user', run.prompt), savedAt });
+      entries.push({ ...overviewEntry({ ...identity, kind: 'prompt', messageId: run.id }, run.senderKind === 'agent' ? 'assistant' : 'user', run.prompt), savedAt });
       const corrections = this.store.get<Record<string, string>>('overview-steering', run.id) ?? {};
       const times = this.store.get<Record<string, string>>('overview-steering-times', run.id) ?? {};
       for (const [id, text] of Object.entries(corrections)) entries.push({ ...overviewEntry({ ...identity,
