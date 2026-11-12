@@ -14,6 +14,7 @@ import {
 } from 'lexical';
 import { FileImage, X } from 'lucide-react';
 import type { ComposerImage } from './composerImages';
+import { FileMentions } from './FileMentions';
 
 export interface ComposerEditorHandle { focus(): void }
 type ImageWithPosition = ComposerImage & { offset?: number };
@@ -85,6 +86,8 @@ function replaceDraft(text: string, images: ImageWithPosition[]) {
 }
 
 interface Props {
+  workspaceId?: string;
+  filesAvailable?: boolean;
   ref?: Ref<ComposerEditorHandle>;
   value: string;
   images: ImageWithPosition[];
@@ -148,6 +151,7 @@ export function ComposerEditor(props: Props) {
         placeholder={<span className="composer-placeholder">{props.placeholder}</span>} />}
         ErrorBoundary={LexicalErrorBoundary} />
       <HistoryPlugin />
+      <FileMentions workspaceId={props.workspaceId} available={!!props.filesAvailable && !props.readOnly} />
       <Sync {...props} />
     </div>
   </LexicalComposer></AttachmentLocked>;

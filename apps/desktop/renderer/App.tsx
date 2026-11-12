@@ -1363,6 +1363,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         </div>
                       )}
                       <ComposerEditor key={ws.id} ref={textarea}
+                        workspaceId={ws.id} filesAvailable={ws.toolsAvailable}
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}

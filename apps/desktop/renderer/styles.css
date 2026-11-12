@@ -954,6 +954,16 @@ kbd {
   padding: 0;
 }
 .composer-editor-wrap { position: relative; }
+.file-mentions { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; z-index: 20; background: #202020; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px #0005; padding: 5px; }
+.file-mentions [role="listbox"] { max-height: min(300px, 35vh); overflow-y: auto; overscroll-behavior: contain; }
+.file-mentions [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 8px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--text); text-align: left; }
+.file-mentions [role="option"][aria-selected="true"] { background: #ffffff0d; }
+.file-mentions svg { flex-shrink: 0; color: var(--accent); }
+.file-mention-name { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-mention-path { min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-mentions p { margin: 8px 10px; color: var(--muted); font-size: 13px; }
+.file-mentions p button { color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
+.file-mentions .file-mentions-hint { font-size: 11px; }
 .composer-editor {
   width: 100%;
   overflow-y: auto;
