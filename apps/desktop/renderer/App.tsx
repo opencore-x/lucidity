@@ -8,6 +8,7 @@ import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
+import { useWorkbenchError } from './useWorkbenchError';
 import { MAX_COMPOSER_IMAGES, prepareComposerImage, type ComposerImage } from './composerImages';
 import { ChatActivity } from './ChatActivity';
 import { ChatAurora } from './ChatAurora';
@@ -243,7 +244,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
-  const [error, setError] = useState('');
+  const [error, setError, updateErrorConnection] = useWorkbenchError();
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [view, setView] = useState<'files' | 'changes' | 'search'>('files');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
@@ -371,9 +372,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       return;
     }
     let windowStateChanged = false;
+    let connectionChanged = false;
+    let active = true;
     const unsubscribe = api.subscribe((event) => {
       if (event.type === 'windowState') { windowStateChanged = true; setFullscreen(event.fullscreen); }
-      if (event.type === 'connection' && event.connection.auth !== 'signed-in') clearFileResources();
+      if (event.type === 'connection') {
+        connectionChanged = true;
+        updateErrorConnection(event.connection);
+        if (event.connection.auth !== 'signed-in') clearFileResources();
+      }
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
       if (event.type === 'hostError') setError(event.message);
       if (event.type === 'prepareClose')
@@ -391,6 +398,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           }
         })();
     });
+    void api.request('connection', undefined).then(connection => {
+      if (active && !connectionChanged) updateErrorConnection(connection);
+    }).catch(() => {});
     void api.request('windowState', undefined).then(state => {
       if (!windowStateChanged) setFullscreen(state.fullscreen);
     }).catch(() => {});
@@ -400,7 +410,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       setSnapshot(state);
       setReady(true);
     });
-    return () => { windowStateChanged = true; unsubscribe(); };
+    return () => { active = false; windowStateChanged = true; unsubscribe(); };
   }, []);
   useEffect(() => {
     if (!ready || !snapshot?.workspaces.length || navigationRestored.current) return;
