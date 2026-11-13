@@ -1,4 +1,5 @@
 import { DAEMON_UPDATE_PROTOCOL, ComputerClientSchema, computerClientCompatibility,
+  DoctorRelayRequestSchema, DOCTOR_SHELL_FEATURES, type DoctorRelayRequest, type DoctorProgress,
   type ComputerClient, type DeviceCompatibility, type DaemonRelease, type DaemonUpdateStatus } from '@lucidity/shared';
 import { UpdateJournal } from './journal.js';
 import type { RuntimeHost } from './processHost.js';
@@ -21,10 +22,78 @@ export class UpdateService {
     fetchCatalog: (signal: AbortSignal) => Promise<string>;
     prepare: (release: DaemonRelease, signal: AbortSignal) => Promise<void>;
     now?: () => number;
+    binding?: () => { accountId: string; computerId: string } | undefined;
+    liveCapabilities?: () => { computerId: string; features: readonly string[] } | undefined;
     onStatus?: (status: DaemonUpdateStatus) => void;
   }) {}
 
+  private repairs(): DoctorProgress[] {
+    const binding = this.options.binding?.();
+    return binding ? this.options.journal.read().doctor.filter(entry =>
+      entry.accountId === binding.accountId && entry.computerId === binding.computerId) : [];
+  }
+
+  doctorStates(): DoctorProgress[] { return this.repairs(); }
+
+  private environment() {
+    return { ...this.options.environment(), ...(this.repairs().some(entry => entry.phase !== 'needs_action')
+      ? { requiredFeatures: DOCTOR_SHELL_FEATURES } : {}) };
+  }
+
+  receiveDoctor(input: DoctorRelayRequest): Promise<void> {
+    if (this.stopping) return Promise.resolve();
+    const request = DoctorRelayRequestSchema.parse(input), binding = this.options.binding?.();
+    if (!binding || request.accountId !== binding.accountId || request.computerId !== binding.computerId)
+      return Promise.reject(new Error('Repair does not match this paired computer'));
+    // Enrollment uses the same authenticated build report as normal update checks.
+    if (this.observed.size >= 256 && !this.observed.has(JSON.stringify({ deviceId: request.deviceId, releaseId: request.releaseId })))
+      return Promise.reject(new Error('Too many observed device releases'));
+    const old = this.options.journal.read().doctor.find(entry => entry.id === request.id);
+    this.options.journal.saveDoctor({ ...request, phase: old?.phase ?? 'preparing', ...(old?.problem ? { problem: old.problem } : {}) });
+    this.observed.set(JSON.stringify({ deviceId: request.deviceId, releaseId: request.releaseId }),
+      { deviceId: request.deviceId, releaseId: request.releaseId });
+    this.enrollKnownClients();
+    const state = this.options.journal.read();
+    if (state.policy?.schema !== 2 || !state.policy.clients.some(entry => entry.id === request.releaseId && entry.supported) ||
+      !state.clients.some(entry => entry.deviceId === request.deviceId && entry.releaseId === request.releaseId)) {
+      this.options.journal.saveDoctor({ ...request, phase: 'needs_action', problem: 'unknown_client' });
+      if (this.lastStatus) this.emit(this.lastStatus);
+      return Promise.resolve();
+    }
+    if (old?.phase === 'ready') {
+      if (this.lastStatus) this.emit(this.lastStatus);
+      return Promise.resolve();
+    }
+    // New signed metadata or restored permissions can resolve a previous blocker.
+    // Recheck the same immutable intent; never require a replacement command ID.
+    if (old?.phase === 'needs_action') this.options.journal.saveDoctor({ ...request, phase: 'preparing' });
+    return this.pending ? this.pending.catch(() => {}).then(() => this.poll()) : this.poll();
+  }
+
+  private progress(status: DaemonUpdateStatus) {
+    const state = this.options.journal.read();
+    for (const repair of this.repairs().filter(entry => entry.phase !== 'needs_action' || status.phase === 'rolled_back')) {
+      let phase: DoctorProgress['phase'] = 'preparing', problem: DoctorProgress['problem'];
+      if (['waiting_for_work', 'restarting', 'verifying'].includes(status.phase))
+        phase = status.phase as DoctorProgress['phase'];
+      else if (status.phase === 'rolled_back') { phase = 'needs_action'; problem = 'startup'; }
+      else if (status.phase === 'blocked') { phase = status.problem === 'network' ? 'preparing' : 'needs_action'; problem = status.problem === 'verification' ? 'verification' : status.problem === 'network' ? 'network' : 'no_release'; }
+      else if (status.phase === 'current') {
+        const device = state.policy?.schema === 2 ? computerClientCompatibility(state.policy, state.current.version, state.clients)
+          .find(entry => entry.deviceId === repair.deviceId && entry.releaseId === repair.releaseId) : undefined;
+        const declared = state.policy?.schema === 2 && state.policy.daemons.find(entry => entry.artifact.version === state.current.version);
+        const live = this.options.liveCapabilities?.();
+        if (device?.state !== 'ready') { phase = 'needs_action'; problem = 'unknown_client'; }
+        else if (!declared || !DOCTOR_SHELL_FEATURES.every(feature => declared.features.includes(feature))) { phase = 'needs_action'; problem = 'no_release'; }
+        else if (!live || live.computerId !== repair.computerId || !DOCTOR_SHELL_FEATURES.every(feature => live.features.includes(feature))) { phase = 'needs_action'; problem = 'live_capability'; }
+        else phase = 'ready';
+      }
+      this.options.journal.saveDoctor({ ...repair, phase, problem });
+    }
+  }
+
   private emit = (status: DaemonUpdateStatus) => {
+    this.progress(status);
     this.lastStatus = status;
     try { this.options.onStatus?.(status); } catch {}
   };
@@ -71,7 +140,7 @@ export class UpdateService {
   private status(phase: DaemonUpdateStatus['phase'], problem?: DaemonUpdateStatus['problem'], target?: string) {
     const { journal } = this.options;
     let required = !journal.allowNewWork();
-    try { required = journal.decision(this.options.environment(), this.options.now?.()).required; } catch {}
+    try { required = journal.decision(this.environment(), this.options.now?.()).required; } catch {}
     this.emit({ protocol: DAEMON_UPDATE_PROTOCOL, installedVersion: journal.read().current.version,
       phase, required, ...(problem ? { problem } : {}), ...(target ? { targetVersion: target } : {}) });
   }
@@ -84,7 +153,8 @@ export class UpdateService {
   }
 
   private async cycle(): Promise<void> {
-    const { journal, host, keys, environment, now, prepare } = this.options;
+    const { journal, host, keys, now, prepare } = this.options;
+    const environment = () => this.environment();
     this.status('checking');
     let policyError: unknown;
     let fetched = false;
@@ -100,7 +170,15 @@ export class UpdateService {
       accepted = true;
     } catch (error) { policyError = error; }
     if (this.stopping) return;
-    const supervisor = new UpdateSupervisor(journal, host, { environment: environment(), now, onStatus: this.emit });
+    const verifiedEnvironment = environment();
+    const supervisor = new UpdateSupervisor(journal, host, { environment: verifiedEnvironment, now, onStatus: this.emit,
+      verifyCandidate: () => {
+        if (!verifiedEnvironment.requiredFeatures?.length) return;
+        const live = this.options.liveCapabilities?.(), binding = this.options.binding?.();
+        if (!live || !binding || live.computerId !== binding.computerId || !DOCTOR_SHELL_FEATURES.every(feature => live.features.includes(feature)))
+          throw new Error('Candidate did not prove live capability and computer identity');
+      },
+    });
     if (!host.ready || (journal.read().pending && journal.read().pending!.phase !== 'staged')) await supervisor.boot();
     if (this.stopping) return;
     if (journal.read().pending?.phase === 'staged') journal.discardStaged();

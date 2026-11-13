@@ -46,7 +46,9 @@ function fixture(t: TestContext, policy = catalog) {
       events.push('stop'); this.hasProcess = false; this.ready = false;
     },
   };
-  const options = { journal, host, keys, environment: () => environment, now: () => now,
+  const options = { journal, host, keys,
+    binding: (): { accountId: string; computerId: string } | undefined => ({ accountId: 'account', computerId: 'computer' }),
+    liveCapabilities: () => ({ computerId: 'computer', features: ['shell-commands', 'shell-receipts'] }), environment: () => environment, now: () => now,
     fetchCatalog: async (_signal: AbortSignal) => signed(policy),
     prepare: async (release: DaemonRelease, _signal: AbortSignal) => { events.push(`prepare:${release.version}`); },
   };
@@ -172,4 +174,95 @@ test('a newly connected device invalidates an incompatible download and receives
   assert.equal(f.journal.read().current.version, '0.9.5');
   assert.equal(f.journal.decision(environment, now).reason, 'compatibility_conflict');
   assert.equal(f.service.deviceStates().find((device) => device.deviceId === 'ipad')?.state, 'ready');
+});
+
+const repair = { type: 'doctor_ensure' as const, protocol: 1 as const, id: '01900000-0000-7000-8000-000000000001',
+  accountId: 'account', computerId: 'computer', deviceId: 'iphone', releaseId: 'ios-new', capability: 'shell-commands' as const };
+const doctorCatalog: ReleaseCatalog = { ...catalog,
+  clients: catalog.clients.map(entry => ({ ...entry, recommendedDaemon: '0.9.5' })),
+  daemons: catalog.daemons.map((entry, i) => ({ ...entry, features: i ? ['shell-commands', 'shell-receipts'] : ['ask'] })),
+};
+
+test('Doctor coalesces missing-capability recovery, waits for work, and persists verified progress', async t => {
+  const f = fixture(t, doctorCatalog), finish = f.gate.enter();
+  const pending = f.service.receiveDoctor(repair);
+  const duplicate = f.service.receiveDoctor(repair);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.service.doctorStates()[0]?.phase, 'waiting_for_work');
+  assert.equal(f.gate.accepting, false);
+  assert.equal(f.events.includes('stop'), false);
+  finish(); await pending; await duplicate;
+  assert.equal(f.service.doctorStates()[0]?.phase, 'ready');
+  assert.equal(f.journal.read().doctor[0]?.id, repair.id);
+  assert.equal(f.events.filter(event => event === 'prepare:0.10.0').length, 1);
+  assert.equal(f.events.filter(event => event === 'start:0.10.0').length, 1);
+});
+
+test('Doctor rejects identity changes and unknown builds without preparing anything', async t => {
+  const f = fixture(t, doctorCatalog);
+  for (const bad of [{ ...repair, computerId: 'wrong' }, { ...repair, accountId: 'wrong' }])
+    await assert.rejects(f.service.receiveDoctor(bad), /paired computer/);
+  await f.service.receiveDoctor({ ...repair, releaseId: 'unpublished' });
+  assert.equal(f.service.doctorStates()[0]?.problem, 'unknown_client');
+  assert.equal(f.events.some(event => event.startsWith('prepare:')), false);
+});
+
+test('Doctor keeps intents pending offline, rejects untrusted catalogs and reports no compatible release', async t => {
+  const f = fixture(t, doctorCatalog);
+  f.options.fetchCatalog = async () => { throw new Error('offline'); };
+  await assert.rejects(f.service.receiveDoctor(repair), /offline/);
+  assert.equal(f.service.doctorStates()[0]?.phase, 'preparing');
+  assert.equal(f.service.doctorStates()[0]?.problem, 'network');
+  f.options.fetchCatalog = async () => '{}';
+  await assert.rejects(f.service.poll());
+  assert.equal(f.service.doctorStates()[0]?.problem, 'verification');
+  assert.equal(f.events.some(event => event.startsWith('prepare:')), false);
+  const g = fixture(t, { ...doctorCatalog, daemons: catalog.daemons });
+  await g.service.receiveDoctor(repair);
+  assert.equal(g.service.doctorStates()[0]?.problem, 'no_release');
+});
+
+test('Doctor requires actual live capabilities and reports rollback without replaying work', async t => {
+  const f = fixture(t, doctorCatalog);
+  f.options.liveCapabilities = () => ({ computerId: 'wrong-computer', features: ['shell-commands', 'shell-receipts'] });
+  await f.service.receiveDoctor(repair);
+  assert.equal(f.service.doctorStates()[0]?.phase, 'needs_action');
+  assert.equal(f.service.doctorStates()[0]?.problem, 'startup');
+  assert.equal(f.journal.read().current.version, '0.9.5');
+  const g = fixture(t, doctorCatalog), start = g.host.start.bind(g.host);
+  g.host.start = async version => { if (version === '0.10.0') throw new Error('failed startup'); await start(version); };
+  await g.service.receiveDoctor(repair);
+  assert.equal(g.journal.read().current.version, '0.9.5');
+  assert.equal(g.service.doctorStates()[0]?.problem, 'startup');
+});
+
+test('saved Doctor requirements survive supervisor recreation before the requesting device reconnects', async t => {
+  const f = fixture(t, doctorCatalog);
+  f.journal.recordClient({ deviceId: repair.deviceId, releaseId: repair.releaseId });
+  f.journal.saveDoctor({ ...repair, phase: 'preparing' });
+  const recreated = new UpdateService(f.options);
+  await recreated.poll();
+  assert.equal(f.journal.read().current.version, '0.10.0');
+  assert.equal(recreated.doctorStates()[0]?.phase, 'ready');
+});
+
+test('Doctor retries a blocked repair with the same ID when a compatible release is published', async t => {
+  const policy = { ...doctorCatalog, daemons: catalog.daemons }, f = fixture(t, policy);
+  await f.service.receiveDoctor(repair);
+  assert.equal(f.service.doctorStates()[0]?.problem, 'no_release');
+  f.options.fetchCatalog = async () => signed({ ...policy, sequence: 2,
+    daemons: [...policy.daemons, { ...doctorCatalog.daemons[1]!, artifact: artifact('0.11.0') }] });
+  await f.service.receiveDoctor(repair);
+  assert.equal(f.service.doctorStates()[0]?.phase, 'ready');
+  assert.equal(f.journal.read().current.version, '0.11.0');
+  assert.equal(f.journal.read().doctor.length, 1);
+  assert.equal(f.journal.read().doctor[0]?.id, repair.id);
+});
+
+test('Doctor cannot skip candidate verification when the authenticated binding disconnects during startup', async t => {
+  const f = fixture(t, doctorCatalog), start = f.host.start.bind(f.host);
+  f.host.start = async version => { await start(version); f.options.binding = () => undefined; };
+  await f.service.receiveDoctor(repair);
+  assert.equal(f.journal.read().current.version, '0.9.5');
+  assert.ok(f.journal.read().failedVersions.includes('0.10.0'));
 });

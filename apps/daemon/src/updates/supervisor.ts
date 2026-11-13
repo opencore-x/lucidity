@@ -10,6 +10,7 @@ export class UpdateSupervisor {
   constructor(private readonly journal: UpdateJournal, private readonly host: RuntimeHost, private readonly options: {
     environment: Environment;
     now?: () => number;
+    verifyCandidate?: () => void;
     onStatus?: (status: DaemonUpdateStatus) => void;
   }) {}
 
@@ -71,6 +72,7 @@ export class UpdateSupervisor {
         this.status('verifying');
         const version = this.journal.read().current.version;
         await this.host.start(version);
+        this.options.verifyCandidate?.();
         this.journal.commitHealthy(version);
       } catch (error) {
         try { await this.rollback(); }
