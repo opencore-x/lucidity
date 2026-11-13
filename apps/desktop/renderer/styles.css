@@ -2160,3 +2160,5 @@ kbd {
 .announcement-recipient > span { min-width: 0; }
 .announcement-recipient strong { display: block; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .announcement-recipient small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+
+.announcement-status { color: var(--muted); font-size: 12px; line-height: 1.5; }

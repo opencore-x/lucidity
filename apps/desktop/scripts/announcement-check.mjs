@@ -19,7 +19,7 @@ window.fixtureDelivered=(id,requestId)=>setWorkspaces(current=>current.map(w=>w.
 return <><aside style={{width:280}}><RepositorySidebar workspaces={workspaces} selected="interrupted" collapsed={{}} repositoryOrder={[]} worktreeOrder={{}} archiving={new Set()} onReorder={()=>{}} onToggle={()=>{}} onSelect={()=>{}} onNew={()=>{}} onBrowse={()=>{}} onClose={()=>{}} onArchive={()=>{}} onAnnounce={()=>setOpen(true)}/></aside><AnnouncementDialog open={open} workspaces={workspaces} onClose={()=>setOpen(false)}/></>}
 createRoot(document.getElementById('root')).render(<Fixture/>);`, resolveDir: new URL('../', import.meta.url).pathname, loader: 'tsx' }, bundle: true, jsx: 'automatic', outfile: new URL('fixture.js', output).pathname, loader: { '.woff2': 'dataurl', '.ttf': 'dataurl' } });
 const bridge = `window.sent=[];window.pending=[];window.lucidityCode={request:async(method,input)=>{
-if(method==='announcementTargets')return {workspaces:window.fixtureTargets(),errors:{unavailable:'Computer could not read this conversation'}};
+if(method==='announcementTargets'){if(!window.targetsReady)await new Promise(resolve=>window.finishTargets=()=>{window.targetsReady=true;resolve()});return {workspaces:window.fixtureTargets(),errors:{unavailable:'Computer could not read this conversation'}};}
 if(method==='sendAnnouncement'){window.sent.push(input);return new Promise((resolve,reject)=>window.pending.push({resolve,reject,input}));}
 throw Error('Unexpected request '+method);}};`;
 const server = createServer(async (req,res) => {
@@ -45,9 +45,22 @@ try {
   await call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}`});
   await until(()=>evaluate(`!!document.querySelector('[aria-label="Announce to agents"]')`));
   await evaluate(`document.querySelector('[aria-label="Announce to agents"]').focus();document.activeElement.click()`);
-  await until(()=>evaluate(`document.querySelectorAll('.announcement-recipient').length===4`));
+  await until(()=>evaluate(`!!window.finishTargets`));
   assert.equal(await evaluate(`document.activeElement.tagName`),'TEXTAREA');
-  assert.equal((await checked()).length,0);
+  assert.equal(await evaluate(`document.querySelector('.announcement-status').textContent`),'Loading agents…');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.announcement-status')).fontSize`),'12px');
+  assert.equal(await evaluate(`document.querySelector('button[type="submit"]').disabled`),true);
+  await evaluate('window.finishTargets()');
+  await until(()=>evaluate(`document.querySelector('.announcement-status').textContent.includes('All 3 agents')`));
+  assert.equal(await evaluate(`!!document.querySelector('.announcement-recipients')`),false);
+  assert.equal(await evaluate(`!!document.querySelector('.announcement-tools')`),false);
+  assert.match(await evaluate(`document.querySelector('textarea').placeholder`),/outage.*interrupted/);
+  assert.equal(await evaluate(`document.querySelector('textarea').value`),'','placeholder never sends itself');
+  assert.equal(await evaluate(`document.querySelector('button[type="submit"]').disabled`),true);
+  await call('Emulation.setDeviceMetricsOverride',{width:900,height:820,deviceScaleFactor:1,mobile:false});
+  const shot=await call('Page.captureScreenshot',{format:'png'});await writeFile(new URL('announcements.png',output),Buffer.from(shot.data,'base64'));
+  await click('Choose agents');
+  assert.equal((await checked()).length,3);
   await click('Resume interrupted work');
   assert.deepEqual(await checked(),['lucidity / Worktree 11']);
   assert.match(await evaluate(`document.querySelector('textarea').value`),/no new permissions/);
@@ -57,11 +70,11 @@ try {
     assert.equal(layout.overflow,false);assert.equal(layout.row,'row');
   }
   await call('Emulation.setDeviceMetricsOverride',{width:900,height:820,deviceScaleFactor:1,mobile:false});
-  const shot=await call('Page.captureScreenshot',{format:'png'});await writeFile(new URL('announcements.png',output),Buffer.from(shot.data,'base64'));
   await click('Active');assert.deepEqual(await checked(),['lucidity / Worktree 12']);
-  await click('All');assert.equal((await checked()).length,3);
+  await click('All');assert.equal(await evaluate(`!!document.querySelector('.announcement-recipients')`),false);
+  await click('Choose agents');assert.equal((await checked()).length,3);
   await click('None');assert.equal((await checked()).length,0);
-  await click('All');
+  await click('All');await click('Choose agents');
   await evaluate(`document.querySelector('.announcement-recipient:nth-child(3) input').click()`);
   await evaluate(`const f=document.querySelector('form');f.requestSubmit();f.requestSubmit();`);
   await until(()=>evaluate('window.sent.length===2'));
@@ -77,9 +90,12 @@ try {
   await evaluate(`document.activeElement.click()`);
   await until(()=>evaluate(`document.querySelector('.announcement-recipients')?.textContent.includes('Check this conversation')`));
   assert.equal(await evaluate('window.sent.length'),2,'reopening does not resend');
-  await click('New announcement');assert.equal((await checked()).length,0);
+  await click('New announcement');
+  assert.equal(await evaluate(`!!document.querySelector('.announcement-recipients')`),false);
+  assert.match(await evaluate(`document.querySelector('.announcement-status').textContent`),/All 3 agents/);
+  await click('Choose agents');assert.equal((await checked()).length,3);
   assert.equal(await evaluate(`document.querySelector('textarea').value`),'');
-  console.log('Announcement selection, preset, partial failure, receipt display, duplicate prevention, keyboard and narrow layout passed');
+  console.log('Announcement default-all, collapsed recipients, loading, placeholder, selection, preset, partial failure, receipt display, duplicate prevention, keyboard and narrow layout passed');
 } finally {
   socket?.close();child.kill();server.close();await new Promise(r=>child.once('exit',r));await rm(profile,{recursive:true,force:true});
 }
