@@ -43,7 +43,7 @@ export class AgentMessages {
       throw new Error('Main checkout coding is disabled on this computer.');
   }
 
-  async command(input: unknown): Promise<Record<string, unknown>> {
+  async command(input: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const command = AgentMessageCommandSchema.parse(input);
     const source = this.resolve(command.sourceId);
     if (command.action === 'list') {
@@ -53,6 +53,11 @@ export class AgentMessages {
         agents: agents.slice(command.offset, command.offset + command.limit).map(({ revision, lastRequestId, ...agent }) => agent),
         ...(command.offset + command.limit < agents.length ? { nextOffset: command.offset + command.limit } : {}),
         coverage: 'Existing accessible Code conversations on this computer. Archived, cleared, unavailable and unstarted conversations are excluded.' };
+    }
+    if (command.action === 'await') {
+      this.read(source.id, command.requestId, command.offset); // Authorize before subscribing.
+      await this.wait(command.requestId, command.timeoutMs, signal);
+      return this.read(source.id, command.requestId, command.offset); // Recheck ownership after waiting.
     }
     if (command.action === 'read') return this.read(command.sourceId, command.requestId, command.offset);
     const target = this.resolve(command.targetId);
@@ -83,6 +88,23 @@ export class AgentMessages {
     this.validate(request);
     this.deps.enqueue(request);
     return this.read(source.id, request.id, 0);
+  }
+
+  private async wait(requestId: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    if (this.deps.store.status(requestId).terminated || !timeoutMs) return;
+    await new Promise<void>((resolve) => {
+      const finish = () => { clearTimeout(timer); off(); signal?.removeEventListener('abort', abort); resolve(); };
+      const abort = () => { finish(); };
+      const timer = setTimeout(finish, timeoutMs);
+      const off = this.deps.store.subscribe(requestId, () => {
+        if (this.deps.store.status(requestId).terminated) finish();
+      });
+      signal?.addEventListener('abort', abort, { once: true });
+      // A completed request is also returned after reconnect or daemon restart.
+      if (this.deps.store.status(requestId).terminated || signal?.aborted) finish();
+    });
+    signal?.throwIfAborted();
   }
 
   private read(sourceId: string, requestId: string, offset: number) {

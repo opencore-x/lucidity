@@ -145,3 +145,34 @@ test('worktree identities stay distinct and archived, deleted or cleared targets
   await f.registry.command({ action: 'clear-history', repoId: 'two/app', checkout: true, revision: '0' }, uuidv7());
   await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId }), /unavailable/);
 });
+
+test('await wakes on durable completion, catches up after reconnect and never starts another turn', async t => {
+  const f = fixture(t); await f.admission.pause(); await f.service.command(f.send);
+  const command = { action: 'await', sourceId: f.ids[0], requestId: f.send.requestId, timeoutMs: 1000 };
+  let settled = false;
+  const pending = f.service.command(command).then(value => { settled = true; return value; });
+  await new Promise(resolve => setTimeout(resolve, 15)); assert.equal(settled, false);
+  f.admission.resume();
+  const reply = await pending as any;
+  assert.equal(reply.status, 'done'); assert.equal(reply.reply.length, 12000);
+  f.stop(); f.start();
+  assert.deepEqual(await f.service.command(command), reply);
+  assert.equal(f.calls.length, 1);
+});
+
+test('await timeout, cancellation, failure and access revocation retain truthful receipts', async t => {
+  const f = fixture(t); await f.admission.pause(); await f.service.command(f.send);
+  const command = { action: 'await', sourceId: f.ids[0], requestId: f.send.requestId, timeoutMs: 10 };
+  assert.equal((await f.service.command(command)).status, 'queued');
+  await assert.rejects(f.service.command({ ...command, sourceId: f.ids[2] }), /unavailable/);
+  const controller = new AbortController();
+  const abandoned = f.service.command({ ...command, timeoutMs: 1000 }, controller.signal);
+  controller.abort(); await assert.rejects(abandoned, /abort/i);
+  assert.equal(f.logs.runtime.status(f.send.requestId).terminated, false);
+  const waiting = f.service.command({ ...command, timeoutMs: 1000 });
+  f.logs.append(f.send.requestId, { type: 'error', message: 'fixture failure', code: 'fixture' });
+  assert.equal((await waiting).error, 'fixture failure');
+  assert.equal((await f.service.command(command)).status, 'error');
+  f.setAccount('new owner'); await assert.rejects(f.service.command(command), /unavailable/);
+  assert.equal(f.calls.length, 0);
+});
