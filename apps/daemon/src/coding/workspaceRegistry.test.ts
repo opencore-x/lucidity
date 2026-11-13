@@ -59,11 +59,11 @@ test('descriptive worktrees retain distinct compact names across restart and leg
   } finally { f.close(); }
 });
 
-test('default titles use the first successful exchange once, survive restart and preserve custom names', async () => {
+test('default titles wait for three exchanges, survive restart and preserve custom names', async () => {
   const f = fixture();
-  const exchanges: Array<{ prompt: string; reply: string }> = [];
+  const exchanges: Parameters<TitleGenerator>[0][] = [];
   let fail = true;
-  const generate = async (exchange: { prompt: string; reply: string }) => {
+  const generate: TitleGenerator = async exchange => {
     exchanges.push(exchange);
     if (fail) throw new Error('Offline');
     return 'Repair message delivery';
@@ -81,8 +81,13 @@ test('default titles use the first successful exchange once, survive restart and
     complete(worker.workerId, 'Failed attempt', 'error');
     await registry.drainTitles();
     assert.equal(exchanges.length, 0);
-    const first = complete(worker.workerId, 'Fix message delivery');
-    registry.refreshOverview(first); // Duplicate terminal delivery shares generation.
+    complete(worker.workerId, 'hi');
+    complete(worker.workerId, '/clear');
+    complete(worker.workerId, 'Fix message delivery');
+    await registry.drainTitles();
+    assert.equal(exchanges.length, 0);
+    const third = complete(worker.workerId, 'Verify the delivery fix');
+    registry.refreshOverview(third); // Duplicate terminal delivery shares generation.
     await registry.drainTitles();
     assert.equal(exchanges.length, 1);
     assert.equal(registry.list()[0]!.title, worker.shortName);
@@ -94,15 +99,76 @@ test('default titles use the first successful exchange once, survive restart and
     complete(worker.workerId, 'Completely different task');
     await registry.drainTitles();
     assert.equal(exchanges.length, 2);
-    assert.ok(exchanges.every(e => e.prompt === 'Fix message delivery' && e.reply === 'Delivery repaired.'));
+    assert.ok(exchanges.every(e => e.prompt === 'Verify the delivery fix' && e.reply === 'Delivery repaired.'));
+    assert.deepEqual(exchanges[0]?.conversation?.filter(entry => entry.role === 'user').map(entry => entry.text), ['hi', 'Fix message delivery', 'Verify the delivery fix']);
     for (const title of ['Lucidity Doctor', 'Worktree 2']) {
       const custom = await registry.create('repo', uuidv7(), title);
       complete(custom.workerId, 'Rename this');
+      complete(custom.workerId, 'Rename this again');
+      complete(custom.workerId, 'Still rename this');
       await registry.drainTitles();
       assert.equal(registry.list().find(w => w.workerId === custom.workerId)!.title, title);
     }
     assert.equal(exchanges.length, 2);
   } finally { await registry.drainTitles(); f.close(); }
+});
+
+test('inconclusive naming waits for more context without regenerating on reads or restart', async () => {
+  const f = fixture();
+  const contexts: Parameters<TitleGenerator>[0][] = [];
+  const generate: TitleGenerator = async context => { contexts.push(context); return contexts.length === 1 ? null : 'Fix billing errors'; };
+  let registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, generate);
+  try {
+    const worker = await registry.create('repo', uuidv7());
+    const complete = async (prompt: string) => {
+      const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt, stream: true };
+      f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Reply' });
+      registry.refreshOverview(request); await registry.drainTitles();
+      return request;
+    };
+    await complete('hi'); await complete('hello');
+    const greeting = await complete('how are you');
+    assert.equal(contexts.length, 1);
+    assert.equal(registry.list()[0]?.title, worker.shortName);
+    registry.refreshOverview(greeting); await registry.drainTitles();
+    registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, generate);
+    await registry.drainTitles();
+    assert.equal(contexts.length, 1);
+    await complete('Investigate billing errors'); await complete('The balance API fails');
+    assert.equal(contexts.length, 1);
+    await complete('Fix stale errors after a successful request');
+    assert.equal(registry.list()[0]?.title, 'Fix billing errors');
+    assert.equal(contexts.length, 2);
+    assert.equal(contexts[1]?.conversation?.[0]?.text, 'Investigate billing errors');
+    await complete('Another task');
+    assert.equal(contexts.length, 2);
+  } finally { await registry.drainTitles(); f.close(); }
+});
+
+test('old automatic greeting names recover but manual and explicitly refreshed names stay fixed', async () => {
+  const f = fixture();
+  let calls = 0;
+  try {
+    const workers = [];
+    for (const source of ['generated', 'custom', 'refreshed'] as const) {
+      const worker = await f.registry.create('repo', uuidv7(), 'Initial Greeting');
+      workers.push(worker);
+      f.store.set('workers', worker.workerId, { ...f.store.get<object>('workers', worker.workerId),
+        titleSource: source === 'custom' ? 'custom' : 'generated', ...(source === 'refreshed' ? { titleRevision: 'explicit' } : {}) });
+      for (const prompt of ['hi', 'Investigate billing errors', 'Fix the stale failure']) {
+        const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt, stream: true };
+        f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Reply' });
+      }
+    }
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, async () => { calls++; return 'Fix billing errors'; });
+    await restarted.drainTitles();
+    assert.equal(calls, 1);
+    assert.deepEqual(workers.map(worker => restarted.list().find(item => item.workerId === worker.workerId)?.title),
+      ['Fix billing errors', 'Initial Greeting', 'Initial Greeting']);
+    const again = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, async () => { calls++; return 'Unexpected rename'; });
+    await again.drainTitles();
+    assert.equal(calls, 1);
+  } finally { f.close(); }
 });
 
 test('late title generation does not overwrite renamed or archived worktrees', async () => {
@@ -113,6 +179,10 @@ test('late title generation does not overwrite renamed or archived worktrees', a
   try {
     for (const change of [{ title: 'User chosen' }, { state: 'archived' }]) {
       const worker = await registry.create('repo', uuidv7());
+      for (let i = 0; i < 2; i++) {
+        const early = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'Discuss the fix', stream: true };
+        f.store.accept(early); f.store.append(early.id, { type: 'done', text: 'Discussed.' });
+      }
       const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'Fix it', stream: true };
       f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Fixed.' });
       registry.refreshOverview(request);

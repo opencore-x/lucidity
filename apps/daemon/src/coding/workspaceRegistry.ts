@@ -15,7 +15,7 @@ import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
 import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
-import type { TitleGenerator } from './workspaceTitle.js';
+import { isGreetingTitle, type TitleGenerator } from './workspaceTitle.js';
 
 function imageMetadata(input?: { images?: HarnessImage[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
@@ -42,7 +42,7 @@ export function nextPortBlock(taken: Array<number | undefined>): number {
   return port;
 }
 type ImportContext = { provider: 'claude' | 'codex'; transcript: string };
-type SavedWorker = WorkerWorkspace & { titleSource?: 'default' | 'custom' | 'generated'; titleRequestId?: string; titleRevision?: string; path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
+type SavedWorker = WorkerWorkspace & { titleSource?: 'default' | 'custom' | 'generated'; titleRequestId?: string; titleDeferredThrough?: string; titleRevision?: string; path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedOperation = WorktreeOperation & { force?: boolean };
 type CreationRequest = Extract<WorktreeLifecycleRequest, { action: 'create' }>;
 type SavedCreation = CreationRequest & { state: 'creating' | 'ready' | 'failed'; message?: string };
@@ -82,7 +82,8 @@ export class WorkspaceRegistry {
       if (creation.state === 'creating') this.store.set('agent-worktree-creations', creation.workerId,
         { ...creation, state: 'failed', message: 'The computer restarted during creation. Inspect the worktree before retrying setup.' });
     }
-    for (const worker of workers) if (worker.titleRequestId) this.nameWorktree(worker.workerId);
+    for (const worker of workers) if (worker.titleRequestId ||
+      (worker.titleSource === 'generated' && !worker.titleRevision && isGreetingTitle(worker.title))) this.nameWorktree(worker.workerId);
   }
 
   subscribe(listener: () => void): () => void {
@@ -251,7 +252,7 @@ export class WorkspaceRegistry {
   }
   private public(worker: SavedWorker): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____,
-      externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleRequestId: _titleRequestId, titleRevision: _titleRevision, ...row } = worker;
+      externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleRequestId: _titleRequestId, titleDeferredThrough: _titleDeferredThrough, titleRevision: _titleRevision, ...row } = worker;
     return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
       overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
@@ -354,24 +355,31 @@ export class WorkspaceRegistry {
     if (request.workerId) this.nameWorktree(request.workerId);
   }
 
-  /** Only the first successful exchange names a default worktree; failures can retry that same source. */
+  /** Wait for context, then name once. Inconclusive batches wait for three more exchanges. */
   private nameWorktree(workerId: string): void {
     const worker = this.store.get<SavedWorker>('workers', workerId);
     if (!this.generateTitle || this.titles.has(workerId) || !worker || worker.state !== 'ready' ||
-        (worker.titleSource && worker.titleSource !== 'default') || worker.title !== worker.shortName ||
+        !(((!worker.titleSource || worker.titleSource === 'default') && worker.title === worker.shortName) ||
+          (worker.titleSource === 'generated' && !worker.titleRevision && isGreetingTitle(worker.title))) ||
         this.store.get('memory-hidden-conversations', worker.conversationId)) return;
-    const first = this.store.completedText(worker.conversationId).find(run =>
-      run.outcome === 'done' && !run.queueAction && run.prompt?.trim() && run.text.trim());
-    if (!first || (worker.titleRequestId && worker.titleRequestId !== first.id)) return;
-    this.store.set('workers', workerId, { ...worker, titleRequestId: first.id });
+    const exchanges = this.store.completedText(worker.conversationId, worker.titleDeferredThrough).filter(run =>
+      run.outcome === 'done' && !run.queueAction && run.prompt?.trim() && !/^\s*\/[a-z-]+(?:\s|$)/i.test(run.prompt) && run.text.trim()).slice(0, 3);
+    if (exchanges.length < 3) return;
+    const last = exchanges[2]!;
+    this.store.set('workers', workerId, { ...worker, titleRequestId: last.id });
     const task = Promise.resolve().then(async () => {
-      const title = await this.generateTitle!({ prompt: first.prompt, reply: first.text });
+      const title = await this.generateTitle!({ prompt: last.prompt, reply: last.text,
+        conversation: exchanges.flatMap(run => [{ role: 'user', text: run.prompt }, { role: 'assistant', text: run.text }]) });
       const current = this.store.get<SavedWorker>('workers', workerId);
       if (!current || current.state !== 'ready' || current.title !== worker.title ||
-          current.titleSource === 'custom' || current.titleSource === 'generated' ||
+          current.titleRevision !== worker.titleRevision || current.titleSource === 'custom' ||
           this.store.get('memory-hidden-conversations', current.conversationId)) return;
-      this.save({ ...current, title, titleSource: 'generated', titleRequestId: undefined });
-    }).catch(() => { /* Keep the numbered label; retry the same exchange on the next completed turn or restart. */ })
+      if (!title) {
+        this.save({ ...current, title: current.shortName!, titleSource: 'default', titleRequestId: undefined, titleDeferredThrough: last.id });
+        return;
+      }
+      this.save({ ...current, title, titleSource: 'generated', titleRequestId: undefined, titleDeferredThrough: undefined });
+    }).catch(() => { /* Keep the label; retry the bounded batch on the next completed turn or restart. */ })
       .finally(() => { this.titles.delete(workerId); });
     this.titles.set(workerId, task);
   }
@@ -393,6 +401,7 @@ export class WorkspaceRegistry {
         activity: activity && { title: activity.title, summary: activity.summary },
         conversation: entries.slice(-6).map(({ role, text }) => ({ role, text })),
       } });
+      if (!title) throw new Error('A specific task is not clear yet. Its name was kept.');
       const current = this.store.get<SavedWorker>('workers', workerId);
       if (!current || current.state !== 'ready' || current.titleRevision !== worker.titleRevision ||
           this.pending(workerId) || this.archiving.has(workerId) || this.store.get('memory-hidden-conversations', current.conversationId))

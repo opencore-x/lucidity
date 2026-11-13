@@ -8,15 +8,26 @@ test('titles use bounded isolated evidence without tools and validate output', a
     assert.equal(input.noTools, true);
     assert.equal(input.isolateContext, true);
     assert.equal(input.effort, 'low');
-    assert.equal(JSON.parse(input.userPrompt).prompt.length, 6000);
-    assert.equal(JSON.parse(input.userPrompt).reply.length, 6000);
+    const conversation = JSON.parse(input.userPrompt).conversation;
+    assert.equal(conversation.length, 6);
+    assert.ok(conversation.every((entry: { text: string }) => entry.text.length === 2000));
     return { text: response };
   });
-  const exchange = { prompt: 'a'.repeat(9000), reply: 'b'.repeat(9000) };
+  const exchange = { prompt: '', reply: '', conversation: Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: 'a'.repeat(9000) })) };
   assert.equal(await generate(exchange), 'Repair message delivery');
   for (const title of ['', 'Worktree 42', 'a'.repeat(61), 'Two\nlines']) {
     response = JSON.stringify({ title });
     await assert.rejects(generate(exchange));
+  }
+});
+
+test('unclear tasks defer naming and automatic greeting titles are rejected', async () => {
+  for (const title of [null, 'Initial Greeting', 'Hello']) {
+    const generate = workspaceTitleGenerator(async input => {
+      assert.match(input.systemPrompt!, /If no specific task is clear/);
+      return { text: JSON.stringify({ title }) };
+    });
+    assert.equal(await generate({ prompt: 'hi', reply: 'hello' }), null);
   }
 });
 
