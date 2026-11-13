@@ -540,6 +540,34 @@ test('new worktrees use the paired computer sequence and preserve Main without r
   } finally { await f.close(); }
 });
 
+test('repository-scoped snapshots retain other repositories and their selected worktrees', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const main = d.current();
+    const other = d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')!;
+    await d.workbench.call('newTask', { workspaceId: main.id });
+    const retained = d.workbench.snapshot.activeId!;
+    await d.workbench.call('newTask', { workspaceId: other.id });
+    await d.workbench.call('activate', { workspaceId: retained });
+    const otherWorkers = f.workers.filter(w => w.repoId === 'unused');
+    f.workspaceUpdate({ workers: otherWorkers.map(w => ({ ...w, title: 'Renamed elsewhere' })),
+      scope: { repoIds: ['unused'], revision: 1 } });
+    await until(() => d.workbench.snapshot.workspaces.some(w => w.name === 'Renamed elsewhere'));
+    assert.equal(d.workbench.snapshot.activeId, retained);
+    assert.ok(d.workbench.snapshot.workspaces.some(w => w.id === retained));
+    // An authoritative empty list removes only worktrees in its own repository.
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['unused'], revision: 2 } });
+    await until(() => !d.workbench.snapshot.workspaces.some(w => w.repoId === 'unused' && w.isolated));
+    assert.ok(d.workbench.snapshot.workspaces.some(w => w.id === retained));
+    assert.equal(d.workbench.snapshot.activeId, retained);
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo', 'unused'], revision: 3 } });
+    await until(() => !d.workbench.snapshot.workspaces.some(w => w.isolated));
+    assert.equal(d.workbench.snapshot.activeId, main.id);
+  } finally { await f.close(); }
+});
+
 test('worktree preparation and archive updates drive only the affected conversation aurora', async () => {
   const f = await fixture(true);
   try {

@@ -550,13 +550,13 @@ export class RemoteWorkbench {
       const repo = this.repos.find((r) => r.id === worker.repoId);
       if (repo && worker.state !== 'archived') add(repo, worker);
     }
-    // Archive replies contain only one repository. Remove explicitly archived
-    // worktrees without treating the other repositories as deleted.
+    // Scoped replies are authoritative only for the repositories they name.
+    // Legacy replies without a scope can only remove explicitly archived worktrees.
     const archived = new Set(saved.workers.filter(worker => worker.state === 'archived')
       .map(worker => this.workspaceId(worker.repoId, worker.workerId)));
     const previous = this.activeId ? this.entries.get(this.activeId)?.workspace : undefined;
     for (const [id, entry] of this.entries) {
-      if (archived.has(id) || (saved.scope && !retained.has(id))) {
+      if (archived.has(id) || (saved.scope?.repoIds.includes(entry.workspace.repoId!) && !retained.has(id))) {
         for (const runId of entry.runs.keys()) { this.connection.client?.unwatchTurn(runId); this.watches.delete(runId); this.runOwners.delete(runId); }
         this.entries.delete(id);
       }
