@@ -189,6 +189,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   olderHistory: { input: { workspaceId: string }; output: Snapshot };
   newTask: { input: { workspaceId: string }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
+  renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };
   files: { input: { workspaceId: string }; output: FileIndex };
   read: { input: { workspaceId: string; path: string }; output: FileContent };
   imagePreview: { input: { workspaceId: string; path: string }; output: ImagePreview };

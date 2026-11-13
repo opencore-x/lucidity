@@ -42,6 +42,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
       workers.find(worker => worker.workerId === command.workerId).state = 'archived';
     }
     if (command.action === 'create') workers.push({ ...workers[0], workerId: command.workerId, repoId: command.repoId, title: 'Worktree 2', state: 'ready' });
+    if (command.action === 'rename') workers.find(worker => worker.workerId === command.workerId).title = command.title;
     return { kind: 'workspaces', snapshot: { workers: structuredClone(workers), openedCheckouts: repos } };
   }
   throw Error(`Unexpected fixture request: ${request.kind}`);
@@ -268,6 +269,38 @@ try {
   await until(() => evaluate(`!document.querySelector('[aria-label="Archive Agent-created worktree"]')`));
   await call('Emulation.setEmulatedMedia', {features: []});
   console.log('PASS: acknowledged archive falls out, agent creation expands the accordion without stealing focus, reduced motion stays still.');
+  workers[1].shortName = 'Worktree 2';
+  workers[1].title = 'Repair message delivery';
+  await workbench.refresh();
+  const namedRow = `[aria-label="Archive Repair message delivery"]`;
+  const namedText = `document.querySelector(${JSON.stringify(namedRow)}).closest('.workspace-row').querySelector('.worktree-descriptive-name')`;
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(namedRow)}))`));
+  await until(() => evaluate(`${namedText}?.classList.contains('is-typing')`));
+  assert.notEqual(await evaluate(`${namedText}.textContent`), 'Repair message delivery');
+  await until(() => evaluate(`${namedText}.textContent === 'Repair message delivery' && !${namedText}.classList.contains('is-typing')`));
+  await workbench.refresh();
+  assert.equal(await evaluate(`${namedText}.classList.contains('is-typing')`), false, 'snapshot refresh does not repeat typing');
+  const selectNamed = `.workspace-select[aria-label="Repair message delivery, Idle"]`;
+  await hover(selectNamed);
+  assert.notEqual(await evaluate(`getComputedStyle(${namedText}).display`), 'none', 'hover keeps the descriptive name');
+  await hover('.repository-heading');
+  workers[1].title = 'Worktree 2'; await workbench.refresh();
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Worktree 2"]'))`));
+  await call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+  workers[1].title = 'Repair message delivery'; await workbench.refresh();
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(namedRow)}))`));
+  assert.equal(await evaluate(`${namedText}.textContent`), 'Repair message delivery');
+  assert.equal(await evaluate(`${namedText}.classList.contains('is-typing')`), false);
+  workers[1].title = 'Worktree 2'; await workbench.refresh();
+  await call('Emulation.setEmulatedMedia', {features: []});
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Rename Worktree 2"]'))`));
+  await click('[aria-label="Rename Worktree 2"]');
+  await evaluate(`(()=>{const input=document.querySelector('.rename-worktree input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Custom worktree name');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await click('.rename-worktree button[type="submit"]');
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Custom worktree name"]')) && !document.querySelector('.rename-worktree')`));
+  assert.equal(workers[1].title, 'Custom worktree name');
+  workers[1].title = 'Worktree 2'; await workbench.refresh();
+  console.log('PASS: live names type in once; manual rename, refresh, hover and reduced motion preserve the correct label.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

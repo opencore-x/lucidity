@@ -1911,9 +1911,11 @@ kbd {
 .worktree-spinner { animation: worktree-spin 1s linear infinite; }
 @keyframes worktree-spin { to { transform: rotate(360deg); } }
 .worktree-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.worktree-short-name { display: none; }
-.workspace-select:is(:hover, :focus-visible) .has-short-name .worktree-descriptive-name { display: none; }
-.workspace-select:is(:hover, :focus-visible) .worktree-short-name { display: inline; }
+.worktree-descriptive-name.is-typing::after { content: ''; display: inline-block; height: 1em; margin-left: 2px; border-right: 1px solid currentColor; vertical-align: -0.1em; }
+.rename-worktree { padding: 16px; }
+.rename-worktree label { display: grid; gap: 8px; }
+.rename-worktree input { width: 100%; }
+.rename-worktree p { color: var(--muted); font-size: 13px; }
 .workspace-select > svg { color: var(--muted); }
 .modal .repository-search { display: flex; flex-direction: row; align-items: center; gap: 12px; margin: 14px 16px; color: var(--muted); }
 .repository-search input { flex: 1; width: 0; }

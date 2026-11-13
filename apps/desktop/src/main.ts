@@ -92,6 +92,7 @@ const rendererMethods = new Set([
   'olderHistory',
   'newTask',
   'archiveWorkspace',
+  'renameWorkspace',
   'files',
   'read',
   'imagePreview',

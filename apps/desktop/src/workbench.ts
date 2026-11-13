@@ -793,6 +793,12 @@ export class RemoteWorkbench {
       return result.messageImage;
     }
     else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files); }
+    else if (method === 'renameWorkspace') {
+      this.requireControl();
+      if (!entry.workspace.isolated) throw new Error('Main keeps its name.');
+      if (typeof args.title !== 'string') throw new Error('Enter a worktree name.');
+      this.applyList(await this.command({ action: 'rename', ...this.scope(entry), title: args.title }));
+    }
     else if (method === 'archiveWorkspace') {
       this.requireControl();
       if (this.hasDelivery(entry)) throw new Error('Wait for your message to reach the computer before archiving.');

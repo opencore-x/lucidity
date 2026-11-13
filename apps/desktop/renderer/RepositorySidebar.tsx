@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Pencil, Plus, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
 import { workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
 import { RepositoryAvatar } from './RepositoryAvatar';
 import { useWorkspaceMotion } from './useWorkspaceMotion';
+import { WorktreeTitle } from './WorktreeTitle';
+import { api, errorText } from './api';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -22,6 +24,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
   onNew: (workspace: Workspace) => void; onBrowse: () => void;
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
 }) {
+  const [renaming, setRenaming] = useState<Workspace>();
   const rows = useWorkspaceMotion(workspaces);
   const motion = new Map(rows.map(row => [row.workspace.id, row.phase]));
   const known = useRef<Set<string> | null>(workspaces.length ? new Set(workspaces.map(workspace => workspace.id)) : null);
@@ -86,12 +89,11 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
                   aria-current={item.id === selected ? 'page' : undefined}
                   onClick={() => onSelect(item)}>
                   <GitBranch size={14} aria-hidden="true" />
-                  <span className={`worktree-title ${item.shortName && item.shortName !== worktreeName(item) ? 'has-short-name' : ''}`}>
-                    <span className="worktree-descriptive-name">{worktreeName(item)}</span>
-                    {item.shortName && item.shortName !== worktreeName(item) && <span className="worktree-short-name" aria-hidden="true">{item.shortName}</span>}
-                  </span>
+                  <WorktreeTitle name={worktreeName(item)} />
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
+                  {item.isolated && <IconButton label={`Rename ${worktreeName(item)}`} disabled={!item.canArchive || pending}
+                    onClick={() => setRenaming(item)}><Pencil size={14} /></IconButton>}
                   {item.isolated
                     ? <IconButton label={`Archive ${worktreeName(item)}`} disabled={!item.canArchive || pending}
                         title={archiving.has(item.id) ? 'Archiving worktree…' : !item.canArchive ? item.composerNotice || 'Connect and use on this device to archive.' : `Archive ${worktreeName(item)}`}
@@ -106,7 +108,31 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
       })}
       {!groups.length && <div className="sidebar-empty">Open a repository to start, or resume saved work from your paired computer.</div>}
     </nav>
+    {renaming && <RenameWorktree key={renaming.id} workspace={renaming} onClose={() => setRenaming(undefined)} />}
   </>;
+}
+
+function RenameWorktree({ workspace, onClose }: { workspace: Workspace; onClose: () => void }) {
+  const [title, setTitle] = useState(worktreeName(workspace));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  return <Modal title="Rename worktree" onClose={onClose} initialFocus={input}>
+    <form className="rename-worktree" onSubmit={async event => {
+      event.preventDefault(); if (busy || !title.trim()) return;
+      setBusy(true); setError('');
+      try { await api.request('renameWorkspace', { workspaceId: workspace.id, title: title.trim() }); onClose(); }
+      catch (cause) { setError(errorText(cause)); }
+      finally { setBusy(false); }
+    }}>
+      <label>Worktree name<input ref={input} value={title} maxLength={200} disabled={busy}
+        onFocus={event => event.currentTarget.select()} onChange={event => setTitle(event.target.value)} /></label>
+      {workspace.shortName && <p>{workspace.shortName}</p>}
+      {error && <p role="alert">{error}</p>}
+      <div className="modal-actions"><button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
+        <button type="submit" className="primary-button" disabled={busy || !title.trim()}>{busy ? 'Saving…' : 'Save name'}</button></div>
+    </form>
+  </Modal>;
 }
 
 export function RepositoryPicker({ workspaces, onSelect, onClose }: {
