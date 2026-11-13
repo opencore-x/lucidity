@@ -613,7 +613,7 @@ kbd {
   color: var(--muted);
   font-size: 14px;
   flex-shrink: 0;
-  padding: 0 8px 0 12px;
+  padding: 0 16px;
 }
 .file-tab.active {
   background: var(--canvas);
@@ -1598,10 +1598,12 @@ kbd {
   .composer-footnote span:not(:empty) { background: var(--canvas); }
 }
 .explorer-heading {
-  gap: 6px;
+  gap: 2px;
   padding-inline: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.explorer-heading > button { padding-inline: 4px; }
+.explorer-heading > button { padding-inline: 12px; flex-shrink: 0; }
 .explorer-heading > .spacer {
   min-width: 0;
 }
