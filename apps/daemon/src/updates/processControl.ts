@@ -11,6 +11,7 @@ export const ControlReplySchema = z.object({
   id: z.string().uuid().optional(),
   event: z.enum(['ready', 'quiescent', 'resumed', 'error']),
   message: z.string().max(500).optional(),
+  computerId: z.string().max(128).optional(), features: z.array(z.string().max(80)).max(64).optional(),
 }).strict();
 export type ControlReply = z.infer<typeof ControlReplySchema>;
 
@@ -21,6 +22,7 @@ export type ControlReply = z.infer<typeof ControlReplySchema>;
  */
 export function attachUpdateControl(options: {
   version: string;
+  capabilities?: () => { computerId: string; features: string[] } | undefined;
   pause: () => Promise<void>;
   resume: () => void;
   shutdown: () => Promise<void>;
@@ -36,7 +38,7 @@ export function attachUpdateControl(options: {
   const shutdown = () => stopping ??= Promise.resolve().then(options.shutdown);
   const fatal = options.fatal ?? ((error: unknown) => { console.error('[update-control]', error); process.exit(1); });
   const send = (event: ControlReply['event'], id?: string, message?: string) => {
-    if (process.connected) process.send!({ protocol: 1, token, version, event, ...(id ? { id } : {}), ...(message ? { message } : {}) },
+    if (process.connected) process.send!({ protocol: 1, token, version, event, ...(event === 'ready' && process.env['LUCIDITY_SUPERVISOR_CAPABILITIES'] === '1' ? options.capabilities?.() : {}), ...(id ? { id } : {}), ...(message ? { message } : {}) },
       (error: Error | null) => { if (error && process.connected) fatal(error); });
   };
   const handle = async (raw: unknown) => {
