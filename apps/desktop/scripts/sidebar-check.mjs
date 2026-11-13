@@ -41,7 +41,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
     const command = request.command; commands.push(command);
     if (command.action === 'overview') {
       const status = overviewUpdating ? 'updating' : 'ready'; overviewUpdating = false;
-      return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status, overview } } };
+      return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status, ...(status === 'ready' ? { overview } : {}) } } };
     }
     if (command.action === 'overview-source') return { kind: 'workspaces', snapshot: { workers: [], sourceResult: { status: 'available', source, role: 'user', text: 'Keep the label on hover.' } } };
     if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
@@ -347,6 +347,8 @@ try {
   workers[1].title = 'Worktree 2'; await workbench.refresh();
   console.log('PASS: names type in once; context-menu rename, explicit refresh, failure, hover and reduced motion preserve the correct label.');
   await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => evaluate(`document.querySelector('.explorer-heading button.active')?.textContent.trim() === 'Files'`));
+  assert.equal(await evaluate(`document.querySelector('.activity-panel').parentElement.hidden`), true);
   await until(() => evaluate(`Boolean(document.querySelector('.activity-panel h2'))`));
   assert.equal(await evaluate(`document.querySelector('.explorer-heading button.active').textContent.trim()`), 'Activity');
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
@@ -369,7 +371,13 @@ try {
   const reads = commands.filter(command => command.action === 'overview').length;
   await new Promise(resolve => setTimeout(resolve, 3200));
   assert.equal(commands.filter(command => command.action === 'overview').length, reads, 'settled summaries stop polling');
-  console.log('PASS: Activity is the default panel, updates saved summaries, expands a two-line summary and stops polling when ready.');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-heading')).paddingLeft`), '12px');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-heading')).paddingRight`), '12px');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'none', 'reduced motion suppresses the reveal');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'activity-reveal');
+  console.log('PASS: Files waits for Activity, reveals it with reduced-motion support, expands the summary and stops polling when ready.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

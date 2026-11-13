@@ -79,6 +79,7 @@ import { QueuedMessages } from './QueuedMessages';
 import { BATCH_OFF, requestBatchMode } from './batchMode';
 import { ShellCommandCard } from './ShellCommandCard';
 import { ActivityPanel } from './ActivityPanel';
+import { useExplorerView } from './useExplorerView';
 
 interface UIState {
   tabs: Record<string, string[]>;
@@ -252,7 +253,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [error, setError, updateErrorConnection, updateErrorSnapshot] = useWorkbenchError();
   useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
-  const [view, setView] = useState<'activity' | 'files' | 'changes' | 'search'>('activity');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
   const [diff, setDiff] = useState<FileDiff>();
   const [compare, setCompare] = useState(false);
@@ -329,6 +329,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const activityKey = `${wsId ?? ''}:${ws?.conversationRevision ?? '0'}`;
+  const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
   const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
@@ -1591,7 +1593,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               <div className="file-list">
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
-                {view === 'activity' ? <ActivityPanel key={`${ws.id}:${ws.conversationRevision ?? '0'}`} workspace={ws} />
+                <div hidden={view !== 'activity'} className={view === 'activity' && automaticActivity ? 'activity-reveal' : undefined}>
+                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} />
+                </div>
+                {view === 'activity' ? null
                 : !ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
                 : view === 'files' && fileStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading files…</p>
                 : view === 'changes' && gitStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading changes…</p>

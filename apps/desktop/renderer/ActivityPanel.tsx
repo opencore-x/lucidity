@@ -4,7 +4,7 @@ import type { ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { api, errorText } from './api';
 
-export function ActivityPanel({ workspace }: { workspace: Workspace }) {
+export function ActivityPanel({ workspace, enabled = true, onReady }: { workspace: Workspace; enabled?: boolean; onReady?: () => void }) {
   const [state, setState] = useState<ConversationOverviewState>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -12,6 +12,7 @@ export function ActivityPanel({ workspace }: { workspace: Workspace }) {
   const retry = useRef(false);
   const lastReply = [...workspace.messages].reverse().find(message => message.role === 'assistant' && !message.live);
   useEffect(() => {
+    if (!enabled) return;
     let stale = false;
     let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,8 +33,9 @@ export function ActivityPanel({ workspace }: { workspace: Workspace }) {
     const visible = () => { if (!document.hidden) { clearTimeout(timer); void refresh(); } };
     document.addEventListener('visibilitychange', visible);
     return () => { stale = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
-  }, [workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt]);
+  }, [workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled]);
   const overview = state?.overview;
+  useEffect(() => { if (overview) onReady?.(); }, [overview, onReady]);
   const notice = error || (state?.status === 'error' ? 'Couldn’t update the summary. Try again when your AI provider is available.' : '');
   const busy = loading || state?.status === 'updating';
   return <section className="activity-panel" aria-label="Conversation activity">
