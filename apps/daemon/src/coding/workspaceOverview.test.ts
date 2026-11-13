@@ -117,6 +117,30 @@ test('empty conversations do not infer and repeated reads share one isolated gen
   assert.deepEqual(restarted.read('a', [entry('Add an Aurora')]), saved);
 });
 
+test('saved third-person overviews refresh once without requiring a new message', async () => {
+  const f = fixture(), entries = [entry('I uploaded a PDF')];
+  f.service.read('a', entries);
+  await f.service.drain();
+  const saved = f.store.get<Record<string, unknown>>('conversation-overviews', 'a')!;
+  const old = { ...f.service.peek('a')!, summary: 'The user uploaded a PDF.' };
+  f.store.set('conversation-overviews', 'a', { ...saved, writingVersion: undefined,
+    overview: old, failedFingerprint: saved.fingerprint });
+  f.respond(JSON.stringify({ title: 'PDF uploads', summary: 'You uploaded a PDF.', topics: [
+    { title: 'PDF uploads', summary: 'You uploaded a PDF.', id: null, mergedFrom: [], sources: ['s0'], decisions: [] },
+  ] }));
+  assert.deepEqual(f.service.read('a', entries), { status: 'updating', overview: old });
+  f.service.read('a', entries);
+  await f.service.drain();
+  assert.equal(f.calls.length, 2);
+  const ready = f.service.read('a', entries);
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.overview?.summary, 'You uploaded a PDF.');
+  assert.match(f.calls[1]!.systemPrompt!, /Address the owner directly as "you" and "your"/);
+  assert.match(f.calls[1]!.systemPrompt!, /do not attribute their actions or claims to the owner/);
+  const restarted = new WorkspaceOverviews(f.store, async () => { throw new Error('Already refreshed'); });
+  assert.deepEqual(restarted.read('a', entries), ready);
+});
+
 test('long histories are processed chronologically, then only new messages are sent', async () => {
   const f = fixture();
   const entries = Array.from({ length: 29 }, (_, i) => entry(`message ${i}`));
