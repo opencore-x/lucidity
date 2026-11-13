@@ -63,9 +63,9 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
       </span>
       {tooltip && createPortal(<div id={tooltipId} role="tooltip" className="queue-batch-tooltip" style={tooltip}>{batchHint}</div>, document.body)}
     </div>
-    {workspace.queue.map(prompt => <div className="queue-message" aria-busy={prompt.pending || pending?.id === prompt.id}
+    {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <span>{prompt.text}{!!prompt.imageCount && <small>{prompt.text ? " · " : ""}{prompt.imageCount} {prompt.imageCount === 1 ? "image" : "images"}</small>}{!!prompt.fileNames?.length && <small> · {prompt.fileNames.join(', ')}</small>}</span>
+      <span>{prompt.agentHandoff && <strong className="agent-handoff-label">Agent handoff · {prompt.agentHandoff.sender}<br /></strong>}{prompt.text}{!!prompt.imageCount && <small>{prompt.text ? " · " : ""}{prompt.imageCount} {prompt.imageCount === 1 ? "image" : "images"}</small>}{!!prompt.fileNames?.length && <small> · {prompt.fileNames.join(', ')}</small>}</span>
       <div className="queue-actions">
         <span className="queue-edit">
           <IconButton label="Edit queued message"

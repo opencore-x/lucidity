@@ -14,6 +14,7 @@ import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
+import { workspaceTitleGenerator } from './coding/workspaceTitle.js';
 import { providerFallbackContext } from './providerFallbackContext.js';
 import { join } from 'node:path';
 import {
@@ -314,10 +315,12 @@ async function main(): Promise<void> {
   const admission = managed?.admission ?? new WorkAdmission();
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
+  const roomController = new AbortController();
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
-      chatExecutor.run({ ...input, signal: roomController.signal }))));
+      chatExecutor.run({ ...input, signal: roomController.signal })), { signal: roomController.signal }),
+    workspaceTitleGenerator(input => admission.run(() => chatExecutor.run({ ...input, signal: roomController.signal }))));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
@@ -471,7 +474,6 @@ async function main(): Promise<void> {
   automations.start();
 
   // Interactive chat server (lite local gateway): loopback + token auth.
-  const roomController = new AbortController();
   const lucidInvocations = startLucidInvocations({
     admission,
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
@@ -487,6 +489,12 @@ async function main(): Promise<void> {
     account: () => recall.binding(),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
+    executionSettings: target => {
+      const request = { ...target, id: '', prompt: '' };
+      const resume = workspaces.resume(request);
+      return executor.executionSettings({ userPrompt: '', resume,
+        modelPreferences: workspaces.modelPreferences({ ...request, resume }, config.codeProvider ?? 'claude') });
+    },
   });
   const chatServer = createChatServer({
     agents,
@@ -592,6 +600,7 @@ async function main(): Promise<void> {
             agents.validate({ ...request, kind: 'code' });
             return runCodeTurn(request, {
               agentSourceId: () => agents.sourceFor(request),
+              onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
               recall: (query, repoId) => recallContext(recall, query, repoId),
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
@@ -606,8 +615,7 @@ async function main(): Promise<void> {
                 controls.request(request.id, approval, ctx.signal, ctx.send, null),
               send: ctx.send,
               signal: ctx.signal,
-              model: config.codeModel,
-              effort: config.codeEffort,
+              // ProviderRouter resolves live coding defaults and records their provenance.
               modelPreferences: workspaces.modelPreferences(request, config.codeProvider ?? 'claude'),
               allowInPlace: config.allowInPlace,
             });

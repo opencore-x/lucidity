@@ -26,7 +26,16 @@ export type ProviderInspection =
   | { status: 'completed'; result: ExecutorResult }
   | { status: 'unknown' | 'unsupported'; reason: string };
 
+export interface ExecutionSettingsReport {
+  stage: 'resolved' | 'runtime-confirmed';
+  settings: import('@lucidity/shared').AgentExecutionSettings;
+  sessionId?: string;
+  evidence?: string;
+}
+
 export interface ExecutorRunInput {
+  /** Durable execution receipt. Report only observed provider fields as runtime-confirmed. */
+  onExecutionSettings?: (report: ExecutionSettingsReport) => void;
   /** A caller coordinating its own fallback disables the router's additional attempt. */
   automaticFallback?: boolean;
   /** Lucidity request identity, used for live controls; unrelated to provider session IDs. */

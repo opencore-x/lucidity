@@ -55,13 +55,27 @@ test('agent turns retain attribution and get their own conversation MCP context 
     const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);
     for (const resume of [encodeSession({ provider: 'codex', id: 'existing' }), 'claude-existing']) {
       const executor = fakeExecutor([[{ type: 'done', text: 'Reviewed', sessionId: resume }]]);
+      const receipts: unknown[] = [];
+      const stream = executor.runStream!.bind(executor);
+      executor.runStream = async function* (input) {
+        input.onExecutionSettings?.({ stage: 'resolved', settings: { provider: 'claude', model: 'fixture', effort: null,
+          provenance: { provider: 'role-default', model: 'role-default', effort: 'provider-default' } } });
+        yield* stream(input);
+      };
       await runCodeTurn({ id: UUID, repoId: 'osm', mode: 'in-place', resume, senderKind: 'agent',
         agentMessage: { sourceId, targetId, message: 'Review' }, prompt: 'Agent message: review the commit.' }, {
         repos: [{ id: 'osm', path: repo }], executor, send: () => {}, allowInPlace: true, mcp, agentSourceId: () => targetId,
+        onExecutionSettings: report => receipts.push(report),
+        recall: async () => { assert.fail('Agent handoffs must not inject automatic conversation recall'); },
+        memoryContext: async () => { assert.fail('Agent handoffs must not inject unrelated memories'); },
       });
       assert.equal(executor.calls.length, 1);
+      assert.equal(receipts.length, 1);
       assert.match(executor.calls[0]!.userPrompt, /Request from another agent:\nAgent message/);
       assert.equal(executor.calls[0]!.resume, resume);
+      assert.match(executor.calls[0]!.userPrompt, /Preserve pre-existing work/);
+      assert.match(executor.calls[0]!.userPrompt, /source link/);
+      assert.doesNotMatch(executor.calls[0]!.userPrompt, /Current context \(source data/);
       const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
       assert.equal(env.LUCIDITY_AGENT_SOURCE_ID, targetId);
     }

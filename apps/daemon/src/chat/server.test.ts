@@ -209,3 +209,70 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
   await admission.pause();
   assert.equal((await send({ ...request, id: uuidv7() })).status, 400);
 });
+
+test('worktree creation returns a receipt while admission tracks the outstanding creation', async t => {
+  const { WorkspaceRegistry } = await import('../coding/workspaceRegistry.js');
+  const { uuidv7 } = await import('uuidv7');
+  const directory = mkdtempSync(join(tmpdir(), 'worktree-create-http-'));
+  mkdirSync(join(directory, '.git'));
+  const store = new RuntimeStore(join(directory, 'runtime.sqlite'));
+  const workspaces = new WorkspaceRegistry(store, () => [{ id: 'repo', path: directory }]);
+  const admission = new WorkAdmission(); admission.resume();
+  let finish!: () => void, calls = 0;
+  workspaces.create = async () => { calls++; await new Promise<void>(resolve => { finish = resolve; }); return {} as any; };
+  const server = createChatServer({ workspaces, admission, config: { vaultPath: directory } as DaemonConfig, token: 'test-token',
+    executor: { name: 'fixture', run: async () => { throw new Error('Unexpected inference'); } } });
+  t.after(async () => {
+    finish?.(); server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    store.close(); rmSync(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/worktrees`;
+  const request = { action: 'create', repoId: 'repo', workerId: uuidv7() };
+  const send = () => fetch(url, { method: 'POST', headers: { Authorization: 'Bearer test-token' }, body: JSON.stringify(request) });
+  assert.equal((await (await send()).json()).creation.state, 'creating');
+  assert.equal((await (await send()).json()).creation.state, 'creating');
+  assert.equal(calls, 1);
+  assert.equal(admission.activeCount, 1);
+  let drained = false;
+  const drain = admission.pause().then(() => { drained = true; });
+  assert.equal(drained, false);
+  assert.equal((await send()).status, 400);
+  finish(); await drain;
+  assert.equal(workspaces.creations()[0]?.state, 'ready');
+});
+
+test('agent waits release disconnected clients and do not hold update admission open', { timeout: 5000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-await-http-'));
+  const config = { vaultPath: root, apiUrl: 'https://fixture.invalid', apiKey: 'fixture' } as DaemonConfig;
+  const admission = new WorkAdmission(); admission.resume();
+  let started!: () => void, abandoned!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const disconnected = new Promise<void>(resolve => { abandoned = resolve; });
+  const server = createChatServer({ config, token: 'token', admission,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    agents: { command: async (input, signal) => {
+      if ((input as any).action === 'await') {
+        started();
+        await new Promise<void>(resolve => signal!.addEventListener('abort', () => { abandoned(); resolve(); }, { once: true }));
+        signal!.throwIfAborted();
+      }
+      return { status: 'done', reply: 'Saved reply' };
+    } } });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(root, { recursive: true, force: true }); });
+  const owner = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+  const controller = new AbortController();
+  const request = (action: string, signal?: AbortSignal) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/agents`, {
+    method: 'POST', headers: { Authorization: 'Bearer token', 'X-Lucidity-Account': owner },
+    body: JSON.stringify({ action }), signal,
+  });
+  const waiting = request('await', controller.signal);
+  const cancelled = assert.rejects(waiting, /abort/i);
+  await entered;
+  await admission.pause();
+  controller.abort(); await cancelled; await disconnected;
+  const saved = await request('read');
+  assert.equal(saved.status, 200); assert.equal((await saved.json() as any).reply, 'Saved reply');
+});

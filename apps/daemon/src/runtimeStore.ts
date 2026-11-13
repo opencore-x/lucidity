@@ -1,6 +1,7 @@
 // @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import { dirname } from 'node:path';
 import type { HarnessRequest, RunReview } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
@@ -24,6 +25,12 @@ export function conversationKey(request: { kind: string; repoId?: string; worker
 /** Local execution authority. Transactions commit before their receipts reach the transport. */
 export class RuntimeStore {
   readonly recall: RecallIndex;
+  private readonly changes = new EventEmitter().setMaxListeners(0);
+
+  subscribe(id: string, listener: () => void): () => void {
+    this.changes.on(id, listener);
+    return () => { this.changes.off(id, listener); };
+  }
   private db: any;
   private storageError?: Error;
   get writable(): boolean { return !this.storageError; }
@@ -146,7 +153,9 @@ export class RuntimeStore {
     return frame;
   }
   append(id: string, event: Record<string, unknown>): TurnFrame {
-    return this.transaction(() => this.appendInside(id, event));
+    const frame = this.transaction(() => this.appendInside(id, event));
+    this.changes.emit(id); // Notify only after the durable transaction commits.
+    return frame;
   }
 
   status(id: string): Omit<TurnState, 'frames'> {
@@ -226,5 +235,5 @@ export class RuntimeStore {
         message: 'Lucid restarted before this turn settled. It was not run again. Review its work before continuing.' });
     }
   }
-  close(): void { this.db.close(); }
+  close(): void { this.changes.removeAllListeners(); this.db.close(); }
 }

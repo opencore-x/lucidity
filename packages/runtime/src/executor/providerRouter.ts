@@ -63,10 +63,18 @@ export class ProviderRouter implements AgentExecutor {
     const scoped = input.modelPreferences?.provider === provider ? input.modelPreferences : undefined;
     const model = scoped?.model ?? (switched ? session?.model : (input.model ?? defaults.model));
     const effort = scoped?.effort ?? (switched ? session?.effort : (input.effort ?? defaults.effort));
+    const provenance = {
+      provider: session ? 'session-affinity' : input.provider ? 'request-override' : 'role-default',
+      model: scoped?.model !== undefined ? 'workspace-override' : switched ? (session?.model ? 'session-setting' : 'provider-default')
+        : input.model !== undefined ? 'request-override' : defaults.model !== undefined ? 'role-default' : 'provider-default',
+      effort: scoped?.effort !== undefined ? 'workspace-override' : switched ? (session?.effort ? 'session-setting' : 'provider-default')
+        : input.effort !== undefined ? 'request-override' : defaults.effort !== undefined ? 'role-default' : 'provider-default',
+    };
     return {
       provider,
       model,
       effort,
+      settings: { provider, model: model ?? null, effort: effort ?? null, provenance },
       input: {
         ...input,
         modelPreferences: undefined,
@@ -78,6 +86,11 @@ export class ProviderRouter implements AgentExecutor {
         provider: undefined,
       },
     };
+  }
+
+  /** Configuration resolution only. Provider defaults/aliases are not runtime confirmation. */
+  executionSettings(input: ExecutorRunInput): import('@lucidity/shared').AgentExecutionSettings {
+    return this.resolve(input).settings;
   }
 
   withOwnership<T>(input: ExecutorRunInput, action: () => Promise<T>): Promise<T> {
@@ -107,6 +120,7 @@ export class ProviderRouter implements AgentExecutor {
 
   private async runOn(input: ExecutorRunInput) {
     const r = this.resolve(input);
+    input.onExecutionSettings?.({ stage: 'resolved', settings: r.settings });
     const result = await this.providers[r.provider].run(r.input);
     return {
       ...result,
@@ -169,6 +183,7 @@ export class ProviderRouter implements AgentExecutor {
   private async *streamOn(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent> {
     const r = this.resolve(input);
     const executor = this.providers[r.provider];
+    input.onExecutionSettings?.({ stage: 'resolved', settings: r.settings });
     if (!executor.runStream) throw new Error('This provider cannot stream.');
     for await (const event of executor.runStream(r.input)) {
       yield (event.type === 'done' || event.type === 'session') &&

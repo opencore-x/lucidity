@@ -118,10 +118,10 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const waiting = state === 'queued' && !run.terminated;
     if (waiting) activity = progress ?? 'Waiting for computer…';
     if (waiting && (!run.submittedWhileIdle || blocked)) {
-      if (run.prompt) queue.push({ id: run.requestId, text: userContent(run, run.requestId).text, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
+      if (run.prompt) queue.push({ id: run.requestId, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked;
     } else {
-      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', ...userContent(run, run.requestId), at });
+      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', ...userContent(run, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
       messages.push(...segments);
       if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at, ...timing,
         compacting: !run.terminated && state === 'running' && compacting,

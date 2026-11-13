@@ -46,6 +46,7 @@ import {
   frame,
   padding,
   foregroundStyle,
+  strokeBorder,
   font,
   buttonStyle,
   glassEffect,
@@ -434,8 +435,10 @@ const UserBubble = React.memo(function UserBubble({
   text,
   images,
   scheme,
+  handoff,
 }: {
   text: string;
+  handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
   scheme: 'dark' | 'light';
 }) {
@@ -472,19 +475,16 @@ const UserBubble = React.memo(function UserBubble({
       ) : null}
       {text ? (
         <CopyContextMenu text={text} dark={scheme === 'dark'}>
-          <UIText
-            modifiers={[
-              foregroundStyle(BUBBLE_FG[scheme]),
-              font({ size: 16 }),
-              padding({ horizontal: 15, vertical: 12 }),
-              glassEffect({
-                glass: { variant: 'regular' },
-                shape: 'roundedRectangle',
-                cornerRadius: 20,
-              }),
-            ]}>
-            {text}
-          </UIText>
+          <VStack alignment="leading" spacing={6} modifiers={[
+            padding({ horizontal: 15, vertical: 12 }),
+            glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
+            ...(handoff ? [strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 20, style: { lineWidth: 1 } })] : []),
+          ]}>
+            {handoff ? <UIText modifiers={[font({ size: 12, weight: 'semibold' }), foregroundStyle(BUBBLE_FG[scheme])]}>
+              {`Agent handoff · ${handoff.sender}`}
+            </UIText> : null}
+            <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text}</UIText>
+          </VStack>
         </CopyContextMenu>
       ) : null}
     </VStack>
@@ -1407,7 +1407,7 @@ export function ChatSurface({
                 m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' ? (
-                  <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} />
+                  <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
                     <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} />

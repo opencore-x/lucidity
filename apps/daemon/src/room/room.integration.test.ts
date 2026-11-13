@@ -61,11 +61,14 @@ test('local agent messages use the room queue and canonical provider session wit
   const agents = new AgentMessages({ store: logs.runtime, workspaces, account: () => owner,
     allowInPlace: () => true, enqueue: request => daemon.enqueueCode(request) });
   let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
   const daemon = startRoomClient({ config, computerId: 'agent-fixture', harness: fakeHarness, vault: fakeVault,
     turnLogs: logs, workspaces, logger: () => {}, codeHandler: async (request, { send }) => {
       agents.validate({ ...request, kind: 'code' }); calls++;
       assert.equal(request.senderKind, 'agent'); assert.equal(request.resume, 'claude-target');
       assert.equal(request.agentMessage?.message, 'Please review.');
+      await gate;
       send({ type: 'done', requestId: request.id, text: 'Review completed.', sessionId: request.resume });
     } });
   const http = createChatServer({ config, token: 'local-token', agents,
@@ -74,7 +77,9 @@ test('local agent messages use the room queue and canonical provider session wit
   try {
     const sourceId = agents.sourceFor({ repoId: 'source', mode: 'in-place' })!;
     const targetId = agents.sourceFor({ repoId: 'target', mode: 'in-place' })!;
+    let commands = 0;
     const command = async (body: object) => {
+      commands++;
       const response = await fetch(`http://127.0.0.1:${(http.address() as any).port}/agents`, {
         method: 'POST', headers: { Authorization: 'Bearer local-token', 'X-Lucidity-Account': owner },
         body: JSON.stringify({ ...body, sourceId }),
@@ -84,13 +89,17 @@ test('local agent messages use the room queue and canonical provider session wit
     const directory = await command({ action: 'list' });
     const request = { action: 'send', targetId, requestId: directory.nextRequestId, message: 'Please review.' };
     await command(request);
-    for (let i = 0; i < 100 && !logs.read(request.requestId).terminated; i++) await new Promise(r => setTimeout(r, 10));
-    const reply = await command({ action: 'read', requestId: request.requestId });
+    const pending = command({ action: 'await', requestId: request.requestId, timeoutMs: 1000 });
+    setTimeout(release, 25);
+    const reply = await pending;
+    assert.equal(commands, 3, 'one discovery, one send and one wait; no status polling');
+    assert.deepEqual(await command({ action: 'await', requestId: request.requestId }), reply, 'a later connection catches up from the durable receipt');
     assert.equal(reply.status, 'done', JSON.stringify(reply)); assert.equal(reply.reply, 'Review completed.');
     assert.equal((await command(request)).requestId, request.requestId); assert.equal(calls, 1);
     assert.ok(roles.every(role => role === 'daemon'), 'delivery never opens a phone/controller connection');
     daemon.stop(); assert.throws(() => daemon.enqueueCode(logs.runtime.command(request.requestId) as any), /stopping/);
   } finally {
+    release();
     daemon.stop(); await daemon.drain();
     http.closeAllConnections(); await new Promise<void>(r => http.close(() => r()));
     for (const client of wss.clients) client.terminate();

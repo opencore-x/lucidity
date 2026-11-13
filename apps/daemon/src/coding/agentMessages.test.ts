@@ -9,6 +9,7 @@ import { HarnessRequestSchema, type CodeRequest } from '@lucidity/shared';
 import { encodeSession } from '@lucidity/runtime';
 import { AgentMessages } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
+import { RuntimeStore } from '../runtimeStore.js';
 import { TurnLogStore } from '../turnLog.js';
 import { DurableTurnQueue } from '../room/turnQueue.js';
 import { LaneQueue } from '../queue.js';
@@ -36,9 +37,12 @@ function fixture(t: TestContext) {
   const calls: CodeRequest[] = [];
   const queues: DurableTurnQueue[] = [];
   let account = 'owner', allowInPlace = true;
+  let settings = { provider: 'claude' as const, model: 'opus', effort: 'high',
+    provenance: { provider: 'role-default', model: 'role-default', effort: 'role-default' } };
   const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
   let queue: DurableTurnQueue;
   const service = new AgentMessages({ store: logs.runtime, workspaces: registry, account: () => recall.binding(),
+    executionSettings: () => settings,
     allowInPlace: () => allowInPlace, enqueue: request => queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>) });
   const start = () => {
     queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission,
@@ -53,7 +57,8 @@ function fixture(t: TestContext) {
   t.after(() => { queues.forEach(q => q.stop()); logs.runtime.close(); rmSync(root, { recursive: true, force: true }); });
   const ids = repos.map(repo => service.sourceFor({ repoId: repo.id, mode: 'in-place' })!);
   const send = { action: 'send', sourceId: ids[0]!, targetId: ids[1]!, requestId: uuidv7(), message: 'Review the committed change.' };
-  return { service, registry, logs, ids, send, calls, requests, repos, admission, start,
+  return { service, registry, logs, ids, send, calls, requests, repos, admission, start, root,
+    setModel: (model: string) => { settings = { ...settings, model }; },
     stop: () => queue.stop(), setAccount: (value: string) => { account = value; },
     disableInPlace: () => { allowInPlace = false; } };
 }
@@ -144,4 +149,126 @@ test('worktree identities stay distinct and archived, deleted or cleared targets
   await f.service.command(f.send); await until(() => f.logs.read(f.send.requestId).terminated);
   await f.registry.command({ action: 'clear-history', repoId: 'two/app', checkout: true, revision: '0' }, uuidv7());
   await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId }), /unavailable/);
+});
+
+test('a ready unstarted worktree accepts its first agent message once and keeps its identity', async t => {
+  const f = fixture(t), workerId = uuidv7();
+  const worker = { workerId, workspaceId: workerId, repoId: 'one/app',
+    conversationId: JSON.stringify(['code', 'one/app', workerId]), title: 'New worktree',
+    state: 'ready', path: f.repos[0]!.path, branch: 'dev',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  f.logs.runtime.set('workers', workerId, worker);
+  const list = await f.service.command({ action: 'list', sourceId: f.ids[0] }) as any;
+  const target = list.agents.find((agent: any) => agent.workerId === workerId);
+  assert.equal(target.started, false);
+  assert.equal(f.calls.length, 0, 'discovery must not start work');
+  const send = { ...f.send, targetId: target.id };
+  await Promise.all([f.service.command(send), f.service.command(send)]);
+  await until(() => f.logs.read(send.requestId).terminated);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0]!.workerId, workerId);
+  assert.equal(f.calls[0]!.resume, undefined);
+  assert.equal(f.service.sourceFor({ repoId: 'one/app', workerId }), target.id);
+  assert.equal((await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: send.requestId }) as any).status, 'done');
+  f.logs.runtime.set('workers', workerId, { ...worker, state: 'setup_failed' });
+  await assert.rejects(f.service.command(send), /unavailable/);
+});
+
+test('await wakes on durable completion, catches up after reconnect and never starts another turn', async t => {
+  const f = fixture(t); await f.admission.pause(); await f.service.command(f.send);
+  const command = { action: 'await', sourceId: f.ids[0], requestId: f.send.requestId, timeoutMs: 1000 };
+  let settled = false;
+  const pending = f.service.command(command).then(value => { settled = true; return value; });
+  await new Promise(resolve => setTimeout(resolve, 15)); assert.equal(settled, false);
+  f.admission.resume();
+  const reply = await pending as any;
+  assert.equal(reply.status, 'done'); assert.equal(reply.reply.length, 12000);
+  f.stop(); f.start();
+  assert.deepEqual(await f.service.command(command), reply);
+  assert.equal(f.calls.length, 1);
+});
+
+test('await timeout, cancellation, failure and access revocation retain truthful receipts', async t => {
+  const f = fixture(t); await f.admission.pause(); await f.service.command(f.send);
+  const command = { action: 'await', sourceId: f.ids[0], requestId: f.send.requestId, timeoutMs: 10 };
+  assert.equal((await f.service.command(command)).status, 'queued');
+  await assert.rejects(f.service.command({ ...command, sourceId: f.ids[2] }), /unavailable/);
+  const controller = new AbortController();
+  const abandoned = f.service.command({ ...command, timeoutMs: 1000 }, controller.signal);
+  controller.abort(); await assert.rejects(abandoned, /abort/i);
+  assert.equal(f.logs.runtime.status(f.send.requestId).terminated, false);
+  const waiting = f.service.command({ ...command, timeoutMs: 1000 });
+  f.logs.append(f.send.requestId, { type: 'error', message: 'fixture failure', code: 'fixture' });
+  assert.equal((await waiting).error, 'fixture failure');
+  assert.equal((await f.service.command(command)).status, 'error');
+  f.setAccount('new owner'); await assert.rejects(f.service.command(command), /unavailable/);
+  assert.equal(f.calls.length, 0);
+});
+
+test('canonical scoped handoffs preserve source metadata and bind retries to the entire brief', async t => {
+  const f = fixture(t); await f.admission.pause();
+  const context = { projectId: uuidv7(), taskId: uuidv7(), commentIds: [uuidv7()], baseRevision: '1234567',
+    constraints: ['Do not deploy'], outcome: 'Return findings', coverage: 'Selected task only',
+    sources: [{ href: 'lucidity://recall/source?id=fixture&revision=one', id: 'fixture', revision: 'one', authority: 'original', coverage: 'Partial' }] };
+  await assert.rejects(f.service.command({ ...f.send, context: { constraints: Array(20).fill('x'.repeat(500)) } }), /nothing was queued/);
+  assert.equal(f.logs.runtime.command(f.send.requestId), undefined);
+  const send = { ...f.send, context };
+  await f.service.command(send);
+  const saved = f.logs.runtime.command(send.requestId) as CodeRequest;
+  assert.deepEqual(saved.agentMessage?.context, context);
+  const packet = JSON.parse(saved.prompt.split('\n').at(-1)!);
+  assert.deepEqual(packet.context, context); assert.equal(packet.requestId, send.requestId);
+  assert.equal(packet.source.agentId, f.ids[0]); assert.equal(packet.target.agentId, f.ids[1]);
+  assert.equal(saved.prompt.split(send.message).length - 1, 1, 'brief occurs once');
+  assert.match(packet.coverage, /not searched/);
+  assert.equal((await f.service.command(send)).status, 'queued');
+  await assert.rejects(f.service.command({ ...send, context: { ...context, outcome: 'Deploy' } }), /already belongs/);
+  await assert.rejects(f.service.command({ ...send, context: { ...context, unrecognized: 'must not silently discard' } }));
+});
+
+test('dispatch and runtime receipts retain attribution, provenance and independent durable settings', async t => {
+  const f = fixture(t); await f.admission.pause();
+  await assert.rejects(f.service.command({ ...f.send, dispatch: { resolved: 'forged' } }));
+  const accepted = await f.service.command(f.send) as any;
+  assert.equal(accepted.dispatch.resolved.model, 'opus');
+  assert.equal(accepted.dispatch.resolved.provenance.model, 'role-default');
+  assert.equal(accepted.dispatch.source.conversationId, JSON.stringify(['code', 'one/app', 'in-place']));
+  assert.equal(accepted.dispatch.target.title, 'Main checkout');
+  assert.deepEqual(accepted.execution.attempts, []);
+  f.setModel('new-default');
+  assert.deepEqual((await f.service.command(f.send)).dispatch, accepted.dispatch, 'retry cannot rewrite admission snapshot');
+  const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
+  f.service.recordExecution(saved, { stage: 'resolved', settings: { provider: 'claude', model: 'new-default', effort: 'high',
+    provenance: { provider: 'session-affinity', model: 'role-default', effort: 'role-default' } } });
+  f.service.recordExecution(saved, { stage: 'runtime-confirmed', sessionId: 'fixture', evidence: 'system-init', settings: {
+    provider: 'claude', model: 'reported-model', effort: null,
+    provenance: { provider: 'provider-response', model: 'provider-response', effort: 'not-reported' } } });
+  // Open an independent store connection, as a reconnecting daemon reader would.
+  const reopened = new RuntimeStore(join(f.root, 'logs', 'runtime.sqlite'));
+  const attempts = reopened.get<any[]>('agent-execution', saved.id)!;
+  reopened.close();
+  assert.equal(attempts[0].resolved.settings.model, 'new-default');
+  assert.equal(attempts[0].runtimeConfirmed.settings.model, 'reported-model');
+  assert.equal(attempts[0].runtimeConfirmed.settings.effort, null);
+  const read = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: saved.id }) as any;
+  assert.deepEqual(read.execution.attempts, attempts);
+  f.setAccount('different');
+  await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[0], requestId: saved.id }));
+});
+
+test('an outstanding wait suppresses replies after ownership changes and returns persisted cancellation', async t => {
+  const f = fixture(t); await f.admission.pause(); await f.service.command(f.send);
+  const command = { action: 'await', sourceId: f.ids[0], requestId: f.send.requestId, timeoutMs: 1000 };
+  const waiting = f.service.command(command);
+  f.setAccount('other');
+  f.logs.append(f.send.requestId, { type: 'cancelled' });
+  await assert.rejects(waiting, /unavailable/);
+  f.setAccount('owner');
+  const reopened = new RuntimeStore(join(f.root, 'logs', 'runtime.sqlite'));
+  try {
+    const recovered = new AgentMessages({ store: reopened, workspaces: f.registry,
+      account: () => new ConversationRecall(reopened, f.registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: 'owner' })).binding(),
+      allowInPlace: () => true, enqueue: () => assert.fail('Reading a receipt cannot execute work') });
+    assert.equal((await recovered.command(command)).status, 'cancelled');
+  } finally { reopened.close(); }
 });

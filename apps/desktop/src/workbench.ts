@@ -103,6 +103,7 @@ export class RemoteWorkbench {
       approvals.push(...view.approvals);
       const provider = entry.providerChoice ?? this.provider(entry);
       return { ...entry.workspace, ...view, provider,
+        conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
@@ -537,6 +538,7 @@ export class RemoteWorkbench {
       };
       workspace.branch = worker?.branch ?? repo.branch ?? workspace.branch;
       workspace.name = worker?.title ?? 'Main';
+      workspace.shortName = worker?.shortName;
       const prepared = old?.workspace.preparing && !workspace.preparing && workspace.writable;
       if (old) { old.workspace = workspace; if (worker?.resume) old.resume = worker.resume; }
       else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume });
@@ -854,6 +856,18 @@ export class RemoteWorkbench {
       await entry.shellLoading;
       await this.readShell(entry);
     }
+    else if (method === 'conversationOverview') {
+      this.requireControl();
+      const result = await this.command({ action: 'overview', ...this.scope(entry), retry: args.retry === true });
+      if (!result.overviewState) throw new Error('Conversation summaries are unavailable on this computer.');
+      return result.overviewState;
+    }
+    else if (method === 'overviewSource') {
+      const result = await this.command({ action: 'overview-source', ...this.scope(entry),
+        source: args.source as Requests['overviewSource']['input']['source'] });
+      if (!result.sourceResult) throw new Error('This original message is unavailable.');
+      return result.sourceResult;
+    }
     else if (method === 'messageImage') {
       const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),
         steeringId: typeof args.steeringId === 'string' ? args.steeringId : undefined, imageIndex: Number(args.index) });
@@ -861,6 +875,17 @@ export class RemoteWorkbench {
       return result.messageImage;
     }
     else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files); }
+    else if (method === 'renameWorkspace') {
+      this.requireControl();
+      if (!entry.workspace.isolated) throw new Error('Main keeps its name.');
+      if (typeof args.title !== 'string') throw new Error('Enter a worktree name.');
+      this.applyList(await this.command({ action: 'rename', ...this.scope(entry), title: args.title }));
+    }
+    else if (method === 'refreshWorkspaceName') {
+      this.requireControl();
+      if (!entry.workspace.isolated || !entry.workspace.workerId) throw new Error('Main keeps its name.');
+      this.applyList(await this.command({ action: 'refresh-title', ...this.scope(entry) }));
+    }
     else if (method === 'archiveWorkspace') {
       this.requireControl();
       if (this.hasDelivery(entry)) throw new Error('Wait for your message to reach the computer before archiving.');
