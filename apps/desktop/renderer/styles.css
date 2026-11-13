@@ -889,6 +889,10 @@ kbd {
   font: 13px/1.7 var(--font-code);
   border-radius: 4px;
 }
+.message :not(pre) > code {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 .message pre {
   overflow: auto;
   background: #1c1c1c;
