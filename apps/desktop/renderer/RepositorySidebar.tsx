@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
 import { workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
@@ -93,7 +93,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
                     ? <IconButton label={`Archive ${worktreeName(item)}`} disabled={!item.canArchive || pending}
                         title={archiving.has(item.id) ? 'Archiving worktree…' : !item.canArchive ? item.composerNotice || 'Connect and use on this device to archive.' : `Archive ${worktreeName(item)}`}
                         onClick={() => onArchive(item)}>
-                        {archiving.has(item.id) ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Archiving worktree…" /> : <X size={15} />}
+                        {archiving.has(item.id) ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Archiving worktree…" /> : <Archive size={15} />}
                       </IconButton>
                     : <IconButton label={`Close Main in ${name}`} title="Close Main in this sidebar. Saved work is kept." disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>}
                 </div>}
