@@ -6,7 +6,7 @@ export function InlineNotice({ text, pending = false, actions, className = '' }:
   text: string; pending?: boolean; actions?: ReactNode; className?: string;
 }) {
   const Icon = pending ? Clock3 : CircleAlert;
-  return <div className={`inline-notice ${className}`} role="status">
+  return <div className={`inline-notice ${pending ? 'inline-notice-pending' : ''} ${className}`} role="status">
     <Icon size={16} aria-hidden="true" />
     <div className="inline-notice-content">
       <div className="inline-notice-text">{text}</div>

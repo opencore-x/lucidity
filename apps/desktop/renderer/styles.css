@@ -850,6 +850,15 @@ kbd {
 .inline-notice-actions button:hover:not(:disabled) { background: var(--surface-raised); }
 .inline-notice-actions button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
 .message-delivery { margin-bottom: 10px; }
+.message-delivery.inline-notice-pending {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  gap: 6px;
+}
+.message-delivery.inline-notice-pending > svg { width: 13px; height: 13px; }
 .messages-body { display: flow-root; width: 100%; }
 .shell-command { margin: 16px 0; border: 1px solid var(--overlay-border); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .shell-command header { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; }
