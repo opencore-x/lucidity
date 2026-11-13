@@ -139,7 +139,7 @@ export class RoomClient {
       const timer = setTimeout(() => {
         this.pending.delete(input.id);
         reject(new RoomRequestTimeoutError(input));
-      }, this.options.requestTimeoutMs ?? 30_000);
+      }, this.options.requestTimeoutMs ?? (input.kind === 'workspaces' && input.command.action === 'refresh-title' ? 90_000 : 30_000));
       this.pending.set(input.id, { resolve, reject, timer });
       try { this.send(input); }
       catch (error) { this.finish(input.id, error instanceof Error ? error : new Error(String(error))); }

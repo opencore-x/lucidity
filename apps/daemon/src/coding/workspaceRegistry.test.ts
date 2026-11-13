@@ -12,6 +12,7 @@ import { WorkspaceRegistry, nextPortBlock, nextWorkerTitle } from './workspaceRe
 import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
 import { WorkspaceOverviews } from './workspaceOverview.js';
 import { overviewEntry } from './overviewSources.js';
+import type { TitleGenerator } from './workspaceTitle.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function fixture() {
@@ -139,6 +140,60 @@ test('manual rename preserves the worktree identity and rejects invalid or unava
     await assert.rejects(f.registry.command({ action: 'rename', repoId: 'repo', workerId: uuidv7(), title: 'Missing' }));
     await f.registry.command({ action: 'archive', repoId: 'repo', workerId: worker.workerId });
     await assert.rejects(rename('Archived'));
+  } finally { f.close(); }
+});
+
+test('explicit name refresh uses saved Activity and recent conversation, then stays fixed', async () => {
+  const f = fixture();
+  const contexts: Parameters<TitleGenerator>[0][] = [];
+  let summaryCalls = 0;
+  const overviews = new WorkspaceOverviews(f.store, async () => { summaryCalls++; throw new Error('Not needed'); });
+  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, overviews, async context => {
+    contexts.push(context); return 'Improve Activity';
+  });
+  try {
+    const worker = await registry.create('repo', uuidv7(), 'Custom name');
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'Improve Activity', stream: true };
+    f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Activity improved.' });
+    f.store.set('conversation-overviews', worker.conversationId, { overview: { title: 'Previous task', summary: 'Earlier work', topics: [] } });
+    const snapshot = await registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+    assert.equal(snapshot.workers[0]?.title, 'Improve Activity');
+    assert.equal(snapshot.workers[0]?.shortName, worker.shortName);
+    assert.equal(snapshot.workers[0]?.branch, worker.branch);
+    assert.equal(snapshot.workers[0]?.conversationId, worker.conversationId);
+    assert.equal(summaryCalls, 0);
+    assert.deepEqual(contexts[0]?.refresh, { activity: { title: 'Previous task', summary: 'Earlier work' },
+      conversation: [{ role: 'user', text: 'Improve Activity' }, { role: 'assistant', text: 'Activity improved.' }] });
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, async () => { throw new Error('Must stay fixed'); });
+    restarted.refreshOverview(request); await restarted.drainTitles();
+    assert.equal(restarted.list()[0]?.title, 'Improve Activity');
+  } finally { f.close(); }
+});
+
+test('name refresh rejects empty context and duplicate requests, preserves edits, archive and failures', async () => {
+  const f = fixture();
+  let finish!: (title: string) => void;
+  let fail!: (error: Error) => void;
+  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined,
+    () => new Promise<string>((resolve, reject) => { finish = resolve; fail = reject; }));
+  try {
+    for (const change of ['rename', 'archive', 'failure', 'hidden']) {
+      const worker = await registry.create('repo', uuidv7(), 'Original name');
+      const refresh = () => registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+      await assert.rejects(refresh(), /Start a conversation/);
+      const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'New work', stream: true };
+      f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Completed reply.' });
+      const pending = assert.rejects(refresh(), /changed|Offline/);
+      await Promise.resolve();
+      await assert.rejects(refresh(), /already being generated/);
+      if (change === 'rename') await registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title: worker.title });
+      if (change === 'archive') await registry.command({ action: 'archive', repoId: 'repo', workerId: worker.workerId });
+      if (change === 'hidden') f.store.set('memory-hidden-conversations', worker.conversationId, true);
+      if (change === 'failure') fail(new Error('Offline')); else finish('Generated name');
+      await pending;
+      assert.equal(registry.list().find(w => w.workerId === worker.workerId)?.title, 'Original name');
+      if (change === 'archive' || change === 'hidden') await assert.rejects(refresh(), /unavailable/);
+    }
   } finally { f.close(); }
 });
 

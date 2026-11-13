@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
@@ -42,7 +42,7 @@ export function nextPortBlock(taken: Array<number | undefined>): number {
   return port;
 }
 type ImportContext = { provider: 'claude' | 'codex'; transcript: string };
-type SavedWorker = WorkerWorkspace & { titleSource?: 'default' | 'custom' | 'generated'; titleRequestId?: string; path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
+type SavedWorker = WorkerWorkspace & { titleSource?: 'default' | 'custom' | 'generated'; titleRequestId?: string; titleRevision?: string; path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedOperation = WorktreeOperation & { force?: boolean };
 type CreationRequest = Extract<WorktreeLifecycleRequest, { action: 'create' }>;
 type SavedCreation = CreationRequest & { state: 'creating' | 'ready' | 'failed'; message?: string };
@@ -251,7 +251,7 @@ export class WorkspaceRegistry {
   }
   private public(worker: SavedWorker): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____,
-      externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleRequestId: _titleRequestId, ...row } = worker;
+      externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleRequestId: _titleRequestId, titleRevision: _titleRevision, ...row } = worker;
     return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
       overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
@@ -376,6 +376,31 @@ export class WorkspaceRegistry {
   }
 
   async drainTitles(): Promise<void> { await Promise.all(this.titles.values()); }
+
+  private async refreshTitle(repoId: string, workerId: string): Promise<void> {
+    const worker = this.store.get<SavedWorker>('workers', workerId);
+    if (!worker || worker.repoId !== repoId || worker.state !== 'ready' || this.pending(workerId) || this.archiving.has(workerId))
+      throw new Error('This worktree is unavailable.');
+    if (!this.generateTitle) throw new Error('Name generation is unavailable on this computer.');
+    if (this.titles.has(workerId)) throw new Error('A name is already being generated.');
+    if (this.store.get('memory-hidden-conversations', worker.conversationId)) throw new Error('This conversation is unavailable.');
+    const { key, entries } = this.overviewHistory({ repoId, workerId });
+    const activity = this.overviews?.peek(key);
+    if (!entries.length && !activity) throw new Error('Start a conversation before refreshing its name.');
+    const task = Promise.resolve().then(async () => {
+      const title = await this.generateTitle!({ prompt: '', reply: '', refresh: {
+        activity: activity && { title: activity.title, summary: activity.summary },
+        conversation: entries.slice(-6).map(({ role, text }) => ({ role, text })),
+      } });
+      const current = this.store.get<SavedWorker>('workers', workerId);
+      if (!current || current.state !== 'ready' || current.titleRevision !== worker.titleRevision ||
+          this.pending(workerId) || this.archiving.has(workerId) || this.store.get('memory-hidden-conversations', current.conversationId))
+        throw new Error('The worktree changed while its name was being generated. Its name was kept.');
+      this.save({ ...current, title, titleSource: 'generated', titleRequestId: undefined, titleRevision: randomUUID() });
+    }).finally(() => { this.titles.delete(workerId); });
+    this.titles.set(workerId, task);
+    await task;
+  }
 
   recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean): void {
     if (this.store.command(targetId)?.kind !== 'code') return;
@@ -820,7 +845,11 @@ export class WorkspaceRegistry {
       if (!worker || worker.repoId !== repoId || worker.state === 'archived') throw new Error('This worktree is unavailable.');
       const title = command.title?.trim();
       if (!title || title.length > 200 || /[\r\n\t]/.test(title)) throw new Error('Enter a name of 1–200 characters on one line.');
-      this.save({ ...worker, title, titleSource: 'custom', titleRequestId: undefined });
+      this.save({ ...worker, title, titleSource: 'custom', titleRequestId: undefined, titleRevision: randomUUID() });
+      return this.snapshot(repoId);
+    }
+    if (action === 'refresh-title') {
+      await this.refreshTitle(repoId, workerId);
       return this.snapshot(repoId);
     }
     if (['create', 'import', 'restore', 'setup'].includes(action) && this.store.get('deleted-workers', workerId))
