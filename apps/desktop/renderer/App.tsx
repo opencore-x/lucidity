@@ -4,6 +4,7 @@ import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { InlineNotice } from './InlineNotice';
 import { useChatScroll } from './useChatScroll';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
@@ -1294,15 +1295,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         className={`message ${message.role}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
                         aria-label={message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
-                        {message.delivery && <div className="message-delivery" role="status">
-                          <span>{message.delivery.label}</span>
-                          {message.delivery.retryable && <button className="text-button" onClick={() => void act(async () => {
+                        {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
+                          pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
+                          <button onClick={() => void act(async () => {
                             setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Try again</button>}
-                          {message.delivery.retryable && <button className="text-button" onClick={() => void act(async () => {
+                          })}>Try again</button>
+                          <button onClick={() => void act(async () => {
                             setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Remove</button>}
-                        </div>}
+                          })}>Remove</button>
+                          </> : undefined} />}
                         {(!!message.images?.length || !!message.fileNames?.length) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames} />}
                         {message.text || (message.live && message.role === 'assistant') ? (
                           <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} onError={setError} />
@@ -1317,15 +1318,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       </article>
                     ))}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
-                    {!!ws.messages.length && ws.preparationError && <p className="turn-error" role="status">{ws.preparationError}</p>}
+                    {!!ws.messages.length && ws.preparationError && <InlineNotice className="turn-error" text={ws.preparationError} />}
                     {ws.activity && !ws.messages.some(message => message.live) && (
                       <ConversationActivity key={ws.id} text={ws.activity} />
                     )}
-                    {ws.error && (
-                      <div className="turn-error" role="status">
-                        {ws.error}
-                      </div>
-                    )}
+                    {ws.error && <InlineNotice className="turn-error" text={ws.error} />}
                   </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>

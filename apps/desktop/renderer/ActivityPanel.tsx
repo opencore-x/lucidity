@@ -3,6 +3,7 @@ import { Check } from 'lucide-react';
 import type { ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { api, errorText } from './api';
+import { InlineNotice } from './InlineNotice';
 
 export function ActivityPanel({ workspace, enabled = true, onReady }: { workspace: Workspace; enabled?: boolean; onReady?: () => void }) {
   const [state, setState] = useState<ConversationOverviewState>();
@@ -40,8 +41,8 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
   const busy = loading || state?.status === 'updating';
   return <section className="activity-panel" aria-label="Conversation activity">
     {!notice && busy && <div className="activity-status" role="status">{overview ? 'Updating…' : 'Creating…'}</div>}
-    {notice && <div className="activity-notice" role="status"><p>{notice}</p><button className="quiet-button" disabled={loading}
-      onClick={() => { retry.current = true; setAttempt(value => value + 1); }}>Try again</button></div>}
+    {notice && <InlineNotice className="activity-notice" text={notice} actions={<button disabled={loading}
+      onClick={() => { retry.current = true; setAttempt(value => value + 1); }}>Try again</button>} />}
     {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}
     {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>

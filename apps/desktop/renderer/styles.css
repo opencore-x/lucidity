@@ -366,7 +366,8 @@ kbd {
 .activity-summary p.is-collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .activity-read-more { margin-top: 4px; padding: 0; color: var(--muted); font-size: 12px; }
 .activity-read-more:hover { color: var(--text); text-decoration: underline; }
-.activity-empty, .activity-notice { color: var(--muted); }
+.activity-empty { color: var(--muted); }
+.activity-notice { margin-bottom: 16px; }
 .activity-topics details { position: relative; padding: 0 0 24px 22px; }
 .activity-topics details:not(:last-child)::before { content: ''; position: absolute; left: 4px; top: 12px; bottom: -12px; width: 1px; background: var(--muted); opacity: .35; transform: scaleX(.5); }
 .activity-topics summary { cursor: pointer; font-weight: 550; list-style: none; padding-right: 16px; }
@@ -777,7 +778,35 @@ kbd {
   scrollbar-width: thin;
   scrollbar-color: #ffffff20 transparent;
 }
-.message-delivery { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--muted); font-size: 12px; }
+.inline-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--overlay-border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: left;
+}
+.inline-notice > svg { flex-shrink: 0; margin-top: 2px; color: var(--muted); }
+.inline-notice-content { flex: 1; min-width: 0; }
+.inline-notice-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.inline-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.inline-notice-actions button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--overlay-border);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.inline-notice-actions button:hover:not(:disabled) { background: var(--surface-raised); }
+.inline-notice-actions button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
+.message-delivery { margin-bottom: 10px; }
 .messages-body { display: flow-root; width: 100%; }
 .shell-command { margin: 16px 0; border: 1px solid var(--overlay-border); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .shell-command header { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; }
@@ -934,14 +963,7 @@ kbd {
   margin-top: 14px;
 }
 .turn-error {
-  font-size: 11px;
-  background: #a65e5010;
-  border: 1px solid #be88752b;
-  color: #d4a896;
-  padding: 12px;
   margin-top: 15px;
-  line-height: 1.7;
-  border-radius: 6px;
 }
 .composer {
   width: 100%;
