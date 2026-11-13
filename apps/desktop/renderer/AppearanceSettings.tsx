@@ -18,7 +18,7 @@ export function AppearanceSettings() {
   const { font, setFont } = useInterfaceFont();
   const { preferences, setEnabled } = useAuroraPreferences();
   return <>
-    <SettingRow label="Interface font" htmlFor="interface-font" description="Used across Code, Tasks and Notes. Code and terminals keep Geist Mono.">
+    <SettingRow label="Interface font" htmlFor="interface-font" description="Used across Code and Tasks. Code and terminals keep Geist Mono.">
       <select id="interface-font" value={font} onChange={event => setFont(event.target.value as InterfaceFont)}>
         <option value="geist">Geist</option><option value="dm-sans">DM Sans</option>
       </select>
