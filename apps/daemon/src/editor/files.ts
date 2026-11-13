@@ -232,7 +232,17 @@ export class WorkspaceFiles {
       /* Unborn HEAD. */
     }
     ws.branch = branch;
-    return { branch, head, files };
+    const upstream = branch === 'detached' ? null :
+      (await git(ws.path, ['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`])).trim() || null;
+    let tracking: Pick<Changes, 'ahead' | 'behind'> = {};
+    if (upstream && head) {
+      try {
+        const [ahead, behind] = (await git(ws.path, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}'])).trim().split(/\s+/).map(Number);
+        if (Number.isSafeInteger(ahead) && Number.isSafeInteger(behind) && ahead! >= 0 && behind! >= 0)
+          tracking = { ahead, behind };
+      } catch { /* The upstream can be configured but not fetched yet. Never report zero for unknown counts. */ }
+    }
+    return { branch, head, files, upstream, ...tracking };
   }
   async diff(id: string, relative: string): Promise<FileDiff> {
     // Validate lexically even for a deleted path; don't use arbitrary Git revisions.

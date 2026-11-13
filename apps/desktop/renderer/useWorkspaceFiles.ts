@@ -3,7 +3,7 @@ import type { Changes, FileIndex } from '../src/protocol';
 import { fileIndexes, gitStatuses } from './fileResources';
 import { api, errorText } from './api';
 
-interface State { workspaceId?: string; index?: FileIndex; changes?: Changes; fileError?: string; gitError?: string }
+interface State { workspaceId?: string; index?: FileIndex; changes?: Changes; fileError?: string; gitError?: string; refreshing?: boolean }
 const cached = (workspaceId?: string): State => ({ workspaceId,
   index: workspaceId ? fileIndexes.peek(workspaceId) : undefined,
   changes: workspaceId ? gitStatuses.peek(workspaceId) : undefined });
@@ -11,6 +11,7 @@ const empty: string[] = [];
 
 export function useWorkspaceFiles(workspaceId: string | undefined, available: boolean, visible = true) {
   const [state, setState] = useState<State>(() => cached(workspaceId));
+  const [refreshVersion, setRefreshVersion] = useState(0);
   // Select the next repository's cached tree on the first render, before effects.
   const current = state.workspaceId === workspaceId ? state : cached(workspaceId);
   useEffect(() => {
@@ -25,6 +26,7 @@ export function useWorkspaceFiles(workspaceId: string | undefined, available: bo
     };
     const refresh = () => {
       if (document.hidden) return;
+      update({ refreshing: true });
       void fileIndexes.load(workspaceId, async () => {
         const next = await api.request('files', { workspaceId }), previous = fileIndexes.peek(workspaceId);
         return previous && JSON.stringify(previous.directories) === JSON.stringify(next.directories) && previous.truncated === next.truncated && previous.paths.length === next.paths.length
@@ -36,14 +38,14 @@ export function useWorkspaceFiles(workspaceId: string | undefined, available: bo
         const next = await api.request('changes', { workspaceId }), previous = gitStatuses.peek(workspaceId);
         return previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
       })
-        .then(changes => update({ changes, gitError: undefined }))
-        .catch(cause => update({ gitError: errorText(cause) }));
+        .then(changes => update({ changes, gitError: undefined, refreshing: false }))
+        .catch(cause => update({ gitError: errorText(cause), refreshing: false }));
     };
     refresh();
     const timer = setInterval(refresh, 10_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { stale = true; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [workspaceId, available, visible]);
+  }, [workspaceId, available, visible, refreshVersion]);
 
   function setFiles(action: SetStateAction<string[]>) {
     if (!workspaceId) return;
@@ -61,6 +63,7 @@ export function useWorkspaceFiles(workspaceId: string | undefined, available: bo
   }
   return { files: current.index?.paths ?? empty, directories: current.index?.directories ?? empty, addFolder, setFiles, truncated: current.index?.truncated ?? false,
     changes: current.changes, fileError: current.fileError, gitError: current.gitError,
+    refreshing: current.refreshing ?? false, refresh: () => setRefreshVersion(value => value + 1),
     fileStatus: current.index ? 'ready' : current.fileError ? 'error' : 'loading',
     gitStatus: current.changes ? 'ready' : current.gitError ? 'error' : 'loading' } as const;
 }

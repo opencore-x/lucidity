@@ -157,3 +157,34 @@ test('binary and oversized files are refused without decoding or replacing them'
   await assert.rejects(store.read(workspace.id, 'binary'), /Binary/);
   await assert.rejects(store.read(workspace.id, 'large'), /2 MB/);
 });
+
+test('tracking counts distinguish local, synced, diverged, missing upstream and detached branches', async t => {
+  const { directory, repo, store, workspace } = await fixture(t);
+  let status = await store.changes(workspace.id);
+  assert.equal(status.upstream, null);
+  assert.equal(status.ahead, undefined);
+  const initial = status.head;
+  await git(repo, ['config', 'remote.origin.url', path.join(directory, 'remote.git')]);
+  await git(repo, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
+  await git(repo, ['update-ref', 'refs/remotes/origin/main', initial]);
+  await git(repo, ['branch', '--set-upstream-to=origin/main', 'main']);
+  status = await store.changes(workspace.id);
+  assert.equal(status.upstream, 'origin/main');
+  assert.deepEqual([status.ahead, status.behind], [0, 0]);
+  await git(repo, ['commit', '--allow-empty', '-m', 'Local change']);
+  status = await store.changes(workspace.id);
+  assert.deepEqual([status.ahead, status.behind], [1, 0]);
+  const remote = (await git(repo, ['commit-tree', `${initial}^{tree}`, '-p', initial, '-m', 'Remote change'])).trim();
+  await git(repo, ['update-ref', 'refs/remotes/origin/main', remote]);
+  status = await store.changes(workspace.id);
+  assert.deepEqual([status.ahead, status.behind], [1, 1]);
+  await git(repo, ['update-ref', '-d', 'refs/remotes/origin/main']);
+  status = await store.changes(workspace.id);
+  assert.equal(status.upstream, 'origin/main');
+  assert.equal(status.ahead, undefined);
+  assert.equal(status.behind, undefined);
+  await git(repo, ['checkout', '--detach', 'HEAD']);
+  status = await store.changes(workspace.id);
+  assert.equal(status.branch, 'detached');
+  assert.equal(status.upstream, null);
+});

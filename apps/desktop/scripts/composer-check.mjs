@@ -21,6 +21,8 @@ const sent = [], attempted = [];
 const modelRequests = [], modelPreferences = new Map();
 let fileReads = 0;
 const fixtureFolders = [], createdFolders = [];
+let gitReads = 0;
+let fixtureChanges = { branch: 'main', head: 'fixture', files: [] };
 const fixtureFiles = ['LICENSE', 'apps/mobile/LICENSE', 'apps/web/LICENSE', 'docs/License notes.md', 'src/index.ts'];
 const tableFixture = [
   'Markdown rendering fixture.',
@@ -68,7 +70,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'workspace-io') {
     if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, directories: fixtureFolders, truncated: false } }; }
     if (request.command.operation.action === 'createFolder') { const folder = request.command.operation.path; createdFolders.push(folder); fixtureFolders.push(folder); return { kind: 'workspace-io', result: { path: folder } }; }
-    if (request.command.operation.action === 'changes') return { kind: 'workspace-io', result: { branch: 'main', head: 'fixture', files: [] } };
+    if (request.command.operation.action === 'changes') { gitReads++; return { kind: 'workspace-io', result: fixtureChanges }; }
     if (request.command.operation.action === 'info') return { kind: 'workspace-io', result: { path: '/fixture/repo', runCommand: '' } };
   }
   if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
@@ -891,6 +893,33 @@ try {
   await evaluate(`[...document.querySelectorAll('.tree-row.folder')].find(b=>b.textContent==='empty').click()`);
   await until(() => evaluate(`[...document.querySelectorAll('.tree-row.folder')].some(b=>b.textContent==='nested')`));
   assert.equal(await evaluate(`!!document.querySelector('.explorer-actions')`), false, 'no duplicate toolbar');
+  assert.equal(await evaluate(`document.querySelector('.git-status-detail').textContent`), 'Unknown', 'older computers never imply zero outgoing commits');
+  fixtureChanges = { ...fixtureChanges, branch: 'feature/long-branch-for-sidebar-layout', upstream: 'origin/main', ahead: 3, behind: 2 };
+  const readsBeforeRefresh = gitReads;
+  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('[aria-label="3 unpushed commits"]') && !!document.querySelector('[aria-label="2 incoming commits"]')`));
+  assert.ok(gitReads > readsBeforeRefresh, 'refresh rereads Git status');
+  for (const width of [230, 440]) {
+    await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
+    assert.equal(await evaluate(`(() => {const panel=document.querySelector('.explorer-sidebar');const footer=panel.querySelector('.git-status-footer');return panel.scrollWidth<=panel.clientWidth && footer.scrollWidth<=footer.clientWidth})()`), true, 'footer fits narrow and wide sidebars');
+  }
+  fixtureChanges = { branch: 'main', head: 'fixture', files: [], upstream: null };
+  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await until(() => evaluate(`document.querySelector('.git-status-detail')?.textContent==='No upstream'`));
+  assert.equal(await evaluate(`!!document.querySelector('.git-status-counts')`), false);
+  fixtureChanges = { ...fixtureChanges, upstream: 'origin/main', ahead: 3, behind: 2 };
+  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.git-status-counts')`));
+  await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'; document.activeElement.blur()`);
+  const hoverBounds = await evaluate(`(() => {const r=document.querySelector('.explorer-filter').getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverBounds });
+  await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
+  await evaluate(`document.querySelector('.error-toast button')?.click()`);
+  await until(() => evaluate(`!document.querySelector('.error-toast')`));
+  const clip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+  const panelShot = await call('Page.captureScreenshot', { format: 'png', clip });
+  await writeFile(path.join(output, 'explorer-panel.png'), Buffer.from(panelShot.data, 'base64'));
+  console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, refresh and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));
   console.log('PASS: one search field, hover and keyboard creation actions, and nested empty folder creation without opening an editor.');

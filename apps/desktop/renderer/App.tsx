@@ -5,6 +5,7 @@ import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
 import { InlineNotice } from './InlineNotice';
+import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
@@ -342,7 +343,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
   const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
-  const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
+  const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError, refreshing, refresh } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
@@ -1665,6 +1666,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   ))}
                 </div>
               )}
+              {view !== 'activity' && ws.toolsAvailable && <GitStatusFooter changes={changes} branch={ws.branch}
+                error={gitError} refreshing={refreshing} onRefresh={refresh} />}
             </aside>
           </>
         )}
