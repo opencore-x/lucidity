@@ -2145,3 +2145,18 @@ kbd {
   .workspace-enter, .workspace-enter > .workspace-row, .workspace-exit, .workspace-exit > .workspace-row { animation: none; }
   .workspace-exit { display: none; }
 }
+
+.announcement-modal { width: min(560px, calc(100vw - 32px)); }
+.announcement-hint { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+.announcement-modal .announcement-message { display: grid; gap: 8px; font-size: 13px; }
+.announcement-message textarea { width: 100%; resize: vertical; border-radius: 4px; }
+.announcement-modal :is(textarea, input):focus-visible { border-color: var(--text); outline-color: var(--text); }
+.announcement-modal button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
+.announcement-tools, .announcement-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; font-size: 12px; }
+.announcement-tools button, .announcement-footer button { font-size: 12px; border-radius: 4px; }
+.announcement-recipients { max-height: 280px; overflow: auto; margin-top: 12px; border-block: 1px solid var(--overlay-border); }
+.announcement-modal .announcement-recipient { display: flex; flex-direction: row; margin: 0; align-items: flex-start; gap: 10px; padding: 10px 0; }
+.announcement-recipient input { width: 15px; height: 15px; margin-top: 3px; accent-color: var(--text); flex-shrink: 0; }
+.announcement-recipient > span { min-width: 0; }
+.announcement-recipient strong { display: block; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.announcement-recipient small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }

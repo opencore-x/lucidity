@@ -89,6 +89,8 @@ const rendererMethods = new Set([
   'restoreFile',
   'search',
   'snapshot',
+  'announcementTargets',
+  'sendAnnouncement',
   'activate',
   'olderHistory',
   'newTask',

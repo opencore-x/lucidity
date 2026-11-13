@@ -195,6 +195,8 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
       truncated: boolean;
     };
   };
+  announcementTargets: { input: { workspaceIds: string[] }; output: { workspaces: Workspace[]; errors: Record<string, string> } };
+  sendAnnouncement: { input: { workspaceId: string; text: string }; output: { requestId: string } };
   snapshot: { input: void; output: Snapshot };
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };

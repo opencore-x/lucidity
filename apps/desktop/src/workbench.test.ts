@@ -1850,3 +1850,68 @@ test('one submission crosses signed capability recovery and lost acknowledgement
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('announcement discovery reads selected conversations without opening them or starting work', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const active = d.workbench.snapshot.activeId;
+    const ids = d.workbench.snapshot.workspaces.map(w => w.id);
+    f.failUnusedHistory();
+    const result = await d.workbench.call('announcementTargets', { workspaceIds: ids }) as { workspaces: any[]; errors: Record<string, string> };
+    assert.equal(result.workspaces.length, 2);
+    assert.equal(Object.keys(result.errors).length, 1, 'unavailable history is reported per recipient');
+    assert.equal(d.workbench.snapshot.activeId, active);
+    assert.equal(d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')?.opened, false);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    await assert.rejects(d.workbench.call('announcementTargets', { workspaceIds: ['unknown'] }), /Select Main/);
+    await assert.rejects(d.workbench.call('announcementTargets', { workspaceIds: Array(101).fill(ids[0]) }), /100/);
+  } finally { await f.close(); }
+});
+
+test('announcements retain send control, selected scope, queued delivery and interrupted-run inspection', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const input = { workspaceId: d.current().id, text: 'Check what survived and resume.' };
+    await assert.rejects(d.workbench.call('sendAnnouncement', input), /Use on this device/);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    for (const text of [' ', '/clear', '!git status', 'x'.repeat(6001)])
+      await assert.rejects(d.workbench.call('sendAnnouncement', { ...input, text }), /normal message/);
+    const interrupted = uuidv7();
+    f.accept({ id: interrupted, prompt: 'Unfinished task' });
+    f.append(interrupted, { type: 'error', code: 'interrupted_unknown', message: 'Review this turn.' });
+    await until(() => !!d.current().reviewRequestId);
+    f.setInspectError('Inspection unavailable');
+    await assert.rejects(d.workbench.call('sendAnnouncement', input), /Inspection unavailable/);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+    f.setInspectError();
+    const first = await d.workbench.call('sendAnnouncement', input) as { requestId: string };
+    const sent = f.requests.find(r => r.kind === 'code')!;
+    assert.equal(sent.id, first.requestId);
+    assert.equal(sent.repoId, 'repo');
+    assert.equal(sent.prompt, input.text);
+    assert.equal(sent.recoveryOf, interrupted);
+    assert.ok(sent.recoveryReviewId);
+    const second = await d.workbench.call('sendAnnouncement', { ...input, text: 'Keep the existing scope.' }) as { requestId: string };
+    assert.notEqual(second.requestId, first.requestId);
+    const followup = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    assert.equal(followup.afterRequestId, first.requestId);
+    assert.equal(followup.queue, true);
+  } finally { await f.close(); }
+});
+
+test('announcements save one durable delivery while receipt is pending', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.holdAcceptance();
+    const input = { workspaceId: d.current().id, text: 'Continue carefully.' };
+    const result = await d.workbench.call('sendAnnouncement', input) as { requestId: string };
+    await until(() => d.current().messages.some(m => m.delivery?.id === result.requestId));
+    assert.equal(d.current().messages.find(m => m.delivery?.id === result.requestId)?.delivery?.retryable, false);
+    await assert.rejects(d.workbench.call('sendAnnouncement', input), /still being sent/);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
+  } finally { await f.close(); }
+});

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
 import { workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
@@ -18,14 +18,14 @@ export function worktreeName(workspace: Workspace) {
   return workspace.name.startsWith(prefix) ? workspace.name.slice(prefix.length) : workspace.name;
 }
 
-export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onClose, onArchive }: {
+export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onClose, onArchive }: {
   workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
   creatingRepository?: string;
   archiving: ReadonlySet<string>;
   onToggle: (repo: string) => void; onSelect: (workspace: Workspace) => void;
-  onNew: (workspace: Workspace) => void; onBrowse: () => void;
+  onNew: (workspace: Workspace) => void; onBrowse: () => void; onAnnounce?: () => void;
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
 }) {
   const reorder = useSidebarReorder(onReorder);
@@ -69,6 +69,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
   const names = groups.map(([, items]) => repositoryName(items[0]));
   return <>
     <div className="repository-heading"><span>Repositories</span><div className="spacer" />
+      {onAnnounce && <IconButton label="Announce to agents" onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
       <IconButton label="Open repository" onClick={onBrowse}><FolderOpen size={16} /></IconButton>
     </div>
     <nav className="workspace-list" aria-label="Repositories and worktrees">

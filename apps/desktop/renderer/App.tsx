@@ -4,6 +4,7 @@ import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
@@ -281,6 +282,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [archiving, setArchiving] = useState<ReadonlySet<string>>(new Set());
   const [fileAction, setFileAction] = useState<FileAction>();
   const [delivery, setDelivery] = useState(false);
+  const [announcing, setAnnouncing] = useState(false);
   const [recovery, setRecovery] = useState<{
     workspaceId: string;
     recoveryId: string;
@@ -862,6 +864,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onArchive={item => void archiveWorkspace(item)}
               onNew={item => void createWorktree(item)}
               onBrowse={() => void openRepo()}
+              onAnnounce={() => setAnnouncing(true)}
             />
             <footer className="sidebar-footer">
               <ConnectionBar profile onSettings={() => setModal('appearance')} />
@@ -1700,6 +1703,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           </IconButton>
         </div>
       )}
+      <AnnouncementDialog open={announcing && active} workspaces={sidebarWorkspaces} onClose={() => setAnnouncing(false)} />
       {modal === 'repositories' && <RepositoryPicker workspaces={snapshot?.workspaces || []}
         onClose={() => setModal(null)} onSelect={item => void activateWorkspace(item).then(ok => { if (ok) setModal(null); })} />}
       {fileAction && ws && (
