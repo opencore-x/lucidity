@@ -36,7 +36,7 @@ export function ActivityPanel({ workspace }: { workspace: Workspace }) {
   const notice = error || (state?.status === 'error' ? 'Couldn’t update the summary. Try again when your AI provider is available.' : '');
   const busy = loading || state?.status === 'updating';
   return <section className="activity-panel" aria-label="Conversation activity">
-    <div className="activity-caption"><span>Activity</span><span role="status">{!notice && busy ? overview ? 'Updating…' : 'Creating…' : overview ? new Date(overview.updatedAt).toLocaleDateString() : ''}</span></div>
+    {!notice && busy && <div className="activity-status" role="status">{overview ? 'Updating…' : 'Creating…'}</div>}
     {notice && <div className="activity-notice" role="status"><p>{notice}</p><button className="quiet-button" disabled={loading}
       onClick={() => { retry.current = true; setAttempt(value => value + 1); }}>Try again</button></div>}
     {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}

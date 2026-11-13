@@ -361,8 +361,9 @@ kbd {
 .explorer-heading button { gap: 4px; font-size: 12px; white-space: nowrap; }
 .explorer-actions { display: flex; align-items: center; padding: 0 8px; }
 .activity-panel { padding: 16px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.activity-caption { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11px; }
+.activity-status { color: var(--muted); font-size: 11px; }
 .activity-panel h2 { margin: 12px 0 8px; font-size: 17px; line-height: 1.4; font-weight: 550; }
+.activity-panel h2:first-child { margin-top: 0; }
 .activity-summary { margin: 0 0 24px; }
 .activity-summary p { margin: 0; }
 .activity-summary p.is-collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
