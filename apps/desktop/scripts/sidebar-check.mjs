@@ -189,14 +189,35 @@ try {
     await evaluate(`document.querySelector(${JSON.stringify(from)})?.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.sidebarDrag }))`);
   };
   const repoOrder = `[...document.querySelectorAll('.repository-toggle .repository-name')].map(node => node.textContent)`;
+  await evaluate(`(() => {
+    const setImage = DataTransfer.prototype.setDragImage, animate = Element.prototype.animate;
+    window.sidebarAnimations = [];
+    DataTransfer.prototype.setDragImage = function(node, x, y) {
+      window.sidebarDragImage = { group: node.classList.contains('repository-group'), rows: node.querySelectorAll('.workspace-row').length };
+      return setImage.call(this, node, x, y);
+    };
+    Element.prototype.animate = function(frames, options) {
+      if (this.matches('.repository-group, .workspace-motion')) window.sidebarAnimations.push(options.duration);
+      return animate.call(this, frames, options);
+    };
+  })()`);
   // Start the repository drag with real mouse input, then let Chrome deliver the drop.
-  const dragPoints = await evaluate(`(() => { const boxes = [...document.querySelectorAll('.repository-toggle')].map(node => node.getBoundingClientRect()); return boxes.map(box => ({ x: box.left + 55, y: box.top + box.height * 0.8 })); })()`);
+  const dragPoints = await evaluate(`(() => { const boxes = [document.querySelector('.repository-toggle'), document.querySelectorAll('.repository-group')[1]].map(node => node.getBoundingClientRect()); return boxes.map(box => ({ x: box.left + 55, y: box.top + box.height * 0.8 })); })()`);
   await call('Input.setInterceptDrags', { enabled: true });
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...dragPoints[0] });
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...dragPoints[0] });
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: dragPoints[0].x + 12, y: dragPoints[0].y + 12 });
   await until(() => interceptedDrag);
-  for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, ...dragPoints[1], data: interceptedDrag });
+  await until(() => evaluate(`Boolean(document.querySelector('.repository-group[data-sidebar-dragging]'))`));
+  assert.deepEqual(await evaluate('window.sidebarDragImage'), { group: true, rows: 2 }, 'drag image includes the entire expanded repository');
+  assert.equal(await evaluate(`document.querySelector('.repository-group[data-sidebar-dragging] .repository-name').textContent`), 'lucidity');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-group[data-sidebar-dragging] .repository-row')).opacity`), '0', 'the source is an empty placeholder, not a second copy');
+  await writeFile(path.join(output, 'repository-block-drag.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  for (const type of ['dragEnter', 'dragOver']) await call('Input.dispatchDragEvent', { type, ...dragPoints[1], data: interceptedDrag });
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'groups preview their new positions before the drop');
+  assert.ok(await evaluate('window.sidebarAnimations.includes(200)'), 'surrounding groups animate into position');
+  assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('workbench')).repositoryOrder`), [], 'preview does not persist before drop');
+  await call('Input.dispatchDragEvent', { type: 'drop', ...dragPoints[1], data: interceptedDrag });
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...dragPoints[1] });
   await call('Input.setInterceptDrags', { enabled: false });
   assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
@@ -207,6 +228,17 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
   assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal']);
+  await until(() => evaluate(`document.querySelectorAll('.repository-group')[0].getAnimations().every(animation => animation.playState === 'finished')`));
+  // Cancellation restores the saved order, including when motion is disabled.
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector('.repository-toggle').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
+  await evaluate(`(() => { const target = document.querySelectorAll('.repository-group')[1], box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.bottom - 2 })); })()`);
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.repository-group')].flatMap(node => node.getAnimations()).filter(animation => animation.playState === 'running').length`), 0);
+  await evaluate(`document.querySelector('.repository-group[data-sidebar-dragging] .repository-toggle').dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.sidebarDrag }))`);
+  assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal'], 'cancel restores the saved order');
+  assert.equal(await evaluate(`document.querySelectorAll('[data-sidebar-dragging]').length`), 0);
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   const mainSelect = '.repository-group:first-child .workspace-select[aria-label^="Main,"]';
   const workerSelect = '.workspace-select[aria-label^="Sidebar navigation"]';
   const selectedBeforeReorder = await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`);

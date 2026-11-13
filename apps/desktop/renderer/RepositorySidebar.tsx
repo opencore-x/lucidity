@@ -54,7 +54,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
     known.current = new Set(workspaces.map(workspace => workspace.id));
     for (const repo of addedRepositories) if (collapsed[repo]) onToggle(repo);
   }, [workspaces, collapsed, onToggle]);
-  const groups = useMemo(() => {
+  const savedGroups = useMemo(() => {
     const repos = new Map<string, Workspace[]>();
     for (const { workspace } of rows) {
       const id = repositoryId(workspace);
@@ -63,6 +63,9 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
     return orderedIds([...repos.keys()], repositoryOrder).map(id => [id, repos.get(id)!] as const)
       .filter(([, items]) => items.some(item => item.opened !== false || item.id === selected));
   }, [rows, selected, repositoryOrder]);
+  const groupMap = new Map(savedGroups);
+  const groupIds = reorder.order(undefined, savedGroups.map(([id]) => id));
+  const groups = groupIds.map(id => [id, groupMap.get(id)!] as const);
   const names = groups.map(([, items]) => repositoryName(items[0]));
   return <>
     <div className="repository-heading"><span>Repositories</span><div className="spacer" />
@@ -76,13 +79,13 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
         const hasWorktrees = items.some(item => item.isolated && motion.get(item.id) !== 'exit');
         const pending = creatingRepository === id || items.some(item => archiving.has(item.id));
         const expanded = !collapsed[id];
-        const itemIds = orderedIds([...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[id]);
+        const itemIds = reorder.order(id, orderedIds([...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[id]));
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${workspaceStatusLabel[item.status]}`).join('; ') : '';
-        return <section className="repository-group" key={id}>
+        return <section className="repository-group" key={id} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
-              {...reorder.props(undefined, id, groups.map(([repo]) => repo), name)}
+              {...reorder.props(undefined, id, groupIds, name)}
               title={`${id}${statusSummary ? `\n${statusSummary}` : ''}\nDrag to reorder · Alt+↑/↓`}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
@@ -100,6 +103,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
           {expanded && <div className="repository-worktrees">
             {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item =>
               <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}`}
+                {...reorder.containerProps(id, item.id, itemIds)}
                 inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
               <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}
                 onContextMenu={event => {
