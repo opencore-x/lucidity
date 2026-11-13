@@ -50,6 +50,7 @@ export interface QueuedPrompt {
 export interface Workspace {
   id: string;
   name: string;
+  shortName?: string;
   path: string;
   repoPath: string;
   branch: string;

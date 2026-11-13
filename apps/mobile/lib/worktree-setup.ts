@@ -15,6 +15,7 @@ export function workspaceLane(
     workerId: worker.workerId,
     repoId: worker.repoId,
     title: worker.title,
+    shortName: worker.shortName ?? current?.shortName,
     brief: worker.brief,
     overview: worker.overview ?? current?.overview,
     messages: current?.messages ?? [],

@@ -253,10 +253,12 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   await click('.repository-group:first-child .repository-toggle');
   const activeBeforeAgent = workbench.snapshot.activeId;
-  workers.push({ ...workers[1], workerId: '01900000-0000-7000-8000-000000000099', title: 'Agent-created worktree' });
+  workers.push({ ...workers[1], workerId: '01900000-0000-7000-8000-000000000099', title: 'Agent-created worktree', shortName: 'Worktree 44' });
   await workbench.refresh();
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Agent-created worktree"]'))`));
   assert.equal(workbench.snapshot.activeId, activeBeforeAgent, 'agent creation does not steal selection');
+  assert.equal(workbench.snapshot.workspaces.find(workspace => workspace.name === 'Agent-created worktree')?.shortName, 'Worktree 44');
+  assert.match(await evaluate(`document.querySelector('[aria-label="Archive Agent-created worktree"]').closest('.workspace-row').querySelector('.workspace-select').title`), /Worktree 44\nAgent-created worktree/);
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
   assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Agent-created worktree"]').closest('.workspace-motion').classList.contains('workspace-enter')`), true);
   await call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});

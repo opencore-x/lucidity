@@ -468,6 +468,7 @@ export class RemoteWorkbench {
       };
       workspace.branch = worker?.branch ?? repo.branch ?? workspace.branch;
       workspace.name = worker?.title ?? 'Main';
+      workspace.shortName = worker?.shortName;
       const prepared = old?.workspace.preparing && !workspace.preparing && workspace.writable;
       if (old) { old.workspace = workspace; if (worker?.resume) old.resume = worker.resume; }
       else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume });

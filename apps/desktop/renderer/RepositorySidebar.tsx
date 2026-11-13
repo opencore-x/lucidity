@@ -81,7 +81,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
                 inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
               <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}>
                 <button className="workspace-select"
-                  title={`${id} / ${worktreeName(item)}\n${item.branch}\n${workspaceStatusLabel[item.status]}`}
+                  title={`${id} / ${item.shortName ?? worktreeName(item)}${item.shortName && item.shortName !== worktreeName(item) ? `\n${worktreeName(item)}` : ''}\n${item.branch}\n${workspaceStatusLabel[item.status]}`}
                   aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}`}
                   aria-current={item.id === selected ? 'page' : undefined}
                   onClick={() => onSelect(item)}>

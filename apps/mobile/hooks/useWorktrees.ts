@@ -50,6 +50,7 @@ export interface WorkerLane {
    *  attention counts filter on this — without it a repo's cards leak onto every other repo. */
   repoId: string;
   title: string;
+  shortName?: string;
   brief: string;
   overview?: import('@lucidity/shared').ConversationOverview;
   status: WorkerStatus;
