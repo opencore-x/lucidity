@@ -231,6 +231,7 @@ test('completion markers require separate evidence, survive incremental updates 
   entries.push(entry('Continue elsewhere.'));
   f.service.read('a', entries); await f.service.drain();
   assert.deepEqual(f.service.peek('a')!.topics[0], complete);
+  assert.equal(f.service.read('a', entries).status, 'ready', 'an empty incremental topic list is valid');
   assert.deepEqual(JSON.parse(f.calls.at(-1)!.userPrompt).previous.topics[0].decisions[0].completionSources, ['s1']);
   entries.push(entry('The separators still need fixing.'));
   f.respond(update([]));

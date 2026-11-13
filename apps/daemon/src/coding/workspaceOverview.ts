@@ -20,7 +20,7 @@ const draftBucket = 'conversation-overview-drafts';
 const updateSchema = OverviewGenerationSchema.extend({
   title: OverviewGenerationSchema.shape.title.nullable(),
   summary: OverviewGenerationSchema.shape.summary.nullable(),
-  topics: OverviewGenerationSchema.shape.topics.min(0),
+  topics: z.array(OverviewGenerationSchema.shape.topics.element).max(12),
 });
 const fingerprint = (entries: OverviewEntry[]) => createHash('sha256').update(JSON.stringify(entries)).digest('hex');
 const systemPrompt = `Write a concise overview of a coding conversation for its owner.
