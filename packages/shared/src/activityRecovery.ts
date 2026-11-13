@@ -26,7 +26,7 @@ export function activityRecoveryView(state?: { status: string; overview?: unknow
   if (recovery.phase === 'waiting' || recovery.phase === 'retrying') {
     const notice = recovery.phase === 'retrying' ? 'Doctor is retrying the summary.'
       : recovery.problem === 'provider_unavailable' ? 'Doctor will retry after a provider connection problem.'
-      : 'Doctor is recovering the summary from its last valid checkpoint.';
+      : 'Doctor will retry the summary shortly.';
     return { notice: notice + kept, canRetry: false, refreshAfter: 3000 };
   }
   const notice = recovery.problem === 'provider_auth' ? 'Sign in to your AI provider on your computer, then try again.'
