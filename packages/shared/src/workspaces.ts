@@ -96,7 +96,7 @@ export const WorkerWorkspaceSchema = z.object({
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
-  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
+  action: z.enum(['list', 'create', 'rename', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
     'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings', 'message-image', 'delivery-status']),
   source: ConversationSourceSchema.optional(),
   /** Retry a failed overview without discarding the last saved one. */

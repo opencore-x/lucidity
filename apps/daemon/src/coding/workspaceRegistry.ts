@@ -815,6 +815,14 @@ export class WorkspaceRegistry {
     }
     if (!repoId || !workerId) throw new Error('Select a repository and worker.');
     this.repo(repoId);
+    if (action === 'rename') {
+      const worker = this.store.get<SavedWorker>('workers', workerId);
+      if (!worker || worker.repoId !== repoId || worker.state === 'archived') throw new Error('This worktree is unavailable.');
+      const title = command.title?.trim();
+      if (!title || title.length > 200 || /[\r\n\t]/.test(title)) throw new Error('Enter a name of 1–200 characters on one line.');
+      this.save({ ...worker, title, titleSource: 'custom', titleRequestId: undefined });
+      return this.snapshot(repoId);
+    }
     if (['create', 'import', 'restore', 'setup'].includes(action) && this.store.get('deleted-workers', workerId))
       throw new Error('This worktree was deleted. Create a new worktree to continue.');
     if (['create', 'import', 'restore', 'archive', 'delete', 'setup'].includes(action) && (this.pending(workerId) || this.archiving.has(workerId)))

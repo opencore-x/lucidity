@@ -116,10 +116,29 @@ test('late title generation does not overwrite renamed or archived worktrees', a
       f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Fixed.' });
       registry.refreshOverview(request);
       await Promise.resolve();
-      f.store.set('workers', worker.workerId, { ...f.store.get<object>('workers', worker.workerId), ...change });
+      if (change.title) await registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title: change.title });
+      else f.store.set('workers', worker.workerId, { ...f.store.get<object>('workers', worker.workerId), ...change });
       finish('Generated title'); await registry.drainTitles();
       assert.notEqual(registry.list().find(w => w.workerId === worker.workerId)!.title, 'Generated title');
     }
+  } finally { f.close(); }
+});
+
+test('manual rename preserves the worktree identity and rejects invalid or unavailable targets', async () => {
+  const f = fixture();
+  try {
+    const worker = await f.registry.create('repo', uuidv7());
+    const rename = (title: string) => f.registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title });
+    const snapshot = await rename('  Custom task  ');
+    const named = snapshot.workers.find(w => w.workerId === worker.workerId)!;
+    assert.equal(named.title, 'Custom task');
+    assert.equal(named.shortName, worker.shortName);
+    assert.equal(named.branch, worker.branch);
+    assert.equal(named.conversationId, worker.conversationId);
+    for (const title of ['', 'a'.repeat(201), 'Two\nlines']) await assert.rejects(rename(title));
+    await assert.rejects(f.registry.command({ action: 'rename', repoId: 'repo', workerId: uuidv7(), title: 'Missing' }));
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: worker.workerId });
+    await assert.rejects(rename('Archived'));
   } finally { f.close(); }
 });
 
