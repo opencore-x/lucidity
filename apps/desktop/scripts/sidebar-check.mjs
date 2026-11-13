@@ -18,7 +18,7 @@ let rejectArchive = true;
 const commands = [];
 let overviewUpdating = true;
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
-const overview = { title: 'Improve the sidebar', summary: 'Refine worktree labels and archive feedback.', sourceVersion: 1, updatedAt: new Date().toISOString(),
+const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
   topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.'], sources: [source], decisionSources: [[source]] }] };
 const workers = [{ workerId: '01900000-0000-7000-8000-000000000001', repoId: 'fixture/lucidity',
   title: 'Sidebar navigation and archive controls', brief: '', workspaceId: 'fixture-worker',
@@ -316,13 +316,19 @@ try {
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
   assert.equal(await evaluate(`document.querySelector('.activity-topics details').open`), true);
   await until(() => evaluate(`!document.querySelector('.activity-caption').textContent.includes('Updating')`));
-  await click('.activity-source');
-  await until(() => evaluate(`document.querySelector('.activity-source-modal article p')?.textContent === 'Keep the label on hover.'`));
-  await click('.activity-source-modal [aria-label="Close dialog"]');
+  assert.equal(await evaluate(`document.querySelectorAll('.activity-source').length`), 0);
+  await until(() => evaluate(`document.querySelector('.activity-read-more')?.textContent === 'Read more'`));
+  assert.ok(await evaluate(`(()=>{const p=document.querySelector('.activity-summary p');return p.clientHeight <= parseFloat(getComputedStyle(p).lineHeight)*2+1 && p.scrollHeight>p.clientHeight})()`));
+  await click('.activity-read-more');
+  assert.equal(await evaluate(`document.querySelector('.activity-read-more').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await evaluate(`document.querySelector('.activity-read-more').textContent`), 'Read less');
+  assert.ok(await evaluate(`(()=>{const p=document.querySelector('.activity-summary p');return p.clientHeight>parseFloat(getComputedStyle(p).lineHeight)*2})()`));
+  await click('.activity-read-more');
+  assert.equal(await evaluate(`document.querySelector('.activity-read-more').getAttribute('aria-expanded')`), 'false');
   const reads = commands.filter(command => command.action === 'overview').length;
   await new Promise(resolve => setTimeout(resolve, 3200));
   assert.equal(commands.filter(command => command.action === 'overview').length, reads, 'settled summaries stop polling');
-  console.log('PASS: Activity is the default panel, updates saved summaries, opens original messages and stops polling when ready.');
+  console.log('PASS: Activity is the default panel, updates saved summaries, expands a two-line summary and stops polling when ready.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

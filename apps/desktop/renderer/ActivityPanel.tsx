@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ConversationOverviewState, ConversationSource, ConversationSourceResult } from '@lucidity/shared';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { api, errorText } from './api';
-import { Modal } from './ui';
 
 export function ActivityPanel({ workspace }: { workspace: Workspace }) {
   const [state, setState] = useState<ConversationOverviewState>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [sources, setSources] = useState<ConversationSource[]>();
   const retry = useRef(false);
   const lastReply = [...workspace.messages].reverse().find(message => message.role === 'assistant' && !message.live);
   useEffect(() => {
@@ -42,34 +40,35 @@ export function ActivityPanel({ workspace }: { workspace: Workspace }) {
     {notice && <div className="activity-notice" role="status"><p>{notice}</p><button className="quiet-button" disabled={loading}
       onClick={() => { retry.current = true; setAttempt(value => value + 1); }}>Try again</button></div>}
     {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}
-    {overview && <><h2>{overview.title}</h2><p className="activity-summary">{overview.summary}</p>
-      {!overview.sourceVersion && <p className="activity-caption">Original message links will appear when the summary updates.</p>}
+    {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
         <summary>{topic.title}{index === 0 && <small>Latest</small>}</summary>
         <p>{topic.summary}</p>
-        {!!topic.sources?.length && <button className="activity-source" onClick={() => setSources(topic.sources)}>Read original messages</button>}
         {!!topic.decisions.length && <ul>{topic.decisions.map((decision, i) => <li key={`${i}:${decision}`}>
-          {topic.decisionSources?.[i]?.length ? <button className="activity-source" onClick={() => setSources(topic.decisionSources![i])}>{decision}</button> : decision}
+          {decision}
         </li>)}</ul>}
       </details>)}</div>
     </>}
-    {sources && <ActivitySources key={JSON.stringify(sources)} workspaceId={workspace.id} sources={sources} onClose={() => setSources(undefined)} />}
   </section>;
 }
 
-function ActivitySources({ workspaceId, sources, onClose }: { workspaceId: string; sources: ConversationSource[]; onClose: () => void }) {
-  const [results, setResults] = useState<ConversationSourceResult[]>();
-  const [error, setError] = useState('');
+function ActivitySummary({ text }: { text: string }) {
+  const id = useId();
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
   useEffect(() => {
-    let stale = false;
-    void Promise.all(sources.map(source => api.request('overviewSource', { workspaceId, source })))
-      .then(value => { if (!stale) setResults(value); }, cause => { if (!stale) setError(errorText(cause)); });
-    return () => { stale = true; };
-  }, [workspaceId, sources]);
-  return <Modal title="Original messages" onClose={onClose} className="activity-source-modal">
-    {!results && <p role="status">{error || 'Loading original messages…'}</p>}
-    {results?.map((result, index) => <article key={index}>{result.status === 'available' ? <>
-      <strong>{result.role === 'user' ? 'You' : 'Assistant'}</strong><p>{result.text}</p>
-    </> : <p role="status">{result.message}</p>}</article>)}
-  </Modal>;
+    const element = paragraph.current;
+    if (!element) return;
+    const measure = () => setOverflow(element.scrollHeight > Number.parseFloat(getComputedStyle(element).lineHeight) * 2 + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, [text]);
+  return <div className="activity-summary">
+    <p ref={paragraph} id={id} className={expanded ? '' : 'is-collapsed'}>{text}</p>
+    {overflow && <button className="activity-read-more" aria-expanded={expanded} aria-controls={id}
+      onClick={() => setExpanded(value => !value)}>{expanded ? 'Read less' : 'Read more'}</button>}
+  </div>;
 }
