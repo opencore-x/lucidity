@@ -57,6 +57,8 @@ export const ConversationOverviewContentSchema = z.object({
     mergedFrom: z.array(z.string()).optional(),
     sources: z.array(ConversationSourceSchema).max(8).optional(),
     decisionSources: z.array(z.array(ConversationSourceSchema).max(4)).max(5).optional(),
+    /** Explicit completion reports, aligned with decisions. Missing/empty means no completion claim. */
+    decisionCompletionSources: z.array(z.array(ConversationSourceSchema).max(4)).max(5).optional(),
     firstRecordedAt: z.iso.datetime().optional(),
     lastRecordedAt: z.iso.datetime().optional(),
   })).min(1).max(12),

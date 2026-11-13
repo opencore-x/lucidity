@@ -207,6 +207,59 @@ test('decisions retain original user references, revisions and recorded dates', 
   assert.match(f.calls[0]!.systemPrompt!, /Decisions may cite only user messages/);
 });
 
+test('completion markers require separate evidence, survive incremental updates and can be reopened', async () => {
+  const f = fixture();
+  const request = entry('Add separators.');
+  f.respond(generated(['s0'], [{ text: 'Add separators.', sources: ['s0'] }]));
+  f.service.read('a', [request]); await f.service.drain();
+  const original = f.service.peek('a')!.topics[0]!;
+  assert.deepEqual(original.decisionCompletionSources, [[]], 'requests and older outputs do not become complete');
+  const reply = overviewEntry({ conversationId: 'a', messageId: 'done', kind: 'reply' }, 'assistant', 'Added separators and checked the layout.', 'done');
+  const update = (completionSources: string[]) => JSON.stringify({ title: null, summary: null, topics: [{
+    id: original.id, mergedFrom: [], title: original.title, summary: original.summary, sources: ['s0'],
+    decisions: [{ text: 'Add separators.', sources: ['s0'], completionSources }],
+  }] });
+  f.respond(update(['s1']));
+  const entries = [request, reply];
+  f.service.read('a', entries); await f.service.drain();
+  const complete = f.service.peek('a')!.topics[0]!;
+  assert.deepEqual(complete.decisionSources, [[request.source]]);
+  assert.deepEqual(complete.decisionCompletionSources, [[reply.source]]);
+  assert.match(f.calls.at(-1)!.systemPrompt!, /Never use a request alone as completion evidence/);
+  assert.equal(JSON.parse(f.calls.at(-1)!.userPrompt).conversation.length, 1);
+  f.respond(JSON.stringify({ title: null, summary: null, topics: [] }));
+  entries.push(entry('Continue elsewhere.'));
+  f.service.read('a', entries); await f.service.drain();
+  assert.deepEqual(f.service.peek('a')!.topics[0], complete);
+  assert.deepEqual(JSON.parse(f.calls.at(-1)!.userPrompt).previous.topics[0].decisions[0].completionSources, ['s1']);
+  entries.push(entry('The separators still need fixing.'));
+  f.respond(update([]));
+  f.service.read('a', entries); await f.service.drain();
+  assert.deepEqual(f.service.peek('a')!.topics[0]!.decisionCompletionSources, [[]]);
+  const confirmed = entry('I checked the separators, they work correctly now.');
+  entries.push(confirmed);
+  f.respond(update(['s4']));
+  f.service.read('a', entries); await f.service.drain();
+  assert.deepEqual(f.service.peek('a')!.topics[0]!.decisionCompletionSources, [[confirmed.source]]);
+});
+
+test('completion evidence rejects missing, future, failed and agent-request sources', async () => {
+  for (const kind of ['missing', 'future', 'failed', 'agent-request']) {
+    const f = fixture();
+    const entries = [entry('Add separators.'), overviewEntry({ conversationId: 'a', messageId: 'report',
+      kind: kind === 'agent-request' ? 'prompt' : 'reply' }, 'assistant', 'Do the work.', kind === 'failed' ? 'error' : 'done')];
+    if (kind === 'future') entries.push(...Array.from({ length: 11 }, (_, i) => entry(`Later ${i}`)));
+    const token = kind === 'missing' ? 's999' : kind === 'future' ? 's12' : 's1';
+    f.respond(JSON.stringify({ title: 'Separators', summary: 'Adjusting separators.', topics: [{
+      id: null, mergedFrom: [], title: 'Layout', summary: 'Adjusting separators.', sources: ['s0'],
+      decisions: [{ text: 'Add separators.', sources: ['s0'], completionSources: [token] }],
+    }] }));
+    f.service.read('a', entries); await f.service.drain();
+    assert.equal(f.service.read('a', entries).status, 'error');
+    assert.equal(f.service.peek('a'), undefined);
+  }
+});
+
 test('unknown references, assistant-only decisions and unsupplied future turns fail closed', async () => {
   for (const kind of ['invented', 'assistant', 'future']) {
     const f = fixture();

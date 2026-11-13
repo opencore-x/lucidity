@@ -42,6 +42,9 @@ Return null for title and summary unless the overall direction materially change
 Combine older related topics only when needed to stay within 12 topics; use mergedFrom to identify what is replaced.`;
 const sourcePrompt = `\nEach topic and each decision must cite sourceId tokens from the supplied entries or the previous overview.
 Decisions may cite only user messages that actually express the choice, never an assistant's proposal.
+For an actionable decision, completionSources may cite a user's explicit confirmation or an assistant reply (outcome done) explicitly reporting that exact work complete. This marks reported completion, not independent verification.
+Use [] for preferences, proposals, requests, planned, unfinished, partial or uncertain work. A successful reply or a tool running does not by itself prove the task finished. Never use a request alone as completion evidence.
+When later messages reopen the work or contradict completion, clear completionSources. Preserve completion sources for unchanged completed items.
 Use null for a new topic's id; reuse the previous id when continuing or renaming a topic.
 When merging topics, keep one previous id and list the other merged topic IDs in mergedFrom; otherwise use [].
 Keep the supporting sources of still-relevant earlier decisions. Cite the latest user choice when replacing a decision.

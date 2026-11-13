@@ -310,14 +310,15 @@ export class WorkspaceRegistry {
         }
         for (const topic of this.overviews?.peek(key)?.topics ?? []) {
           // Stale derived summaries are never indexed after their evidence changes or disappears.
-          if (!topic.id || !topic.sources?.length || [...topic.sources, ...(topic.decisionSources ?? []).flat()]
+          const supportingSources = [...(topic.sources ?? []), ...(topic.decisionSources ?? []).flat(), ...(topic.decisionCompletionSources ?? []).flat()];
+          if (!topic.id || !topic.sources?.length || supportingSources
             .some(s => !sourceKeys.has(sourceKey(s)))) continue;
           const text = [topic.summary, ...topic.decisions].join('\n');
           documents.push({ id: `topic:${key}:${topic.id}`, revision: createHash('sha256').update(JSON.stringify(topic)).digest('hex'),
             kind: 'topic', authority: 'derived', title: `${title} / ${topic.title}`, text,
             repoId: repo.id, conversationId: key, recordedAt: topic.lastRecordedAt,
             location, sources: topic.sources,
-            sourceIds: [...new Map([...topic.sources, ...(topic.decisionSources ?? []).flat()].map(s => [recallMessageId(s), { id: recallMessageId(s), revision: s.revision }])).values()] });
+            sourceIds: [...new Map(supportingSources.map(s => [recallMessageId(s), { id: recallMessageId(s), revision: s.revision }])).values()] });
         }
       }
     }
