@@ -17,6 +17,11 @@ const semver = createRequire(npm)('semver');
 const internalPaths = ['packages/shared', 'packages/decisions', 'packages/runtime', 'packages/notes', 'packages/mcp-server'];
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+const sourceIdentity = () => {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  return { commit: git('rev-parse', 'HEAD'), tree: git('rev-parse', 'HEAD^{tree}'), dirty: Boolean(git('status', '--porcelain')) };
+};
+const source = sourceIdentity();
 const internal = internalPaths.map((path) => ({ path, ...readJson(join(root, path, 'package.json')) }));
 const versions = Object.fromEntries(internal.map((pkg) => [pkg.name, pkg.version]));
 const vendorPath = (name) => `vendor/${name.split('/').at(-1)}`;
@@ -169,7 +174,8 @@ try {
     throw new Error('Archive contains local configuration');
   }
   if (paths.some((path) => path.includes('node_modules/'))) throw new Error('Archive must not contain an npm bundle');
-  writeJson(join(output, 'pack-report.json'), archive);
+  if (JSON.stringify(sourceIdentity()) !== JSON.stringify(source)) throw new Error('Source changed during packaging; rebuild before distributing');
+  writeJson(join(output, 'pack-report.json'), { ...archive, source });
   console.log(`\nPackage: ${join(output, archive.filename)}\nFiles: ${archive.entryCount}\nPacked bytes: ${archive.size}`);
 } finally {
   rmSync(staging, { recursive: true, force: true });
