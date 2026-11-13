@@ -49,6 +49,7 @@ import { SettingsModal } from './SettingsModal';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
+import { ComposerModel } from './ComposerModel';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
 import { SearchPanel } from './SearchPanel';
@@ -1458,16 +1459,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
                       <div className="composer-actions">
-                        <button
-                          className="mode-button"
-                          title="Model and effort"
-                          aria-label="Model and effort"
-                          onClick={() => setModal('settings')}
-                        >
-                          <span>{ws.model || (ws.provider === 'codex' ? 'Codex' : 'Claude')}</span>
-                          {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
-                          <ChevronDown size={11} />
-                        </button>
+                        <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton

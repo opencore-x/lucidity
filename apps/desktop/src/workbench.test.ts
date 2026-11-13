@@ -25,7 +25,7 @@ async function until(condition: () => boolean) {
   for (let i = 0; i < 300; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
-async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false, deliverySupport = false) {
+async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false, deliverySupport = false, settings = config) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>((resolve) => wss.once('listening', resolve));
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
@@ -89,7 +89,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       const reply = (body: RoomFrame) => { if (socket.readyState === 1) socket.send(JSON.stringify({ requestId: request.id, ...body })); };
       if (request.t === 'ka') { reply({ t: 'kb' }); return; }
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
-      if (request.kind === 'getConfig') reply({ kind: 'config', config });
+      if (request.kind === 'getConfig') reply({ kind: 'config', config: settings });
       if (request.kind === 'models') {
         const finish = (error?: string, publish = true, responseProvider = request.provider) => {
           if (error) { reply({ type: 'error', message: error }); return; }
@@ -698,6 +698,25 @@ test('a failed sign-in check keeps the draft out of chat until a later explicit 
     assert.equal(f.requests.filter(r => r.kind === 'models').length, 2);
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
     assert.equal(d.current().messages.filter(m => m.text === input.text).length, 1);
+  } finally { await f.close(); }
+});
+
+for (const provider of ['claude', 'codex'] as const) test(`composer restores retained ${provider} settings after a global provider switch`, async () => {
+  const resume = `lucidity-session:${Buffer.from(JSON.stringify({ provider, id: 'retained', model: `${provider}-saved-model`, effort: 'low' })).toString('base64url')}`;
+  const f = await fixture(true, false, resume, false, false, { ...config, codeProvider: provider === 'claude' ? 'codex' : 'claude' });
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current() && !d.current().historyLoading);
+    await d.workbench.refresh();
+    assert.equal(d.current().provider, provider);
+    assert.equal(d.current().model, `${provider}-saved-model`);
+    assert.equal(d.current().effort, 'low', 'another provider’s global effort cannot replace the saved effort');
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('settings', { workspaceId: d.current().id, provider, model: 'explicit-choice', effort: 'max', permissionMode: 'auto', runCommand: '' });
+    await d.workbench.refresh();
+    assert.equal(d.current().model, 'explicit-choice');
+    assert.equal(d.current().effort, 'max', 'conversation overrides take precedence over retained settings');
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
   } finally { await f.close(); }
 });
 

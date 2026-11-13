@@ -712,6 +712,12 @@ try {
   await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   assert.equal(modelPreferences.get('claude').model, 'sonnet');
+  await until(() => modelRequests.length === 6);
+  modelRequests[5].resolve(catalogs.claude.map(model => ({ ...model, resolvedId: `claude-${model.id}-fixture` })));
+  await until(() => evaluate(`document.querySelector('[aria-label="Model and effort"] span').textContent === 'claude-sonnet-fixture'`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Model and effort"] .model-effort').textContent`), 'high');
+  const modelCapture = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'composer-model.png'), Buffer.from(modelCapture.data, 'base64'));
   console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
   connection.view.presence.runtime.features.push('workspace-io');
   receive({ type: 'connection', connected: true, presence: connection.view.presence });
