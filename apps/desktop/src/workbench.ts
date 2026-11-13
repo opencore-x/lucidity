@@ -1011,6 +1011,8 @@ export class RemoteWorkbench {
         await this.history(entry);
       } finally { this.queueControls.delete(entry); }
     } else {
+      if (method === 'createFolder' && !this.connection.view.presence?.runtime?.features.includes('workspace-folders'))
+        throw new Error('Update or restart the Lucidity service on your computer to create folders.');
       if (method === 'imagePreview' && !this.connection.view.presence?.runtime?.features.includes('image-preview'))
         throw new Error('Image previews need an update on your paired computer.');
       const action = method === 'imagePreview' ? 'read'

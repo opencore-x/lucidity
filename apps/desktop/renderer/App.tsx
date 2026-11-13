@@ -27,8 +27,10 @@ import {
   Columns2,
   CircleAlert,
   FileCode2,
+  FilePlus2,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   GitCompareArrows,
   Map as MapIcon,
@@ -135,10 +137,11 @@ interface Tree {
   path: string;
   children?: Tree[];
 }
-function treeFor(files: string[]): Tree[] {
+function treeFor(files: string[], directories: string[] = []): Tree[] {
   const root: Tree[] = [];
   const lookup = new Map<string, Tree>();
-  for (const file of files) {
+  const folders = new Set(directories);
+  for (const file of [...directories, ...files]) {
     let list = root;
     const parts = file.split('/');
     for (let i = 0; i < parts.length; i++) {
@@ -148,7 +151,7 @@ function treeFor(files: string[]): Tree[] {
         item = {
           name: parts[i],
           path: full,
-          ...(i < parts.length - 1 ? { children: [] } : {}),
+          ...(i < parts.length - 1 || folders.has(full) ? { children: [] } : {}),
         };
         list.push(item);
         lookup.set(full, item);
@@ -339,7 +342,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
   const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
-  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
+  const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
@@ -361,7 +364,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     () => files.filter((f) => f.toLowerCase().includes(filter.toLowerCase())),
     [files, filter],
   );
-  const tree = useMemo(() => treeFor(filtered), [filtered]);
+  const tree = useMemo(() => treeFor(filtered, directories.filter(path => path.toLowerCase().includes(filter.toLowerCase()))), [filtered, directories, filter]);
   const updateUI = (patch: Partial<UIState>) =>
     setUI((current) => ({ ...current, ...patch }));
   function showConversation() {
@@ -1562,34 +1565,23 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   {changes && <span className="count">{changes.files.length}</span>}
                 </button>
               </div>
-              {view !== 'activity' && <div className="explorer-actions">
-                <div className="spacer" />
-                <IconButton
-                  label="Search in files · ⌘⇧F"
-                  disabled={!ws.toolsAvailable}
-                  onClick={() => setView('search')}
-                  active={view === 'search'}
-                >
-                  <Search size={13} />
-                </IconButton>
-                <IconButton
-                  label="New file"
-                  disabled={!ws.toolsAvailable || !ws.writable}
-                  onClick={() => setFileAction({ kind: 'create', path: '' })}
-                >
-                  <Plus size={13} />
-                </IconButton>
-              </div>}
               {view !== 'activity' && view !== 'search' && ws.toolsAvailable && (
-                <div className="file-filter">
-                  <Search size={13} />
+                <div className="file-filter explorer-filter">
+                  <IconButton label="Search file contents" onClick={() => setView('search')}><Search size={14} /></IconButton>
                   <input
                     aria-label="Find a file"
                     placeholder="Find a file…"
                     value={filter}
                     onChange={(event) => setFilter(event.target.value)}
                   />
-                  <kbd>⌘P</kbd>
+                  <div className="explorer-create-actions">
+                    <IconButton label="New file" disabled={!ws.writable} onClick={() => setFileAction({ kind: 'create', path: '' })}>
+                      <FilePlus2 size={15} />
+                    </IconButton>
+                    <IconButton label="New folder" disabled={!ws.writable} onClick={() => setFileAction({ kind: 'createFolder', path: '' })}>
+                      <FolderPlus size={15} />
+                    </IconButton>
+                  </div>
                 </div>
               )}
               <div className="file-list">
@@ -1715,6 +1707,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           onDone={(result) => {
             const action = fileAction;
             setFileAction(undefined);
+            if (action.kind === 'createFolder') { addFolder(result.path); return; }
             if (action.kind !== 'create') {
               imagePreviews.delete(imageKey(ws.id, action.path));
               closeTab(action.path);

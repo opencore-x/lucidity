@@ -78,7 +78,29 @@ export class WorkspaceFiles {
       if (bounded.length >= 15000 || bytes > 1024 * 1024) break;
       bounded.push(file);
     }
-    return { paths: bounded, truncated: bounded.length < unique.length };
+    // Git's ordinary file index omits empty directories. Ask Git for untracked
+    // directory roots so ignored trees stay excluded, then descend with a bound.
+    const directories: string[] = [], queue = [''];
+    let scanned = 0;
+    while (queue.length && scanned++ < 64 && bytes < 1024 * 1024 && directories.length < 1000) {
+      const parent = queue.shift()!;
+      const cwd = parent ? await this.resolve(id, parent) : this.get(id).path;
+      const children = parent ? (await fs.readdir(cwd, { withFileTypes: true }))
+        .filter(entry => entry.isDirectory() && entry.name.toLowerCase() !== '.git').map(entry => entry.name) : [];
+      if (parent && !children.length) continue;
+      const entries = (await git(cwd, ['ls-files', '--others', '--directory', '--exclude-standard', '-z',
+        ...(parent ? ['--', ...children] : [])])).split('\0');
+      for (const entry of entries) {
+        if (!entry.endsWith('/')) continue;
+        const directory = `${parent ? parent + '/' : ''}${entry.slice(0, -1)}`;
+        validateEditorPath(directory);
+        bytes += Buffer.byteLength(directory) + 4;
+        if (bytes >= 1024 * 1024 || directories.length >= 1000) break;
+        directories.push(directory);
+        queue.push(directory);
+      }
+    }
+    return { paths: bounded, directories, truncated: bounded.length < unique.length || queue.length > 0 || bytes >= 1024 * 1024 };
   }
   async read(id: string, relative: string): Promise<FileContent> {
     const target = await this.resolve(id, relative);

@@ -5,6 +5,7 @@ export interface FileContent {
 }
 export interface FileIndex {
   paths: string[];
+  directories?: string[];
   truncated: boolean;
 }
 export interface Change {

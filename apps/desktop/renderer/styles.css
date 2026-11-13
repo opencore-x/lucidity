@@ -350,7 +350,6 @@ kbd {
 }
 .explorer-heading { gap: 10px; }
 .explorer-heading button { gap: 4px; font-size: 12px; white-space: nowrap; }
-.explorer-actions { display: flex; align-items: center; padding: 0 8px; }
 .activity-panel { padding: 16px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .activity-reveal { animation: activity-reveal 220ms ease-out both; }
 @keyframes activity-reveal { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
@@ -386,18 +385,41 @@ kbd {
 .activity-complete-mark { position: absolute; left: -19px; top: 3px; color: var(--muted); display: inline-flex; }
 .file-filter {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
-  margin: 9px 12px;
-  color: #697780;
+  margin: 12px;
+  padding: 0 9px;
+  min-height: 36px;
+  border: 1px solid var(--overlay-border);
+  border-radius: 4px;
+  background: var(--canvas);
+  color: var(--muted);
 }
+.file-filter:focus-within { border-color: var(--text); }
+.file-filter > svg { flex-shrink: 0; }
 .file-filter input {
   background: transparent;
   border: 0;
-  padding: 5px 0;
+  padding: 8px 0;
   width: 100%;
-  font-size: 12px;
+  font-size: 13px;
 }
+.file-filter input:focus-visible { outline: none; }
+.explorer-filter { position: relative; gap: 4px; padding-left: 4px; }
+.explorer-filter > .icon-button { flex-shrink: 0; width: 28px; height: 28px; }
+.explorer-create-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.explorer-create-actions .icon-button { width: 26px; height: 26px; }
+.explorer-filter:hover .explorer-create-actions,
+.explorer-filter:focus-within .explorer-create-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .explorer-create-actions { opacity: 1; pointer-events: auto; } }
+@media (prefers-reduced-motion: reduce) { .explorer-create-actions { transition: none; } }
 .file-filter input::placeholder { color: var(--muted); }
 .file-filter kbd {
   font-size: 9px;

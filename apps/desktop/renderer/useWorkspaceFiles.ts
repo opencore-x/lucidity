@@ -27,7 +27,7 @@ export function useWorkspaceFiles(workspaceId: string | undefined, available: bo
       if (document.hidden) return;
       void fileIndexes.load(workspaceId, async () => {
         const next = await api.request('files', { workspaceId }), previous = fileIndexes.peek(workspaceId);
-        return previous && previous.truncated === next.truncated && previous.paths.length === next.paths.length
+        return previous && JSON.stringify(previous.directories) === JSON.stringify(next.directories) && previous.truncated === next.truncated && previous.paths.length === next.paths.length
           && previous.paths.every((path, i) => path === next.paths[i]) ? previous : next;
       })
         .then(index => update({ index: fileIndexes.peek(workspaceId) ?? index, fileError: undefined }))
@@ -52,7 +52,14 @@ export function useWorkspaceFiles(workspaceId: string | undefined, available: bo
     fileIndexes.set(workspaceId, next);
     setState(value => ({ ...(value.workspaceId === workspaceId ? value : cached(workspaceId)), index: next }));
   }
-  return { files: current.index?.paths ?? empty, setFiles, truncated: current.index?.truncated ?? false,
+  function addFolder(path: string) {
+    if (!workspaceId) return;
+    const index = fileIndexes.peek(workspaceId) ?? { paths: empty, truncated: false };
+    const next = { ...index, directories: [...new Set([...(index.directories ?? []), path])].sort() };
+    fileIndexes.set(workspaceId, next);
+    setState(value => ({ ...(value.workspaceId === workspaceId ? value : cached(workspaceId)), index: next }));
+  }
+  return { files: current.index?.paths ?? empty, directories: current.index?.directories ?? empty, addFolder, setFiles, truncated: current.index?.truncated ?? false,
     changes: current.changes, fileError: current.fileError, gitError: current.gitError,
     fileStatus: current.index ? 'ready' : current.fileError ? 'error' : 'loading',
     gitStatus: current.changes ? 'ready' : current.gitError ? 'error' : 'loading' } as const;

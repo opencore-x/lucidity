@@ -117,6 +117,7 @@ export interface FileContent {
 }
 export interface FileIndex {
   paths: string[];
+  directories?: string[];
   truncated: boolean;
 }
 export interface Change {
@@ -167,6 +168,10 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   createFile: {
     input: { workspaceId: string; path: string };
     output: FileContent;
+  };
+  createFolder: {
+    input: { workspaceId: string; path: string };
+    output: { path: string };
   };
   renameFile: {
     input: { workspaceId: string; path: string; next: string };

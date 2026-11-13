@@ -52,10 +52,13 @@ test('remote editor resolves registered scopes, checks saves and enforces Main p
     f.disableMain();
     assert.equal((await f.call({ action: 'read', path: 'file.txt' }) as FileContent).text, 'one');
     await assert.rejects(f.call({ action: 'createFile', path: 'denied.txt' }), /disabled/);
+    await assert.rejects(f.call({ action: 'createFolder', path: 'denied' }), /disabled/);
     const workerId = uuidv7(); await f.registry.command({ action: 'create', repoId: 'repo', workerId, title: 'Worker' });
     const scope = { repoId: 'repo', workerId };
     assert.equal((await f.call({ action: 'read', path: 'file.txt' }, scope) as FileContent).text, 'original');
     await f.call({ action: 'createFile', path: 'new.txt' }, scope);
+    await f.call({ action: 'createFolder', path: 'empty' }, scope);
+    assert.ok((await f.call({ action: 'files' }, scope) as { directories: string[] }).directories.includes('empty'));
     await assert.rejects(f.call({ action: 'read', path: 'new.txt' }), /ENOENT/);
     const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: 'repo', workerId, prompt: 'Working', stream: true };
     f.store.accept(request);
