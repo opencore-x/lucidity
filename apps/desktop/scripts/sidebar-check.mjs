@@ -228,7 +228,28 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true, 'close preserves worktrees');
 
   // Archive from a background row must not select that worktree, even on failure.
+  const worktreeLayout = () => evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(archive)}).closest('.workspace-row');
+    const actions = row.querySelector('.sidebar-row-actions');
+    const label = row.querySelector('.workspace-select').getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    const overlay = actions.getBoundingClientRect();
+    return { labelWidth: label.width, unusedRight: bounds.right - label.right,
+      height: bounds.height, overlayHeight: overlay.height, right: bounds.right - overlay.right,
+      position: getComputedStyle(actions).position, blur: getComputedStyle(actions, '::before').backdropFilter,
+      mask: getComputedStyle(actions, '::before').maskImage };
+  })()`);
+  await hover('.composer-editor');
+  const restingLayout = await worktreeLayout();
+  assert.ok(restingLayout.unusedRight <= 5, 'hidden controls leave the label the full row width');
   await hover(archive);
+  const hoveredLayout = await worktreeLayout();
+  assert.equal(hoveredLayout.labelWidth, restingLayout.labelWidth, 'hover overlays controls without shortening the label');
+  assert.equal(hoveredLayout.position, 'absolute');
+  assert.equal(hoveredLayout.overlayHeight, hoveredLayout.height, 'overlay covers the full row height');
+  assert.equal(hoveredLayout.right, 0, 'overlay sits at the right edge');
+  assert.match(hoveredLayout.blur, /blur/);
+  assert.match(hoveredLayout.mask, /linear-gradient/);
   const capture = await call('Page.captureScreenshot', {format:'png'});
   await writeFile(path.join(output, 'worktree-hover.png'), Buffer.from(capture.data, 'base64'));
   await click(archive);
@@ -242,6 +263,14 @@ try {
   await click(action('Dismiss message'));
   await click(action('Sidebar navigation and archive controls, Idle'));
   await until(() => evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent === 'Sidebar navigation and archive controls'`));
+  await hover('.composer-editor');
+  const worktreeActionsOpacity = () => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(archive)}).parentElement).opacity`);
+  await until(async () => await worktreeActionsOpacity() === '0');
+  assert.equal(await evaluate(`document.activeElement.classList.contains('workspace-select')`), true, 'mouse focus remains on the selected row without pinning its actions');
+  await call('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  await call('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  await until(async () => await worktreeActionsOpacity() === '1');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Refresh name for Sidebar navigation and archive controls');
   await click(archive); await until(() => !!finishArchive);
   await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
   const selected = workbench.snapshot.workspaces.find(workspace => workspace.id === workbench.snapshot.activeId);

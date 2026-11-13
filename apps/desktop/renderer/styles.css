@@ -1191,7 +1191,8 @@ kbd {
   width: 28px;
   height: 28px;
 }
-.queue-actions {
+.queue-actions,
+.workspace-row > .sidebar-row-actions {
   position: absolute;
   right: 0;
   top: 0;
@@ -1208,7 +1209,8 @@ kbd {
   pointer-events: none;
   transition: opacity 120ms ease-out;
 }
-.queue-actions::before {
+.queue-actions::before,
+.workspace-row > .sidebar-row-actions::before {
   content: '';
   position: absolute;
   inset: 0 0 0 -36px;
@@ -1236,8 +1238,9 @@ kbd {
   outline-offset: 2px;
 }
 @media (hover: none) {
-  .queue-actions { position: static; transform: none; opacity: 1; pointer-events: auto; }
-  .queue-actions::before { left: 0; mask-image: none; }
+  .queue-actions, .workspace-row > .sidebar-row-actions { position: static; transform: none; opacity: 1; pointer-events: auto; }
+  .queue-actions::before, .workspace-row > .sidebar-row-actions::before { left: 0; mask-image: none; }
+  .workspace-row > .sidebar-row-actions::before { display: none; }
 }
 .approval {
   padding: 12px 15px;
@@ -1586,7 +1589,7 @@ kbd {
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .mac .sidebar { background: #202020; }
   .composer-input, .queue { background: #252525; backdrop-filter: none; border-color: #777; }
-  .queue-actions::before { left: 0; background: #252525; backdrop-filter: none; mask-image: none; }
+  .queue-actions::before, .workspace-row > .sidebar-row-actions::before { left: 0; background: #252525; backdrop-filter: none; mask-image: none; }
   .message.user { background: #252525; backdrop-filter: none; border-color: #777; box-shadow: none; }
   .composer-footnote span:not(:empty) { background: var(--canvas); }
 }
@@ -1939,10 +1942,13 @@ kbd {
 .sidebar-row-actions > .icon-button:hover:not(:disabled) { color: var(--text); background: #ffffff10; }
 .repository-row:hover > .sidebar-row-actions, .repository-row:focus-within > .sidebar-row-actions,
 .repository-row.is-creating > .sidebar-row-actions,
-.workspace-row:hover > .sidebar-row-actions, .workspace-row:focus-within > .sidebar-row-actions,
+.workspace-row:hover > .sidebar-row-actions, .workspace-row:has(:focus-visible) > .sidebar-row-actions,
 .workspace-row.is-archiving > .sidebar-row-actions { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .sidebar-row-actions { opacity: 1; pointer-events: auto; } }
-@media (prefers-reduced-motion: reduce) { .worktree-spinner { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  .worktree-spinner { animation: none !important; }
+  .workspace-row > .sidebar-row-actions { transition: none; }
+}
 .worktree-spinner { animation: worktree-spin 1s linear infinite; }
 @keyframes worktree-spin { to { transform: rotate(360deg); } }
 .worktree-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
