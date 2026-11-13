@@ -86,7 +86,10 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
                   aria-current={item.id === selected ? 'page' : undefined}
                   onClick={() => onSelect(item)}>
                   <GitBranch size={14} aria-hidden="true" />
-                  <span className="worktree-title">{worktreeName(item)}</span>
+                  <span className={`worktree-title ${item.shortName && item.shortName !== worktreeName(item) ? 'has-short-name' : ''}`}>
+                    <span className="worktree-descriptive-name">{worktreeName(item)}</span>
+                    {item.shortName && item.shortName !== worktreeName(item) && <span className="worktree-short-name" aria-hidden="true">{item.shortName}</span>}
+                  </span>
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
                   {item.isolated

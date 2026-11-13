@@ -1911,6 +1911,9 @@ kbd {
 .worktree-spinner { animation: worktree-spin 1s linear infinite; }
 @keyframes worktree-spin { to { transform: rotate(360deg); } }
 .worktree-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worktree-short-name { display: none; }
+.workspace-select:is(:hover, :focus-visible) .has-short-name .worktree-descriptive-name { display: none; }
+.workspace-select:is(:hover, :focus-visible) .worktree-short-name { display: inline; }
 .workspace-select > svg { color: var(--muted); }
 .modal .repository-search { display: flex; flex-direction: row; align-items: center; gap: 12px; margin: 14px 16px; color: var(--muted); }
 .repository-search input { flex: 1; width: 0; }
