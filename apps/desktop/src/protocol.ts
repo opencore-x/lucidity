@@ -1,6 +1,6 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
-import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, WorktreeOperation } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -36,8 +36,12 @@ export interface Message {
   stopped?: boolean;
   tools?: ToolMark[];
   images?: MessageImage[];
+  shell?: ShellCommand;
+  fileNames?: string[];
+  delivery?: { id: string; label: string; retryable: boolean };
 }
 export interface QueuedPrompt {
+  fileNames?: string[];
   imageCount?: number;
   id: string;
   text: string;
@@ -82,6 +86,9 @@ export interface Workspace {
   composerNotice?: string;
   toolsAvailable?: boolean;
   imagePreviewsAvailable?: boolean;
+  shellCommandsAvailable?: boolean;
+  canStopShell?: boolean;
+  queueStatusAvailable?: boolean;
   /** Catalog entries stay available to Open, without filling the sidebar. */
   opened?: boolean;
   reviewRequestId?: string;
@@ -129,6 +136,10 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
+  discardDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
+  retryDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
+  shellStart: { input: { workspaceId: string; command: string }; output: Snapshot };
+  shellStop: { input: { workspaceId: string; id: string }; output: Snapshot };
   windowState: { input: void; output: { fullscreen: boolean } };
   connection: { input: void; output: ConnectionView };
   signIn: { input: void; output: ConnectionView };
@@ -198,8 +209,8 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     output: Snapshot;
   };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
-  send: { input: { workspaceId: string; text: string; images?: HarnessImage[] }; output: Snapshot };
-  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[] }; output: Snapshot };
+  send: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
+  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
   approve: {
     input: { workspaceId: string; approvalId: string; allow: boolean };
@@ -211,7 +222,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   };
   editQueued: {
     input: { workspaceId: string; promptId: string };
-    output: { snapshot: Snapshot; text: string; images?: HarnessImage[] };
+    output: { snapshot: Snapshot; text: string; images?: HarnessImage[]; files?: HarnessFile[] };
   };
   steerQueued: {
     input: { workspaceId: string; promptId: string };

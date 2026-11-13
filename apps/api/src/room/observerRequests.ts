@@ -3,7 +3,7 @@ const READ_KINDS = new Set([
   'repos', 'prs', 'journal',
 ]);
 const READ_WORKSPACE_ACTIONS = new Set([
-  'list', 'history', 'settings', 'model-settings', 'overview-source', 'message-image',
+  'list', 'history', 'settings', 'model-settings', 'overview-source', 'message-image', 'delivery-status',
 ]);
 
 /** Observing a workspace must not start setup, inference or a Git operation. */

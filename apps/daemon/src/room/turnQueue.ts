@@ -175,8 +175,12 @@ export class DurableTurnQueue {
         this.deps.sendRaw(frame);
       return;
     }
-    if (this.deps.logs.read(request.id).exists)
-      throw new Error('This request was already submitted.');
+    if (this.deps.logs.read(request.id).exists) {
+      if (!this.deps.logs.runtime.command(request.id)) throw new Error('This request was already submitted.');
+      const receipt = this.deps.logs.runtime.accept(request);
+      for (const frame of receipt.frames) this.deps.sendRaw(frame);
+      return;
+    }
     if (
       [...this.entries.values()].filter((e) => this.owns(e.request.id))
         .length >= 100
@@ -315,13 +319,20 @@ export class DurableTurnQueue {
       }
     });
   }
-  draft(id: string) {
+  pendingAfter(id: string): number | undefined {
+    const current = this.entries.get(id);
+    if (!current) return undefined;
+    return [...this.entries.values()].filter(entry => entry.request.id !== id &&
+      entry.state === 'queued' && turnLane(entry.request) === turnLane(current.request)).length;
+  }
+  draft(id: string, includeFiles = false) {
     const entry = this.entries.get(id);
     if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))
       throw new Error('This message has already started or left the queue.');
-    if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length || entry.request.uploadedFiles?.length))
+    if (entry.request.kind === 'code' && (entry.request.videos?.length || (!includeFiles && entry.request.files?.length) || entry.request.uploadedFiles?.length))
       throw new Error('Edit this message on mobile to keep its video or document attachments.');
-    return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: entry.request.images };
+    return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: entry.request.images,
+      ...(entry.request.kind === 'code' && entry.request.files?.length ? { files: entry.request.files } : {}) };
   }
   async control(
     id: string,

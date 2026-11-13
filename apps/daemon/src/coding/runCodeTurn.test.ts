@@ -344,11 +344,12 @@ test('documents reach the executor as file context while photos remain vision in
   const files = [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' }];
   const executor = fakeExecutor([[{ type: 'done', text: 'Read', sessionId: 'sid' }]]);
   try {
-    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Read the report', files, mode: 'in-place' }, {
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Read the report', files, mode: 'in-place', queuedFollowUps: 0 }, {
       repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, allowInPlace: true,
       fileContext: async received => { assert.deepEqual(received, files); return 'Attached file: /tmp/Report.pdf'; },
     });
     assert.match(executor.calls[0]!.userPrompt, /Attached file: \/tmp\/Report.pdf/);
+    assert.match(executor.calls[0]!.userPrompt, /Queue status at this turn's start: 0/);
     assert.equal(executor.calls[0]!.images, undefined);
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });

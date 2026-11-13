@@ -41,8 +41,9 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     || (!batchMode && (workspace.hasActiveTurn ? !workspace.canSteerQueued : workspace.queue.length > 0));
   const batchHint = finishingBatch ? 'Validation and focused commits are queued after your edits.'
     : !workspace.writable ? 'Use on this device to change batch mode.'
+    : !workspace.queueStatusAvailable ? 'Update Lucidity on your computer to use queue-based batching.'
     : !batchMode && workspace.hasActiveTurn && !workspace.canSteerQueued ? 'Wait for this turn to finish before changing batch mode on this computer.'
-    : 'While on, the agent keeps editing and defers full builds, regression checks, and commits.';
+    : 'Groups queued edits together. The last queued message runs checks and commits the combined changes.';
 
   if (!workspace.queue.length) return null;
 
@@ -64,7 +65,7 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     </div>
     {workspace.queue.map(prompt => <div className="queue-message" aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <span>{prompt.text}{!!prompt.imageCount && <small>{prompt.text ? " · " : ""}{prompt.imageCount} {prompt.imageCount === 1 ? "image" : "images"}</small>}</span>
+      <span>{prompt.text}{!!prompt.imageCount && <small>{prompt.text ? " · " : ""}{prompt.imageCount} {prompt.imageCount === 1 ? "image" : "images"}</small>}{!!prompt.fileNames?.length && <small> · {prompt.fileNames.join(', ')}</small>}</span>
       <div className="queue-actions">
         <span className="queue-edit">
           <IconButton label="Edit queued message"

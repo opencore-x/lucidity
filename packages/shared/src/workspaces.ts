@@ -95,7 +95,7 @@ export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings', 'message-image']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings', 'message-image', 'delivery-status']),
   source: ConversationSourceSchema.optional(),
   /** Retry a failed overview without discarding the last saved one. */
   retry: z.boolean().optional(),
@@ -130,6 +130,7 @@ export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  fileNames: z.array(z.string().min(1).max(180)).max(6).optional(),
   imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
   imageNames: z.array(z.string().min(1).max(255).nullable()).max(6).optional(),
   steering: z.array(z.object({ id: z.string(), prompt: z.string(),
@@ -190,6 +191,8 @@ export const WorkspaceSnapshotSchema = z.object({
     resume: z.string().optional(),
   }).optional(),
   runs: z.array(WorkspaceRunSchema).optional(),
+  delivery: z.object({ requestId: z.uuidv7(), state: z.enum(['accepted', 'missing', 'unavailable']), revision: z.string(),
+    requestDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).optional(),
   messageImage: z.string().max(5_000_100).optional(),
   legacyMessages: z.array(SavedChatMessageSchema).optional(),
   nextBefore: z.string().optional(),

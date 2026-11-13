@@ -746,7 +746,16 @@ kbd {
   scrollbar-width: thin;
   scrollbar-color: #ffffff20 transparent;
 }
+.message-delivery { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--muted); font-size: 12px; }
 .messages-body { display: flow-root; width: 100%; }
+.shell-command { margin: 16px 0; border: 1px solid var(--overlay-border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.shell-command header { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; }
+.shell-command header > svg { flex-shrink: 0; margin-top: 3px; color: var(--muted); }
+.shell-command header code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.shell-command header button { display: inline-flex; align-items: center; gap: 5px; }
+.shell-command pre { margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-block: 1px solid var(--line); font-size: 12px; line-height: 1.5; }
+.shell-command footer { display: flex; justify-content: space-between; gap: 10px; padding: 7px 12px; color: var(--muted); font-size: 11px; }
+.composer-shell-hint { display: flex; align-items: center; gap: 6px; padding: 10px 18px 0; color: var(--muted); font-size: 11px; }
 .message-streaming > :is(p, ul, ol, pre, blockquote, h1, h2, h3, .markdown-table) {
   animation: incoming-block 160ms ease-out;
 }
@@ -1974,6 +1983,7 @@ kbd {
 .message-image-open { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: #ffffff06; color: inherit; font: inherit; font-size: 13px; cursor: zoom-in; }
 .message-image-open > svg { flex: none; color: var(--muted); }
 .message-image-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-document { cursor: default; }
 .message-image-open:hover { background: #ffffff0d; }
 .message-image-open:disabled { opacity: .7; cursor: default; }
 .message-image-retry { color: var(--muted); font-size: 11px; }

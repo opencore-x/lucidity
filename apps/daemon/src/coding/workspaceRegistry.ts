@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
+import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -52,7 +52,7 @@ export class WorkspaceRegistry {
   private listeners = new Set<() => void>();
   private processing = false;
   private archiving = new Set<string>();
-  private editorGuards = new Set<(repoId: string, workerId: string) => boolean>();
+  private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
     private readonly overviews?: WorkspaceOverviews) {
     // An archive hook may have run before the crash. Never replay an uncertain mutation.
@@ -118,6 +118,7 @@ export class WorkspaceRegistry {
     if (!scope.workerId && !scope.checkout) throw new Error('Select Main checkout or a registered worktree.');
     const conversation = conversationKey({ kind: 'code', repoId: scope.repoId, workerId: scope.workerId, mode: scope.checkout ? 'in-place' : 'worktree' });
     return { path: realpathSync(worker?.path ?? repo.root), branch: worker?.branch ?? '',
+      revision: worker ? '0' : this.store.get<SavedCheckout>('checkout-conversations', conversation)?.revision ?? '0',
       status: this.store.unfinished(conversation) ? 'running' as const : 'idle' as const };
   }
   /** File/Git mutations cannot race worktree archive, restore, or deletion. */
@@ -125,7 +126,7 @@ export class WorkspaceRegistry {
     const repo = this.repo(scope.repoId);
     return this.lanes.run(repo.root, async () => { this.editorWorkspace(scope, allowPending); return action(); });
   }
-  guardEditorLifetime(guard: (repoId: string, workerId: string) => boolean): () => void {
+  guardEditorLifetime(guard: (repoId: string, workerId?: string) => boolean): () => void {
     this.editorGuards.add(guard); return () => { this.editorGuards.delete(guard); };
   }
   private editorActive(worker: SavedWorker): boolean { return [...this.editorGuards].some((guard) => guard(worker.repoId, worker.workerId)); }
@@ -617,6 +618,7 @@ export class WorkspaceRegistry {
           throw new Error('This conversation changed on the computer. Refresh before changing its history.');
         if (command.action === 'clear-history') {
           if (this.store.unfinished(conversationId)) throw new Error('Finish or stop active and queued messages before clearing this conversation.');
+          if ([...this.editorGuards].some(guard => guard(command.repoId!))) throw new Error('Stop active terminals and shell commands before clearing this conversation.');
           this.store.set('checkout-conversations', conversationId, {
             revision: commandId ?? `${Date.now()}:${checkout.revision}`,
             clearedThrough: this.store.lastCommand(conversationId),
@@ -651,6 +653,7 @@ export class WorkspaceRegistry {
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...imageMetadata(request.kind === 'code' ? request : undefined),
+      ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
           ...imageMetadata(this.store.get<{ images: HarnessImage[]; imageOnly?: boolean }>('steering-images', id)),
@@ -696,6 +699,17 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'delivery-status') {
+      if (!command.repoId || !command.requestId) throw new Error('Select a conversation and message.');
+      const scope = { repoId: command.repoId, workerId: command.workerId, checkout: command.checkout };
+      const workspace = this.editorWorkspace(scope, true);
+      const saved = this.store.command(command.requestId);
+      if (saved && (saved.kind !== 'code' || saved.repoId !== command.repoId || saved.workerId !== command.workerId ||
+          (saved.mode === 'in-place') !== !!command.checkout)) throw new Error('This message belongs to another conversation.');
+      const state = saved ? 'accepted' : this.store.status(command.requestId).exists ? 'unavailable' : 'missing';
+      return { workers: [], delivery: { requestId: command.requestId, state, revision: workspace.revision,
+        ...(saved ? { requestDigest: createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(saved))).digest('hex') } : {}) } };
+    }
     if (command.action === 'message-image') return this.messageImage(command);
     if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);

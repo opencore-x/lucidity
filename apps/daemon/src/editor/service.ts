@@ -7,6 +7,7 @@ import { WorkspaceFiles } from './files.js';
 import { FileActions } from './fileActions.js';
 import { GitActions } from './gitActions.js';
 import { WorkspaceTerminals } from './terminals.js';
+import { ShellCommands } from './shellCommands.js';
 
 type Scope = Pick<WorkspaceIOCommand, 'repoId' | 'workerId' | 'checkout'>;
 export class WorkspaceEditor {
@@ -14,6 +15,7 @@ export class WorkspaceEditor {
   private readonly actions: FileActions;
   private readonly git: GitActions;
   readonly terminals: WorkspaceTerminals;
+  readonly shell: ShellCommands;
   private readonly unguard: () => void;
   constructor(private readonly options: {
     directory: string; registry: WorkspaceRegistry; store: RuntimeStore;
@@ -23,19 +25,23 @@ export class WorkspaceEditor {
     this.files = new WorkspaceFiles(options.directory, (id) => options.registry.editorWorkspace(JSON.parse(id) as Scope));
     this.actions = new FileActions(this.files); this.git = new GitActions(this.files);
     this.terminals = options.terminals ?? new WorkspaceTerminals({ admission: options.admission });
-    this.unguard = options.registry.guardEditorLifetime((repoId, workerId) => this.terminals.hasRunning(JSON.stringify({ repoId, workerId })));
+    this.shell = new ShellCommands(options.store, options.admission);
+    this.unguard = options.registry.guardEditorLifetime((repoId, workerId) => {
+      const id = JSON.stringify({ repoId, ...(workerId ? { workerId } : { checkout: true }) });
+      return this.terminals.hasRunning(id) || this.shell.hasRunning(id);
+    });
   }
-  close(): void { this.terminals.close(); this.unguard(); }
+  close(): void { this.shell.close(); this.terminals.close(); this.unguard(); }
   async command(input: WorkspaceIOCommand): Promise<unknown> {
     const command = WorkspaceIOCommandSchema.parse(input);
     const { repoId, workerId, checkout, operation: op } = command;
     const scope = { repoId, ...(workerId ? { workerId } : { checkout: true }) };
     const id = JSON.stringify(scope);
     const readOnly = WORKSPACE_IO_READ_ACTIONS.has(op.action);
-    const allowPending = readOnly || ['terminalWrite', 'terminalResize', 'stopRun'].includes(op.action);
+    const allowPending = readOnly || ['terminalWrite', 'terminalResize', 'stopRun', 'shellStop'].includes(op.action);
     const workspace = this.options.registry.editorWorkspace(scope, allowPending);
     if ('kind' in op) this.terminals.assertWorkspace(id, workspace.path, op.kind);
-    if (!readOnly && checkout && !this.options.allowInPlace()) throw new Error('Main checkout editing is disabled on this computer.');
+    if (!readOnly && op.action !== 'shellStop' && checkout && !this.options.allowInPlace()) throw new Error('Main checkout editing is disabled on this computer.');
     const settingsKey = JSON.stringify([id, workspace.path]);
     const runCommand = () => this.options.store.get<string>('editor-run-commands', settingsKey) ?? '';
     const run = async (): Promise<unknown> => {
@@ -62,6 +68,12 @@ export class WorkspaceEditor {
         case 'terminalRestart': return this.terminals.restart(id, workspace.path, op.cols, op.rows);
         case 'run': return this.terminals.run(id, workspace.path, runCommand());
         case 'stopRun': this.terminals.stopRun(id); return null;
+        case 'shellList': return this.shell.list(id, workspace.revision);
+        case 'shellStart': {
+          const current = this.options.registry.editorWorkspace(scope);
+          return this.shell.start(id, current.path, current.revision, op.id, op.command);
+        }
+        case 'shellStop': this.shell.stop(id, op.id); return null;
       }
     };
     if (readOnly) return run();

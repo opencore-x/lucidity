@@ -19,7 +19,7 @@ function requestContext(input: HarnessRequestInput): { operation: string; readOn
       'model-settings': 'model settings', 'message-image': 'image preview', 'save-model-settings': 'model settings change',
       create: 'worktree creation', archive: 'worktree archive', delete: 'worktree deletion', 'clear-history': 'history deletion' };
     return { operation: labels[action] ?? action.replaceAll('-', ' '),
-      readOnly: ['list', 'settings', 'model-settings', 'message-image'].includes(action) || (action === 'history' && !input.command.open) };
+      readOnly: ['list', 'settings', 'model-settings', 'message-image', 'delivery-status'].includes(action) || (action === 'history' && !input.command.open) };
   }
   return { operation: input.kind.replaceAll('-', ' '), readOnly: false };
 }

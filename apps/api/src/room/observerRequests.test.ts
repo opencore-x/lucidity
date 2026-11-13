@@ -20,9 +20,13 @@ test('malformed and unknown observer requests fail closed', () => {
 });
 
 test('observing editor files and terminal output never starts a shell or changes a file', () => {
-  for (const action of ['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead'])
+  for (const action of ['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead', 'shellList'])
     assert.equal(observerMaySend({ kind: 'workspace-io', command: { operation: { action } } }), true, action);
   for (const action of ['save', 'createFile', 'renameFile', 'deleteFile', 'restoreFile', 'commit', 'push', 'pullRequest',
-    'runSettings', 'terminalOpen', 'terminalWrite', 'terminalResize', 'terminalRestart', 'run', 'stopRun', 'unknown'])
+    'runSettings', 'terminalOpen', 'terminalWrite', 'terminalResize', 'terminalRestart', 'run', 'stopRun', 'shellStart', 'shellStop', 'unknown'])
     assert.equal(observerMaySend({ kind: 'workspace-io', command: { operation: { action } } }), false, action);
+});
+
+test('delivery receipt lookup is a read-only observer action', () => {
+  assert.equal(observerMaySend({ kind: 'workspaces', command: { action: 'delivery-status' } }), true);
 });

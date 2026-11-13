@@ -23,6 +23,29 @@ The terminal stays below either central view. `Cmd/Ctrl+B` toggles worktrees,
 `Cmd/Ctrl+Alt+B` toggles files, and `Cmd/Ctrl+Shift+F` opens search on the right.
 Switching tabs preserves the conversation draft and editor state.
 
+Prefix a chat message with `!` to run a noninteractive shell command, for example
+`!git status`. It runs immediately in the selected checkout on the paired computer,
+independently of Claude or Codex, and shows output, exit status and a Stop action
+in the conversation. It requires control of that computer and permission to edit
+the checkout. Commands are not queued as agent turns or added to model context.
+Use the terminal for interactive programs. Recent command cards survive reconnects;
+the latest 20 are shown, with up to 16,000 characters of output each. An uncertain
+response never automatically replays a command. Both desktop and daemon need
+this version; older computers display an update message instead of sending `!`
+to the model.
+
+Drop documents, source files or images into the composer. Documents keep their
+original bytes and reach Claude or Codex through the daemon's existing file-reading
+context. Up to six attachments fit in one message; each document can be up to
+10 MB. Reading binary formats depends on the provider's tools. Document messages
+can be queued and restored for editing; Ctrl/Cmd+Enter steering requires sending
+documents with normal Enter instead. Files are never executed just by attaching them.
+
+Batch mode groups queued edits. The daemon supplies the pending follow-up count
+when a turn starts, so the last queued message can validate and commit the batch.
+The toggle stays on for future batches. This count is a start-of-turn snapshot,
+not a live feed of messages typed or queued later.
+
 Before changing the desktop layout, inspect the [Conductor screenshot reference](../../docs/design-references/conductor.md) and [confirmed taste guidance](../../docs/taste.md#desktop-layout-8-november-2026). The reference records the desired minimal UI; it does not replace Lucidity's branding, terminology or paired-computer behavior.
 
 ## Development

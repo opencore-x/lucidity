@@ -377,7 +377,7 @@ export function createRoomHandler(
               || (request.kind === 'automation' && request.command?.action === 'cancel')
               // Existing terminals hold an update-admission lease. Let their
               // owner read output or exit them while new work is paused.
-              || (request.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun'].includes(request.command?.operation?.action ?? ''));
+              || (request.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun', 'shellList', 'shellStop'].includes(request.command?.operation?.action ?? ''));
             if (!control) {
               if (typeof request.id === 'string') ws.send(JSON.stringify({ type: 'error', requestId: request.id,
                 code: 'computer_update_required', retryable: false,

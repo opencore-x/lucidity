@@ -31,10 +31,11 @@ before(async () => {
 });
 after(() => { closeUpdateConnections(true); server.close(); });
 function connect(t: TestContext, role: string, account: string = randomUUID(), device = role === 'supervisor' ? 'computer' : 'iphone',
-  key = role === 'supervisor' ? 'luc_pc_test' : 'phone-jwt', path = '/api/computer-updates', release?: string) {
+  key = role === 'supervisor' ? 'luc_pc_test' : 'phone-jwt', path = '/api/computer-updates', release?: string, takeover = false) {
   const url = new URL(path, `http://127.0.0.1:${port}`);
   url.protocol = 'ws:'; url.search = new URLSearchParams({ role, account, device, protocol: '1' }).toString();
   if (release) url.searchParams.set('release', release);
+  if (takeover) url.searchParams.set('takeover', '1');
   const socket = new WebSocket(url, { headers: key ? { Authorization: `Bearer ${key}` } : {} });
   const inbox: any[] = [];
   socket.on('message', (data) => { inbox.push(JSON.parse(data.toString())); });
@@ -144,7 +145,7 @@ test('managed AI work uses exact per-device compatibility while controls and out
   const id = randomUUID(); ipad.socket.send(JSON.stringify({ id, kind: 'ask', prompt: 'compatible iPad' }));
   await until(() => daemon.inbox.some((frame) => frame.id === id));
   ipad.socket.close(); await ipad.closed;
-  const phone = connect(t, 'phone', account, 'iphone', 'phone-jwt', '/api/room', 'ios-v1');
+  const phone = connect(t, 'phone', account, 'iphone', 'phone-jwt', '/api/room', 'ios-v1', true);
   await phone.open;
   const blocked = randomUUID(); phone.socket.send(Buffer.from(JSON.stringify({ id: blocked, kind: 'ask', prompt: 'new phone' })));
   await until(() => phone.inbox.some((frame) => frame.requestId === blocked && frame.code === 'computer_update_required'));
@@ -157,11 +158,11 @@ test('managed AI work uses exact per-device compatibility while controls and out
   const wrongProtocol = randomUUID(); phone.socket.send(JSON.stringify({ id: wrongProtocol, kind: 'ask' }));
   await until(() => phone.inbox.some((frame) => frame.requestId === wrongProtocol && /Update Lucidity/.test(frame.message)));
   await publish('waiting_for_work', [{ deviceId: 'iphone', releaseId: 'ios-v1', state: 'ready', protocol: 1 }]);
-  for (const action of ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun']) {
+  for (const action of ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun', 'shellList', 'shellStop']) {
     const control = randomUUID(); phone.socket.send(JSON.stringify({ id: control, kind: 'workspace-io', command: { operation: { action } } }));
     await until(() => daemon.inbox.some((frame) => frame.id === control));
   }
-  for (const action of ['terminalOpen', 'terminalRestart', 'run', 'save']) {
+  for (const action of ['terminalOpen', 'terminalRestart', 'run', 'save', 'shellStart']) {
     const blocked = randomUUID(); phone.socket.send(JSON.stringify({ id: blocked, kind: 'workspace-io', command: { operation: { action } } }));
     await until(() => phone.inbox.some((frame) => frame.requestId === blocked && frame.code === 'computer_update_required'));
     assert.equal(daemon.inbox.some((frame) => frame.id === blocked), false);

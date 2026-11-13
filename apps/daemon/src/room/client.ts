@@ -109,6 +109,7 @@ export type CodeHandler = (
     id: string;
     repoId: string;
     prompt: string;
+    queuedFollowUps?: number;
     images?: HarnessImage[];
     files?: HarnessFile[];
     videos?: string[];
@@ -276,7 +277,7 @@ export async function dispatchRequest(
   if (!deps.admission) return execute();
   try {
     const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check'].includes(req.kind)
-      || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun'].includes(req.command.operation.action))
+      || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun', 'shellList', 'shellStop'].includes(req.command.operation.action))
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
     else await deps.admission.run(execute);
@@ -362,7 +363,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         );
       if (req.action === 'draft') {
         if (req.senderKind !== 'human') throw new Error('Editing queued messages requires a human client.');
-        send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: deps.turnQueue.draft(req.targetId) });
+        send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: deps.turnQueue.draft(req.targetId, req.includeFiles) });
         return;
       }
       await deps.turnQueue.control(req.targetId, req.action, req.activeId);
@@ -611,6 +612,11 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     try {
       if (!deps.turnQueue)
         throw new Error('Update Lucidity on your computer to queue messages.');
+      if (req.kind === 'code' && req.expectedConversationRevision !== undefined && !deps.turnLogs.runtime.command(req.id)) {
+        const workspace = deps.workspaces?.editorWorkspace({ repoId: req.repoId, workerId: req.workerId, checkout: req.mode === 'in-place' }, true);
+        if (!workspace || workspace.revision !== req.expectedConversationRevision)
+          throw new Error('This conversation changed before your message arrived. Remove the saved message and send it in the current conversation.');
+      }
       deps.turnQueue.enqueue(req);
     } catch (error) {
       send({
@@ -901,6 +907,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
+            ...(deps.turnQueue?.pendingAfter(req.id) !== undefined ? { queuedFollowUps: deps.turnQueue.pendingAfter(req.id) } : {}),
             images: req.images,
             ...(req.files?.length ? { files: req.files } : {}),
             ...(req.uploadedFiles?.length ? { uploadedFiles: req.uploadedFiles } : {}),

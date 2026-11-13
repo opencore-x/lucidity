@@ -159,6 +159,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
    *  and this turn — so the daemon rejects the turn when reality disagrees, rather than
    *  committing onto a branch nobody was shown. Absent → no check. */
   expectedBranch: z.string().optional(),
+  expectedConversationRevision: z.string().optional(),
 }).refine(request => (request.images?.length ?? 0) + (request.files?.length ?? 0) + (request.uploadedFiles?.length ?? 0) <= FILE_MAX_COUNT, {
   message: 'Attach up to six files, photos, or video previews in one message.',
 });
@@ -440,6 +441,8 @@ export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
   targetId: z.uuidv7(),
   action: z.enum(['cancel', 'steer', 'draft']),
+  /** Only return document bytes to clients that explicitly support restoring them. */
+  includeFiles: z.boolean().optional(),
   activeId: z.uuidv7().optional(),
 });
 export const PermissionRequestSchema = HarnessRequestBase.extend({
@@ -772,7 +775,7 @@ export const ControlResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('control'),
   accepted: z.boolean(),
   message: z.string().optional(),
-  queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional() }).optional(),
+  queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional(), files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional() }).optional(),
 });
 /** Provider catalog metadata. Optional fields keep older daemon replies readable. */
 export const AgentModelOptionSchema = z.object({

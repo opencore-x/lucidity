@@ -448,7 +448,7 @@ test('preparing a queued draft preserves its images and leaves execution untouch
   } finally { gate.resolve(); f.close(); }
 });
 
-test('a draft with document attachments remains queued for editing on mobile', async () => {
+test('document drafts require explicit client support and keep their original bytes', async () => {
   const f = fixture();
   const gate = deferred();
   try {
@@ -458,6 +458,10 @@ test('a draft with document attachments remains queued for editing on mobile', a
     q.enqueue(a); q.enqueue(b);
     await until(() => f.calls.length === 1);
     assert.throws(() => q.draft(b.id), /mobile/);
+    assert.deepEqual(q.draft(b.id, true).files, b.files);
+    assert.equal(q.pendingAfter(a.id), 1);
+    assert.equal(q.pendingAfter(b.id), 0);
+    assert.equal(q.pendingAfter(uuidv7()), undefined);
     assert.equal(f.logs.read(b.id).terminated, false);
     await q.control(b.id, 'cancel');
     gate.resolve();
@@ -481,4 +485,18 @@ test('uploaded file references survive restart and cannot be stripped by text-on
     await until(() => f.logs.read(b.id).terminated);
     assert.deepEqual(f.calls.find(call => call.id === b.id)?.uploadedFiles, b.uploadedFiles);
   } finally { gate.resolve(); f.close(); }
+});
+
+test('a replay with a durable receipt but no queue entry never executes again', () => {
+  const f = fixture();
+  try {
+    const req = request();
+    f.logs.runtime.accept(req);
+    f.logs.append(req.id, { requestId: req.id, type: 'done', text: 'Already finished' });
+    const q = f.create(); q.enqueue(req);
+    assert.equal(f.calls.length, 0);
+    assert.ok(f.received.some(frame => frame.requestId === req.id && frame.type === 'accepted'));
+    assert.ok(f.received.some(frame => frame.requestId === req.id && frame.type === 'done'));
+    assert.throws(() => q.enqueue({ ...req, prompt: 'Different work' }), /different input/);
+  } finally { f.close(); }
 });

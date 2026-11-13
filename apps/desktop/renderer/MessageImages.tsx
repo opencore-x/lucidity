@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileImage } from 'lucide-react';
+import { FileImage, FileText } from 'lucide-react';
 import type { MessageImage } from '../src/protocol';
 import { api, errorText } from './api';
 import { ImageHoverPreview } from './ImageHoverPreview';
@@ -40,6 +40,13 @@ function Attachment({ workspaceId, image }: { workspaceId: string; image: Messag
   </div>;
 }
 
-export function MessageImages({ workspaceId, images }: { workspaceId: string; images: MessageImage[] }) {
-  return <div className="message-images">{images.map(image => <Attachment key={`${workspaceId}:${image.requestId}:${image.steeringId ?? ''}:${image.index}`} workspaceId={workspaceId} image={image} />)}</div>;
+export function MessageImages({ workspaceId, images, fileNames = [] }: { workspaceId: string; images: MessageImage[]; fileNames?: string[] }) {
+  return <div className="message-images">
+    {images.map(image => <Attachment key={`${workspaceId}:${image.requestId}:${image.steeringId ?? ''}:${image.index}`} workspaceId={workspaceId} image={image} />)}
+    {fileNames.map((name, index) => <span className="message-image" key={`file:${index}:${name}`}>
+      <span className="message-image-open message-document" title={name}>
+        <FileText size={15} aria-hidden="true" /><span className="message-image-name">{name}</span>
+      </span>
+    </span>)}
+  </div>;
 }

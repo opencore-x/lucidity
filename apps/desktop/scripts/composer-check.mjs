@@ -89,6 +89,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude', codeModel: 'Fixture model' } };
   if (request.kind === 'workspaces') {
+    if (request.command.action === 'delivery-status') return { kind: 'workspaces', snapshot: { workers: [],
+      delivery: { requestId: request.command.requestId, state: 'missing', revision: '0' } } };
     if (request.command.action === 'save-model-settings') modelPreferences.set(request.command.provider, request.command.modelPreferences);
     if (['model-settings', 'save-model-settings'].includes(request.command.action))
       return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
@@ -313,7 +315,7 @@ try {
   await evaluate(`window.getSelection().collapse(document.querySelector('.composer-editor [data-lexical-text]').firstChild, 7)`);
   await drop([screenshot]);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
-  assert.equal(await evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`), 'Before [image]after', 'the chip occupies the cursor position');
+  assert.equal(await evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`), '[image] Before after', 'dropped attachments precede existing text');
   const hover = async selector => {
     const point = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
@@ -351,11 +353,11 @@ try {
   await call('Emulation.setEmulatedMedia', { features: [] });
   console.log('PASS: attachment hover previews fit the viewport, preserve focus, animate subtly, respect reduced motion and dismiss on exit, Escape or scroll.');
   await call('Input.insertText', {text:'new '});
-  assert.equal((await measure()).draft, 'Before new after');
+  assert.equal((await measure()).draft, ' new Before after');
   await evaluate(`(() => { const node=document.querySelector('.composer-image-node'), parent=node.parentNode; window.getSelection().collapse(parent, [...parent.childNodes].indexOf(node)+1); })()`);
   await quickOpenKey('Backspace', 'Backspace', 8);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
-  assert.equal((await measure()).draft, 'Before new after', 'deleting a chip retains surrounding text');
+  assert.equal((await measure()).draft, ' new Before after', 'deleting a chip retains surrounding text');
   await quickOpenKey('z', 'KeyZ', 90, 4);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
   await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
@@ -370,7 +372,7 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'T', code: 'KeyT', windowsVirtualKeyCode: 84 });
   await until(async () => (await measure()).draft === draft);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
-  console.log('PASS: screenshots insert at the cursor, text flows around them, and keyboard deletion/undo preserves text and image data.');
+  console.log('PASS: screenshots insert at the start, text flows around them, and keyboard deletion/undo preserves text and image data.');
   const attachmentLayouts = [];
   for (const [width, height, zoom, sidebars] of [[1280, 800, 1, false], [1000, 680, 1.3, false], [1000, 680, 1.3, true]]) {
     await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
@@ -402,12 +404,12 @@ try {
     assert.ok(sendLayout.reachable && sendLayout.overflow <= 0, `attachments keep Send reachable without widening the window: ${JSON.stringify({ width, height, zoom, sidebars, ...sendLayout })}`);
     await evaluate(`document.querySelector('.composer-editor').focus()`);
     for (let index = 0; index < 12; index++) {
-      if (await evaluate(`document.activeElement === document.querySelector('.composer-image-node:last-of-type .composer-image button')`)) break;
+      if (await evaluate(`document.activeElement === [...document.querySelectorAll('.composer-image button')].at(-1)`)) break;
       await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
       await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     }
     assert.equal(await evaluate(`(() => {
-      const button = document.querySelector('.composer-image-node:last-of-type .composer-image button'), rect = button.getBoundingClientRect();
+      const button = [...document.querySelectorAll('.composer-image button')].at(-1), rect = button.getBoundingClientRect();
       const strip = document.querySelector('.composer-editor').getBoundingClientRect();
       return document.activeElement === button && rect.left >= strip.left && rect.right <= strip.right + 1;
     })()`), true, 'keyboard focus scrolls the last removal control into view');
@@ -420,7 +422,7 @@ try {
       await until(() => evaluate(`document.querySelectorAll('.composer-image').length === ${remaining}`));
     }
     assert.deepEqual(await geometry(), empty, 'removing all screenshots preserves composer geometry');
-    assert.equal((await measure()).draft, draft);
+    assert.equal((await measure()).draft.trim(), draft.trim());
     attachmentLayouts.push({ width, height, zoom, sidebars, geometry: empty });
     if (sidebars) {
       await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click(); document.querySelector('[aria-label^="Toggle files"]').click()`);
@@ -431,13 +433,14 @@ try {
   await evaluate(`document.body.style.zoom = 1`);
   await drop([screenshot]);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
-  assert.equal((await measure()).draft, draft);
+  assert.equal((await measure()).draft.trim(), draft.trim());
   assert.equal((await measure()).focused, true);
+  const attachedDraft = (await measure()).draft;
   rejectSend = true;
   await evaluate(`document.querySelector('.send-button').click()`);
   await until(() => evaluate(`document.body.textContent.includes('Fixture rejected this message')`));
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1);
-  assert.equal((await measure()).draft, draft);
+  assert.equal((await measure()).draft.trim(), draft.trim());
   const imagePayload = attempted.at(-1).images[0].dataBase64;
   assert.equal(Buffer.from(imagePayload, 'base64').subarray(1, 4).toString(), 'PNG');
   rejectSend = false;
@@ -445,7 +448,7 @@ try {
   await until(() => evaluate(`!document.querySelector('.composer-image') && !document.querySelector('.composer-editor').getAttribute('data-draft')`));
   await until(() => sent.length === 1);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].prompt, draft);
+  assert.equal(sent[0].prompt, attachedDraft);
   assert.deepEqual(sent[0].images, [{ name: path.basename(screenshot), mediaType: 'image/png', dataBase64: imagePayload }]);
   await drop([screenshot]);
   await until(() => evaluate(`Boolean(document.querySelector('.composer-image'))`));
@@ -467,11 +470,26 @@ try {
   await quickOpenKey('z', 'KeyZ', 90, 4);
   assert.equal(await evaluate(`document.querySelector('.composer-image')`), null, 'undo cannot resurrect a successfully sent image-only draft');
   await drop(Array(7).fill(screenshot));
-  await until(() => evaluate(`document.body.textContent.includes('Attach up to 6 images')`));
+  await until(() => evaluate(`document.body.textContent.includes('Attach up to 6 files and images')`));
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
   const invalid = path.join(output, 'unsupported.txt'); await writeFile(invalid, 'Not an image');
   await drop([invalid]);
-  await until(() => evaluate(`document.body.textContent.includes('Drop PNG, JPEG')`));
+  await until(() => evaluate(`document.querySelector('[data-attachment-kind="file"]')?.textContent.includes('unsupported.txt')`));
+  await evaluate(`document.querySelector('[data-attachment-kind="file"] button').click()`);
+  assert.equal(await evaluate(`document.querySelector('[data-attachment-kind="file"]')`), null);
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await call('Input.insertText', { text: 'Existing text' });
+  const pdf = path.join(output, 'Report.pdf'); await writeFile(pdf, '%PDF-1.4\nfixture');
+  await drop([pdf]);
+  await until(() => evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')?.textContent.includes('Report.pdf')`));
+  assert.equal(await evaluate(`document.querySelector('.composer-editor p').firstChild.querySelector('[data-attachment-kind="file"] svg').classList.contains('lucide-file-text')`), true, 'PDF starts the draft with a document icon');
+  await call('Input.insertText', { text: 'Read this report ' });
+  assert.equal((await measure()).draft, ' Read this report Existing text', 'typing follows an automatic space after the PDF chip');
+  assert.equal(await evaluate(`document.querySelector('.composer-files')`), null, 'documents have no separate attachment row');
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await quickOpenKey('Backspace', 'Backspace', 8);
+  await until(() => evaluate(`!document.querySelector('.composer-image')`));
+
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
   // Keep both a history response and acceptance outstanding: Enter must still
   // publish the pending message, without acknowledging delivery or resending it.
@@ -479,7 +497,11 @@ try {
   const refresh = workbench.refresh(); await until(() => release);
   holdAcceptance = true;
   await evaluate(`document.querySelector('.composer-editor').focus()`);
+  // A native key event distinguishes typing from autocorrection after clearing the PDF draft.
+  await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'S', code: 'KeyS', windowsVirtualKeyCode: 83 });
   await call('Input.insertText', { text: 'Show my message immediately' });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'S', code: 'KeyS', windowsVirtualKeyCode: 83 });
+  await until(async () => (await measure()).draft === 'Show my message immediately');
   await evaluate(`(() => {
     document.querySelector('.composer-editor').addEventListener('keydown', () => { window.sendStarted = performance.now(); }, { once: true });
     window.queueFlashes = 0;
@@ -495,7 +517,7 @@ try {
   const beforeSend = sent.length;
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-  await until(() => evaluate(`Number.isFinite(window.sendVisibleMs)`));
+  await until(() => evaluate(`Number.isFinite(window.sendVisibleMs)`)).catch(async error => { console.error('Send state:', await measure(), sent.at(-1)?.prompt, await evaluate(`[...document.querySelectorAll('.message.user')].map(node => node.textContent)`)); throw error; });
   const sendVisibleMs = await evaluate(`window.sendVisibleMs`);
   assert.ok(sendVisibleMs < 250, `pending message took ${sendVisibleMs}ms to appear`);
   assert.equal(sent.length, beforeSend + 1);
@@ -639,7 +661,7 @@ try {
   await call('Input.insertText', { text: 'Newer draft' });
   holdSteer = false; confirmSteer();
   await until(() => evaluate(`!!document.querySelector('.composer-image')`));
-  assert.equal((await measure()).draft, 'Failed follow-up\n\nNewer draft', 'failure restores the sent text without replacing new typing');
+  assert.equal((await measure()).draft, ' Failed follow-up\n\nNewer draft', 'failure restores the sent text without replacing new typing');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1, 'failure restores each image once');
   rejectSteer = false;
   await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
@@ -787,6 +809,30 @@ try {
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.assistant')].at(-1).querySelector('strong').textContent`), 'formatted');
   await evaluate(`window.streamObserver.disconnect()`);
   console.log('PASS: streamed bursts reveal progressively, follow rendered growth, preserve manual scroll, settle complete Markdown and respect reduced motion.');
+  queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000099', prompt: 'Read this PDF', fileNames: ['Report.pdf'], terminated: true,
+    frames: [{ seq: 1, type: 'done', text: 'Read the document.' }] });
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message-document')?.textContent.includes('Report.pdf')`));
+  const documentStyle = await evaluate(`(() => {
+    const chip = document.querySelector('.message-document'), message = chip.closest('.message');
+    return { row: getComputedStyle(chip.closest('.message-images')).display, paragraph: getComputedStyle(message.querySelector('p')).display,
+      border: getComputedStyle(chip).borderWidth, icon: chip.querySelector('svg').classList.contains('lucide-file-text') };
+  })()`);
+  assert.deepEqual(documentStyle, { row: 'inline', paragraph: 'inline', border: '1px', icon: true });
+  console.log('PASS: PDFs use the same inline chat chips as images with a document icon; dropped documents leave a typing space.');
+  connection.view.presence.runtime.features.push('durable-delivery');
+  connection.view.presence.computer.name = 'Fixture computer';
+  holdAcceptance = true; holdStartup = false; confirmSend = undefined; workbench.reconcile();
+  await workbench.call('send', { workspaceId: workbench.snapshot.activeId, text: 'Recover my delivery' });
+  await until(() => !!confirmSend);
+  await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Sending to Fixture computer')`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.message-delivery button'))`), false, 'ordinary delivery needs no manual retry');
+  connection.view.presence.daemonConnected = false; workbench.reconcile();
+  await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Waiting for Fixture computer to reconnect')`));
+  connection.view.presence.daemonConnected = true; workbench.reconcile();
+  holdAcceptance = false; confirmSend();
+  await until(() => evaluate(`!document.querySelector('.message-delivery')`));
+  console.log('PASS: pending messages show computer-specific sending/reconnect states and settle automatically after acceptance.');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, attachmentLayouts, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');
@@ -794,6 +840,9 @@ try {
   console.log('PASS: inline screenshots share the bounded text area at normal/130% zoom, with keyboard removal and reachable Send.');
   console.log('PASS: idle sends stay in chat through delayed acceptance, history refresh and queued startup receipts without mounting the queue.');
   console.log(`PASS: Enter showed the pending message in ${sendVisibleMs.toFixed(1)}ms while history and acceptance were held; no duplicate send.`);
+} catch (error) {
+  console.error('Composer regression failed:', error);
+  throw error;
 } finally {
   hold = false; release?.(); workbench.close(); socket?.close();
   if (child && child.exitCode === null && child.signalCode === null) {
