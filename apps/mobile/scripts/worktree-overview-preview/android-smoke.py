@@ -139,37 +139,21 @@ try:
         find("Overview preview")
         passed(f"recall-source-{appearance}")
 
-        for state, expected in (
-            ("Overview", "Replace the plus with a button that opens the worktree overview."),
-            ("Missing source", "This original message is no longer available in this conversation."),
-            ("Changed source", "This message changed after the summary was written."),
-        ):
+        for state in ("Overview", "Missing source", "Changed source", "Legacy"):
             tap(state)
             tap("Conversation activity")
-            find("Read original messages", scroll=True)
-            capture(f"overview-{state.lower().replace(' ', '-')}-{appearance}")
-            tap("Read original messages", scroll=True)
-            find("Original messages")
-            find(expected, contains=True, scroll=True)
-            capture(f"original-{state.lower().replace(' ', '-')}-{appearance}")
-            back()
-            if state == "Overview":
-                tap("Conversation activity")
-                tap("Read original decision: Keep the worktree label in the header.", scroll=True)
-                find(expected, contains=True, scroll=True)
-                back()
+            find("Read more", scroll=True)
+            assert not matches(tree(), "Read original messages")
+            tap("Read more", scroll=True)
+            find("Read less", scroll=True)
+            capture(f"activity-expanded-{state.lower().replace(' ', '-')}-{appearance}")
+            tap("Read less", scroll=True)
+            find("Read more", scroll=True)
+            tap("Close activity")
             back()
             find("Overview preview")
             passed(f"timeline-{state}-{appearance}")
 
-        tap("Legacy")
-        tap("Conversation activity")
-        find("Source links will appear when this overview is updated from saved messages.", scroll=True)
-        assert not matches(tree(), "Read original messages")
-        tap("Close activity")
-        back()
-        find("Overview preview")
-        passed(f"legacy-{appearance}")
         tap("Appearance")
 except Exception as error:
     receipt["error"] = str(error)

@@ -94,37 +94,23 @@ final class OverviewUITests: XCTestCase {
       for state in ["Overview", "Missing source", "Changed source"] {
         app.buttons[state].tap()
         app.buttons["Conversation activity"].tap()
-        let read = app.buttons["Read original messages"].firstMatch
-        for _ in 0..<6 { if read.isHittable { break }; app.swipeUp() }
+        let read = app.buttons["Read more"]
         XCTAssertTrue(read.waitForExistence(timeout: 10))
-        capture(app, "source-link-" + appearance + "-" + state)
         XCTAssertGreaterThanOrEqual(read.frame.height, 44)
+        XCTAssertFalse(app.buttons["Read original messages"].exists)
         read.tap()
-        XCTAssertTrue(app.navigationBars["Original messages"].waitForExistence(timeout: 10))
-        let expected = state == "Overview" ? "Replace the plus with a button that opens the worktree overview. Keep the worktree label in the header and the footer free for the composer."
-          : state == "Missing source" ? "This original message is no longer available in this conversation."
-          : "This message changed after the summary was written. Refresh the overview to read its current source."
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", expected)).firstMatch.waitForExistence(timeout: 10))
-        capture(app, "source-open-" + appearance + "-" + state)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        if state == "Overview" {
-          app.buttons["Conversation activity"].tap()
-          let decision = app.buttons["Read original decision: Keep the worktree label in the header."]
-          for _ in 0..<6 { if decision.isHittable { break }; app.swipeUp() }
-          XCTAssertTrue(decision.waitForExistence(timeout: 10))
-          decision.tap()
-          XCTAssertTrue(app.navigationBars["Original messages"].waitForExistence(timeout: 10))
-          XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", expected)).firstMatch.exists)
-          app.navigationBars.buttons.element(boundBy: 0).tap()
-        }
+        XCTAssertTrue(app.buttons["Read less"].waitForExistence(timeout: 5))
+        capture(app, "activity-expanded-" + appearance + "-" + state)
+        app.buttons["Read less"].tap()
+        XCTAssertTrue(read.exists)
+        app.buttons["Close activity"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
       }
       app.buttons["Legacy"].tap()
       app.buttons["Conversation activity"].tap()
-      let legacy = app.staticTexts["Source links will appear when this overview is updated from saved messages."]
-      XCTAssertTrue(legacy.waitForExistence(timeout: 10))
+      XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 10))
       XCTAssertFalse(app.buttons["Read original messages"].exists)
-      capture(app, "legacy-source-state-" + appearance)
+      capture(app, "legacy-activity-" + appearance)
       app.buttons["Close activity"].tap()
       app.navigationBars.buttons.element(boundBy: 0).tap()
       app.buttons["Appearance"].tap()
@@ -166,7 +152,7 @@ final class OverviewUITests: XCTestCase {
     for _ in 0..<5 { if archive.isHittable { break }; app.swipeUp() }
     XCTAssertTrue(archive.waitForExistence(timeout: 10))
     archive.tap()
-    XCTAssertTrue(app.buttons["Read original decision: Keep the current toast height."].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Keep the current toast height."].waitForExistence(timeout: 5))
     capture(app, "overview-expanded")
     app.buttons["Archive toast, collapse"].tap()
     app.buttons["Close activity"].tap()
