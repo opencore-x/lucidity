@@ -1,6 +1,6 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
-import type { ShellCommand } from '@lucidity/shared';
+import type { ShellCommand, ShellReceipt } from '@lucidity/shared';
 import type { RuntimeStore } from '../runtimeStore.js';
 import type { WorkAdmission } from '../updates/admission.js';
 
@@ -27,13 +27,33 @@ export class ShellCommands {
       return record;
     }).sort((a, b) => a.startedAt - b.startedAt).slice(-20);
   }
+  receipt(scope: string, cwd: string, revision: string, id: string, command: string): ShellReceipt {
+    if (!this.store.writable) return { state: 'unavailable', id, revision };
+    const owner = this.store.get<string>('editor-shell-owners', id);
+    if (owner && owner !== scope) return { state: 'conflict', id, revision };
+    let saved = this.store.get<Saved>(this.bucket(scope), id);
+    if (!saved) return { state: 'missing', id, revision };
+    if (saved.command !== command || saved.cwd !== cwd || saved.revision !== revision)
+      return { state: 'conflict', id, revision };
+    const live = this.active.get(id);
+    if (live?.scope === scope) saved = { ...live.record };
+    else if (saved.state === 'running' || saved.state === 'stopping') {
+      saved = { ...saved, state: 'interrupted', finishedAt: Date.now() };
+      this.store.set(this.bucket(scope), id, saved);
+    }
+    return { state: 'recorded', id, revision, command: saved };
+  }
   start(scope: string, cwd: string, revision: string, id: string, command: string): ShellCommand {
     if (this.closed) throw new Error('The computer is shutting down.');
+    const owner = this.store.get<string>('editor-shell-owners', id);
+    if (owner && owner !== scope) throw new Error('This command ID belongs to another workspace.');
     const previous = this.store.get<Saved>(this.bucket(scope), id);
     if (previous) {
       if (previous.command !== command || previous.cwd !== cwd || previous.revision !== revision)
         throw new Error('This command ID already belongs to different input.');
-      return this.list(scope, revision).find(record => record.id === id) ?? previous;
+      const receipt = this.receipt(scope, cwd, revision, id, command);
+      if (receipt.state !== 'recorded') throw new Error('Command receipt is unavailable.');
+      return receipt.command;
     }
     if (this.active.has(id)) throw new Error('This command ID belongs to another workspace.');
     if (this.hasRunning(scope)) throw new Error('Stop or finish the current shell command first.');
@@ -43,7 +63,10 @@ export class ShellCommands {
     let entry: Running | undefined;
     try {
       // Save the receipt before launching. An uncertain retry must never execute twice.
-      this.store.set(this.bucket(scope), id, record);
+      this.store.transaction(() => {
+        this.store.set('editor-shell-owners', id, scope);
+        this.store.set(this.bucket(scope), id, record);
+      });
       const shell = process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh';
       const env: NodeJS.ProcessEnv = { ...process.env, TERM: 'dumb', NO_COLOR: '1' };
       delete env.ELECTRON_RUN_AS_NODE;

@@ -68,9 +68,14 @@ export class WorkspaceEditor {
         case 'terminalRestart': return this.terminals.restart(id, workspace.path, op.cols, op.rows);
         case 'run': return this.terminals.run(id, workspace.path, runCommand());
         case 'stopRun': this.terminals.stopRun(id); return null;
+        case 'shellReceipt':
+          if (op.expectedRevision !== workspace.revision) return { state: 'conflict', id: op.id, revision: workspace.revision };
+          return this.shell.receipt(id, workspace.path, workspace.revision, op.id, op.command);
         case 'shellList': return this.shell.list(id, workspace.revision);
         case 'shellStart': {
           const current = this.options.registry.editorWorkspace(scope);
+          if (op.expectedRevision !== undefined && op.expectedRevision !== current.revision)
+            throw new Error('The conversation changed before this command arrived.');
           return this.shell.start(id, current.path, current.revision, op.id, op.command);
         }
         case 'shellStop': this.shell.stop(id, op.id); return null;
