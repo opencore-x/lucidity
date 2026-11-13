@@ -907,8 +907,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     <span className="conversation-tab-label">
                       <span>{repositoryName(ws)}</span>
                       <span className="conversation-tab-context">
-                        <span>{worktreeName(ws)}</span>
-                        {(changes?.branch || ws.branch) && <><span aria-hidden="true">·</span><span>{changes?.branch || ws.branch}</span></>}
+                        <span>{ws.isolated ? ws.shortName || 'Worktree' : 'Main'}</span>
+                        {!ws.isolated && (changes?.branch || ws.branch) && <><span aria-hidden="true">·</span><span>{changes?.branch || ws.branch}</span></>}
                       </span>
                     </span>
                     {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
