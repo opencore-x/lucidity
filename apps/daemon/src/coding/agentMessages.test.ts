@@ -176,3 +176,24 @@ test('await timeout, cancellation, failure and access revocation retain truthful
   f.setAccount('new owner'); await assert.rejects(f.service.command(command), /unavailable/);
   assert.equal(f.calls.length, 0);
 });
+
+test('canonical scoped handoffs preserve source metadata and bind retries to the entire brief', async t => {
+  const f = fixture(t); await f.admission.pause();
+  const context = { projectId: uuidv7(), taskId: uuidv7(), commentIds: [uuidv7()], baseRevision: '1234567',
+    constraints: ['Do not deploy'], outcome: 'Return findings', coverage: 'Selected task only',
+    sources: [{ href: 'lucidity://recall/source?id=fixture&revision=one', id: 'fixture', revision: 'one', authority: 'original', coverage: 'Partial' }] };
+  await assert.rejects(f.service.command({ ...f.send, context: { constraints: Array(20).fill('x'.repeat(500)) } }), /nothing was queued/);
+  assert.equal(f.logs.runtime.command(f.send.requestId), undefined);
+  const send = { ...f.send, context };
+  await f.service.command(send);
+  const saved = f.logs.runtime.command(send.requestId) as CodeRequest;
+  assert.deepEqual(saved.agentMessage?.context, context);
+  const packet = JSON.parse(saved.prompt.split('\n').at(-1)!);
+  assert.deepEqual(packet.context, context); assert.equal(packet.requestId, send.requestId);
+  assert.equal(packet.source.agentId, f.ids[0]); assert.equal(packet.target.agentId, f.ids[1]);
+  assert.equal(saved.prompt.split(send.message).length - 1, 1, 'brief occurs once');
+  assert.match(packet.coverage, /not searched/);
+  assert.equal((await f.service.command(send)).status, 'queued');
+  await assert.rejects(f.service.command({ ...send, context: { ...context, outcome: 'Deploy' } }), /already belongs/);
+  await assert.rejects(f.service.command({ ...send, context: { ...context, unrecognized: 'must not silently discard' } }));
+});

@@ -58,10 +58,15 @@ test('agent turns retain attribution and get their own conversation MCP context 
       await runCodeTurn({ id: UUID, repoId: 'osm', mode: 'in-place', resume, senderKind: 'agent',
         agentMessage: { sourceId, targetId, message: 'Review' }, prompt: 'Agent message: review the commit.' }, {
         repos: [{ id: 'osm', path: repo }], executor, send: () => {}, allowInPlace: true, mcp, agentSourceId: () => targetId,
+        recall: async () => { assert.fail('Agent handoffs must not inject automatic conversation recall'); },
+        memoryContext: async () => { assert.fail('Agent handoffs must not inject unrelated memories'); },
       });
       assert.equal(executor.calls.length, 1);
       assert.match(executor.calls[0]!.userPrompt, /Request from another agent:\nAgent message/);
       assert.equal(executor.calls[0]!.resume, resume);
+      assert.match(executor.calls[0]!.userPrompt, /Preserve pre-existing work/);
+      assert.match(executor.calls[0]!.userPrompt, /source link/);
+      assert.doesNotMatch(executor.calls[0]!.userPrompt, /Current context \(source data/);
       const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
       assert.equal(env.LUCIDITY_AGENT_SOURCE_ID, targetId);
     }

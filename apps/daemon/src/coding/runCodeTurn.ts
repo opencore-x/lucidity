@@ -225,7 +225,7 @@ export async function runCodeTurn(
     }
   };
   const reviewContext = review ? await reviewDiff(ws).catch((error) => `Git diff is unavailable: ${msg(error)}`) : '';
-  const [recalled, memory] = !command ? await Promise.all([
+  const [recalled, memory] = !command && !req.agentMessage ? await Promise.all([
     deps.recall?.(req.prompt, req.repoId), deps.memoryContext?.(req.prompt),
   ]) : [];
   const attachmentContext = [
