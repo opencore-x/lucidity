@@ -92,7 +92,7 @@ export type DeviceCompatibility = ComputerClient & {
   protocol: number | null;
 };
 export type CoordinatedUpdateDecision = Omit<DaemonUpdateDecision, 'reason'> & {
-  reason: DaemonUpdateDecision['reason'] | 'unknown_client' | 'unknown_daemon' | 'compatibility_conflict' | 'distribution_paused';
+  reason: DaemonUpdateDecision['reason'] | 'unknown_client' | 'unknown_daemon' | 'compatibility_conflict' | 'distribution_paused' | 'missing_capability';
   target: DaemonRelease | null;
   devices: DeviceCompatibility[];
 };
@@ -120,7 +120,7 @@ export function computerClientCompatibility(catalog: ReleaseCatalog, version: st
 }
 
 /** Pure release selection. Only authenticated, catalog-recognized device reports may enroll. */
-export function selectDaemonRelease(catalog: ReleaseCatalog, installed: DaemonInstallation, devices: readonly ComputerClient[]): CoordinatedUpdateDecision {
+export function selectDaemonRelease(catalog: ReleaseCatalog, installed: DaemonInstallation, devices: readonly ComputerClient[], requiredFeatures: readonly string[] = []): CoordinatedUpdateDecision {
   if (catalog.channel !== installed.channel) throw new Error('Update channel mismatch');
   if (!Number.isFinite(installed.rolloutBucket) || installed.rolloutBucket < 0 || installed.rolloutBucket >= 100)
     throw new Error('Invalid rollout bucket');
@@ -135,16 +135,18 @@ export function selectDaemonRelease(catalog: ReleaseCatalog, installed: DaemonIn
   const clients = devices.flatMap((device) => catalog.clients.filter((client) => client.id === device.releaseId && client.supported));
   let wanted = catalog.minimumVersion;
   for (const client of clients) if (compareDaemonVersions(client.recommendedDaemon, wanted) > 0) wanted = client.recommendedDaemon;
-  if (!required && compareDaemonVersions(installed.version, wanted) >= 0)
+  const hasFeatures = (daemon: CompatibleDaemon) => requiredFeatures.every(feature => daemon.features.includes(feature));
+  const capabilityMissing = !hasFeatures(catalog.daemons.find(daemon => daemon.artifact.version === installed.version)!);
+  if (!required && !capabilityMissing && compareDaemonVersions(installed.version, wanted) >= 0)
     return result('none', clients.length ? 'current' : 'no_client_requirement');
   if (catalog.distributionPaused) return result('blocked', 'distribution_paused');
   // Old supported devices constrain every candidate, even while asleep/disconnected.
   const candidates = catalog.daemons.filter((daemon) =>
     compareDaemonVersions(daemon.artifact.version, installed.version) > 0 &&
     compareDaemonVersions(daemon.artifact.version, wanted) >= 0 &&
-    catalogDaemonSupported(catalog, daemon.artifact.version) && clients.every((client) => supportsClient(daemon, client)))
+    hasFeatures(daemon) && catalogDaemonSupported(catalog, daemon.artifact.version) && clients.every((client) => supportsClient(daemon, client)))
     .sort((a, b) => compareDaemonVersions(a.artifact.version, b.artifact.version));
-  if (!candidates.length) return result('blocked', 'compatibility_conflict');
+  if (!candidates.length) return result('blocked', capabilityMissing ? 'missing_capability' : 'compatibility_conflict');
   // Prefer the lowest tested release satisfying all requirements, never the newest by default.
   let blocked: CoordinatedUpdateDecision | undefined;
   for (const candidate of candidates) {
