@@ -21,7 +21,8 @@ let finishNameRefresh;
 let rejectNameRefresh = false;
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
 const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
-  topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.'], sources: [source], decisionSources: [[source]] }] };
+  topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.', 'Add a rename control.'], sources: [source], decisionSources: [[source], [source]],
+    decisionCompletionSources: [[], [{ ...source, kind: 'reply', messageId: 'completion' }]] }] };
 const workers = [{ workerId: '01900000-0000-7000-8000-000000000001', repoId: 'fixture/lucidity',
   title: 'Sidebar navigation and archive controls', brief: '', workspaceId: 'fixture-worker',
   conversationId: 'worker:fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
@@ -350,7 +351,12 @@ try {
   assert.equal(await evaluate(`document.querySelector('.explorer-heading button.active').textContent.trim()`), 'Activity');
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
   assert.equal(await evaluate(`document.querySelector('.activity-topics details').open`), true);
+  assert.equal(await evaluate(`document.querySelectorAll('.activity-complete-mark').length`), 1);
+  assert.equal(await evaluate(`document.querySelector('.activity-item-complete').textContent.trim()`), 'Add a rename control.');
+  assert.equal(await evaluate(`document.querySelector('.activity-complete-mark').getAttribute('aria-label')`), 'Reported complete');
+  assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.activity-topics li:not(.activity-item-complete)')).listStyleType`), 'none');
   await until(() => evaluate(`!document.querySelector('.activity-status')`));
+  await writeFile(path.join(output, 'activity-completion.png'), Buffer.from((await call('Page.captureScreenshot', {format:'png'})).data, 'base64'));
   assert.equal(await evaluate(`document.querySelectorAll('.activity-source').length`), 0);
   await until(() => evaluate(`document.querySelector('.activity-read-more')?.textContent === 'Read more'`));
   assert.ok(await evaluate(`(()=>{const p=document.querySelector('.activity-summary p');return p.clientHeight <= parseFloat(getComputedStyle(p).lineHeight)*2+1 && p.scrollHeight>p.clientHeight})()`));

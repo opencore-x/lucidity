@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { Check } from 'lucide-react';
 import type { ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { api, errorText } from './api';
@@ -44,9 +45,13 @@ export function ActivityPanel({ workspace }: { workspace: Workspace }) {
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
         <summary>{topic.title}{index === 0 && <small>Latest</small>}</summary>
         <p>{topic.summary}</p>
-        {!!topic.decisions.length && <ul>{topic.decisions.map((decision, i) => <li key={`${i}:${decision}`}>
-          {decision}
-        </li>)}</ul>}
+        {!!topic.decisions.length && <ul>{topic.decisions.map((decision, i) => {
+          const complete = !!topic.decisionCompletionSources?.[i]?.length;
+          return <li key={`${i}:${decision}`} className={complete ? 'activity-item-complete' : undefined}>
+            {complete && <span className="activity-complete-mark" role="img" aria-label="Reported complete" title="Reported complete in this conversation"><Check size={14} aria-hidden="true" /></span>}
+            {decision}
+          </li>;
+        })}</ul>}
       </details>)}</div>
     </>}
   </section>;

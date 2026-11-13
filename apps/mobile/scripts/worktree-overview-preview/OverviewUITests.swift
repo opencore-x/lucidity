@@ -153,6 +153,7 @@ final class OverviewUITests: XCTestCase {
     XCTAssertTrue(archive.waitForExistence(timeout: 10))
     archive.tap()
     XCTAssertTrue(app.staticTexts["Keep the current toast height."].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.images["Reported complete"].waitForExistence(timeout: 5))
     capture(app, "overview-expanded")
     app.buttons["Archive toast, collapse"].tap()
     app.buttons["Close activity"].tap()

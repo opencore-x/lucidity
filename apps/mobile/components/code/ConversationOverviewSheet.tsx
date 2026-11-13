@@ -76,7 +76,9 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
                       {open ? <VStack alignment="leading" spacing={10}>
                         <Text modifiers={[font({ size: 15 }), foregroundStyle(muted), wrap]}>{topic.summary}</Text>
                         {topic.decisions.map((decision, i) => <HStack key={i} alignment="top" spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-                          <Text modifiers={[font({ size: 15 }), foregroundStyle(muted)]}>·</Text>
+                          {topic.decisionCompletionSources?.[i]?.length
+                            ? <Image systemName="checkmark" size={13 * fontScale} color={muted} modifiers={[frame({ width: 16 * fontScale }), padding({ top: 4 }), accessibilityLabel('Reported complete')]} />
+                            : <Text modifiers={[font({ size: 15 }), foregroundStyle(muted), frame({ width: 16 * fontScale })]}>·</Text>}
                           <Text modifiers={[font({ size: 15 }), wrap]}>{decision}</Text>
                         </HStack>)}
                       </VStack> : null}

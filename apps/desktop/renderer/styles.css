@@ -386,6 +386,8 @@ kbd {
 .activity-topics p { color: var(--muted); margin: 8px 0; }
 .activity-topics ul { padding-left: 16px; }
 .activity-topics li { margin-top: 8px; }
+.activity-topics li.activity-item-complete { position: relative; list-style: none; }
+.activity-complete-mark { position: absolute; left: -19px; top: 3px; color: var(--muted); display: inline-flex; }
 .file-filter {
   display: flex;
   gap: 6px;

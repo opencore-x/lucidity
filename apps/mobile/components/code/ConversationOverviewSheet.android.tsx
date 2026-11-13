@@ -88,7 +88,8 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
               {open ? <View style={{ gap: 10 }}>
                 <Text style={[styles.detail, { color: colors.muted }]}>{topic.summary}</Text>
                 {topic.decisions.map((decision, i) => <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
-                  <Text style={[styles.detail, { color: colors.muted }]}>·</Text>
+                  <Text accessibilityLabel={topic.decisionCompletionSources?.[i]?.length ? 'Reported complete' : undefined}
+                    style={[styles.detail, { color: colors.muted, width: 16 * fontScale, textAlign: 'center' }]}>{topic.decisionCompletionSources?.[i]?.length ? '✓' : '·'}</Text>
                   <Text style={[styles.detail, { color: colors.foreground, flex: 1 }]}>{decision}</Text>
                 </View>)}
               </View> : null}
