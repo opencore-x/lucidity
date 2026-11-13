@@ -990,7 +990,7 @@ kbd {
 .composer-image {
   display: inline-flex;
   vertical-align: middle;
-  margin: 0 3px;
+  margin: 0 3px 0 0;
   align-items: center;
   gap: 5px;
   flex: 0 0 auto;
