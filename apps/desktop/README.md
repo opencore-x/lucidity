@@ -50,6 +50,16 @@ Before changing the desktop layout, inspect the [Conductor screenshot reference]
 
 ## Development
 
+For a private Windows x64 trial, build the desktop installer with `package:installer win32 x64 --unsigned-test` and the daemon with `npm run pack:npm` from the same clean revision. Use a clean checkout so deleted compiler outputs cannot survive into a package. The daemon pack report records the source commit/tree and whether the checkout was dirty. Then assemble on Windows:
+
+```powershell
+npm run pack:windows-test -- --installer "apps/desktop/release/<release-id>-installer-unsigned-test" --package "dist/npm" --node "C:\Tools\node-v22.17.0-win-x64" --git "C:\Tools\MinGit" --output "C:\Lucidity Windows Test"
+```
+
+Supply clean portable Node 22 and Git/MinGit distributions from their official releases. The assembler checks artifact identity and hashes, installs the locked daemon dependencies without package scripts, includes Node/Git and their notices, and verifies the kit after relocating it. It refuses existing output folders, local configuration and filesystem links. `Check-Installation.cmd` checks file hashes and executable startup without signing in. These hashes detect accidental changes; they are not a signing certificate or independent proof of the supplied tool distributions' authenticity.
+
+Copy the entire output folder to a permanent location on the test PC. It contains the desktop installer and relative launchers for Codex sign-in, computer pairing and foreground agent startup. No globally installed Node/npm or published daemon is needed. The test kit does not enable automatic startup or managed updates. It includes daemon source/license notices and remains private until distribution/license review. Claude's Git Bash requirement, actual sign-in/coding, phone continuation and reboot recovery require separate acceptance.
+
 ```sh
 corepack pnpm install --frozen-lockfile
 corepack pnpm --filter @lucidity/shared build
