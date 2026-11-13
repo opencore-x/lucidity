@@ -48,3 +48,30 @@ test('update transport reconnects with only its build identity and clears stale 
     assert.equal(connections, 2);
   } finally { client.close(); for (const socket of server.clients) socket.terminate(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
+
+test('Doctor sends only a validated capability request to a negotiated matching computer', async () => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const requests: unknown[] = [];
+  server.on('connection', (socket, request) => {
+    assert.equal(new URL(request.url!, 'http://fixture').searchParams.get('doctor'), '1');
+    socket.on('message', data => requests.push(JSON.parse(data.toString())));
+    socket.send(JSON.stringify(ready));
+  });
+  const client = new DesktopUpdates({ apiUrl: `http://127.0.0.1:${address.port}`, credential: 'luc_fixture',
+    deviceId: 'desktop', releaseId: 'macos-build', changed() {} });
+  const request = { type: 'doctor_ensure', protocol: 1, id: '01900000-0000-7000-8000-000000000001', computerId: 'host', capability: 'shell-commands' } as const;
+  try {
+    client.start(); await until(() => !!client.state && requests.length === 1);
+    assert.throws(() => client.ensure(request), /does not support/);
+    for (const socket of server.clients) socket.send(JSON.stringify({ ...ready, doctorAvailable: true }));
+    await until(() => client.state?.doctorAvailable === true);
+    assert.throws(() => client.ensure({ ...request, computerId: 'another' }), /computer changed/);
+    assert.throws(() => client.ensure({ ...request, command: 'install anything' } as typeof request));
+    client.ensure(request); await until(() => requests.length === 2);
+    assert.deepEqual(requests[1], request);
+    client.close(); client.ensure(request);
+    assert.equal(requests.length, 2);
+  } finally { client.close(); for (const socket of server.clients) socket.terminate(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
