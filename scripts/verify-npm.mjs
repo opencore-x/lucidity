@@ -78,7 +78,7 @@ try {
     cwd: consumer, encoding: 'utf8', timeout: 10_000,
   });
   assert.equal(updateHelp.status, 1);
-  assert.match(updateHelp.stderr, /Usage: lucidity updates prepare\|install\|run\|status/);
+  assert.match(updateHelp.stderr, /Usage: lucidity updates prepare\|setup\|install\|migrate\|run\|status/);
   const { RuntimeStore } = await import(pathToFileURL(join(installed, 'dist/runtimeStore.js')).href);
   const ledgerPath = join(consumer, 'run-ledger.sqlite');
   const ledger = new RuntimeStore(ledgerPath);
