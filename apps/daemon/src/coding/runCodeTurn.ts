@@ -1,3 +1,4 @@
+import { WORKTREE_TITLE_GUIDANCE, isTitleSuggestionEvent } from './workspaceTitle.js';
 import { scopeCodingMcpConfig } from '../mcp/config.js';
 import type { CodingProgressChecks } from './progress.js';
 import { fileContext } from './fileContext.js';
@@ -254,7 +255,7 @@ export async function runCodeTurn(
     runStream({
       userPrompt:
         !command
-          ? `${CODING_WORKFLOW}\n\n${RECALL_GUIDANCE}${req.queuedFollowUps !== undefined ? `\n\nQueue status at this turn's start: ${req.queuedFollowUps} pending follow-up message(s) in this conversation. If queue-based batch mode is on, defer broad validation and commits while follow-ups remain. When this is the last queued message, finish the combined work, run relevant checks and make focused commits. This snapshot does not include messages arriving later.` : ''}\n\n${req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
+          ? `${CODING_WORKFLOW}${req.workerId && deps.mcp ? `\n\n${WORKTREE_TITLE_GUIDANCE}` : ''}\n\n${RECALL_GUIDANCE}${req.queuedFollowUps !== undefined ? `\n\nQueue status at this turn's start: ${req.queuedFollowUps} pending follow-up message(s) in this conversation. If queue-based batch mode is on, defer broad validation and commits while follow-ups remain. When this is the last queued message, finish the combined work, run relevant checks and make focused commits. This snapshot does not include messages arriving later.` : ''}\n\n${req.agentMessage ? 'Request from another agent' : 'User request'}:\n${withCurrentContext(prompt, { recall: recalled, memory })}${attachmentContext ? `\n\n${attachmentContext}` : ''}`
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
@@ -268,7 +269,7 @@ export async function runCodeTurn(
       cwd: ws.path,
       env: ws.env,
       permissionMode: review ? 'plan' : 'auto',
-      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId, deps.agentSourceId?.()) : undefined }),
+      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp ? scopeCodingMcpConfig(deps.mcp, req.repoId, deps.agentSourceId?.(), !command ? req.workerId && req.id : undefined) : undefined }),
       model,
       effort,
       modelPreferences: deps.modelPreferences,
@@ -282,6 +283,7 @@ export async function runCodeTurn(
   try {
     let completed = false;
     for await (const event of run()) {
+      if (isTitleSuggestionEvent(event)) continue;
       observation?.event(event);
       await handle(event);
       if (event.type === 'done') {

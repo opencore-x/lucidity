@@ -1,11 +1,27 @@
 import { useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, LoaderCircle, Pencil, Trash2 } from 'lucide-react';
-import type { Workspace } from '../src/protocol';
+import { ArrowUp, File, FileImage, FileText, LoaderCircle, Pencil, Trash2 } from 'lucide-react';
+import type { QueuedPrompt, Workspace } from '../src/protocol';
 import { IconButton } from './ui';
 import { BATCH_OFF } from './batchMode';
 
 type QueueAction = 'dropQueued' | 'steerQueued' | 'editQueued';
+
+function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
+  const pdfs = prompt.fileNames?.filter(name => /\.pdf$/i.test(name)).length ?? 0;
+  const groups = [
+    { Icon: FileImage, count: prompt.imageCount ?? 0, singular: 'image', plural: 'images' },
+    { Icon: FileText, count: pdfs, singular: 'PDF', plural: 'PDFs' },
+    { Icon: File, count: (prompt.fileNames?.length ?? 0) - pdfs, singular: 'file', plural: 'files' },
+  ].filter(group => group.count > 0);
+  if (!groups.length) return null;
+  return <span className="queue-attachments">{groups.map(({ Icon, count, singular, plural }) => {
+    const label = `${count} ${count === 1 ? singular : plural}`;
+    return <span key={singular} role="img" aria-label={label} title={label}>
+      <Icon size={15} aria-hidden="true" />{count > 1 && <small aria-hidden="true">{count}</small>}
+    </span>;
+  })}</span>;
+}
 
 export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, onBatchMode }: {
   workspace: Workspace;
@@ -30,10 +46,11 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     try { await onAction(action, id); }
     finally { busy.current = false; setPending(undefined); }
   };
+  const steerShortcut = typeof window !== 'undefined' && window.lucidityCode?.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter';
   const steerHint = !workspace.writable ? 'Use on this device to send to the current turn.'
     : workspace.queuePaused || workspace.reviewRequestId ? 'Send a new message to continue after the interruption.'
     : !workspace.canSteerQueued ? 'Steering needs a running turn and support from your paired computer.'
-    : 'Send to current turn';
+    : `Send to current turn · ${steerShortcut} in the composer`;
 
   const finishingBatch = workspace.queue.some(prompt => prompt.text === BATCH_OFF);
   const batchDisabled = !!pending || changingBatch || finishingBatch || !workspace.canSend || !workspace.writable
@@ -65,7 +82,7 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     </div>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <span>{prompt.agentHandoff && <strong className="agent-handoff-label">Agent handoff · {prompt.agentHandoff.sender}<br /></strong>}{prompt.text}{!!prompt.imageCount && <small>{prompt.text ? " · " : ""}{prompt.imageCount} {prompt.imageCount === 1 ? "image" : "images"}</small>}{!!prompt.fileNames?.length && <small> · {prompt.fileNames.join(', ')}</small>}</span>
+      <span>{prompt.agentHandoff && <strong className="agent-handoff-label">Agent handoff · {prompt.agentHandoff.sender}<br /></strong>}<QueueAttachments prompt={prompt} />{prompt.text}</span>
       <div className="queue-actions">
         <span className="queue-edit">
           <IconButton label="Edit queued message"

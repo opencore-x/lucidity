@@ -5,6 +5,9 @@ import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { AnnouncementDialog } from './AnnouncementDialog';
+import { InlineNotice } from './InlineNotice';
+import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
@@ -27,11 +30,12 @@ import {
   Columns2,
   CircleAlert,
   FileCode2,
+  FilePlus2,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   GitCompareArrows,
-  MessageSquare,
   Map as MapIcon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -50,6 +54,7 @@ import { SettingsModal } from './SettingsModal';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
+import { ComposerModel } from './ComposerModel';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
 import { SearchPanel } from './SearchPanel';
@@ -80,6 +85,7 @@ import { QueuedMessages } from './QueuedMessages';
 import { BATCH_OFF, requestBatchMode } from './batchMode';
 import { ShellCommandCard } from './ShellCommandCard';
 import { ActivityPanel } from './ActivityPanel';
+import { useExplorerView } from './useExplorerView';
 
 interface UIState {
   tabs: Record<string, string[]>;
@@ -94,6 +100,8 @@ interface UIState {
   explorerWidth: number;
   terminalHeight: number;
   collapsedRepos: Record<string, boolean>;
+  repositoryOrder: string[];
+  worktreeOrder: Record<string, string[]>;
   opened: string[];
   /** Main workspace IDs include the account and computer, unlike repository names. */
   closedRepositories: string[];
@@ -112,6 +120,8 @@ const defaultUI: UIState = {
   explorerWidth: 280,
   terminalHeight: 210,
   collapsedRepos: {},
+  repositoryOrder: [],
+  worktreeOrder: {},
   opened: [],
   closedRepositories: [],
 };
@@ -130,10 +140,11 @@ interface Tree {
   path: string;
   children?: Tree[];
 }
-function treeFor(files: string[]): Tree[] {
+function treeFor(files: string[], directories: string[] = []): Tree[] {
   const root: Tree[] = [];
   const lookup = new Map<string, Tree>();
-  for (const file of files) {
+  const folders = new Set(directories);
+  for (const file of [...directories, ...files]) {
     let list = root;
     const parts = file.split('/');
     for (let i = 0; i < parts.length; i++) {
@@ -143,7 +154,7 @@ function treeFor(files: string[]): Tree[] {
         item = {
           name: parts[i],
           path: full,
-          ...(i < parts.length - 1 ? { children: [] } : {}),
+          ...(i < parts.length - 1 || folders.has(full) ? { children: [] } : {}),
         };
         list.push(item);
         lookup.set(full, item);
@@ -253,7 +264,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [error, setError, updateErrorConnection, updateErrorSnapshot] = useWorkbenchError();
   useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
-  const [view, setView] = useState<'activity' | 'files' | 'changes' | 'search'>('activity');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
   const [diff, setDiff] = useState<FileDiff>();
   const [compare, setCompare] = useState(false);
@@ -273,6 +283,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [archiving, setArchiving] = useState<ReadonlySet<string>>(new Set());
   const [fileAction, setFileAction] = useState<FileAction>();
   const [delivery, setDelivery] = useState(false);
+  const [announcing, setAnnouncing] = useState(false);
   const [recovery, setRecovery] = useState<{
     workspaceId: string;
     recoveryId: string;
@@ -330,10 +341,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const activityKey = `${wsId ?? ''}:${ws?.conversationRevision ?? '0'}`;
+  const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
   const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
-  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
+  const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError, refreshing, refresh } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
@@ -355,7 +368,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     () => files.filter((f) => f.toLowerCase().includes(filter.toLowerCase())),
     [files, filter],
   );
-  const tree = useMemo(() => treeFor(filtered), [filtered]);
+  const tree = useMemo(() => treeFor(filtered, directories.filter(path => path.toLowerCase().includes(filter.toLowerCase()))), [filtered, directories, filter]);
   const updateUI = (patch: Partial<UIState>) =>
     setUI((current) => ({ ...current, ...patch }));
   function showConversation() {
@@ -840,6 +853,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
+              repositoryOrder={ui.repositoryOrder} worktreeOrder={ui.worktreeOrder}
+              onReorder={(repo, ids) => setUI(current => repo === undefined
+                ? { ...current, repositoryOrder: [...ids, ...current.repositoryOrder.filter(id => !ids.includes(id))] }
+                : { ...current, worktreeOrder: { ...current.worktreeOrder, [repo]: [...ids, ...(current.worktreeOrder[repo] || []).filter(id => !ids.includes(id))] } })}
               onToggle={repo => setUI(current => ({ ...current, collapsedRepos: { ...current.collapsedRepos, [repo]: !current.collapsedRepos[repo] } }))}
               onSelect={item => void activateWorkspace(item)}
               creatingRepository={creatingRepository}
@@ -848,6 +865,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onArchive={item => void archiveWorkspace(item)}
               onNew={item => void createWorktree(item)}
               onBrowse={() => void openRepo()}
+              onAnnounce={() => setAnnouncing(true)}
             />
             <footer className="sidebar-footer">
               <ConnectionBar profile onSettings={() => setModal('appearance')} />
@@ -898,12 +916,18 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               <div className="editor-toolbar">
                 <div className="editor-tabs">
                   <button
-                    className={`file-tab ${content === 'conversation' ? 'active' : ''}`}
+                    className={`file-tab conversation-tab ${content === 'conversation' ? 'active' : ''}`}
                     aria-pressed={content === 'conversation'}
                     title={`${repositoryName(ws)} / ${worktreeName(ws)} · ${changes?.branch || ws.branch}`}
                     onClick={showConversation}
                   >
-                    <MessageSquare size={13} /><span>{repositoryName(ws)} / {worktreeName(ws)}</span>
+                    <span className="conversation-tab-label">
+                      <span>{repositoryName(ws)}</span>
+                      <span className="conversation-tab-context">
+                        <span>{ws.isolated ? ws.shortName || 'Worktree' : 'Main'}</span>
+                        {!ws.isolated && (changes?.branch || ws.branch) && <><span aria-hidden="true">·</span><span>{changes?.branch || ws.branch}</span></>}
+                      </span>
+                    </span>
                     {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
                   </button>
                   {diff && (
@@ -1280,15 +1304,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         aria-label={message.agentHandoff ? `Agent handoff from ${message.agentHandoff.sender}` : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
                         {message.agentHandoff && <div className="agent-handoff-label">Agent handoff · {message.agentHandoff.sender}</div>}
-                        {message.delivery && <div className="message-delivery" role="status">
-                          <span>{message.delivery.label}</span>
-                          {message.delivery.retryable && <button className="text-button" onClick={() => void act(async () => {
+                        {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
+                          pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
+                          <button onClick={() => void act(async () => {
                             setSnapshot(await api.request('retryDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Try again</button>}
-                          {message.delivery.retryable && <button className="text-button" onClick={() => void act(async () => {
+                          })}>Try again</button>
+                          <button onClick={() => void act(async () => {
                             setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
-                          })}>Remove</button>}
-                        </div>}
+                          })}>Remove</button>
+                          </> : undefined} />}
                         {(!!message.images?.length || !!message.fileNames?.length) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames} />}
                         {message.text || (message.live && message.role === 'assistant') ? (
                           <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} onError={setError} />
@@ -1303,15 +1327,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       </article>
                     ))}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
-                    {!!ws.messages.length && ws.preparationError && <p className="turn-error" role="status">{ws.preparationError}</p>}
+                    {!!ws.messages.length && ws.preparationError && <InlineNotice className="turn-error" text={ws.preparationError} />}
                     {ws.activity && !ws.messages.some(message => message.live) && (
                       <ConversationActivity key={ws.id} text={ws.activity} />
                     )}
-                    {ws.error && (
-                      <div className="turn-error" role="status">
-                        {ws.error}
-                      </div>
-                    )}
+                    {ws.error && <InlineNotice className="turn-error" text={ws.error} />}
                   </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>
@@ -1458,16 +1478,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
                       <div className="composer-actions">
-                        <button
-                          className="mode-button"
-                          title="Model and effort"
-                          aria-label="Model and effort"
-                          onClick={() => setModal('settings')}
-                        >
-                          <span>{ws.model || (ws.provider === 'codex' ? 'Codex' : 'Claude')}</span>
-                          {ws.effort && <span className="model-effort">{ws.effort.replaceAll('_', ' ')}</span>}
-                          <ChevronDown size={11} />
-                        </button>
+                        <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton
@@ -1560,40 +1571,32 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   {changes && <span className="count">{changes.files.length}</span>}
                 </button>
               </div>
-              {view !== 'activity' && <div className="explorer-actions">
-                <div className="spacer" />
-                <IconButton
-                  label="Search in files · ⌘⇧F"
-                  disabled={!ws.toolsAvailable}
-                  onClick={() => setView('search')}
-                  active={view === 'search'}
-                >
-                  <Search size={13} />
-                </IconButton>
-                <IconButton
-                  label="New file"
-                  disabled={!ws.toolsAvailable || !ws.writable}
-                  onClick={() => setFileAction({ kind: 'create', path: '' })}
-                >
-                  <Plus size={13} />
-                </IconButton>
-              </div>}
               {view !== 'activity' && view !== 'search' && ws.toolsAvailable && (
-                <div className="file-filter">
-                  <Search size={13} />
+                <div className="file-filter explorer-filter">
+                  <IconButton label="Search file contents" onClick={() => setView('search')}><Search size={14} /></IconButton>
                   <input
                     aria-label="Find a file"
                     placeholder="Find a file…"
                     value={filter}
                     onChange={(event) => setFilter(event.target.value)}
                   />
-                  <kbd>⌘P</kbd>
+                  <div className="explorer-create-actions">
+                    <IconButton label="New file" disabled={!ws.writable} onClick={() => setFileAction({ kind: 'create', path: '' })}>
+                      <FilePlus2 size={15} />
+                    </IconButton>
+                    <IconButton label="New folder" disabled={!ws.writable} onClick={() => setFileAction({ kind: 'createFolder', path: '' })}>
+                      <FolderPlus size={15} />
+                    </IconButton>
+                  </div>
                 </div>
               )}
               <div className="file-list">
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
-                {view === 'activity' ? <ActivityPanel key={`${ws.id}:${ws.conversationRevision ?? '0'}`} workspace={ws} />
+                <div hidden={view !== 'activity'} className={view === 'activity' && automaticActivity ? 'activity-reveal' : undefined}>
+                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} />
+                </div>
+                {view === 'activity' ? null
                 : !ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
                 : view === 'files' && fileStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading files…</p>
                 : view === 'changes' && gitStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading changes…</p>
@@ -1668,6 +1671,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   ))}
                 </div>
               )}
+              {view !== 'activity' && ws.toolsAvailable && <GitStatusFooter changes={changes} branch={ws.branch}
+                error={gitError} refreshing={refreshing} onRefresh={refresh} />}
             </aside>
           </>
         )}
@@ -1700,6 +1705,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           </IconButton>
         </div>
       )}
+      <AnnouncementDialog open={announcing && active} workspaces={sidebarWorkspaces} onClose={() => setAnnouncing(false)} />
       {modal === 'repositories' && <RepositoryPicker workspaces={snapshot?.workspaces || []}
         onClose={() => setModal(null)} onSelect={item => void activateWorkspace(item).then(ok => { if (ok) setModal(null); })} />}
       {fileAction && ws && (
@@ -1710,6 +1716,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           onDone={(result) => {
             const action = fileAction;
             setFileAction(undefined);
+            if (action.kind === 'createFolder') { addFolder(result.path); return; }
             if (action.kind !== 'create') {
               imagePreviews.delete(imageKey(ws.id, action.path));
               closeTab(action.path);

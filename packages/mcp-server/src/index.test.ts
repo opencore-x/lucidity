@@ -28,6 +28,7 @@ async function connect(
     recallConfig?: string;
     recallRepoId?: string;
     worktrees?: boolean;
+    titleRequestId?: string;
     agentSourceId?: string;
     clientName?: string;
   } = {},
@@ -61,6 +62,7 @@ async function connect(
       LUCIDITY_RECALL_CONFIG_PATH: options.recallConfig ?? '',
       LUCIDITY_RECALL_REPO_ID: options.recallRepoId ?? '',
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
+      LUCIDITY_TITLE_REQUEST_ID: options.titleRequestId ?? '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
     },
     stderr: 'pipe',
@@ -939,6 +941,12 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id },
     ...[0, 1].map(() => ({ action: 'create', repoId: create.repo_id, workerId: create.worker_id, title: create.title }))]);
   assert.ok((await client.callTool({ name: 'create_worktree', arguments: { ...create, worker_id: 'not-an-id' } })).isError);
+  assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'suggest_worktree_title'));
+  const scoped = await connect(t, { daemonConfig: config, worktrees: true, titleRequestId: args.request_id });
+  assert.ok(!(await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Repair billing checks' } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'suggest-title', requestId: args.request_id, title: 'Repair billing checks' });
+  assert.ok((await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Two\nlines' } })).isError);
+
 });
 
 test('read_note exposes a citation for the returned revision over stdio and keeps legacy text', { timeout: 30000 }, async t => {

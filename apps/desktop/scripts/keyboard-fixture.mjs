@@ -123,23 +123,6 @@ async function run() {
       await window.webContents.insertText('needle');
       await evaluate(`document.querySelector('.composer-editor').focus()`);
     }
-    await click('.mode-switcher button:nth-child(3)');
-    await until(`!!document.querySelector('.note-list-item')`);
-    await click('.note-list-item');
-    await until(`!!document.querySelector('.notes-document textarea')`);
-    await evaluate(`document.querySelector('.notes-document textarea').focus()`);
-    await window.webContents.insertText('note draft ');
-    menu('save');
-    await until(`document.querySelector('.notes-document').textContent.includes('Saved')`);
-    assert.equal(calls.filter(call => call.method === 'noteSave').length, 1, 'Save routes only to the visible mode');
-    menu('settings');
-    await until(`!!document.querySelector('dialog[open]')`);
-    menu('closeTab');
-    await until(`!document.querySelector('dialog[open]')`);
-    menu('closeTab');
-    await until(`!!document.querySelector('.notes-welcome')`);
-    menu('search');
-    await until(`document.activeElement?.getAttribute('aria-label') === 'Search notes'`);
     await click('.mode-switcher button:nth-child(2)');
     await until(`!!document.querySelector('[aria-label="Search all tasks"]')`);
     menu('search');

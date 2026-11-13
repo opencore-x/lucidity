@@ -1,6 +1,6 @@
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
-import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
+import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
@@ -550,13 +550,13 @@ export class RemoteWorkbench {
       const repo = this.repos.find((r) => r.id === worker.repoId);
       if (repo && worker.state !== 'archived') add(repo, worker);
     }
-    // Archive replies contain only one repository. Remove explicitly archived
-    // worktrees without treating the other repositories as deleted.
+    // Scoped replies are authoritative only for the repositories they name.
+    // Legacy replies without a scope can only remove explicitly archived worktrees.
     const archived = new Set(saved.workers.filter(worker => worker.state === 'archived')
       .map(worker => this.workspaceId(worker.repoId, worker.workerId)));
     const previous = this.activeId ? this.entries.get(this.activeId)?.workspace : undefined;
     for (const [id, entry] of this.entries) {
-      if (archived.has(id) || (saved.scope && !retained.has(id))) {
+      if (archived.has(id) || (saved.scope?.repoIds.includes(entry.workspace.repoId!) && !retained.has(id))) {
         for (const runId of entry.runs.keys()) { this.connection.client?.unwatchTurn(runId); this.watches.delete(runId); this.runOwners.delete(runId); }
         this.entries.delete(id);
       }
@@ -622,8 +622,10 @@ export class RemoteWorkbench {
       if (preferences.modelPreferences) {
         entry.workspace.model = preferences.modelPreferences.model; entry.workspace.effort = preferences.modelPreferences.effort;
       } else {
-        entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : '';
-        entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : undefined;
+        const saved = sessionPreferences(entry.resume);
+        const retained = saved?.provider === provider ? saved : undefined;
+        entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : retained?.model ?? '';
+        entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : retained?.effort ?? 'auto';
       }
     }
     this.watchActive();
@@ -725,13 +727,13 @@ export class RemoteWorkbench {
       // the relay's asynchronous presence update, so do not reuse stale health.
     }
   }
-  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<void> {
+  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<string> {
     if (this.sending.has(entry) || this.hasDelivery(entry)) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
-    try { await this.sendTurn(entry, text, imageInput, fileInput); }
+    try { return await this.sendTurn(entry, text, imageInput, fileInput); }
     finally { this.sending.delete(entry); this.publish(); }
   }
-  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<void> {
+  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<string> {
     this.requireControl(entry);
     if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
@@ -799,10 +801,10 @@ export class RemoteWorkbench {
         request: CodeRequestSchema.parse(request) };
       try { await this.deliveryStore.put(delivery); }
       catch { entry.runs.delete(id); this.runOwners.delete(id); throw new Error('Could not save this message on your device. Your draft is kept.'); }
-      if (this.identity !== delivery.identity || this.entries.get(entry.workspace.id) !== entry || this.closed) return;
+      if (this.identity !== delivery.identity || this.entries.get(entry.workspace.id) !== entry || this.closed) throw new Error('Connection changed. Check saved delivery before sending again.');
       this.deliveries.set(id, delivery); this.publish();
       void this.deliver(delivery);
-      return;
+      return id;
     }
     const receipt = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => this.finishReceipt(id, new Error('Your computer has not confirmed this message yet. Reconnect to recover its status.')), 30_000);
@@ -822,12 +824,40 @@ export class RemoteWorkbench {
       if (!entry.runs.get(id)?.frames.length) { entry.runs.delete(id); this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
       throw error;
     } finally { this.publish(); }
+    return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
     if (method === 'snapshot') return this.snapshot;
     if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
     const args = (input ?? {}) as Record<string, unknown>;
+    if (method === 'announcementTargets') {
+      if (!this.ready) throw new Error('Wait for your computer to reconnect.');
+      if (!Array.isArray(args.workspaceIds) || args.workspaceIds.length > 100 || args.workspaceIds.some(id => typeof id !== 'string'))
+        throw new Error('Select up to 100 conversations.');
+      const entries = [...new Set(args.workspaceIds)].map(id => this.entry(id));
+      const epoch = this.epoch;
+      const errors: Record<string, string> = {};
+      for (let offset = 0; offset < entries.length; offset += 4) {
+        await Promise.all(entries.slice(offset, offset + 4).map(async entry => {
+          try { await this.history(entry); }
+          catch (cause) { errors[entry.workspace.id] = cause instanceof Error ? cause.message : String(cause); }
+        }));
+        if (epoch !== this.epoch || !this.ready) throw new Error('The connection changed. Reopen announcements.');
+      }
+      return { workspaces: this.snapshot.workspaces.filter(workspace => entries.some(entry => entry.workspace.id === workspace.id) &&
+        (errors[workspace.id] || workspace.messages.some(message => message.role === 'user') || workspace.queue.length)), errors };
+    }
     const entry = this.entry(args.workspaceId);
+    if (method === 'sendAnnouncement') {
+      if (typeof args.text !== 'string' || !args.text.trim() || args.text.length > 6000 || /^[!/]/.test(args.text.trim()))
+        throw new Error('Write a normal message of up to 6,000 characters, without a command prefix.');
+      this.requireControl(entry);
+      await this.history(entry);
+      if (!entry.runs.size && !entry.legacy?.some(message => message.role === 'user'))
+        throw new Error('Start this conversation before sending announcements.');
+      const requestId = await this.send(entry, args.text.trim());
+      return { requestId };
+    }
     if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.history(entry, false, true); }
     else if (method === 'olderHistory') await this.history(entry, true);
     else if (method === 'discardDelivery') {
@@ -1009,6 +1039,8 @@ export class RemoteWorkbench {
         await this.history(entry);
       } finally { this.queueControls.delete(entry); }
     } else {
+      if (method === 'createFolder' && !this.connection.view.presence?.runtime?.features.includes('workspace-folders'))
+        throw new Error('Update or restart the Lucidity service on your computer to create folders.');
       if (method === 'imagePreview' && !this.connection.view.presence?.runtime?.features.includes('image-preview'))
         throw new Error('Image previews need an update on your paired computer.');
       const action = method === 'imagePreview' ? 'read'

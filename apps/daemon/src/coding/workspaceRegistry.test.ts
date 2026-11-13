@@ -12,7 +12,6 @@ import { WorkspaceRegistry, nextPortBlock, nextWorkerTitle } from './workspaceRe
 import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
 import { WorkspaceOverviews } from './workspaceOverview.js';
 import { overviewEntry } from './overviewSources.js';
-import type { TitleGenerator } from './workspaceTitle.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function fixture() {
@@ -81,69 +80,90 @@ test('descriptive worktrees retain distinct compact names across restart and leg
   } finally { f.close(); }
 });
 
-test('default titles use the first successful exchange once, survive restart and preserve custom names', async () => {
+function titleTurn(f: ReturnType<typeof fixture>, workerId?: string) {
+  const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: 'repo', workerId,
+    ...(workerId ? {} : { mode: 'in-place' as const }), prompt: 'Fix billing errors', stream: true };
+  f.store.accept(request);
+  return request;
+}
+function finishTitleTurn(f: ReturnType<typeof fixture>, request: ReturnType<typeof titleTurn>, success = true) {
+  f.store.append(request.id, success ? { type: 'done', text: 'Billing fixed.' } : { type: 'error', message: 'Interrupted' });
+  f.registry.refreshOverview(request);
+}
+
+test('agent suggestions stay private, name once after context, and refresh without inference', async () => {
   const f = fixture();
-  const exchanges: Array<{ prompt: string; reply: string }> = [];
-  let fail = true;
-  const generate = async (exchange: { prompt: string; reply: string }) => {
-    exchanges.push(exchange);
-    if (fail) throw new Error('Offline');
-    return 'Repair message delivery';
-  };
-  let registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, generate);
-  const complete = (workerId: string, prompt: string, type: 'done' | 'error' = 'done') => {
-    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId, repoId: 'repo', prompt, stream: true };
-    f.store.accept(request);
-    f.store.append(request.id, type === 'done' ? { type, text: 'Delivery repaired.' } : { type, message: 'Failed' });
-    registry.refreshOverview(request);
-    return request;
-  };
   try {
-    const worker = await registry.create('repo', uuidv7());
-    complete(worker.workerId, 'Failed attempt', 'error');
-    await registry.drainTitles();
-    assert.equal(exchanges.length, 0);
-    const first = complete(worker.workerId, 'Fix message delivery');
-    registry.refreshOverview(first); // Duplicate terminal delivery shares generation.
-    await registry.drainTitles();
-    assert.equal(exchanges.length, 1);
-    assert.equal(registry.list()[0]!.title, worker.shortName);
-    fail = false;
-    registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, generate);
-    await registry.drainTitles();
-    assert.equal(registry.list()[0]!.title, 'Repair message delivery');
-    assert.equal(registry.list()[0]!.shortName, worker.shortName);
-    complete(worker.workerId, 'Completely different task');
-    await registry.drainTitles();
-    assert.equal(exchanges.length, 2);
-    assert.ok(exchanges.every(e => e.prompt === 'Fix message delivery' && e.reply === 'Delivery repaired.'));
-    for (const title of ['Lucidity Doctor', 'Worktree 2']) {
-      const custom = await registry.create('repo', uuidv7(), title);
-      complete(custom.workerId, 'Rename this');
-      await registry.drainTitles();
-      assert.equal(registry.list().find(w => w.workerId === custom.workerId)!.title, title);
+    const worker = await f.registry.create('repo', uuidv7());
+    const refresh = () => f.registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+    await assert.rejects(refresh(), /No name suggestion/);
+    for (let i = 0; i < 3; i++) {
+      const request = titleTurn(f, worker.workerId);
+      f.registry.suggestTitle(request.id, 'Fix billing errors');
+      assert.equal(f.registry.list()[0]!.title, worker.shortName);
+      assert.ok(!JSON.stringify(f.registry.snapshot()).includes('TitleSuggestion'));
+      assert.ok(!JSON.stringify(f.registry.snapshot()).includes('titleSuggestion'));
+      finishTitleTurn(f, request);
+      assert.equal(f.registry.list()[0]!.title, i === 2 ? 'Fix billing errors' : worker.shortName);
     }
-    assert.equal(exchanges.length, 2);
-  } finally { await registry.drainTitles(); f.close(); }
+    const later = titleTurn(f, worker.workerId);
+    f.registry.suggestTitle(later.id, 'Add deployment checks');
+    finishTitleTurn(f, later);
+    assert.equal(f.registry.list()[0]!.title, 'Fix billing errors', 'generated name remains stable');
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal((await restarted.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId })).workers[0]!.title, 'Add deployment checks');
+    await restarted.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+    assert.equal(f.store.completedText(worker.conversationId).length, 4, 'refresh adds no chat turn');
+    assert.ok(f.store.read(later.id).frames.every(frame => !JSON.stringify(frame).includes('Add deployment checks')));
+  } finally { f.close(); }
 });
 
-test('late title generation does not overwrite renamed or archived worktrees', async () => {
+test('suggestions preserve manual names and reject interrupted, stale and unavailable turns', async () => {
   const f = fixture();
-  let finish!: (title: string) => void;
-  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined,
-    () => new Promise<string>(resolve => { finish = resolve; }));
   try {
-    for (const change of [{ title: 'User chosen' }, { state: 'archived' }]) {
-      const worker = await registry.create('repo', uuidv7());
-      const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'Fix it', stream: true };
-      f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Fixed.' });
-      registry.refreshOverview(request);
-      await Promise.resolve();
-      if (change.title) await registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title: change.title });
-      else f.store.set('workers', worker.workerId, { ...f.store.get<object>('workers', worker.workerId), ...change });
-      finish('Generated title'); await registry.drainTitles();
-      assert.notEqual(registry.list().find(w => w.workerId === worker.workerId)!.title, 'Generated title');
+    const worker = await f.registry.create('repo', uuidv7(), 'Doctor');
+    const refresh = () => f.registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+    const request = titleTurn(f, worker.workerId);
+    f.registry.suggestTitle(request.id, 'Diagnose Activity');
+    await assert.rejects(refresh(), /No name suggestion/, 'in-progress suggestions stay pending');
+    await f.registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title: 'My Doctor' });
+    finishTitleTurn(f, request);
+    await assert.rejects(refresh(), /No name suggestion/, 'a manual rename invalidates a pending suggestion');
+    assert.equal(f.registry.list()[0]!.title, 'My Doctor');
+    assert.throws(() => f.registry.suggestTitle(request.id, 'Late title'), /current worktree turn/);
+    const failed = titleTurn(f, worker.workerId);
+    f.registry.suggestTitle(failed.id, 'Failed suggestion');
+    finishTitleTurn(f, failed, false);
+    await assert.rejects(refresh(), /No name suggestion/);
+    for (let i = 0; i < 3; i++) {
+      const next = titleTurn(f, worker.workerId); f.registry.suggestTitle(next.id, 'Diagnose Activity'); finishTitleTurn(f, next);
     }
+    assert.equal(f.registry.list()[0]!.title, 'My Doctor', 'automatic naming cannot change manual names');
+    await refresh();
+    assert.equal(f.registry.list()[0]!.title, 'Diagnose Activity', 'explicit refresh applies the saved suggestion');
+    const main = titleTurn(f);
+    assert.throws(() => f.registry.suggestTitle(main.id, 'Main title'), /current worktree turn/);
+    assert.throws(() => f.registry.suggestTitle(uuidv7(), 'Missing turn'), /current worktree turn/);
+    const hidden = titleTurn(f, worker.workerId);
+    f.store.set('memory-hidden-conversations', worker.conversationId, true);
+    assert.throws(() => f.registry.suggestTitle(hidden.id, 'Hidden task'), /current worktree turn/);
+    await assert.rejects(refresh(), /unavailable/);
+    f.store.delete('memory-hidden-conversations', worker.conversationId);
+    f.store.set('workers', worker.workerId, { ...f.store.get<object>('workers', worker.workerId), state: 'archived' });
+    assert.throws(() => f.registry.suggestTitle(hidden.id, 'Archived task'), /current worktree turn/);
+    await assert.rejects(refresh(), /unavailable/);
+  } finally { f.close(); }
+});
+
+test('restart recovers only completed suggestions without starting a model', async () => {
+  const f = fixture();
+  try {
+    const worker = await f.registry.create('repo', uuidv7());
+    const request = titleTurn(f, worker.workerId);
+    f.registry.suggestTitle(request.id, 'Repair account sync');
+    f.store.append(request.id, { type: 'done', text: 'Sync repaired.' });
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal((await restarted.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId })).workers[0]!.title, 'Repair account sync');
   } finally { f.close(); }
 });
 
@@ -162,60 +182,6 @@ test('manual rename preserves the worktree identity and rejects invalid or unava
     await assert.rejects(f.registry.command({ action: 'rename', repoId: 'repo', workerId: uuidv7(), title: 'Missing' }));
     await f.registry.command({ action: 'archive', repoId: 'repo', workerId: worker.workerId });
     await assert.rejects(rename('Archived'));
-  } finally { f.close(); }
-});
-
-test('explicit name refresh uses saved Activity and recent conversation, then stays fixed', async () => {
-  const f = fixture();
-  const contexts: Parameters<TitleGenerator>[0][] = [];
-  let summaryCalls = 0;
-  const overviews = new WorkspaceOverviews(f.store, async () => { summaryCalls++; throw new Error('Not needed'); });
-  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, overviews, async context => {
-    contexts.push(context); return 'Improve Activity';
-  });
-  try {
-    const worker = await registry.create('repo', uuidv7(), 'Custom name');
-    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'Improve Activity', stream: true };
-    f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Activity improved.' });
-    f.store.set('conversation-overviews', worker.conversationId, { overview: { title: 'Previous task', summary: 'Earlier work', topics: [] } });
-    const snapshot = await registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
-    assert.equal(snapshot.workers[0]?.title, 'Improve Activity');
-    assert.equal(snapshot.workers[0]?.shortName, worker.shortName);
-    assert.equal(snapshot.workers[0]?.branch, worker.branch);
-    assert.equal(snapshot.workers[0]?.conversationId, worker.conversationId);
-    assert.equal(summaryCalls, 0);
-    assert.deepEqual(contexts[0]?.refresh, { activity: { title: 'Previous task', summary: 'Earlier work' },
-      conversation: [{ role: 'user', text: 'Improve Activity' }, { role: 'assistant', text: 'Activity improved.' }] });
-    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, async () => { throw new Error('Must stay fixed'); });
-    restarted.refreshOverview(request); await restarted.drainTitles();
-    assert.equal(restarted.list()[0]?.title, 'Improve Activity');
-  } finally { f.close(); }
-});
-
-test('name refresh rejects empty context and duplicate requests, preserves edits, archive and failures', async () => {
-  const f = fixture();
-  let finish!: (title: string) => void;
-  let fail!: (error: Error) => void;
-  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined,
-    () => new Promise<string>((resolve, reject) => { finish = resolve; fail = reject; }));
-  try {
-    for (const change of ['rename', 'archive', 'failure', 'hidden']) {
-      const worker = await registry.create('repo', uuidv7(), 'Original name');
-      const refresh = () => registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
-      await assert.rejects(refresh(), /Start a conversation/);
-      const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'New work', stream: true };
-      f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Completed reply.' });
-      const pending = assert.rejects(refresh(), /changed|Offline/);
-      await Promise.resolve();
-      await assert.rejects(refresh(), /already being generated/);
-      if (change === 'rename') await registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title: worker.title });
-      if (change === 'archive') await registry.command({ action: 'archive', repoId: 'repo', workerId: worker.workerId });
-      if (change === 'hidden') f.store.set('memory-hidden-conversations', worker.conversationId, true);
-      if (change === 'failure') fail(new Error('Offline')); else finish('Generated name');
-      await pending;
-      assert.equal(registry.list().find(w => w.workerId === worker.workerId)?.title, 'Original name');
-      if (change === 'archive' || change === 'hidden') await assert.rejects(refresh(), /unavailable/);
-    }
   } finally { f.close(); }
 });
 

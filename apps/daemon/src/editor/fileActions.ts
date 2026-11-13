@@ -40,6 +40,11 @@ export class FileActions {
     await fs.writeFile(destination, '', { flag: 'wx', mode: 0o644 });
     return this.store.read(id, relative);
   }
+  async createFolder(id: string, relative: string) {
+    const destination = await this.destination(id, relative);
+    await fs.mkdir(destination);
+    return { path: relative };
+  }
   async rename(id: string, relative: string, next: string) {
     const source = await this.store.resolve(id, relative);
     const lexical = path.join(this.store.get(id).path, relative);

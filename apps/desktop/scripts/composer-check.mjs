@@ -20,6 +20,9 @@ let holdStartup = false, startSend;
 const sent = [], attempted = [];
 const modelRequests = [], modelPreferences = new Map();
 let fileReads = 0;
+const fixtureFolders = [], createdFolders = [];
+let gitReads = 0;
+let fixtureChanges = { branch: 'main', head: 'fixture', files: [] };
 const fixtureFiles = ['LICENSE', 'apps/mobile/LICENSE', 'apps/web/LICENSE', 'docs/License notes.md', 'src/index.ts'];
 const tableFixture = [
   'Markdown rendering fixture.',
@@ -65,7 +68,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
   if (request.kind === 'workspace-io') {
-    if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, truncated: false } }; }
+    if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, directories: fixtureFolders, truncated: false } }; }
+    if (request.command.operation.action === 'createFolder') { const folder = request.command.operation.path; createdFolders.push(folder); fixtureFolders.push(folder); return { kind: 'workspace-io', result: { path: folder } }; }
+    if (request.command.operation.action === 'changes') { gitReads++; return { kind: 'workspace-io', result: fixtureChanges }; }
     if (request.command.operation.action === 'info') return { kind: 'workspace-io', result: { path: '/fixture/repo', runCommand: '' } };
   }
   if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
@@ -644,6 +649,10 @@ try {
   holdAcceptance = true; confirmSend = undefined;
   await enter(); await until(() => confirmSend);
   await until(() => evaluate(`[...document.querySelectorAll('.queue-message')].some(node => node.textContent.includes('Queued screenshot message'))`));
+  assert.equal(await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.queue-message')].find(node => node.textContent.includes('Queued screenshot message'));
+    return !!row.querySelector('.queue-attachments [aria-label="1 image"] svg');
+  })()`), true, 'queued screenshots keep a leading image icon after the composer clears');
   assert.equal((await measure()).draft, '');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
   await call('Input.insertText', { text: 'Next draft' });
@@ -712,6 +721,12 @@ try {
   await evaluate(`document.querySelector('dialog[open] .primary-button').click()`);
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   assert.equal(modelPreferences.get('claude').model, 'sonnet');
+  await until(() => modelRequests.length === 6);
+  modelRequests[5].resolve(catalogs.claude.map(model => ({ ...model, resolvedId: `claude-${model.id}-fixture` })));
+  await until(() => evaluate(`document.querySelector('[aria-label="Model and effort"] span').textContent === 'claude-sonnet-fixture'`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Model and effort"] .model-effort').textContent`), 'high');
+  const modelCapture = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'composer-model.png'), Buffer.from(modelCapture.data, 'base64'));
   console.log('PASS: model menus load automatically, discard old agent replies, retain full options, save/reopen exact choices and recover from discovery failure.');
   connection.view.presence.runtime.features.push('workspace-io');
   receive({ type: 'connection', connected: true, presence: connection.view.presence });
@@ -874,6 +889,64 @@ try {
   assert.equal(await evaluate(`document.querySelector('.composer-editor').dataset.draft`), '', 'the saved command clears the composer');
   assert.equal(await evaluate(`Boolean(document.querySelector('.message-delivery button'))`), false, 'routine recovery needs no manual retry');
   console.log('PASS: !command is retained in chat with preparing, active-work and offline recovery progress; no model submission or retry prompt.');
+  connection.view.presence.daemonConnected = true;
+  connection.view.presence.runtime.features.push('workspace-folders'); workbench.reconcile();
+  await evaluate(`document.querySelector('[aria-label="Toggle files · ⌘⌥B"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.explorer-sidebar')`));
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Files')).click()`);
+  await until(() => evaluate(`!!document.querySelector('.tree-row')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.explorer-sidebar input').length`), 1, 'one search field');
+  await evaluate(`document.activeElement.blur()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '0'`));
+  const filterBox = await evaluate(`(() => {const r=document.querySelector('.explorer-filter').getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...filterBox });
+  await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
+  await evaluate(`document.querySelector('[aria-label="New folder"]').focus()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity`), '1', 'keyboard focus keeps actions visible');
+  await evaluate(`document.querySelector('[aria-label="New folder"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('dialog[open] input')`));
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('dialog[open] input')`), true);
+  await call('Input.insertText', { text: 'empty/nested' });
+  assert.equal(await evaluate(`document.querySelector('dialog[open] input').value`), 'empty/nested');
+  await evaluate(`document.querySelector('dialog[open] form').requestSubmit()`);
+  await until(() => createdFolders.length === 1);
+  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  await until(() => evaluate(`[...document.querySelectorAll('.tree-row.folder')].some(b=>b.textContent==='empty')`));
+  await evaluate(`[...document.querySelectorAll('.tree-row.folder')].find(b=>b.textContent==='empty').click()`);
+  await until(() => evaluate(`[...document.querySelectorAll('.tree-row.folder')].some(b=>b.textContent==='nested')`));
+  assert.equal(await evaluate(`!!document.querySelector('.explorer-actions')`), false, 'no duplicate toolbar');
+  assert.equal(await evaluate(`document.querySelector('.git-status-detail').textContent`), 'Unknown', 'older computers never imply zero outgoing commits');
+  fixtureChanges = { ...fixtureChanges, branch: 'feature/long-branch-for-sidebar-layout', upstream: 'origin/main', ahead: 3, behind: 2 };
+  const readsBeforeRefresh = gitReads;
+  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('[aria-label="3 unpushed commits"]') && !!document.querySelector('[aria-label="2 incoming commits"]')`));
+  assert.ok(gitReads > readsBeforeRefresh, 'refresh rereads Git status');
+  for (const width of [230, 440]) {
+    await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
+    assert.equal(await evaluate(`(() => {const panel=document.querySelector('.explorer-sidebar');const footer=panel.querySelector('.git-status-footer');return panel.scrollWidth<=panel.clientWidth && footer.scrollWidth<=footer.clientWidth})()`), true, 'footer fits narrow and wide sidebars');
+  }
+  fixtureChanges = { branch: 'main', head: 'fixture', files: [], upstream: null };
+  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await until(() => evaluate(`document.querySelector('.git-status-detail')?.textContent==='No upstream'`));
+  assert.equal(await evaluate(`!!document.querySelector('.git-status-counts')`), false);
+  fixtureChanges = { ...fixtureChanges, upstream: 'origin/main', ahead: 3, behind: 2 };
+  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.git-status-counts')`));
+  await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'; document.activeElement.blur()`);
+  const hoverBounds = await evaluate(`(() => {const r=document.querySelector('.explorer-filter').getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverBounds });
+  await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
+  await evaluate(`document.querySelector('.error-toast button')?.click()`);
+  await until(() => evaluate(`!document.querySelector('.error-toast')`));
+  const clip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+  const panelShot = await call('Page.captureScreenshot', { format: 'png', clip });
+  await writeFile(path.join(output, 'explorer-panel.png'), Buffer.from(panelShot.data, 'base64'));
+  console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, refresh and narrow footer layout.');
+  const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));
+  console.log('PASS: one search field, hover and keyboard creation actions, and nested empty folder creation without opening an editor.');
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ historyReads, results, attachmentLayouts, imageTurns: sent.filter(request => request.images?.length).length, sendVisibleMs }, null, 2));
   console.log('PASS: typed drafts, enabled Send during delayed refresh, focus retention, and stable composer geometry at both viewport sizes.');
   console.log('PASS: Markdown tables, formatted cells, escaped pipes, column alignment, code blocks, and keyboard scrolling without chat overflow.');

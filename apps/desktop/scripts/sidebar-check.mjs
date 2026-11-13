@@ -19,8 +19,10 @@ const commands = [];
 let overviewUpdating = true;
 let activityRecovery;
 let failActivityRead = false;
+let finishActivityRetry;
 let finishNameRefresh;
 let rejectNameRefresh = false;
+let interceptedDrag;
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
 const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
   topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.', 'Add a rename control.'], sources: [source], decisionSources: [[source], [source]],
@@ -43,9 +45,10 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
     const command = request.command; commands.push(command);
     if (command.action === 'overview') {
       if (failActivityRead) throw new Error('SECRET provider raw output');
+      if (command.retry) await new Promise(resolve => { finishActivityRetry = resolve; });
       if (activityRecovery) return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status: 'error', overview, recovery: activityRecovery } } };
       const status = overviewUpdating ? 'updating' : 'ready'; overviewUpdating = false;
-      return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status, overview } } };
+      return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status, ...(status === 'ready' ? { overview } : {}) } } };
     }
     if (command.action === 'overview-source') return { kind: 'workspaces', snapshot: { workers: [], sourceResult: { status: 'available', source, role: 'user', text: 'Keep the label on hover.' } } };
     if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
@@ -113,6 +116,7 @@ try {
   socket.onmessage = ({ data }) => {
     const result = JSON.parse(data), request = pending.get(result.id);
     if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); }
+    if (result.method === 'Input.dragIntercepted') interceptedDrag = result.params.data;
     if (result.method === 'Fetch.requestPaused') {
       const { requestId, request: image } = result.params;
       avatarRequests.push(image);
@@ -184,6 +188,82 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.repository-group:nth-child(2) .repository-avatar svg'))`), true, 'local repository keeps its folder icon');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in journal"]'))`), true);
+  const dragRow = async (from, to, after = true) => {
+    await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector(${JSON.stringify(from)}).dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
+    await evaluate(`(() => { const target = document.querySelector(${JSON.stringify(to)}), box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.top + box.height * ${after ? 0.8 : 0.2} })); })()`);
+    await evaluate(`(() => { const target = document.querySelector(${JSON.stringify(to)}), box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.top + box.height * ${after ? 0.8 : 0.2} })); })()`);
+    await evaluate(`document.querySelector(${JSON.stringify(from)})?.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.sidebarDrag }))`);
+  };
+  const repoOrder = `[...document.querySelectorAll('.repository-toggle .repository-name')].map(node => node.textContent)`;
+  await evaluate(`(() => {
+    const setImage = DataTransfer.prototype.setDragImage, animate = Element.prototype.animate;
+    window.sidebarAnimations = [];
+    DataTransfer.prototype.setDragImage = function(node, x, y) {
+      window.sidebarDragImage = { group: node.classList.contains('repository-group'), rows: node.querySelectorAll('.workspace-row').length };
+      return setImage.call(this, node, x, y);
+    };
+    Element.prototype.animate = function(frames, options) {
+      if (this.matches('.repository-group, .workspace-motion')) window.sidebarAnimations.push(options.duration);
+      return animate.call(this, frames, options);
+    };
+  })()`);
+  // Start the repository drag with real mouse input, then let Chrome deliver the drop.
+  const dragPoints = await evaluate(`(() => { const boxes = [document.querySelector('.repository-toggle'), document.querySelectorAll('.repository-group')[1]].map(node => node.getBoundingClientRect()); return boxes.map(box => ({ x: box.left + 55, y: box.top + box.height * 0.8 })); })()`);
+  await call('Input.setInterceptDrags', { enabled: true });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...dragPoints[0] });
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...dragPoints[0] });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: dragPoints[0].x + 12, y: dragPoints[0].y + 12 });
+  await until(() => interceptedDrag);
+  await until(() => evaluate(`Boolean(document.querySelector('.repository-group[data-sidebar-dragging]'))`));
+  assert.deepEqual(await evaluate('window.sidebarDragImage'), { group: true, rows: 2 }, 'drag image includes the entire expanded repository');
+  assert.equal(await evaluate(`document.querySelector('.repository-group[data-sidebar-dragging] .repository-name').textContent`), 'lucidity');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-group[data-sidebar-dragging] .repository-row')).opacity`), '0', 'the source is an empty placeholder, not a second copy');
+  await writeFile(path.join(output, 'repository-block-drag.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  for (const type of ['dragEnter', 'dragOver']) await call('Input.dispatchDragEvent', { type, ...dragPoints[1], data: interceptedDrag });
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'groups preview their new positions before the drop');
+  assert.ok(await evaluate('window.sidebarAnimations.includes(200)'), 'surrounding groups animate into position');
+  assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('workbench')).repositoryOrder`), [], 'preview does not persist before drop');
+  await until(() => evaluate(`[...document.querySelectorAll('.repository-group')].every(node => node.getAnimations().every(animation => animation.playState === 'finished'))`));
+  const dropPoint = await evaluate(`(() => { const box = document.querySelector('.repository-group[data-sidebar-dragging]').getBoundingClientRect(); return { x: box.left + 55, y: box.top + 10 }; })()`);
+  await call('Input.dispatchDragEvent', { type: 'dragOver', ...dropPoint, data: interceptedDrag });
+  await call('Input.dispatchDragEvent', { type: 'drop', ...dropPoint, data: interceptedDrag });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...dropPoint });
+  await call('Input.setInterceptDrags', { enabled: false });
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
+  await call('Page.reload');
+  await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'repository order survives a renderer reload');
+  await evaluate(`document.querySelector('.repository-group:nth-child(2) .repository-toggle').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal']);
+  await until(() => evaluate(`document.querySelectorAll('.repository-group')[0].getAnimations().every(animation => animation.playState === 'finished')`));
+  // Cancellation restores the saved order, including when motion is disabled.
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector('.repository-toggle').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
+  await evaluate(`(() => { const target = document.querySelectorAll('.repository-group')[1], box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.bottom - 2 })); })()`);
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.repository-group')].flatMap(node => node.getAnimations()).filter(animation => animation.playState === 'running').length`), 0);
+  await evaluate(`document.querySelector('.repository-group[data-sidebar-dragging] .repository-toggle').dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.sidebarDrag }))`);
+  assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal'], 'cancel restores the saved order');
+  assert.equal(await evaluate(`document.querySelectorAll('[data-sidebar-dragging]').length`), 0);
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  const mainSelect = '.repository-group:first-child .workspace-select[aria-label^="Main,"]';
+  const workerSelect = '.workspace-select[aria-label^="Sidebar navigation"]';
+  const selectedBeforeReorder = await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`);
+  await dragRow(mainSelect, workerSelect);
+  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  await call('Page.reload');
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(workerSelect)}))`));
+  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`), selectedBeforeReorder, 'reordering does not select another conversation');
+  await dragRow(workerSelect, '.repository-group:nth-child(2) .workspace-select');
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group:nth-child(2) .workspace-select').length`), 1, 'worktrees cannot move into another repository');
+  await evaluate(`document.querySelector(${JSON.stringify(mainSelect)}).focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  assert.ok(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label').startsWith('Main,')`));
+  console.log('PASS: repository and worktree drag order persists across reloads, keyboard reordering works, selection is preserved, and cross-repository drops are rejected.');
   await hover('.composer-editor');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '0');
   const before = await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`);
@@ -232,7 +312,28 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true, 'close preserves worktrees');
 
   // Archive from a background row must not select that worktree, even on failure.
+  const worktreeLayout = () => evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(archive)}).closest('.workspace-row');
+    const actions = row.querySelector('.sidebar-row-actions');
+    const label = row.querySelector('.workspace-select').getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    const overlay = actions.getBoundingClientRect();
+    return { labelWidth: label.width, unusedRight: bounds.right - label.right,
+      height: bounds.height, overlayHeight: overlay.height, right: bounds.right - overlay.right,
+      position: getComputedStyle(actions).position, blur: getComputedStyle(actions, '::before').backdropFilter,
+      mask: getComputedStyle(actions, '::before').maskImage };
+  })()`);
+  await hover('.composer-editor');
+  const restingLayout = await worktreeLayout();
+  assert.ok(restingLayout.unusedRight <= 5, 'hidden controls leave the label the full row width');
   await hover(archive);
+  const hoveredLayout = await worktreeLayout();
+  assert.equal(hoveredLayout.labelWidth, restingLayout.labelWidth, 'hover overlays controls without shortening the label');
+  assert.equal(hoveredLayout.position, 'absolute');
+  assert.equal(hoveredLayout.overlayHeight, hoveredLayout.height, 'overlay covers the full row height');
+  assert.equal(hoveredLayout.right, 0, 'overlay sits at the right edge');
+  assert.match(hoveredLayout.blur, /blur/);
+  assert.match(hoveredLayout.mask, /linear-gradient/);
   const capture = await call('Page.captureScreenshot', {format:'png'});
   await writeFile(path.join(output, 'worktree-hover.png'), Buffer.from(capture.data, 'base64'));
   await click(archive);
@@ -246,6 +347,14 @@ try {
   await click(action('Dismiss message'));
   await click(action('Sidebar navigation and archive controls, Idle'));
   await until(() => evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent === 'Sidebar navigation and archive controls'`));
+  await hover('.composer-editor');
+  const worktreeActionsOpacity = () => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(archive)}).parentElement).opacity`);
+  await until(async () => await worktreeActionsOpacity() === '0');
+  assert.equal(await evaluate(`document.activeElement.classList.contains('workspace-select')`), true, 'mouse focus remains on the selected row without pinning its actions');
+  await call('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  await call('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  await until(async () => await worktreeActionsOpacity() === '1');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Refresh name for Sidebar navigation and archive controls');
   await click(archive); await until(() => !!finishArchive);
   await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
   const selected = workbench.snapshot.workspaces.find(workspace => workspace.id === workbench.snapshot.activeId);
@@ -351,6 +460,8 @@ try {
   workers[1].title = 'Worktree 2'; await workbench.refresh();
   console.log('PASS: names type in once; context-menu rename, explicit refresh, failure, hover and reduced motion preserve the correct label.');
   await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => evaluate(`document.querySelector('.explorer-heading button.active')?.textContent.trim() === 'Files'`));
+  assert.equal(await evaluate(`document.querySelector('.activity-panel').parentElement.hidden`), true);
   await until(() => evaluate(`Boolean(document.querySelector('.activity-panel h2'))`));
   assert.equal(await evaluate(`document.querySelector('.explorer-heading button.active').textContent.trim()`), 'Activity');
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
@@ -373,7 +484,13 @@ try {
   const reads = commands.filter(command => command.action === 'overview').length;
   await new Promise(resolve => setTimeout(resolve, 3200));
   assert.equal(commands.filter(command => command.action === 'overview').length, reads, 'settled summaries stop polling');
-  console.log('PASS: Activity is the default panel, updates saved summaries, expands a two-line summary and stops polling when ready.');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-heading')).paddingLeft`), '12px');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-heading')).paddingRight`), '12px');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'none', 'reduced motion suppresses the reveal');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'activity-reveal');
+  console.log('PASS: Files waits for Activity, reveals it with reduced-motion support, expands the summary and stops polling when ready.');
   activityRecovery = { id: 'repair', problem: 'source_validation', phase: 'waiting', attempts: 1,
     updatedAt: new Date().toISOString(), nextAttemptAt: new Date(Date.now() + 15000).toISOString(), retryAfter: new Date(Date.now() + 60000).toISOString() };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
@@ -390,6 +507,8 @@ try {
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Sign in')`));
   await click('.activity-notice button');
   await until(() => commands.some(command => command.action === 'overview' && command.retry));
+  await until(() => evaluate(`document.querySelector('.activity-notice button')?.disabled === true`));
+  finishActivityRetry();
   await until(() => evaluate(`document.querySelector('.activity-notice button')?.disabled === false`));
   failActivityRead = true;
   await click('.activity-notice button');

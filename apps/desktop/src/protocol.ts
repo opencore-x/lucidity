@@ -119,6 +119,7 @@ export interface FileContent {
 }
 export interface FileIndex {
   paths: string[];
+  directories?: string[];
   truncated: boolean;
 }
 export interface Change {
@@ -129,6 +130,9 @@ export interface Change {
 export interface Changes {
   branch: string;
   head: string;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
   files: Change[];
 }
 export interface FileDiff {
@@ -170,6 +174,10 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     input: { workspaceId: string; path: string };
     output: FileContent;
   };
+  createFolder: {
+    input: { workspaceId: string; path: string };
+    output: { path: string };
+  };
   renameFile: {
     input: { workspaceId: string; path: string; next: string };
     output: FileContent;
@@ -189,6 +197,8 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
       truncated: boolean;
     };
   };
+  announcementTargets: { input: { workspaceIds: string[] }; output: { workspaces: Workspace[]; errors: Record<string, string> } };
+  sendAnnouncement: { input: { workspaceId: string; text: string }; output: { requestId: string } };
   snapshot: { input: void; output: Snapshot };
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };

@@ -14,6 +14,7 @@ import {
   withCurrentContext,
 } from '@lucidity/runtime';
 import { WorktreeLifecycleRequestSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, type WorkspaceIOCommand } from '@lucidity/shared';
+import { titleSuggestionRequestSchema } from '../coding/workspaceTitle.js';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import type { DaemonConfig, ChatAgentWiring } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -175,7 +176,13 @@ export function createChatServer(deps: ChatServerDeps): Server {
       res.setHeader('Content-Type', 'application/json');
       try {
         if (!deps.workspaces) throw new Error('Worktree management is unavailable on this daemon.');
-        const request = WorktreeLifecycleRequestSchema.parse(JSON.parse(await readBody(req)));
+        const body = JSON.parse(await readBody(req));
+        if (body.action === 'suggest-title') {
+          const request = titleSuggestionRequestSchema.parse(body);
+          const result = deps.workspaces.suggestTitle(request.requestId, request.title);
+          res.writeHead(200); res.end(JSON.stringify(result)); return;
+        }
+        const request = WorktreeLifecycleRequestSchema.parse(body);
         const workspaces = deps.workspaces;
         const execute = async () => {
           const creation = request.action === 'create' ? workspaces.requestCreation(request,

@@ -1,16 +1,15 @@
 import { useState } from 'react';
-import { Code2, EllipsisVertical, ListTodo, Settings2, StickyNote } from 'lucide-react';
+import { Code2, EllipsisVertical, ListTodo, Settings2 } from 'lucide-react';
 import { App } from './App';
 import { Tasks } from './Tasks';
-import { Notes } from './Notes';
 import { Popover } from './Popover';
 import './desktopShell.css';
 
-type Mode = 'code' | 'tasks' | 'notes';
-const modes = [['code', 'Code', Code2], ['tasks', 'Tasks', ListTodo], ['notes', 'Notes', StickyNote]] as const;
+type Mode = 'code' | 'tasks';
+const modes = [['code', 'Code', Code2], ['tasks', 'Tasks', ListTodo]] as const;
 export function DesktopShell({ accountId }: { accountId: string }) {
   const [mode, setMode] = useState<Mode>(() => {
-    try { const saved = localStorage.getItem(`desktop-mode:${accountId}`); return saved === 'tasks' || saved === 'notes' ? saved : 'code'; } catch { return 'code'; }
+    try { const saved = localStorage.getItem(`desktop-mode:${accountId}`); return saved === 'tasks' ? saved : 'code'; } catch { return 'code'; }
   });
   const [visited, setVisited] = useState<Set<Mode>>(() => new Set([mode]));
   const select = (next: Mode) => {
@@ -27,7 +26,6 @@ export function DesktopShell({ accountId }: { accountId: string }) {
     </div>}
     personalContent={<>
       {visited.has('tasks') && <section className="personal-mode" hidden={mode !== 'tasks'} aria-label="Tasks workspace"><Tasks accountId={accountId} active={mode === 'tasks'} /></section>}
-      {visited.has('notes') && <section className="personal-mode" hidden={mode !== 'notes'} aria-label="Notes workspace"><Notes accountId={accountId} active={mode === 'notes'} /></section>}
     </>}
   />;
 }

@@ -60,7 +60,7 @@ export class DesktopConnection {
     return () => this.listeners.delete(listener);
   }
   ensureCapability(request: DoctorRequest): void {
-    if (!this.updates) throw new Error('Use a published Lucidity Code build to prepare your computer. Your command is saved.');
+    if (!this.updates) throw new Error('Your computer’s Lucidity service is missing support for this command. Update or restart the service, then try again. Your command is saved.');
     if (!this.view.presence?.runtime?.managedUpdates && !this.updates.state?.connected)
       throw new Error('Install the managed Lucidity updater on your computer to continue. Your command is saved.');
     this.updates.ensure(request);
