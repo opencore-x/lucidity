@@ -150,7 +150,7 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
     const stamp = Number.isNaN(t.getTime())
       ? ''
       : ` · ${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}`;
-    const lines: string[] = [msg.role === 'user' ? `## 🧑 You${stamp}` : `## 🤖 Lucid${stamp}`, ''];
+    const lines: string[] = [msg.agentHandoff && msg.role === 'user' ? `## Agent handoff from ${msg.agentHandoff.sender}${stamp}` : msg.role === 'user' ? `## 🧑 You${stamp}` : `## 🤖 Lucid${stamp}`, ''];
     if (msg.state === 'error') lines.push('> ⚠️ error', '');
     else if (msg.state === 'interrupted' || msg.state === 'incomplete')
       lines.push('> ⚠️ reply was cut off before Lucid finished', '');

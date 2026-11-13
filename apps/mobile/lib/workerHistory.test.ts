@@ -274,3 +274,21 @@ test('history restores execution timing including compaction and the saved final
   assert.equal(reply.startedAt, 10_000);
   assert.equal(reply.finishedAt, 70_000);
 });
+
+
+test('handoffs replace cached wrappers while keeping their existing queue and reply states', () => {
+  const agentHandoff = { sender: 'Main checkout', message: 'Review the change.' };
+  const run = { requestId: 'handoff', prompt: 'Canonical execution instructions', agentHandoff, terminated: false, frames: [] as Record<string, unknown>[] };
+  const cached: AskMessage[] = [{ id: 'cached', requestId: run.requestId, role: 'user', text: run.prompt }];
+  const waiting = workerRunMessages(run, cached);
+  assert.equal(waiting[0]?.id, 'cached');
+  assert.equal(waiting[0]?.text, agentHandoff.message);
+  assert.deepEqual(waiting[1]?.agentHandoff, agentHandoff);
+  assert.equal(transcriptMessages(waiting).length, 0);
+  for (const type of ['delta', 'done', 'error', 'cancelled']) {
+    const messages = workerRunMessages({ ...run, terminated: type !== 'delta', frames: [{ seq: 1, type, text: 'Reply' }] }, waiting);
+    assert.deepEqual(transcriptMessages(messages)[0]?.agentHandoff, agentHandoff);
+    assert.equal(messages[1]?.state, type === 'delta' ? 'streaming' : type);
+  }
+  assert.equal(workerRunMessages({ ...run, agentHandoff: undefined }, [])[0]?.agentHandoff, undefined);
+});
