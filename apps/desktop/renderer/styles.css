@@ -368,6 +368,7 @@ kbd {
 .activity-read-more:hover { color: var(--text); text-decoration: underline; }
 .activity-empty { color: var(--muted); }
 .activity-notice { margin-bottom: 16px; }
+.activity-notice .inline-notice-actions { justify-content: flex-end; }
 .activity-topics details { position: relative; padding: 0 0 24px 22px; }
 .activity-topics details:not(:last-child)::before { content: ''; position: absolute; left: 4px; top: 12px; bottom: -12px; width: 1px; background: var(--muted); opacity: .35; transform: scaleX(.5); }
 .activity-topics summary { cursor: pointer; font-weight: 550; list-style: none; padding-right: 16px; }
