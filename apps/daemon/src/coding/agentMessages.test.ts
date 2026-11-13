@@ -232,3 +232,20 @@ test('dispatch and runtime receipts retain attribution, provenance and independe
   f.setAccount('different');
   await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[0], requestId: saved.id }));
 });
+
+test('an outstanding wait suppresses replies after ownership changes and returns persisted cancellation', async t => {
+  const f = fixture(t); await f.admission.pause(); await f.service.command(f.send);
+  const command = { action: 'await', sourceId: f.ids[0], requestId: f.send.requestId, timeoutMs: 1000 };
+  const waiting = f.service.command(command);
+  f.setAccount('other');
+  f.logs.append(f.send.requestId, { type: 'cancelled' });
+  await assert.rejects(waiting, /unavailable/);
+  f.setAccount('owner');
+  const reopened = new RuntimeStore(join(f.root, 'logs', 'runtime.sqlite'));
+  try {
+    const recovered = new AgentMessages({ store: reopened, workspaces: f.registry,
+      account: () => new ConversationRecall(reopened, f.registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: 'owner' })).binding(),
+      allowInPlace: () => true, enqueue: () => assert.fail('Reading a receipt cannot execute work') });
+    assert.equal((await recovered.command(command)).status, 'cancelled');
+  } finally { reopened.close(); }
+});
