@@ -12,6 +12,7 @@ import {
 } from '@expo/ui/swift-ui';
 import {
   frame,
+  strokeBorder,
   padding,
   glassEffect,
   shapes,
@@ -93,7 +94,7 @@ export function QueueStrip({
             const textOnly = canSteerQueued(messages, message.id);
             const canSend = !!running && !running.observed && textOnly && pending === null;
             return (
-              <VStack key={message.id} spacing={4}>
+              <VStack key={message.id} spacing={4} modifiers={message.agentHandoff ? [padding({ all: 6 }), strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 10, style: { lineWidth: 1 } })] : []}>
                 {index > 0 ? <Divider /> : null}
                 <HStack spacing={0} modifiers={[frame({ maxWidth: Infinity, minHeight: 44 })]}>
                   <VStack
@@ -101,7 +102,7 @@ export function QueueStrip({
                     spacing={3}
                     modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
                     <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
-                      {promptFor(messages, message.id)}
+                      {`${message.agentHandoff ? `Agent handoff · ${message.agentHandoff.sender}\n` : ''}${promptFor(messages, message.id)}`}
                     </Text>
                     {message.blockedBy ? (
                       <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>

@@ -39,9 +39,11 @@ export interface Message {
   images?: MessageImage[];
   shell?: ShellCommand;
   fileNames?: string[];
+  agentHandoff?: import('@lucidity/shared').AgentHandoff;
   delivery?: { id: string; label: string; retryable: boolean };
 }
 export interface QueuedPrompt {
+  agentHandoff?: import('@lucidity/shared').AgentHandoff;
   fileNames?: string[];
   imageCount?: number;
   id: string;

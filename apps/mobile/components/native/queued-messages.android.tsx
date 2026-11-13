@@ -105,7 +105,7 @@ export function QueueStrip({
                 : []),
             ];
             return (
-              <View key={message.id}>
+              <View key={message.id} style={message.agentHandoff ? { padding: 6, borderWidth: 1, borderColor: '#C7A33E', borderRadius: 10 } : undefined}>
                 {index > 0 ? (
                   <View
                     style={{
@@ -120,7 +120,7 @@ export function QueueStrip({
                     <Text
                       numberOfLines={2}
                       style={{ fontSize: 14, color: COLORS[scheme].foreground }}>
-                      {promptFor(messages, message.id)}
+                      {`${message.agentHandoff ? `Agent handoff · ${message.agentHandoff.sender}\n` : ''}${promptFor(messages, message.id)}`}
                     </Text>
                     {message.blockedBy ? (
                       <Text style={{ fontSize: 12, color: muted }}>

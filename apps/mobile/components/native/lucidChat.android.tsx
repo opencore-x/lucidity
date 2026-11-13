@@ -439,8 +439,10 @@ const UserBubble = React.memo(function UserBubble({
   images,
   scheme,
   onTap,
+  handoff,
 }: {
   text: string;
+  handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
   scheme: 'dark' | 'light';
   onTap?: () => void;
@@ -472,7 +474,10 @@ const UserBubble = React.memo(function UserBubble({
       ) : null}
       {text ? (
         <CopyContextMenu text={text} scheme={scheme} onTap={onTap}>
-          <View style={[styles.userBubble, { backgroundColor: BUBBLE[scheme] }]}>
+          <View style={[styles.userBubble, { backgroundColor: BUBBLE[scheme] }, handoff && { gap: 6, borderWidth: 1, borderColor: '#C7A33E' }]}>
+            {handoff ? <Text style={{ fontFamily: 'DMSans_600SemiBold', fontSize: 12, color: COLORS[scheme].foreground }}>
+              {`Agent handoff · ${handoff.sender}`}
+            </Text> : null}
             <Text style={[styles.userText, { color: COLORS[scheme].foreground }]}>{text}</Text>
           </View>
         </CopyContextMenu>
@@ -1456,6 +1461,7 @@ export function ChatSurface({
                 <UserBubble
                   key={m.id}
                   text={m.text}
+                  handoff={m.agentHandoff}
                   images={m.images}
                   scheme={scheme}
                   onTap={onTranscriptTap}

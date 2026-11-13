@@ -47,6 +47,7 @@ import {
 } from '@/lib/providerHandoff';
 
 export interface AskMessage {
+  agentHandoff?: import('@lucidity/shared').AgentHandoff;
   progress?: import('@lucidity/shared').CodingProgress;
   artifacts?: Artifact[];
   observed?: boolean;

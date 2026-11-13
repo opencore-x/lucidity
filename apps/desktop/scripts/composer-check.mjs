@@ -833,6 +833,30 @@ try {
   holdAcceptance = false; confirmSend();
   await until(() => evaluate(`!document.querySelector('.message-delivery')`));
   console.log('PASS: pending messages show computer-specific sending/reconnect states and settle automatically after acceptance.');
+  const handoffRun = { requestId: '019fffff-ffff-7000-8000-000000000001', prompt: 'Canonical execution instructions',
+    agentHandoff: { sender: 'Desktop Distribution Implementation', message: 'Please review the handoff styling.' }, terminated: false,
+    frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
+  queuedRuns.push(handoffRun);
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent handoff')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
+  handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Please review')`));
+  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff').textContent.includes('Canonical execution')`), false);
+  handoffRun.terminated = true;
+  handoffRun.frames.push({ seq: 3, type: 'done', text: 'Handoff reply.' });
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('.queue-message.agent-handoff')`));
+  await evaluate(`document.querySelector('.message.agent-handoff').scrollIntoView({ block: 'center' })`);
+  const handoffStyle = await evaluate(`(() => { const e = document.querySelector('.message.agent-handoff');
+    return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-label').textContent,
+      width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
+  assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
+  assert.equal(handoffStyle.label, 'Agent handoff · Desktop Distribution Implementation');
+  assert.ok(handoffStyle.width <= handoffStyle.viewport);
+  await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
   const beforeDoctor = sent.length;
   let repair;
   let phase = 'preparing';
