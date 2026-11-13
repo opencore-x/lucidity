@@ -9,6 +9,7 @@ import { HarnessRequestSchema, type CodeRequest } from '@lucidity/shared';
 import { encodeSession } from '@lucidity/runtime';
 import { AgentMessages } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
+import { RuntimeStore } from '../runtimeStore.js';
 import { TurnLogStore } from '../turnLog.js';
 import { DurableTurnQueue } from '../room/turnQueue.js';
 import { LaneQueue } from '../queue.js';
@@ -36,9 +37,12 @@ function fixture(t: TestContext) {
   const calls: CodeRequest[] = [];
   const queues: DurableTurnQueue[] = [];
   let account = 'owner', allowInPlace = true;
+  let settings = { provider: 'claude' as const, model: 'opus', effort: 'high',
+    provenance: { provider: 'role-default', model: 'role-default', effort: 'role-default' } };
   const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
   let queue: DurableTurnQueue;
   const service = new AgentMessages({ store: logs.runtime, workspaces: registry, account: () => recall.binding(),
+    executionSettings: () => settings,
     allowInPlace: () => allowInPlace, enqueue: request => queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>) });
   const start = () => {
     queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission,
@@ -53,7 +57,8 @@ function fixture(t: TestContext) {
   t.after(() => { queues.forEach(q => q.stop()); logs.runtime.close(); rmSync(root, { recursive: true, force: true }); });
   const ids = repos.map(repo => service.sourceFor({ repoId: repo.id, mode: 'in-place' })!);
   const send = { action: 'send', sourceId: ids[0]!, targetId: ids[1]!, requestId: uuidv7(), message: 'Review the committed change.' };
-  return { service, registry, logs, ids, send, calls, requests, repos, admission, start,
+  return { service, registry, logs, ids, send, calls, requests, repos, admission, start, root,
+    setModel: (model: string) => { settings = { ...settings, model }; },
     stop: () => queue.stop(), setAccount: (value: string) => { account = value; },
     disableInPlace: () => { allowInPlace = false; } };
 }
@@ -196,4 +201,34 @@ test('canonical scoped handoffs preserve source metadata and bind retries to the
   assert.equal((await f.service.command(send)).status, 'queued');
   await assert.rejects(f.service.command({ ...send, context: { ...context, outcome: 'Deploy' } }), /already belongs/);
   await assert.rejects(f.service.command({ ...send, context: { ...context, unrecognized: 'must not silently discard' } }));
+});
+
+test('dispatch and runtime receipts retain attribution, provenance and independent durable settings', async t => {
+  const f = fixture(t); await f.admission.pause();
+  await assert.rejects(f.service.command({ ...f.send, dispatch: { resolved: 'forged' } }));
+  const accepted = await f.service.command(f.send) as any;
+  assert.equal(accepted.dispatch.resolved.model, 'opus');
+  assert.equal(accepted.dispatch.resolved.provenance.model, 'role-default');
+  assert.equal(accepted.dispatch.source.conversationId, JSON.stringify(['code', 'one/app', 'in-place']));
+  assert.equal(accepted.dispatch.target.title, 'Main checkout');
+  assert.deepEqual(accepted.execution.attempts, []);
+  f.setModel('new-default');
+  assert.deepEqual((await f.service.command(f.send)).dispatch, accepted.dispatch, 'retry cannot rewrite admission snapshot');
+  const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
+  f.service.recordExecution(saved, { stage: 'resolved', settings: { provider: 'claude', model: 'new-default', effort: 'high',
+    provenance: { provider: 'session-affinity', model: 'role-default', effort: 'role-default' } } });
+  f.service.recordExecution(saved, { stage: 'runtime-confirmed', sessionId: 'fixture', evidence: 'system-init', settings: {
+    provider: 'claude', model: 'reported-model', effort: null,
+    provenance: { provider: 'provider-response', model: 'provider-response', effort: 'not-reported' } } });
+  // Open an independent store connection, as a reconnecting daemon reader would.
+  const reopened = new RuntimeStore(join(f.root, 'logs', 'runtime.sqlite'));
+  const attempts = reopened.get<any[]>('agent-execution', saved.id)!;
+  reopened.close();
+  assert.equal(attempts[0].resolved.settings.model, 'new-default');
+  assert.equal(attempts[0].runtimeConfirmed.settings.model, 'reported-model');
+  assert.equal(attempts[0].runtimeConfirmed.settings.effort, null);
+  const read = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: saved.id }) as any;
+  assert.deepEqual(read.execution.attempts, attempts);
+  f.setAccount('different');
+  await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[0], requestId: saved.id }));
 });

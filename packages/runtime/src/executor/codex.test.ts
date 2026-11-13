@@ -1194,3 +1194,25 @@ test('automatic compaction reports its lifecycle only for the current Codex turn
     { type: 'compaction', phase: 'start' }, { type: 'compaction', phase: 'end' },
   ]);
 });
+
+test('Codex receipts confirm thread metadata without treating turn effort overrides as observed', async () => {
+  for (const effort of [undefined, 'high']) {
+    const connection = new FakeCodex();
+    const original = connection.request.bind(connection);
+    connection.request = async <T>(method: string, params: any): Promise<T> => {
+      const result = await original<T>(method, params);
+      if (method === 'thread/start') return { thread: { id: 'thread' }, model: 'reported-model', reasoningEffort: 'low' } as T;
+      if (method === 'turn/start') {
+        connection.events.push({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } });
+      }
+      return result;
+    };
+    const reports: any[] = [];
+    const executor = new CodexExecutor({ connect: () => connection });
+    for await (const _ of executor.runStream({ userPrompt: 'Do it', model: 'alias', effort, onExecutionSettings: r => reports.push(r) })) {}
+    assert.equal(reports[0].settings.model, 'reported-model');
+    assert.equal(reports[0].settings.effort, effort ? null : 'low');
+    assert.equal(reports[0].settings.provenance.effort, effort ? 'turn-override-not-echoed' : 'provider-response');
+    await executor.dispose();
+  }
+});

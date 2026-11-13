@@ -67,6 +67,7 @@ export interface CodeTurnRequest {
 }
 
 export interface RunCodeTurnDeps {
+  onExecutionSettings?: import('@lucidity/runtime').ExecutorRunInput['onExecutionSettings'];
   agentSourceId?: () => string | undefined;
   recoveryContext?: (requestId: string) => RunReview | undefined;
   recall?: (query: string, repoId: string) => Promise<string | undefined>;
@@ -257,6 +258,7 @@ export async function runCodeTurn(
           : prompt,
       ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
+      onExecutionSettings: deps.onExecutionSettings,
       onApproval: review || !deps.onApproval ? undefined : async (approval) => {
         observation?.approval(true);
         try { return await deps.onApproval!(approval); }

@@ -19,11 +19,26 @@ export const AgentHandoffContextSchema = z.object({
   coverage: z.string().max(2000).optional(),
 }).strict();
 
+export const AgentExecutionSettingsSchema = z.object({
+  provider: z.enum(['claude', 'codex']),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  provenance: z.object({ provider: z.string(), model: z.string(), effort: z.string() }),
+});
+export type AgentExecutionSettings = z.infer<typeof AgentExecutionSettingsSchema>;
+
 export const AgentMessageSchema = z.object({
   sourceId: agentId,
   targetId: agentId,
   message: z.string().trim().min(1).max(6000),
   context: AgentHandoffContextSchema.optional(),
+  /** Daemon-owned admission snapshot, never accepted from send callers. */
+  dispatch: z.object({
+    at: z.string(),
+    source: z.object({ title: z.string(), conversationId: z.string() }),
+    target: z.object({ title: z.string(), conversationId: z.string(), revision: z.string() }),
+    resolved: AgentExecutionSettingsSchema.nullable(),
+  }).optional(),
 });
 export type AgentMessage = z.infer<typeof AgentMessageSchema>;
 
@@ -32,7 +47,7 @@ export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
     repoId: z.string().min(1).max(300).optional(),
     limit: z.number().int().min(1).max(20).default(10),
     offset: z.number().int().min(0).max(10000).default(0) }),
-  AgentMessageSchema.extend({ action: z.literal('send'), requestId: z.uuidv7() }),
+  AgentMessageSchema.omit({ dispatch: true }).extend({ action: z.literal('send'), requestId: z.uuidv7() }).strict(),
   z.object({ action: z.literal('await'), sourceId: agentId, requestId: z.uuidv7(),
     timeoutMs: z.number().int().min(0).max(50000).default(50000),
     offset: z.number().int().min(0).max(10000000).default(0) }),

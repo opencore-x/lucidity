@@ -553,6 +553,13 @@ export class CodexExecutor implements AgentExecutor {
         sessionId: threadId, durationMs: Math.round(performance.now() - setupStarted), requestId: input.requestId,
       });
       input.onRecovery?.({ sessionId: threadId });
+      input.onExecutionSettings?.({ stage: 'runtime-confirmed', sessionId: threadId,
+        evidence: pooled?.fingerprint === fingerprint ? 'retained-thread-response' : 'thread-start-or-resume-response',
+        settings: { provider: 'codex', model: thread.model ?? null,
+          // The thread response does not echo the later turn/start effort override.
+          effort: input.effort ? null : thread.reasoningEffort ?? null,
+          provenance: { provider: 'provider-response', model: thread.model ? 'provider-response' : 'not-reported',
+            effort: input.effort ? 'turn-override-not-echoed' : thread.reasoningEffort ? 'provider-response' : 'not-reported' } } });
       const sessionId =
         isEmptySession(input.resume) &&
         command &&

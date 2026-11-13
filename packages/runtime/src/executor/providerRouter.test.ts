@@ -270,3 +270,39 @@ test('fallback is bounded and does not reset resumed sessions or retry cancellat
     assert.equal(calls, scenario === 'both-fail' ? 2 : 1, scenario);
   }
 });
+
+test('execution receipts distinguish defaults, session affinity and workspace overrides from runtime confirmation', async () => {
+  const reports: any[] = [];
+  const fake: AgentExecutor = { name: 'fixture', async run() { return { text: '' }; },
+    async *runStream(input) {
+      input.onExecutionSettings?.({ stage: 'runtime-confirmed', evidence: 'fixture-response', settings: {
+        provider: 'codex', model: 'reported-model', effort: null,
+        provenance: { provider: 'provider-response', model: 'provider-response', effort: 'not-reported' } } });
+      yield { type: 'done', text: 'done' };
+    } };
+  const router = new ProviderRouter({ claude: fake, codex: fake }, () => ({ provider: 'codex', model: 'default', effort: 'auto' }));
+  assert.deepEqual(router.executionSettings({ userPrompt: '' }), { provider: 'codex', model: 'default', effort: 'auto',
+    provenance: { provider: 'role-default', model: 'role-default', effort: 'role-default' } });
+  const scoped = { userPrompt: '', resume: encodeSession({ provider: 'claude', id: 'old', model: 'old-model', effort: 'high' }),
+    modelPreferences: { provider: 'claude' as const, model: 'opus', effort: 'max' as const } };
+  assert.deepEqual(router.executionSettings(scoped), { provider: 'claude', model: 'opus', effort: 'max',
+    provenance: { provider: 'session-affinity', model: 'workspace-override', effort: 'workspace-override' } });
+  assert.equal(router.executionSettings({ ...scoped, modelPreferences: undefined }).provenance.model, 'session-setting');
+  for await (const _ of router.runStream({ userPrompt: '', model: 'requested-alias', onExecutionSettings: r => reports.push(r) })) {}
+  assert.equal(reports[0].stage, 'resolved'); assert.equal(reports[0].settings.model, 'requested-alias');
+  assert.equal(reports[0].settings.provenance.model, 'request-override');
+  assert.equal(reports[1].stage, 'runtime-confirmed'); assert.equal(reports[1].settings.model, 'reported-model');
+  assert.equal(reports[1].settings.effort, null);
+});
+
+test('fallback reports each resolved attempt without inventing runtime confirmation', async () => {
+  const reports: any[] = [];
+  const failed: AgentExecutor = { name: 'failed', async run() { throw new Error('ECONNREFUSED'); },
+    async *runStream() { throw new Error('ECONNREFUSED'); } };
+  const succeeded: AgentExecutor = { name: 'next', async run() { return { text: 'ok' }; },
+    async *runStream() { yield { type: 'done', text: 'ok' }; } };
+  const router = new ProviderRouter({ claude: failed, codex: succeeded }, () => ({ provider: 'claude', model: 'opus', effort: 'high' }));
+  for await (const _ of router.runStream({ userPrompt: '', onExecutionSettings: r => reports.push(r) })) {}
+  assert.deepEqual(reports.map(r => [r.stage, r.settings.provider]), [['resolved', 'claude'], ['resolved', 'codex']]);
+  assert.equal(reports[1].settings.model, null);
+});
