@@ -146,6 +146,8 @@ After building the daemon, `npm run sign:updates -- CATALOG KEYS KEY_ID PRIVATE_
 
 Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.
 
+Before activating a coding runtime update, run `node scripts/check-agent-messaging-package.mjs /path/to/node_modules/@opencorelabs/lucidity`. This checks the installed MCP and daemon together using a disposable SQLite ledger, fake accounts and no provider inference: scoped await discovery, timeout, completion, failure/cancellation, reconnect and access checks. A passing package check still requires a subsequent real Code turn to verify live tool availability.
+
 ```sh
 LUCIDITY_NPM_VERIFY_CACHE="$PWD/.context/npm-verify-cache" npm run verify:npm
 LUCIDITY_NPM_VERIFY_CACHE="$PWD/.context/npm-verify-cache" npm run verify:npm -- --local
