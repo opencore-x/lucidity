@@ -1,9 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueuedMessages } from '../renderer/QueuedMessages';
 import type { Workspace } from './protocol';
+
+test('queued attachments lead the preview with type icons and counts instead of filenames', () => {
+  const render = (queue: Workspace['queue']) => renderToStaticMarkup(createElement(QueuedMessages, {
+    workspace: { queue } as Workspace, onAction: async () => {}, batchMode: false, onBatchMode: async () => {},
+  }));
+  const mixed = render([{ id: 'mixed', text: 'Review these attachments', imageCount: 2, fileNames: ['report.PDF', 'notes.txt'] }]);
+  assert.match(mixed, /aria-label="2 images"/);
+  assert.match(mixed, /aria-label="1 PDF"/);
+  assert.match(mixed, /aria-label="1 file"/);
+  assert.ok(mixed.indexOf('queue-attachments') < mixed.indexOf('Review these attachments'));
+  assert.doesNotMatch(mixed, /report\.PDF|notes\.txt/);
+  assert.match(render([{ id: 'image-only', text: '', imageCount: 1 }]), /aria-label="1 image"/);
+  assert.doesNotMatch(render([{ id: 'text', text: 'No attachment' }]), /queue-attachments/);
+});
 
 test('queued actions serialize before rerender, retain messages until confirmed and allow retry', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;

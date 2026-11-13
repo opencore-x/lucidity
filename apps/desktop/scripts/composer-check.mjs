@@ -644,6 +644,10 @@ try {
   holdAcceptance = true; confirmSend = undefined;
   await enter(); await until(() => confirmSend);
   await until(() => evaluate(`[...document.querySelectorAll('.queue-message')].some(node => node.textContent.includes('Queued screenshot message'))`));
+  assert.equal(await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.queue-message')].find(node => node.textContent.includes('Queued screenshot message'));
+    return !!row.querySelector('.queue-attachments [aria-label="1 image"] svg');
+  })()`), true, 'queued screenshots keep a leading image icon after the composer clears');
   assert.equal((await measure()).draft, '');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
   await call('Input.insertText', { text: 'Next draft' });

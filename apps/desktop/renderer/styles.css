@@ -1191,6 +1191,9 @@ kbd {
   width: 28px;
   height: 28px;
 }
+.queue-attachments { display: inline-flex; gap: 7px; margin-right: 7px; vertical-align: -2px; color: var(--muted); }
+.queue-attachments > span { display: inline-flex; align-items: center; gap: 3px; }
+.queue-attachments small { font-size: 11px; line-height: 1; }
 .queue-actions,
 .workspace-row > .sidebar-row-actions {
   position: absolute;
