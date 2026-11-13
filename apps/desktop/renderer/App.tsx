@@ -94,6 +94,8 @@ interface UIState {
   explorerWidth: number;
   terminalHeight: number;
   collapsedRepos: Record<string, boolean>;
+  repositoryOrder: string[];
+  worktreeOrder: Record<string, string[]>;
   opened: string[];
   /** Main workspace IDs include the account and computer, unlike repository names. */
   closedRepositories: string[];
@@ -112,6 +114,8 @@ const defaultUI: UIState = {
   explorerWidth: 280,
   terminalHeight: 210,
   collapsedRepos: {},
+  repositoryOrder: [],
+  worktreeOrder: {},
   opened: [],
   closedRepositories: [],
 };
@@ -841,6 +845,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
+              repositoryOrder={ui.repositoryOrder} worktreeOrder={ui.worktreeOrder}
+              onReorder={(repo, ids) => setUI(current => repo === undefined
+                ? { ...current, repositoryOrder: [...ids, ...current.repositoryOrder.filter(id => !ids.includes(id))] }
+                : { ...current, worktreeOrder: { ...current.worktreeOrder, [repo]: [...ids, ...(current.worktreeOrder[repo] || []).filter(id => !ids.includes(id))] } })}
               onToggle={repo => setUI(current => ({ ...current, collapsedRepos: { ...current.collapsedRepos, [repo]: !current.collapsedRepos[repo] } }))}
               onSelect={item => void activateWorkspace(item)}
               creatingRepository={creatingRepository}

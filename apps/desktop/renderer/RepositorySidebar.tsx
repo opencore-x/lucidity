@@ -8,6 +8,7 @@ import { RepositoryAvatar } from './RepositoryAvatar';
 import { useWorkspaceMotion } from './useWorkspaceMotion';
 import { WorktreeTitle } from './WorktreeTitle';
 import { api, errorText } from './api';
+import { orderedIds, useSidebarReorder } from './useSidebarReorder';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -17,14 +18,17 @@ export function worktreeName(workspace: Workspace) {
   return workspace.name.startsWith(prefix) ? workspace.name.slice(prefix.length) : workspace.name;
 }
 
-export function RepositorySidebar({ workspaces, selected, collapsed, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onClose, onArchive }: {
+export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onClose, onArchive }: {
   workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
+  repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
+  onReorder: (repo: string | undefined, ids: string[]) => void;
   creatingRepository?: string;
   archiving: ReadonlySet<string>;
   onToggle: (repo: string) => void; onSelect: (workspace: Workspace) => void;
   onNew: (workspace: Workspace) => void; onBrowse: () => void;
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
 }) {
+  const reorder = useSidebarReorder(onReorder);
   const [renaming, setRenaming] = useState<Workspace>();
   const [menu, setMenu] = useState<{ workspace: Workspace; x: number; y: number; opener: HTMLElement }>();
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set());
@@ -56,8 +60,9 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
       const id = repositoryId(workspace);
       repos.set(id, [...(repos.get(id) || []), workspace]);
     }
-    return [...repos].filter(([, items]) => items.some(item => item.opened !== false || item.id === selected));
-  }, [rows, selected]);
+    return orderedIds([...repos.keys()], repositoryOrder).map(id => [id, repos.get(id)!] as const)
+      .filter(([, items]) => items.some(item => item.opened !== false || item.id === selected));
+  }, [rows, selected, repositoryOrder]);
   const names = groups.map(([, items]) => repositoryName(items[0]));
   return <>
     <div className="repository-heading"><span>Repositories</span><div className="spacer" />
@@ -71,12 +76,14 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
         const hasWorktrees = items.some(item => item.isolated && motion.get(item.id) !== 'exit');
         const pending = creatingRepository === id || items.some(item => archiving.has(item.id));
         const expanded = !collapsed[id];
+        const itemIds = orderedIds([...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item => item.id), worktreeOrder[id]);
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${workspaceStatusLabel[item.status]}`).join('; ') : '';
         return <section className="repository-group" key={id}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
-              title={statusSummary ? `${id}\n${statusSummary}` : id}
+              {...reorder.props(undefined, id, groups.map(([repo]) => repo), name)}
+              title={`${id}${statusSummary ? `\n${statusSummary}` : ''}\nDrag to reorder · Alt+↑/↓`}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -91,7 +98,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
             </div>
           </div>
           {expanded && <div className="repository-worktrees">
-            {[...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item =>
+            {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item =>
               <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}`}
                 inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
               <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}
@@ -103,11 +110,13 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
                   setMenu({ workspace: item, x: event.clientX || bounds.left, y: event.clientY || bounds.bottom, opener });
                 }}>
                 <button className="workspace-select"
-                  title={`${id} / ${item.shortName ?? worktreeName(item)}${item.shortName && item.shortName !== worktreeName(item) ? `\n${worktreeName(item)}` : ''}\n${item.branch}\n${workspaceStatusLabel[item.status]}`}
+                  {...reorder.props(id, item.id, itemIds, worktreeName(item))}
+                  title={`${id} / ${item.shortName ?? worktreeName(item)}${item.shortName && item.shortName !== worktreeName(item) ? `\n${worktreeName(item)}` : ''}\n${item.branch}\n${workspaceStatusLabel[item.status]}\nDrag to reorder · Alt+↑/↓`}
                   aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}`}
                   aria-current={item.id === selected ? 'page' : undefined}
                   aria-haspopup={item.isolated ? 'menu' : undefined}
                   onKeyDown={event => {
+                    reorder.props(id, item.id, itemIds, worktreeName(item)).onKeyDown(event);
                     if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && item.isolated && item.canArchive && !pending) {
                       event.preventDefault();
                       const bounds = event.currentTarget.getBoundingClientRect();
@@ -137,6 +146,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
       })}
       {!groups.length && <div className="sidebar-empty">Open a repository to start, or resume saved work from your paired computer.</div>}
     </nav>
+    <span className="sr-only" role="status">{reorder.announcement}</span>
     {menu && <WorktreeContextMenu x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
       onRename={() => { setRenaming(workspaces.find(item => item.id === menu.workspace.id) ?? menu.workspace); setMenu(undefined); }} />}
     {renaming && <RenameWorktree key={renaming.id} workspace={renaming} onClose={() => setRenaming(undefined)} />}

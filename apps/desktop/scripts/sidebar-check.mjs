@@ -19,6 +19,7 @@ const commands = [];
 let overviewUpdating = true;
 let finishNameRefresh;
 let rejectNameRefresh = false;
+let interceptedDrag;
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
 const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
   topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.', 'Add a rename control.'], sources: [source], decisionSources: [[source], [source]],
@@ -109,6 +110,7 @@ try {
   socket.onmessage = ({ data }) => {
     const result = JSON.parse(data), request = pending.get(result.id);
     if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); }
+    if (result.method === 'Input.dragIntercepted') interceptedDrag = result.params.data;
     if (result.method === 'Fetch.requestPaused') {
       const { requestId, request: image } = result.params;
       avatarRequests.push(image);
@@ -180,6 +182,47 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.repository-group:nth-child(2) .repository-avatar svg'))`), true, 'local repository keeps its folder icon');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in journal"]'))`), true);
+  const dragRow = async (from, to, after = true) => {
+    await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector(${JSON.stringify(from)}).dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
+    await evaluate(`(() => { const target = document.querySelector(${JSON.stringify(to)}), box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.top + box.height * ${after ? 0.8 : 0.2} })); })()`);
+    await evaluate(`(() => { const target = document.querySelector(${JSON.stringify(to)}), box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.top + box.height * ${after ? 0.8 : 0.2} })); })()`);
+    await evaluate(`document.querySelector(${JSON.stringify(from)})?.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.sidebarDrag }))`);
+  };
+  const repoOrder = `[...document.querySelectorAll('.repository-toggle .repository-name')].map(node => node.textContent)`;
+  // Start the repository drag with real mouse input, then let Chrome deliver the drop.
+  const dragPoints = await evaluate(`(() => { const boxes = [...document.querySelectorAll('.repository-toggle')].map(node => node.getBoundingClientRect()); return boxes.map(box => ({ x: box.left + 55, y: box.top + box.height * 0.8 })); })()`);
+  await call('Input.setInterceptDrags', { enabled: true });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...dragPoints[0] });
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...dragPoints[0] });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: dragPoints[0].x + 12, y: dragPoints[0].y + 12 });
+  await until(() => interceptedDrag);
+  for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, ...dragPoints[1], data: interceptedDrag });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...dragPoints[1] });
+  await call('Input.setInterceptDrags', { enabled: false });
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
+  await call('Page.reload');
+  await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'repository order survives a renderer reload');
+  await evaluate(`document.querySelector('.repository-group:nth-child(2) .repository-toggle').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal']);
+  const mainSelect = '.repository-group:first-child .workspace-select[aria-label^="Main,"]';
+  const workerSelect = '.workspace-select[aria-label^="Sidebar navigation"]';
+  const selectedBeforeReorder = await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`);
+  await dragRow(mainSelect, workerSelect);
+  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  await call('Page.reload');
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(workerSelect)}))`));
+  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`), selectedBeforeReorder, 'reordering does not select another conversation');
+  await dragRow(workerSelect, '.repository-group:nth-child(2) .workspace-select');
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group:nth-child(2) .workspace-select').length`), 1, 'worktrees cannot move into another repository');
+  await evaluate(`document.querySelector(${JSON.stringify(mainSelect)}).focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  assert.ok(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label').startsWith('Main,')`));
+  console.log('PASS: repository and worktree drag order persists across reloads, keyboard reordering works, selection is preserved, and cross-repository drops are rejected.');
   await hover('.composer-editor');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '0');
   const before = await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`);
