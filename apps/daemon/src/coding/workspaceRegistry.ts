@@ -15,6 +15,7 @@ import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
 import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
+import type { TitleGenerator } from './workspaceTitle.js';
 
 function imageMetadata(input?: { images?: HarnessImage[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
@@ -41,7 +42,7 @@ export function nextPortBlock(taken: Array<number | undefined>): number {
   return port;
 }
 type ImportContext = { provider: 'claude' | 'codex'; transcript: string };
-type SavedWorker = WorkerWorkspace & { path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
+type SavedWorker = WorkerWorkspace & { titleSource?: 'default' | 'custom' | 'generated'; titleRequestId?: string; path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedOperation = WorktreeOperation & { force?: boolean };
 type CreationRequest = Extract<WorktreeLifecycleRequest, { action: 'create' }>;
 type SavedCreation = CreationRequest & { state: 'creating' | 'ready' | 'failed'; message?: string };
@@ -55,8 +56,9 @@ export class WorkspaceRegistry {
   private processing = false;
   private archiving = new Set<string>();
   private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
+  private titles = new Map<string, Promise<void>>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
-    private readonly overviews?: WorkspaceOverviews) {
+    private readonly overviews?: WorkspaceOverviews, private readonly generateTitle?: TitleGenerator) {
     // Preserve existing numbered labels first; custom titles receive a stable unused number.
     const workers = this.store.list<SavedWorker>('workers');
     for (const worker of workers) {
@@ -80,6 +82,7 @@ export class WorkspaceRegistry {
       if (creation.state === 'creating') this.store.set('agent-worktree-creations', creation.workerId,
         { ...creation, state: 'failed', message: 'The computer restarted during creation. Inspect the worktree before retrying setup.' });
     }
+    for (const worker of workers) if (worker.titleRequestId) this.nameWorktree(worker.workerId);
   }
 
   subscribe(listener: () => void): () => void {
@@ -248,7 +251,7 @@ export class WorkspaceRegistry {
   }
   private public(worker: SavedWorker): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____,
-      externalDesktop: _external, importContext: _context, ...row } = worker;
+      externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleRequestId: _titleRequestId, ...row } = worker;
     return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
       overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
@@ -347,7 +350,32 @@ export class WorkspaceRegistry {
     // Legacy single-session worktrees have no durable worker record to attach an overview to.
     if (!request.workerId && request.mode !== 'in-place') return;
     try { this.overview(request); } catch { /* Overview failures cannot change the coding result. */ }
+    if (request.workerId) this.nameWorktree(request.workerId);
   }
+
+  /** Only the first successful exchange names a default worktree; failures can retry that same source. */
+  private nameWorktree(workerId: string): void {
+    const worker = this.store.get<SavedWorker>('workers', workerId);
+    if (!this.generateTitle || this.titles.has(workerId) || !worker || worker.state !== 'ready' ||
+        (worker.titleSource && worker.titleSource !== 'default') || worker.title !== worker.shortName ||
+        this.store.get('memory-hidden-conversations', worker.conversationId)) return;
+    const first = this.store.completedText(worker.conversationId).find(run =>
+      run.outcome === 'done' && !run.queueAction && run.prompt?.trim() && run.text.trim());
+    if (!first || (worker.titleRequestId && worker.titleRequestId !== first.id)) return;
+    this.store.set('workers', workerId, { ...worker, titleRequestId: first.id });
+    const task = Promise.resolve().then(async () => {
+      const title = await this.generateTitle!({ prompt: first.prompt, reply: first.text });
+      const current = this.store.get<SavedWorker>('workers', workerId);
+      if (!current || current.state !== 'ready' || current.title !== worker.title ||
+          current.titleSource === 'custom' || current.titleSource === 'generated' ||
+          this.store.get('memory-hidden-conversations', current.conversationId)) return;
+      this.save({ ...current, title, titleSource: 'generated', titleRequestId: undefined });
+    }).catch(() => { /* Keep the numbered label; retry the same exchange on the next completed turn or restart. */ })
+      .finally(() => { this.titles.delete(workerId); });
+    this.titles.set(workerId, task);
+  }
+
+  async drainTitles(): Promise<void> { await Promise.all(this.titles.values()); }
 
   recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean): void {
     if (this.store.command(targetId)?.kind !== 'code') return;
@@ -551,7 +579,7 @@ export class WorkspaceRegistry {
       const now = new Date().toISOString();
       const shortName = nextWorkerTitle(this.store.list<SavedWorker>('workers').filter(w => w.repoId === repoId).map(w => w.shortName ?? w.title));
       const worker: SavedWorker = previous ?? {
-        workerId, repoId, title: title || shortName, shortName, brief,
+        workerId, repoId, title: title || shortName, shortName, titleSource: title ? 'custom' : 'default', brief,
         workspaceId: workerId, conversationId: conversationKey({ kind: 'code', repoId, workerId }),
         state: 'creating', createdAt: now, updatedAt: now,
       };
