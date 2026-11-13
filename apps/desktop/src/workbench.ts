@@ -812,6 +812,11 @@ export class RemoteWorkbench {
       if (typeof args.title !== 'string') throw new Error('Enter a worktree name.');
       this.applyList(await this.command({ action: 'rename', ...this.scope(entry), title: args.title }));
     }
+    else if (method === 'refreshWorkspaceName') {
+      this.requireControl();
+      if (!entry.workspace.isolated || !entry.workspace.workerId) throw new Error('Main keeps its name.');
+      this.applyList(await this.command({ action: 'refresh-title', ...this.scope(entry) }));
+    }
     else if (method === 'archiveWorkspace') {
       this.requireControl();
       if (this.hasDelivery(entry)) throw new Error('Wait for your message to reach the computer before archiving.');

@@ -361,6 +361,9 @@ kbd {
 .explorer-heading button { gap: 4px; font-size: 12px; white-space: nowrap; }
 .explorer-actions { display: flex; align-items: center; padding: 0 8px; }
 .activity-panel { padding: 16px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.worktree-context-menu { position: fixed; z-index: 100; width: 180px; padding: 4px; border: 1px solid var(--overlay-border); border-radius: 6px; background: var(--overlay-surface); box-shadow: var(--overlay-shadow); }
+.worktree-context-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border-radius: 3px; text-align: left; }
+.worktree-context-menu button:hover, .worktree-context-menu button:focus-visible { background: var(--surface-raised); }
 .activity-status { color: var(--muted); font-size: 11px; }
 .activity-panel h2 { margin: 12px 0 8px; font-size: 17px; line-height: 1.4; font-weight: 550; }
 .activity-panel h2:first-child { margin-top: 0; }
