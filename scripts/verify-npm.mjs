@@ -106,7 +106,7 @@ try {
   // The remote editor loads node-pty lazily. Importing the daemon alone cannot
   // prove its native binary/helper survived a clean --ignore-scripts install.
   const { WorkspaceTerminals } = await import(pathToFileURL(join(installed, 'dist/editor/terminals.js')).href);
-  const terminals = new WorkspaceTerminals({ shell: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh' });
+  const terminals = new WorkspaceTerminals({ shell: process.platform === 'win32' ? undefined : '/bin/sh' });
   try {
     await terminals.run('package-terminal', consumer, process.platform === 'win32'
       ? "Write-Output 'lucidity-package-terminal'" : "printf 'lucidity-package-terminal\\n'");

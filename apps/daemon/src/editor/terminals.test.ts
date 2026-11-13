@@ -42,10 +42,8 @@ test('terminal cursor recovers bounded output without spawning or replaying inpu
 test('real host PTY remains available when a view detaches and reports its exit', { timeout: 10000 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'lucidity-pty-'));
   await prepareTerminalHelper();
-  const terminals = new WorkspaceTerminals({ shell: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh',
-    spawn: (shell, _args, options) => pty.spawn(shell, process.platform === 'win32' ? ['-NoProfile'] : [], {
-      ...options, env: { PATH: process.env.PATH!, TERM: 'xterm-256color' },
-    }),
+  const terminals = new WorkspaceTerminals({ shell: process.platform === 'win32' ? undefined : '/bin/sh',
+    spawn: (shell, _args, options) => pty.spawn(shell, process.platform === 'win32' ? ['-NoProfile'] : [], options),
   });
   try {
     const opened = await terminals.open('fixture', root, 80, 24, 'shell');
@@ -62,6 +60,24 @@ test('real host PTY remains available when a view detaches and reports its exit'
     assert.equal(terminals.read('fixture', 'shell').running, false);
     assert.equal(terminals.read('fixture', 'shell').exitCode, 0);
   } finally { terminals.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('Windows default terminal runs without PowerShell in PATH', { skip: process.platform !== 'win32', timeout: 10000 }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'lucidity-pty-path-'));
+  const previousPath = process.env.PATH;
+  const terminals = new WorkspaceTerminals();
+  try {
+    process.env.PATH = '';
+    await terminals.run('fixture', root, "Write-Output 'LUCIDITY_ABSOLUTE_SHELL'");
+    for (let i = 0; i < 100 && terminals.read('fixture', 'run').running; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    const result = terminals.read('fixture', 'run');
+    assert.equal(result.running, false);
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /LUCIDITY_ABSOLUTE_SHELL/);
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
+    terminals.close(); await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('managed updates wait for terminal exit and cannot start another shell while paused', async () => {
