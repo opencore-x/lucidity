@@ -22,7 +22,7 @@ function fixture(wrap: (generate: (input: ExecutorRunInput) => Promise<ExecutorR
     return { text: response ?? JSON.stringify({ ...content, topics: content.topics.map((t, i) => ({ ...t,
       id: previous?.topics[i]?.id ?? null, mergedFrom: [], sources: [source],
       decisions: t.decisions.map(text => ({ text, sources: [source] })) })) }) };
-  }));
+  }), { settleMs: 0 });
   return { service, calls, store, respond: (text: string) => { response = text; } };
 }
 const entry = (text: string): OverviewEntry => overviewEntry({ conversationId: 'a', messageId: text, kind: 'prompt' }, 'user', text);
@@ -123,6 +123,7 @@ test('saved third-person overviews refresh once without requiring a new message'
   await f.service.drain();
   const saved = f.store.get<Record<string, unknown>>('conversation-overviews', 'a')!;
   const old = { ...f.service.peek('a')!, summary: 'The user uploaded a PDF.' };
+  f.store.set('conversation-overview-drafts', 'a', undefined);
   f.store.set('conversation-overviews', 'a', { ...saved, writingVersion: undefined,
     overview: old, failedFingerprint: saved.fingerprint });
   f.respond(JSON.stringify({ title: 'PDF uploads', summary: 'You uploaded a PDF.', topics: [
@@ -261,4 +262,54 @@ test('a changed decision rebuilds from originals instead of carrying stale sourc
   assert.equal(JSON.parse(f.calls[1]!.userPrompt).previous, null);
   assert.notEqual(replacement.source.revision, old.source.revision);
   assert.deepEqual(f.service.peek('a')!.topics[0]!.sources, [replacement.source]);
+});
+
+test('history rebuilds publish atomically and resume private checkpoints after failure', async () => {
+  let attempts = 0;
+  let release!: () => void;
+  let entered!: () => void;
+  const blocked = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = fixture(generate => async input => {
+    attempts++;
+    if (attempts === 2) { entered(); await gate; throw new Error('Temporary failure'); }
+    return generate(input);
+  });
+  const old = { ...content, summary: 'Your current activity stays visible.', updatedAt: '2026-11-13T00:00:00Z' };
+  f.store.set('conversation-overviews', 'a', { overview: old, covered: 0, fingerprint: '' });
+  const entries = Array.from({ length: 13 }, (_, i) => entry(`atomic-${i}`));
+  f.service.read('a', entries);
+  await blocked;
+  assert.deepEqual(f.service.peek('a'), old);
+  assert.deepEqual(f.service.read('a', entries), { status: 'updating', overview: old });
+  release(); await f.service.drain();
+  assert.deepEqual(f.service.read('a', entries), { status: 'error', overview: old });
+  f.service.read('a', entries, true);
+  await f.service.drain();
+  assert.equal(f.service.read('a', entries).status, 'ready');
+  assert.equal(attempts, 3, 'retry resumes the unfinished batch rather than rereading all history');
+  assert.equal(JSON.parse(f.calls.at(-1)!.userPrompt).conversation.length, 1);
+});
+
+test('incremental updates retain earlier nodes and coalesce pending reads', async () => {
+  const f = fixture(), entries = [entry('First topic')];
+  f.service.read('a', entries); await f.service.drain();
+  const before = f.service.peek('a')!;
+  f.respond(JSON.stringify({ title: null, summary: null, topics: [{ id: null, mergedFrom: [], title: 'Next task',
+    summary: 'You started another task.', sources: ['s2'], decisions: [] }] }));
+  f.service.read('a', [...entries, entry('A new task')]);
+  const latest = [...entries, entry('A new task'), entry('More details')];
+  f.service.read('a', latest);
+  await f.service.drain();
+  const after = f.service.read('a', latest);
+  assert.equal(after.status, 'ready');
+  assert.equal(f.calls.length, 2);
+  assert.equal(JSON.parse(f.calls[1]!.userPrompt).conversation.length, 2);
+  assert.equal(after.overview!.title, before.title);
+  assert.equal(after.overview!.summary, before.summary);
+  assert.deepEqual(after.overview!.topics.slice(0, 2), before.topics);
+  assert.equal(after.overview!.topics.at(-1)!.title, 'Next task');
+  for (let i = 0; i < 10; i++) f.service.read('a', latest);
+  await f.service.drain();
+  assert.equal(f.calls.length, 2, 'unchanged reads and remounts do not spend tokens');
 });
