@@ -30,10 +30,11 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     try { await onAction(action, id); }
     finally { busy.current = false; setPending(undefined); }
   };
+  const steerShortcut = typeof window !== 'undefined' && window.lucidityCode?.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter';
   const steerHint = !workspace.writable ? 'Use on this device to send to the current turn.'
     : workspace.queuePaused || workspace.reviewRequestId ? 'Send a new message to continue after the interruption.'
     : !workspace.canSteerQueued ? 'Steering needs a running turn and support from your paired computer.'
-    : 'Send to current turn';
+    : `Send to current turn · ${steerShortcut} in the composer`;
 
   const finishingBatch = workspace.queue.some(prompt => prompt.text === BATCH_OFF);
   const batchDisabled = !!pending || changingBatch || finishingBatch || !workspace.canSend || !workspace.writable
