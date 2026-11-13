@@ -15,8 +15,8 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
   const topics = overview ? [...overview.topics].reverse() : [];
   const updating = !notice && status === 'updating';
   const busy = !notice && (loading || updating);
-  const feedback = updating ? (overview ? 'Updating summary…' : 'Creating summary…')
-    : busy ? 'Loading summary…' : overview ? overviewTimestamp(overview.updatedAt) : 'AI summary';
+  const feedback = updating ? (overview ? 'Updating activity…' : 'Creating activity…')
+    : busy ? 'Loading activity…' : overview ? overviewTimestamp(overview.updatedAt) : 'Activity';
   const wrap = fixedSize({ horizontal: false, vertical: true });
   return <Host style={{ position: 'absolute' }} pointerEvents="none" colorScheme={colorScheme}>
     <BottomSheet isPresented={visible} onIsPresentedChange={open => { if (!open) onClose(); }}>
@@ -28,7 +28,7 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
               <Text modifiers={[font({ size: 13 }), foregroundStyle(muted), wrap]}>{repoLabel}</Text>
             </VStack>
             <Spacer />
-            <Button onPress={onClose} modifiers={[buttonStyle('plain'), frame({ width: 44, height: 44 }), accessibilityLabel('Close overview')]}>
+            <Button onPress={onClose} modifiers={[buttonStyle('plain'), frame({ width: 44, height: 44 }), accessibilityLabel('Close activity')]}>
               <Image systemName="xmark" size={17} color={muted} modifiers={[frame({ width: 44, height: 44 }), contentShape(shapes.rectangle())]} />
             </Button>
           </HStack>

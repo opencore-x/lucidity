@@ -26,8 +26,8 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
   const topics = overview ? [...overview.topics].reverse() : [];
   const updating = !notice && status === 'updating';
   const busy = !notice && (loading || updating);
-  const feedback = updating ? (overview ? 'Updating summary…' : 'Creating summary…')
-    : busy ? 'Loading summary…' : overview ? overviewTimestamp(overview.updatedAt) : 'AI summary';
+  const feedback = updating ? (overview ? 'Updating activity…' : 'Creating activity…')
+    : busy ? 'Loading activity…' : overview ? overviewTimestamp(overview.updatedAt) : 'Activity';
   return <BottomSheetModal ref={ref => { modal.current = ref; }} onDismiss={onClose}
     snapPoints={fontScale > 1.3 ? ['92%'] : ['55%', '92%']} enableDynamicSizing={false}
     backgroundStyle={{ backgroundColor: colors.card }} handleIndicatorStyle={{ backgroundColor: colors.muted }}
@@ -37,7 +37,7 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
         <Text style={[styles.topic, { color: colors.foreground }]}>{label}</Text>
         <Text style={[styles.meta, { color: colors.muted }]}>{repoLabel}</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close overview" onPress={onClose} style={styles.action}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close activity" onPress={onClose} style={styles.action}>
         <SfIcon name="xmark" size={20} color={colors.muted} />
       </Pressable>
     </View>

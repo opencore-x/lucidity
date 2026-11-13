@@ -145,7 +145,7 @@ try:
             ("Changed source", "This message changed after the summary was written."),
         ):
             tap(state)
-            tap("Conversation overview")
+            tap("Conversation activity")
             find("Read original messages", scroll=True)
             capture(f"overview-{state.lower().replace(' ', '-')}-{appearance}")
             tap("Read original messages", scroll=True)
@@ -154,7 +154,7 @@ try:
             capture(f"original-{state.lower().replace(' ', '-')}-{appearance}")
             back()
             if state == "Overview":
-                tap("Conversation overview")
+                tap("Conversation activity")
                 tap("Read original decision: Keep the worktree label in the header.", scroll=True)
                 find(expected, contains=True, scroll=True)
                 back()
@@ -163,10 +163,10 @@ try:
             passed(f"timeline-{state}-{appearance}")
 
         tap("Legacy")
-        tap("Conversation overview")
+        tap("Conversation activity")
         find("Source links will appear when this overview is updated from saved messages.", scroll=True)
         assert not matches(tree(), "Read original messages")
-        tap("Close overview")
+        tap("Close activity")
         back()
         find("Overview preview")
         passed(f"legacy-{appearance}")

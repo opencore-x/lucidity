@@ -15,6 +15,6 @@ export interface ConversationOverviewSheetProps {
 
 export function overviewTimestamp(updatedAt: string): string {
   const date = new Date(updatedAt);
-  return Number.isNaN(date.valueOf()) ? 'AI summary' : `AI summary · Updated ${date.toLocaleString(undefined,
+  return Number.isNaN(date.valueOf()) ? 'Activity' : `Activity · Updated ${date.toLocaleString(undefined,
     { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
 }
