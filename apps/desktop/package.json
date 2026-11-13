@@ -1,6 +1,7 @@
 {
   "name": "@lucidity/desktop",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "version": "0.1.0",
   "description": "Lucidity Code desktop workbench for your paired computer.",
   "main": "dist-main/main.cjs",
@@ -16,7 +17,11 @@
     "test:sidebar": "node --import tsx scripts/sidebar-check.mjs",
     "test:personal": "node --import tsx scripts/personal-check.mjs",
     "test:keyboard": "node scripts/keyboard-check.mjs",
-    "package": "node scripts/package.mjs"
+    "package": "node scripts/package.mjs",
+    "package:installer": "node scripts/installer.mjs",
+    "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs",
+    "release:assemble": "node scripts/release-assets.mjs",
+    "test:installer-security": "node scripts/installer-security-check.mjs"
   },
   "devDependencies": {
     "@electron/get": "5.0.0",
@@ -29,6 +34,7 @@
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "electron": "^42.5.0",
+    "electron-builder": "26.18.0",
     "esbuild": "^0.28.1",
     "lucide-react": "^0.468.0",
     "monaco-editor": "0.55.1",
@@ -48,6 +54,7 @@
   "dependencies": {
     "@lexical/react": "0.53.0",
     "@lucidity/shared": "workspace:*",
+    "electron-updater": "6.8.11",
     "lexical": "0.53.0",
     "uuidv7": "^1.1.0",
     "ws": "^8.18.1",
