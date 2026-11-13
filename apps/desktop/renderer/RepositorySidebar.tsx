@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Plus, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 import { IconButton, Modal } from './ui';
 import { workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
 import { RepositoryAvatar } from './RepositoryAvatar';
+import { useWorkspaceMotion } from './useWorkspaceMotion';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -21,14 +22,27 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
   onNew: (workspace: Workspace) => void; onBrowse: () => void;
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
 }) {
+  const rows = useWorkspaceMotion(workspaces);
+  const motion = new Map(rows.map(row => [row.workspace.id, row.phase]));
+  const known = useRef<Set<string> | null>(workspaces.length ? new Set(workspaces.map(workspace => workspace.id)) : null);
+  useEffect(() => {
+    if (!known.current) {
+      if (workspaces.length) known.current = new Set(workspaces.map(workspace => workspace.id));
+      return;
+    }
+    const previous = known.current;
+    const addedRepositories = new Set(workspaces.filter(workspace => workspace.isolated && !previous.has(workspace.id)).map(repositoryId));
+    known.current = new Set(workspaces.map(workspace => workspace.id));
+    for (const repo of addedRepositories) if (collapsed[repo]) onToggle(repo);
+  }, [workspaces, collapsed, onToggle]);
   const groups = useMemo(() => {
     const repos = new Map<string, Workspace[]>();
-    for (const workspace of workspaces) {
+    for (const { workspace } of rows) {
       const id = repositoryId(workspace);
       repos.set(id, [...(repos.get(id) || []), workspace]);
     }
     return [...repos].filter(([, items]) => items.some(item => item.opened !== false || item.id === selected));
-  }, [workspaces, selected]);
+  }, [rows, selected]);
   const names = groups.map(([, items]) => repositoryName(items[0]));
   return <>
     <div className="repository-heading"><span>Repositories</span><div className="spacer" />
@@ -39,7 +53,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
         const name = repositoryName(items[0]);
         const duplicate = names.filter(value => value === name).length > 1;
         const main = items.find(item => !item.isolated) || items[0];
-        const hasWorktrees = items.some(item => item.isolated);
+        const hasWorktrees = items.some(item => item.isolated && motion.get(item.id) !== 'exit');
         const pending = creatingRepository === id || items.some(item => archiving.has(item.id));
         const expanded = !collapsed[id];
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
@@ -63,7 +77,9 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
           </div>
           {expanded && <div className="repository-worktrees">
             {[...items].sort((a, b) => Number(a.isolated) - Number(b.isolated)).map(item =>
-              <div key={item.id} className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}>
+              <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}`}
+                inert={motion.get(item.id) === 'exit'} aria-hidden={motion.get(item.id) === 'exit' ? true : undefined}>
+              <div className={`workspace-row ${item.id === selected ? 'selected' : ''} ${workspaceNeedsAttention(item) ? 'has-status' : ''} ${archiving.has(item.id) ? 'is-archiving' : ''}`} aria-busy={archiving.has(item.id)}>
                 <button className="workspace-select"
                   title={`${id} / ${worktreeName(item)}\n${item.branch}\n${workspaceStatusLabel[item.status]}`}
                   aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}`}
@@ -77,11 +93,11 @@ export function RepositorySidebar({ workspaces, selected, collapsed, creatingRep
                     ? <IconButton label={`Archive ${worktreeName(item)}`} disabled={!item.canArchive || pending}
                         title={archiving.has(item.id) ? 'Archiving worktree…' : !item.canArchive ? item.composerNotice || 'Connect and use on this device to archive.' : `Archive ${worktreeName(item)}`}
                         onClick={() => onArchive(item)}>
-                        {archiving.has(item.id) ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Archiving worktree…" /> : <Archive size={15} />}
+                        {archiving.has(item.id) ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Archiving worktree…" /> : <X size={15} />}
                       </IconButton>
                     : <IconButton label={`Close Main in ${name}`} title="Close Main in this sidebar. Saved work is kept." disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>}
                 </div>}
-              </div>)}
+              </div></div>)}
           </div>}
         </section>;
       })}

@@ -135,7 +135,9 @@ try {
   await click('.repository-group:first-child .repository-toggle');
   for (const [status, attention] of [['failed', true], ['running', false], ['idle', false]]) {
     activeAuroraWorkspace.status = status; publishAurora(auroraSnapshot);
-    await until(() => evaluate(`document.querySelector('.repository-group:first-child .repository-toggle')?.classList.contains('has-status') === ${attention}`));
+    await until(() => evaluate(`document.querySelector('.repository-group:first-child .repository-toggle')?.classList.contains('has-status') === ${attention}`)).catch(async error => {
+      console.error('Collapsed state', status, await evaluate(`document.querySelector('.workspace-list').innerHTML`)); throw error;
+    });
   }
   await click('.repository-group:first-child .repository-toggle');
   await click('.composer-editor');
@@ -234,7 +236,13 @@ try {
   rejectArchive = false;
   await click(archive); await until(() => !!finishArchive);
   await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.workspace-exit').length`), 0, 'pending archive keeps its row');
   finishArchive(); finishArchive = undefined;
+  await until(() => evaluate(`Boolean(document.querySelector('.workspace-exit'))`));
+  assert.equal(await evaluate(`document.querySelector('.workspace-exit').inert`), true);
+  await evaluate(`document.querySelector('.workspace-exit').getAnimations({subtree:true}).forEach(animation => { animation.pause(); animation.currentTime = 220; })`);
+  assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.workspace-exit .workspace-row')).transform`), 'none');
+  await writeFile(path.join(output, 'worktree-falling.png'), Buffer.from((await call('Page.captureScreenshot', {format:'png'})).data, 'base64'));
   await until(() => evaluate(`!document.querySelector(${JSON.stringify(archive)})`));
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), true);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
@@ -243,6 +251,21 @@ try {
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
   assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Worktree 2');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
+  await click('.repository-group:first-child .repository-toggle');
+  const activeBeforeAgent = workbench.snapshot.activeId;
+  workers.push({ ...workers[1], workerId: '01900000-0000-7000-8000-000000000099', title: 'Agent-created worktree' });
+  await workbench.refresh();
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Agent-created worktree"]'))`));
+  assert.equal(workbench.snapshot.activeId, activeBeforeAgent, 'agent creation does not steal selection');
+  assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Agent-created worktree"]').closest('.workspace-motion').classList.contains('workspace-enter')`), true);
+  await call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.workspace-enter .workspace-row')).animationName`), 'none');
+  workers.at(-1).state = 'archived';
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('[aria-label="Archive Agent-created worktree"]')`));
+  await call('Emulation.setEmulatedMedia', {features: []});
+  console.log('PASS: acknowledged archive falls out, agent creation expands the accordion without stealing focus, reduced motion stays still.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();
