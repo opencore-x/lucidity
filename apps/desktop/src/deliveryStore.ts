@@ -5,14 +5,24 @@ import { z } from 'zod';
 import { CodeRequestSchema } from '@lucidity/shared';
 import type { CredentialEncryption } from './auth.js';
 
-const DeliverySchema = z.object({
+const CodeDeliverySchema = z.object({
   identity: z.string(), workspaceId: z.string(), revision: z.string(),
   request: CodeRequestSchema, error: z.string().optional(),
 });
-export type Delivery = z.infer<typeof DeliverySchema>;
+export type Delivery = z.infer<typeof CodeDeliverySchema>;
+const ShellDeliverySchema = z.object({
+  version: z.literal(2), identity: z.string(), workspaceId: z.string(), revision: z.string(), error: z.string().optional(),
+  attempted: z.boolean(), createdAt: z.number(),
+  request: z.object({ kind: z.literal('shell'), id: z.uuidv7(), command: z.string().trim().min(1).max(10000),
+    repoId: z.string().min(1).max(1000), workerId: z.uuidv7().optional(), checkout: z.boolean().optional() }).strict(),
+}).strict().refine(item => item.request.workerId ? !item.request.checkout : item.request.checkout === true, 'Select one saved workspace');
+const DeliverySchema = z.union([CodeDeliverySchema, ShellDeliverySchema]);
+export type ShellDelivery = z.infer<typeof ShellDeliverySchema>;
+export type StoredDelivery = Delivery | ShellDelivery;
+export const isShellDelivery = (item: StoredDelivery): item is ShellDelivery => item.request.kind === 'shell';
 export interface DeliveryStore {
-  list(identity: string): Promise<Delivery[]>;
-  put(delivery: Delivery): Promise<void>;
+  list(identity: string): Promise<StoredDelivery[]>;
+  put(delivery: StoredDelivery): Promise<void>;
   remove(identity: string, id: string): Promise<void>;
 }
 
@@ -28,13 +38,13 @@ export class FileDeliveryStore implements DeliveryStore {
   private write<T>(action: () => Promise<T>): Promise<T> {
     const next = this.writing.catch(() => {}).then(action); this.writing = next; return next;
   }
-  async list(identity: string): Promise<Delivery[]> {
+  async list(identity: string): Promise<StoredDelivery[]> {
     await this.writing.catch(() => {});
     let names: string[];
     try { names = await readdir(this.folder(identity)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
     await this.unlocked();
-    const result: Delivery[] = [];
+    const result: StoredDelivery[] = [];
     for (const name of names.filter(name => name.endsWith('.enc')).sort()) {
       const delivery = DeliverySchema.parse(JSON.parse(await this.encryption.decrypt(await readFile(path.join(this.folder(identity), name)))));
       if (delivery.identity !== identity || name !== `${delivery.request.id}.enc`) throw new Error('Saved message identity does not match.');
@@ -42,11 +52,19 @@ export class FileDeliveryStore implements DeliveryStore {
     }
     return result;
   }
-  put(input: Delivery): Promise<void> {
+  put(input: StoredDelivery): Promise<void> {
     const delivery = DeliverySchema.parse(input);
     return this.write(async () => {
       await this.unlocked();
       const target = this.file(delivery.identity, delivery.request.id), temporary = `${target}.${randomUUID()}.tmp`;
+      if (isShellDelivery(delivery)) {
+        let previous: StoredDelivery | undefined;
+        try { previous = DeliverySchema.parse(JSON.parse(await this.encryption.decrypt(await readFile(target)))); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        if (previous && (!isShellDelivery(previous) || previous.identity !== delivery.identity || previous.workspaceId !== delivery.workspaceId ||
+          previous.revision !== delivery.revision || JSON.stringify(previous.request) !== JSON.stringify(delivery.request) ||
+          (previous.attempted && !delivery.attempted))) throw new Error('Saved command input and dispatch history cannot change.');
+      }
       const bytes = await this.encryption.encrypt(JSON.stringify(delivery));
       await mkdir(this.folder(delivery.identity), { recursive: true, mode: 0o700 });
       try {
@@ -61,8 +79,8 @@ export class FileDeliveryStore implements DeliveryStore {
 }
 
 export class MemoryDeliveryStore implements DeliveryStore {
-  private records = new Map<string, Delivery>();
+  private records = new Map<string, StoredDelivery>();
   async list(identity: string) { return structuredClone([...this.records.values()].filter(item => item.identity === identity)); }
-  async put(delivery: Delivery) { this.records.set(`${delivery.identity}:${delivery.request.id}`, structuredClone(delivery)); }
+  async put(delivery: StoredDelivery) { this.records.set(`${delivery.identity}:${delivery.request.id}`, structuredClone(delivery)); }
   async remove(identity: string, id: string) { this.records.delete(`${identity}:${id}`); }
 }

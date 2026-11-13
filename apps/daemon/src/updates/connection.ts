@@ -1,12 +1,14 @@
 import { WebSocket } from 'ws';
 import { UpdateClientReportSchema, UpdateConnectionReadySchema, UpdatePublishSchema,
-  updateControlUrl, type ComputerClient, type UpdatePublish } from '@lucidity/shared';
+  DoctorRelayRequestSchema, updateControlUrl, type DoctorRelayRequest, type ComputerClient, type UpdatePublish } from '@lucidity/shared';
 
 /** Owned by the supervisor, so a child daemon restart does not disconnect progress. */
 export function connectUpdateControl(options: {
   computerId: string;
   credentials: () => { apiUrl: string; apiKey: string };
   onClient: (client: ComputerClient) => void;
+  onBinding?: (binding: { accountId: string; computerId: string } | undefined) => void;
+  onDoctor?: (request: DoctorRelayRequest) => void;
   retryMs?: number;
 }) {
   let socket: WebSocket | undefined, ready = false, stopped = false;
@@ -27,7 +29,7 @@ export function connectUpdateControl(options: {
     try {
       const { apiUrl, apiKey } = options.credentials();
       if (!apiKey.startsWith('luc_')) throw new Error('Missing computer credential');
-      ws = new WebSocket(updateControlUrl(apiUrl, 'supervisor', options.computerId), {
+      ws = new WebSocket(updateControlUrl(apiUrl, 'supervisor', options.computerId, true), {
         headers: { Authorization: `Bearer ${apiKey}` }, handshakeTimeout: 10_000, maxPayload: 128 * 1024,
         followRedirects: false,
       });
@@ -45,8 +47,20 @@ export function connectUpdateControl(options: {
       alive();
       try {
         const frame = JSON.parse(raw.toString());
-        if (UpdateConnectionReadySchema.safeParse(frame).success) { ready = true; attempts = 0; send(); return; }
+        const connected = UpdateConnectionReadySchema.safeParse(frame);
+        if (connected.success) {
+          const { accountId, computerId } = connected.data;
+          if (computerId && computerId !== options.computerId) { ws.close(); return; }
+          // A credential rotation can bind this process to a different account.
+          // Never republish cached repair details across that boundary (or to an old relay).
+          if (latest?.doctor) latest = { ...latest, doctor: accountId && computerId
+            ? latest.doctor.filter(entry => entry.accountId === accountId && entry.computerId === computerId) : undefined };
+          options.onBinding?.(accountId && computerId ? { accountId, computerId } : undefined);
+          ready = true; attempts = 0; send(); return;
+        }
         if (!ready) return;
+        const repair = DoctorRelayRequestSchema.safeParse(frame);
+        if (repair.success) { options.onDoctor?.(repair.data); return; }
         const report = UpdateClientReportSchema.safeParse(frame);
         if (report.success) options.onClient({ deviceId: report.data.deviceId, releaseId: report.data.releaseId });
       } catch { /* Malformed or unsupported frames cannot trigger installation. */ }
@@ -54,6 +68,7 @@ export function connectUpdateControl(options: {
     ws.on('error', () => { /* close schedules reconnect without logging credentials. */ });
     ws.on('close', () => {
       if (socket !== ws) return;
+      options.onBinding?.(undefined);
       socket = undefined; ready = false; clearTimeout(watchdog); schedule();
     });
   };
@@ -62,6 +77,7 @@ export function connectUpdateControl(options: {
     publish(status: UpdatePublish) { latest = UpdatePublishSchema.parse(status); send(); },
     stop() {
       stopped = true; ready = false; clearTimeout(retry); clearTimeout(watchdog);
+      options.onBinding?.(undefined);
       const old = socket; socket = undefined; old?.terminate();
     },
   };

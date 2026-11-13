@@ -1,13 +1,13 @@
 import type { UpgradeWebSocket, WSContext } from 'hono/ws';
 import type { WebSocket } from 'ws';
-import { UpdateClientHelloSchema, UpdatePublishSchema, type UpdatePublish } from '@lucidity/shared';
+import { DoctorRequestSchema, UpdateClientHelloSchema, UpdatePublishSchema, type UpdatePublish } from '@lucidity/shared';
 import type { RoomAuthenticator } from './index.js';
 import { computerStore, type ComputerStore } from './computers.js';
 import { credentialEpoch, trackCredential } from './credentialSockets.js';
 
 type Socket = WSContext<WebSocket>;
-type Phone = { socket: Socket; deviceId: string; releaseId?: string };
-type Room = { supervisor?: Socket; computerId?: string; status?: UpdatePublish; phones: Set<Phone> };
+type Phone = { socket: Socket; deviceId: string; releaseId?: string; doctor: boolean };
+type Room = { supervisor?: Socket; doctorAvailable?: boolean; computerId?: string; status?: UpdatePublish; phones: Set<Phone> };
 const rooms = new Map<string, Room>();
 const live = new Map<WebSocket, boolean>();
 let accountEpoch = 0;
@@ -20,6 +20,8 @@ function push(room: Room, phone?: Phone) {
   for (const peer of phone ? [phone] : room.phones) send(peer.socket, {
     type: 'update_state', protocol: 1, connected: Boolean(room.supervisor),
     computerId: room.computerId ?? null, status: room.status?.status ?? null,
+    doctorAvailable: peer.doctor ? !!room.supervisor && !!room.doctorAvailable : undefined,
+    doctor: peer.doctor ? room.status?.doctor?.filter(entry => entry.deviceId === peer.deviceId && entry.releaseId === peer.releaseId) : undefined,
     device: room.status?.devices.find((device) => device.deviceId === peer.deviceId && device.releaseId === peer.releaseId) ?? null,
   });
 }
@@ -41,6 +43,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
     const user = await authenticate(context);
     const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
     const role = context.req.query('role'), deviceId = context.req.query('device');
+    const doctor = context.req.query('doctor') === '1';
     const valid = user && deviceId && /^[a-zA-Z0-9._-]{1,128}$/.test(deviceId) && context.req.query('protocol') === '1' &&
       (role === 'supervisor' ? key?.startsWith('luc_') : role === 'phone' && (!key?.startsWith('luc_') || key.startsWith('luc_pc_')));
     let paired = false;
@@ -73,13 +76,13 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
         }
         if (role === 'supervisor') {
           const previous = room.supervisor;
-          room.supervisor = socket; room.computerId = deviceId; delete room.status;
+          room.supervisor = socket; room.doctorAvailable = doctor; room.computerId = deviceId; delete room.status;
           previous?.close(4409, 'Updater reconnected');
-          send(socket, { type: 'update_connected', protocol: 1 });
+          send(socket, { type: 'update_connected', protocol: 1, ...(doctor ? { accountId: user.id, computerId: deviceId } : {}) });
           for (const peer of room.phones) report(room, peer);
           push(room);
         } else {
-          phone = { socket, deviceId }; room.phones.add(phone); push(room, phone);
+          phone = { socket, deviceId, doctor }; room.phones.add(phone); push(room, phone);
         }
       },
       onMessage(event, socket) {
@@ -94,9 +97,18 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
           if (frame?.t === 'ka') { send(socket, { t: 'kb' }); return; }
           if (role === 'supervisor') {
             const parsed = UpdatePublishSchema.safeParse(frame);
-            if (!parsed.success) { socket.close(4400, 'Invalid updater status'); return; }
+            if (!parsed.success || parsed.data.doctor?.some(entry => entry.accountId !== user!.id || entry.computerId !== room!.computerId)) { socket.close(4400, 'Invalid updater status'); return; }
             room.status = parsed.data; push(room);
           } else {
+            if (frame?.type === 'doctor_ensure') {
+              const request = DoctorRequestSchema.safeParse(frame);
+              if (!doctor || !request.success || !phone!.releaseId || request.data.computerId !== room.computerId) {
+                socket.close(4400, 'Invalid repair request'); return;
+              }
+              if (room.supervisor && room.doctorAvailable) send(room.supervisor, { ...request.data, accountId: user!.id,
+                deviceId: phone!.deviceId, releaseId: phone!.releaseId });
+              return;
+            }
             const parsed = UpdateClientHelloSchema.safeParse(frame);
             if (!parsed.success || (phone!.releaseId && phone!.releaseId !== parsed.data.releaseId)) {
               socket.close(4400, 'Invalid device release'); return;

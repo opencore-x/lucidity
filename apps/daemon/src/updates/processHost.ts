@@ -19,6 +19,8 @@ export class ProcessRuntimeHost implements RuntimeHost {
   private child?: ChildProcess;
   private token = '';
   private version = '';
+  private live?: { computerId: string; features: string[] };
+  get capabilities() { return this.ready ? this.live : undefined; }
   private state: 'stopped' | 'starting' | 'paused' | 'running' | 'draining' = 'stopped';
   private exited: Promise<void> = Promise.resolve();
   private pending = new Map<string, Pending>();
@@ -66,6 +68,7 @@ export class ProcessRuntimeHost implements RuntimeHost {
     await this.options.assertStopped();
     const runtime = await this.options.resolveRuntime(version);
     if (!isAbsolute(runtime.entry) || !isAbsolute(runtime.cwd)) throw new Error('Runtime paths must be absolute');
+    this.live = undefined;
     this.version = version;
     this.token = randomUUID();
     this.state = 'starting';
@@ -76,7 +79,7 @@ export class ProcessRuntimeHost implements RuntimeHost {
     try {
       child = fork(runtime.entry, [], { cwd: runtime.cwd, execPath: process.execPath,
         execArgv: this.options.execArgv ?? [], stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token } });
+        env: { ...process.env, ...runtime.env, LUCIDITY_SUPERVISOR_TOKEN: this.token, LUCIDITY_SUPERVISOR_CAPABILITIES: '1' } });
     } catch (error) {
       this.state = 'stopped';
       this.rejectPending(new Error('Could not launch daemon process', { cause: error }));
@@ -106,7 +109,8 @@ export class ProcessRuntimeHost implements RuntimeHost {
       if (reply.event === 'error') pending.reject(new Error(reply.message ?? 'Daemon process control failed'));
       else pending.resolve(reply);
     });
-    await ready;
+    const readiness = await ready;
+    if (readiness.computerId && readiness.features) this.live = { computerId: readiness.computerId, features: readiness.features };
     if (!this.child) throw new Error('Daemon exited after readiness');
     this.state = 'paused';
   }

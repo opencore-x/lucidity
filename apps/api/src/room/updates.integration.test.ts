@@ -31,9 +31,10 @@ before(async () => {
 });
 after(() => { closeUpdateConnections(true); server.close(); });
 function connect(t: TestContext, role: string, account: string = randomUUID(), device = role === 'supervisor' ? 'computer' : 'iphone',
-  key = role === 'supervisor' ? 'luc_pc_test' : 'phone-jwt', path = '/api/computer-updates', release?: string, takeover = false) {
+  key = role === 'supervisor' ? 'luc_pc_test' : 'phone-jwt', path = '/api/computer-updates', release?: string, takeover = false, doctor = false) {
   const url = new URL(path, `http://127.0.0.1:${port}`);
   url.protocol = 'ws:'; url.search = new URLSearchParams({ role, account, device, protocol: '1' }).toString();
+  if (doctor) url.searchParams.set('doctor', '1');
   if (release) url.searchParams.set('release', release);
   if (takeover) url.searchParams.set('takeover', '1');
   const socket = new WebSocket(url, { headers: key ? { Authorization: `Bearer ${key}` } : {} });
@@ -201,4 +202,28 @@ test('a desktop credential observes compatibility but cannot publish supervisor 
   const again = connect(t, 'phone', account, 'desktop', key); await again.open;
   disconnectCredential(createHash('sha256').update(key).digest('hex'));
   assert.equal((await again.closed)[0], 4401);
+});
+
+test('Doctor relay binds repair to authenticated account/build/computer and scopes progress', async t => {
+  const account = randomUUID(), supervisor = connect(t, 'supervisor', account, 'computer', 'luc_pc_test', '/api/computer-updates', undefined, false, true);
+  const phone = connect(t, 'phone', account, 'iphone', 'phone-jwt', '/api/computer-updates', undefined, false, true),
+    other = connect(t, 'phone', account, 'ipad', 'phone-jwt', '/api/computer-updates', undefined, false, true);
+  const legacy = connect(t, 'phone', account, 'legacy');
+  await Promise.all([supervisor.open, phone.open, other.open, legacy.open]);
+  phone.socket.send(JSON.stringify(hello)); other.socket.send(JSON.stringify(hello));
+  const request = { type: 'doctor_ensure', protocol: 1, id: '01900000-0000-7000-8000-000000000001', computerId: 'computer', capability: 'shell-commands' };
+  phone.socket.send(JSON.stringify(request));
+  await until(() => supervisor.inbox.some(frame => frame.type === 'doctor_ensure'));
+  const received = supervisor.inbox.find(frame => frame.type === 'doctor_ensure');
+  assert.deepEqual(received, { ...request, accountId: account, deviceId: 'iphone', releaseId: 'ios-v1' });
+  supervisor.socket.send(JSON.stringify({ ...status, doctor: [{ ...received, phase: 'waiting_for_work' }] }));
+  await until(() => phone.inbox.at(-1)?.doctor?.length === 1);
+  assert.deepEqual(other.inbox.at(-1).doctor, []);
+  assert.equal(phone.inbox.at(-1).doctorAvailable, true);
+  assert.equal('doctor' in legacy.inbox.at(-1), false);
+  assert.equal('doctorAvailable' in legacy.inbox.at(-1), false);
+  phone.socket.send(JSON.stringify({ ...request, accountId: 'forged', url: 'https://evil.example' }));
+  assert.equal((await phone.closed)[0], 4400);
+  other.socket.send(JSON.stringify({ ...request, computerId: 'wrong' }));
+  assert.equal((await other.closed)[0], 4400);
 });

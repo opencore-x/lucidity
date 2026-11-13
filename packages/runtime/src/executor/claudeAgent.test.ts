@@ -822,3 +822,16 @@ test('Claude reports automatic compaction and clears it on boundary or failure s
     { type: 'compaction', phase: 'start' }, { type: 'compaction', phase: 'end' },
   ]);
 });
+
+test('Claude execution confirmation uses SDK init model and leaves unreported effort unknown', async () => {
+  const reports: any[] = [];
+  const fake = (() => Object.assign((async function* () {
+    yield { type: 'system', subtype: 'init', session_id: 'fixture', model: 'reported-model' } as SDKMessage;
+    yield { type: 'result', subtype: 'success', result: 'Done', session_id: 'fixture', total_cost_usd: 0 } as SDKMessage;
+  })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as unknown as typeof query;
+  for await (const _ of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Do it', model: 'alias', effort: 'high', onExecutionSettings: r => reports.push(r) })) {}
+  assert.equal(reports[0].settings.model, null);
+  assert.equal(reports.at(-1).settings.model, 'reported-model');
+  assert.equal(reports.at(-1).settings.effort, null);
+  assert.equal(reports.at(-1).evidence, 'system-init');
+});

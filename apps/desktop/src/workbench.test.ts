@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
-import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
 import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
@@ -31,6 +34,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const requestDigests = new Map<string, string>();
   const preferences = new Map<string, WorkspaceModelPreferences>();
   const shellCommands: ShellCommand[] = [];
+  let shellHandler: ((op: any) => unknown) | undefined;
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
   let archiveError: string | undefined;
@@ -52,7 +56,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -153,8 +157,13 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       }
       if (request.kind === 'workspace-io') {
         const op = request.command.operation;
+        if (op.action.startsWith('shell') && shellHandler) { reply({ kind: 'workspace-io', result: shellHandler(op) }); return; }
         if (op.action === 'info') reply({ kind: 'workspace-io', result: { path: '/fixture/repo', runCommand } });
         else if (op.action === 'shellList') reply({ kind: 'workspace-io', result: shellCommands });
+        else if (op.action === 'shellReceipt') {
+          const saved = shellCommands.find(item => item.id === op.id);
+          reply({ kind: 'workspace-io', result: saved ? { state: 'recorded', id: op.id, revision: '0', command: saved } : { state: 'missing', id: op.id, revision: '0' } });
+        }
         else if (op.action === 'shellStart') {
           const command: ShellCommand = { id: op.id, command: op.command, output: 'first output', state: 'running', startedAt: Date.now(), truncated: false };
           shellCommands.push(command); reply({ kind: 'workspace-io', result: command });
@@ -197,17 +206,21 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       }
     });
   });
+  let ensureCapability: WorkbenchConnection['ensureCapability'];
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
   function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore) {
     const events: HostEvent[] = [];
     let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
-    const connection = { client, readLocal, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
+    const connection = { client, readLocal, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
     const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30 });
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    onShell: (callback: typeof shellHandler) => { shellHandler = callback; },
+    onDoctor: (callback: WorkbenchConnection['ensureCapability']) => { ensureCapability = callback; },
+    setShellSupport: (value: boolean) => { shellSupport = value; broadcast(presence(false)); },
     holdCreate: (callback: (release: () => void) => void) => { holdCreate = callback; },
     workspaceUpdate: (snapshot: WorkspaceSnapshot) => broadcast({ kind: 'workspace-update', computerId: computer, snapshot }),
     setProviderHealth: (provider: 'claude' | 'codex', health: ProviderHealth) => { providers[provider] = health; broadcast(presence(false)); },
@@ -1410,17 +1423,18 @@ test('a lost shell acknowledgement is reconciled from saved output without execu
     };
     await d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'git status' });
     assert.equal(f.shellCommands.length, 1);
-    assert.equal(d.current().messages.filter(message => message.shell).length, 1);
+    await until(() => d.current().messages.filter(message => message.shell).length === 1);
     assert.equal(f.requests.filter(request => request.kind === 'workspace-io' && (request.command as { operation: { action: string } }).operation.action === 'shellStart').length, 1);
   } finally { await f.close(); }
 });
 
-test('older computers reject shell commands without submitting them to the model', async () => {
+test('older computers retain shell intent and explain managed installation without submitting to a model', async () => {
   const f = await fixture();
   try {
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
-    await assert.rejects(d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'git status' }), /Update Lucidity/);
+    await d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'git status' });
+    assert.match(d.current().messages.find(message => message.delivery)?.delivery?.label ?? '', /managed Lucidity updater/);
     assert.equal(f.requests.some(request => request.kind === 'code'), false);
   } finally { await f.close(); }
 });
@@ -1622,4 +1636,170 @@ for (const difference of ['none', 'prompt', 'file bytes'] as const) test(`recove
       assert.equal(f.requests.filter(request => request.kind === 'code').length, 1, 'conflicting recovery is never replayed');
     }
   } finally { release?.(); await f.close(); }
+});
+
+test('Doctor serializes new command intent while durable persistence is pending', async () => {
+  const f = await fixture(true), store = new MemoryDeliveryStore();
+  let release: (() => void) | undefined;
+  try {
+    f.onDoctor(() => {});
+    const d = f.desktop('owner', undefined, () => true, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const put = store.put.bind(store);
+    store.put = async item => { await new Promise<void>(resolve => { release = resolve; }); await put(item); };
+    const first = d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'first' });
+    await until(() => !!release);
+    await assert.rejects(d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'second' }), /already waiting/);
+    release!(); await first;
+    const saved = await store.list(JSON.stringify(['owner', 'host-one']));
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0]!.request.kind, 'shell');
+    assert.equal(f.shellCommands.length, 0);
+  } finally { release?.(); await f.close(); }
+});
+
+test('Doctor preserves shell intent and pending chat across offline recovery and app restart, executing once', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true), store = new MemoryDeliveryStore();
+  try {
+    const repairs: string[] = [];
+    f.onDoctor(request => { repairs.push(request.id); });
+    const d = f.desktop('owner', undefined, () => true, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.holdAcceptance();
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this pending message' });
+    await d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'git status' });
+    assert.equal(repairs.length, 1);
+    const identity = JSON.stringify(['owner', 'host-one']);
+    assert.equal((await store.list(identity)).length, 2);
+    f.daemonOffline(); await until(() => d.client.presence?.daemonConnected === false);
+    assert.match(d.current().messages.find(message => message.text === '!git status')?.delivery?.label ?? '', /reconnect/);
+    d.workbench.close(); d.client.close();
+    const reopened = f.desktop('owner', undefined, () => true, store);
+    await until(() => !!reopened.current() && !reopened.current().historyLoading);
+    assert.equal(f.shellCommands.length, 0);
+    f.setShellSupport(true);
+    await until(() => f.shellCommands.length === 1);
+    assert.equal(f.shellCommands[0]!.id, repairs[0]);
+    await until(() => reopened.current().messages.some(message => !!message.shell));
+    assert.equal((await store.list(identity)).filter(item => item.request.kind === 'code').length, 1);
+    f.daemonOnline(); await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(f.shellCommands.length, 1);
+  } finally { await f.close(); }
+});
+
+test('Doctor never replays uncertain execution and isolates a saved command from another account/computer', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true), store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, () => true, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const original = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind === 'workspace-io' && input.command.operation.action === 'shellStart') throw new RoomRequestTimeoutError(input);
+      return original(input);
+    };
+    await d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'side effects' });
+    await until(() => d.current().messages.some(message => message.delivery?.label.includes('uncertain')));
+    const saved = await store.list(JSON.stringify(['owner', 'host-one']));
+    assert.equal(saved.length, 1);
+    d.workbench.close(); d.client.close();
+    const another = f.desktop('someone-else', undefined, () => true, store);
+    await until(() => !!another.current() && !another.current().historyLoading);
+    assert.equal(another.current().messages.some(message => message.text === '!side effects'), false);
+    f.switchComputer();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(f.shellCommands.length, 0);
+    assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 1);
+  } finally { await f.close(); }
+});
+
+for (const change of ['revision', 'worktree'] as const) test(`Doctor refuses a saved command after its ${change} changes`, async () => {
+  const f = await fixture(true), store = new MemoryDeliveryStore();
+  try {
+    f.onDoctor(() => {});
+    const d = f.desktop('owner', undefined, () => true, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('shellStart', { workspaceId: d.current().id, command: 'must not run' });
+    const identity = JSON.stringify(['owner', 'host-one']), saved = (await store.list(identity))[0]!;
+    d.workbench.close(); d.client.close();
+    await store.put(change === 'revision' ? { ...saved, revision: 'another-revision' } : { ...saved, request: { ...saved.request, workerId: uuidv7(), checkout: undefined } } as typeof saved);
+    f.setShellSupport(true);
+    const next = f.desktop('owner', undefined, () => true, store);
+    await until(() => !!next.current() && !next.current().historyLoading);
+    next.client.takeControl();
+    await until(() => next.current().messages.some(message => message.delivery?.label.includes('changed')));
+    assert.equal(f.shellCommands.length, 0);
+    assert.equal((await store.list(identity)).length, 1);
+  } finally { await f.close(); }
+});
+
+test('one submission crosses signed capability recovery and lost acknowledgement with one real shell side effect', { skip: process.platform === 'win32' }, async () => {
+  // Runtime imports avoid coupling the Electron compilation to daemon Node type baselines.
+  const daemon = (file: string) => import(new URL(`../../daemon/src/${file}.ts`, import.meta.url).href);
+  const [{ UpdateService }, { UpdateJournal }, { WorkAdmission }, { RuntimeStore }, { ShellCommands }] = await Promise.all([
+    daemon('updates/service'), daemon('updates/journal'), daemon('updates/admission'), daemon('runtimeStore'), daemon('editor/shellCommands'),
+  ]);
+  const root = await mkdtemp(join(tmpdir(), 'doctor-flow-')), f = await fixture(true);
+  const store = new MemoryDeliveryStore(), runtime = new RuntimeStore(join(root, 'runtime.sqlite'));
+  const admission = new WorkAdmission(); admission.resume();
+  const shell = new ShellCommands(runtime, admission);
+  const journal = new UpdateJournal(join(root, 'updates'), { version: '1.0.0', stateEpoch: 1, channel: 'stable' });
+  const key = generateKeyPairSync('ed25519'), now = Date.now();
+  const artifact = (version: string) => ({ version, stateEpoch: 1, updateProtocol: 1, nodeMinimum: '22.13.0', platforms: ['darwin-arm64'],
+    archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`, integrity: `sha512-${Buffer.alloc(64).toString('base64')}`, bytes: 100 });
+  const catalog = { schema: 2, channel: 'stable', sequence: 1, issuedAt: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 86400_000).toISOString(),
+    minimumVersion: '1.0.0', withdrawnVersions: [], distributionPaused: false, serverProtocols: [1], rollout: { percent: 100, salt: 'doctor' },
+    clients: [{ id: 'desktop', generation: 1, platform: 'macos', appVersion: '1.0.0', protocols: [1], minimumDaemon: '1.0.0', recommendedDaemon: '1.0.0', supported: true }],
+    daemons: ['1.0.0', '1.1.0'].map((version, i) => ({ artifact: artifact(version), clientProtocols: [1], serverProtocols: [1], features: i ? ['shell-commands', 'shell-receipts'] : ['ask'] })),
+  };
+  const payload = Buffer.from(JSON.stringify(catalog)), keys = { release: key.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
+  const signed = JSON.stringify({ keyId: 'release', payload: payload.toString('base64'), signature: sign(null, payload, key.privateKey).toString('base64') });
+  journal.acceptManifest(signed, keys, now);
+  let version = '1.0.0', activations = 0;
+  const host = { hasProcess: true, ready: true,
+    start: async (next: string) => { version = next; activations++; },
+    quiesce: async () => { await admission.pause(); },
+    stop: async () => { assert.equal(admission.activeCount, 0); assert.equal(admission.accepting, false); },
+    resume: async () => { admission.resume(); if (version === '1.1.0') f.setShellSupport(true); },
+  };
+  const service = new UpdateService({ journal, host, keys, now: () => now,
+    environment: () => ({ managed: true, platform: 'darwin-arm64', nodeVersion: '22.17.0', updateProtocol: 1, rolloutBucket: 0 }),
+    binding: () => ({ accountId: 'owner', computerId: 'host-one' }),
+    liveCapabilities: () => ({ computerId: 'host-one', features: version === '1.1.0' ? ['shell-commands', 'shell-receipts'] : [] }),
+    fetchCatalog: async () => signed, prepare: async () => {},
+  });
+  let finish: (() => void) | undefined = admission.enter();
+  const repairs: Promise<void>[] = [];
+  try {
+    f.onDoctor(request => { repairs.push(service.receiveDoctor({ ...request, accountId: 'owner', deviceId: 'device', releaseId: 'desktop' })); });
+    f.onShell(op => op.action === 'shellList' ? shell.list('workspace', '0') : op.action === 'shellReceipt'
+      ? shell.receipt('workspace', root, '0', op.id, op.command) : shell.start('workspace', root, '0', op.id, op.command));
+    const d = f.desktop('owner', undefined, () => true, store);
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const original = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      const result = await original(input);
+      if (input.kind === 'workspace-io' && input.command.operation.action === 'shellStart') throw new RoomRequestTimeoutError(input);
+      return result;
+    };
+    await d.workbench.call('shellStart', { workspaceId: d.current().id, command: "printf x >> once.txt" });
+    await until(() => service.doctorStates()[0]?.phase === 'waiting_for_work');
+    assert.equal(activations, 0);
+    assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 1);
+    finish!(); finish = undefined;
+    await Promise.all(repairs);
+    await until(() => d.current().messages.some(message => message.shell?.state === 'done'));
+    assert.equal(await readFile(join(root, 'once.txt'), 'utf8'), 'x');
+    assert.equal(activations, 1);
+    assert.equal(service.doctorStates()[0]?.phase, 'ready');
+    assert.equal((await store.list(JSON.stringify(['owner', 'host-one']))).length, 0);
+    assert.equal(f.requests.filter(request => request.kind === 'workspace-io' && (request.command as any).operation.action === 'shellStart').length, 1);
+  } finally {
+    finish?.(); await Promise.allSettled(repairs); await f.close(); shell.close(); runtime.close(); await service.stop(); journal.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -107,7 +107,7 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
     res.end(JSON.stringify(body.action === 'list'
       ? { currentAgentId: sourceId, nextRequestId: requestId, agents: [{ id: targetId, repoId: 'repo', title: 'Main checkout', provider: 'claude' }], coverage: 'Existing Code conversations', nextOffset: 10 }
       : { requestId: body.requestId, sourceId, targetId, status: body.action === 'send' ? 'queued' : 'done',
-          ...(body.action === 'read' ? { reply: 'Review result', nextOffset: 12000 } : {}), notice: 'Agent statement, not verified truth.' }));
+          ...(['read', 'await'].includes(body.action) ? { reply: 'Review result', nextOffset: 12000 } : {}), notice: 'Agent statement, not verified truth.' }));
   });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); port = (server.address() as any).port;
   t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
@@ -131,16 +131,26 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal(listed.structuredContent, undefined); assert.equal((listed.content as any[]).length, 1);
   const data = JSON.parse((listed.content as any)[0].text);
   assert.equal(data.agents[0].id, targetId); assert.equal(data.coverage, 'Existing Code conversations'); assert.equal(data.nextOffset, 10);
-  const input = { target_id: targetId, request_id: data.nextRequestId, message: 'Review this change.' };
+  const input = { target_id: targetId, request_id: data.nextRequestId, message: 'Review this change.',
+    context: { taskId: requestId, commentIds: [requestId], baseRevision: '1234567', constraints: ['Read only'], outcome: 'Findings',
+      sources: [{ href: 'lucidity://fixture/source', authority: 'original', coverage: 'Partial' }] } };
   for (let i = 0; i < 2; i++) {
     const response = await client.callTool({ name: 'send_agent_message', arguments: input });
     assert.equal(response.isError, undefined);
     assert.equal(JSON.parse((response.content as any)[0].text).status, 'queued');
   }
   assert.deepEqual(bodies[1], bodies[2], 'retry keeps the same request ID and sender');
+  assert.deepEqual(bodies[1].context, input.context);
   const read = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId } });
   const reply = JSON.parse((read.content as any)[0].text);
   assert.equal(reply.reply, 'Review result'); assert.equal(reply.requestId, requestId); assert.equal(reply.nextOffset, 12000);
+  const waited = await client.callTool({ name: 'await_agent_message', arguments: { request_id: requestId, timeout_ms: 50 } });
+  assert.equal(waited.structuredContent, undefined);
+  assert.equal((waited.content as any[]).length, 1);
+  assert.equal(JSON.parse((waited.content as any)[0].text).reply, 'Review result');
+  assert.equal(bodies.at(-1).action, 'await');
+  assert.equal(bodies.at(-1).timeoutMs, 50);
+  assert.equal((await client.callTool({ name: 'await_agent_message', arguments: { request_id: requestId, timeout_ms: 50001 } })).isError, true);
   const changed = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId, offset: 42 } });
   assert.equal(changed.isError, true); assert.doesNotMatch((changed.content as any)[0].text, /Review result/);
   const count = bodies.length;

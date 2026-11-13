@@ -1,4 +1,4 @@
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, stat, lstat } from 'node:fs/promises';
 import { join, resolve, win32 } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -32,7 +32,14 @@ export async function installUpdateService(configPath: string) {
     supervisorEntry: join(runtime.cwd, 'dist/updateService.js'), configPath: resolve(configPath), logs: LOGS_DIR, uid, userSid, systemRoot });
   const loaded = (command: ServiceCommand) => { try { execute(command); return true; } catch { return false; } };
   if (process.platform === 'darwin' && loaded({ command: 'launchctl', args: ['print', `gui/${uid}/my.lucidity.daemon`] }))
-    throw new Error('The existing Lucidity agent is loaded. Finish active work and uninstall that agent before installing the updater');
+    throw new Error('The existing Lucidity agent is loaded. Finish active work, stop its service, then use updates migrate.');
+  if (process.platform === 'darwin') {
+    const legacy = await lstat(join(homedir(), 'Library/LaunchAgents/my.lucidity.daemon.plist')).catch(error => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (legacy) throw new Error('A standalone service definition remains. Use updates migrate to preserve and transition it safely.');
+  }
   const running = plan.exists ?? (process.platform === 'darwin'
     ? { command: 'launchctl', args: ['print', `gui/${uid}/${UPDATE_SERVICE_LABEL}`] }
     : { command: 'systemctl', args: ['--user', 'is-active', '--quiet', UPDATE_SERVICE_UNIT] });

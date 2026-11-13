@@ -1,16 +1,18 @@
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
-import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema,
+import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
-import { MemoryDeliveryStore, type DeliveryStore, type Delivery } from './deliveryStore.js';
+import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
 export interface WorkbenchConnection {
   readonly view: ConnectionView;
   readonly client?: RoomClient;
+  ensureCapability?(request: DoctorRequest): void;
+  doctorProgress?(id: string): DoctorProgress | undefined;
   readLocal?(computerId: string, command: WorkspaceIOCommand): Promise<{ result: unknown } | undefined>;
   subscribe(listener: (event: RoomClientEvent) => void): () => void;
 }
@@ -45,7 +47,7 @@ export class RemoteWorkbench {
   private entries = new Map<string, Conversation>();
   private runOwners = new Map<string, Conversation>();
   private receipts = new Map<string, Receipt>();
-  private deliveries = new Map<string, Delivery>();
+  private deliveries = new Map<string, StoredDelivery>();
   private deliveryBusy = new Set<string>();
   private deliveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private deliveriesLoaded?: string;
@@ -105,7 +107,7 @@ export class RemoteWorkbench {
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
-        shellCommandsAvailable: this.shellAvailable,
+        shellCommandsAvailable: true,
         canStopShell: this.ready && control,
         queueStatusAvailable: this.connection.view.presence?.runtime?.features.includes('queue-status') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
@@ -184,6 +186,17 @@ export class RemoteWorkbench {
     const view = conversationView(entry.workspace.id, [...entry.runs.values()].filter(run => !this.deliveries.has(run.requestId)), entry.legacy, entry.workspace.provider);
     const computer = this.connection.view.presence?.computer?.name || 'your computer';
     for (const item of pending) {
+      if (isShellDelivery(item)) {
+        const progress = this.connection.doctorProgress?.(item.request.id);
+        const label = item.error || (!this.online ? `Waiting for ${computer} to reconnect` :
+          progress?.phase === 'waiting_for_work' ? 'Waiting for current work to finish…' :
+          progress?.phase === 'needs_action' ? this.doctorProblem(progress.problem) :
+          this.connection.view.presence?.readOnly !== false ? 'Use on this device to run this command' :
+          'Preparing your computer to run this command…');
+        view.messages.push({ id: `pending-shell:${item.request.id}`, role: 'notice', text: `!${item.request.command}`, at: item.createdAt,
+          delivery: { id: item.request.id, retryable: !!item.error, label } });
+        continue;
+      }
       const { request } = item;
       const message = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt,
         images: request.images, imageOnly: request.imageOnly, fileNames: request.files?.map(file => file.name),
@@ -212,32 +225,86 @@ export class RemoteWorkbench {
   }
   private async startShell(entry: Conversation, command: unknown): Promise<void> {
     this.requireControl(entry);
-    if (!this.ready || !entry.loaded) throw new Error('Wait for this conversation to reconnect.');
-    if (!this.shellAvailable) throw new Error('Update Lucidity on your paired computer to run !commands.');
+    if (!entry.loaded || !this.identity) throw new Error('Wait for this conversation to reconnect.');
+    if (this.sending.has(entry) || [...this.deliveries.values()].some(item => isShellDelivery(item) && item.workspaceId === entry.workspace.id))
+      throw new Error('A command is already waiting for this computer.');
     const op = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { action: 'shellStart', id: uuidv7(), command } }).operation;
     if (op.action !== 'shellStart') return;
-    if (this.sending.has(entry)) throw new Error('A command is already being sent.');
-    this.sending.add(entry);
+    const item: ShellDelivery = { version: 2, identity: this.identity, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
+      createdAt: Date.now(), attempted: false, request: { kind: 'shell', id: op.id, command: op.command, ...this.scope(entry) } };
+    this.sending.add(entry); this.publish();
     try {
-      // Finish a read started before this mutation so it cannot overwrite the receipt.
-      await entry.shellLoading;
-      this.requireControl(entry);
-      if (!this.ready || this.entries.get(entry.workspace.id) !== entry)
-        throw new Error('The connection changed. Reopen the conversation before running a command.');
-      let record: ShellCommand;
-      try { record = ShellCommandSchema.parse(await this.io(entry, op)); }
-      catch (error) {
-        // Reconcile a lost acknowledgement; never replay the command itself.
-        if (this.entries.get(entry.workspace.id) !== entry) throw error;
-        await this.readShell(entry).catch(() => {});
-        const saved = entry.shell?.find(item => item.id === op.id);
-        if (!saved) throw error;
-        record = saved;
+      await this.deliveryStore.put(item);
+      if (this.identity !== item.identity || this.entries.get(entry.workspace.id) !== entry || this.closed) return;
+      this.deliveries.set(item.request.id, item);
+    } finally { this.sending.delete(entry); this.publish(); }
+    await this.deliver(item);
+  }
+  private doctorProblem(problem: DoctorProgress['problem']) {
+    if (problem === 'unknown_client') return 'Update Lucidity Code on this device to continue. Your command is saved.';
+    if (problem === 'startup') return 'Your computer restored its previous version. Your command is saved for recovery.';
+    if (problem === 'verification') return 'The computer update could not be verified. Your command is saved.';
+    if (problem === 'live_capability') return 'Your computer could not confirm command support. Your command is saved.';
+    return 'No compatible published update is available yet. Your command is saved.';
+  }
+  private async deliverShell(item: ShellDelivery): Promise<void> {
+    const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
+    if (item.error || !entry || this.closed || this.deliveries.get(id) !== item) return;
+    if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
+    const current = () => !this.closed && epoch === this.epoch && this.identity === item.identity &&
+      this.deliveries.get(id) === item && this.entries.get(item.workspaceId) === entry;
+    this.deliveryBusy.add(id);
+    try {
+      const computerId = this.connection.view.presence?.computer?.id;
+      if (!this.online || !computerId) return;
+      const features = this.connection.view.presence?.runtime?.features ?? [];
+      if (!DOCTOR_SHELL_FEATURES.every(feature => features.includes(feature))) {
+        if (!this.connection.ensureCapability) { this.failDelivery(item, 'Install the managed Lucidity updater on your computer to continue. Your command is saved.'); return; }
+        try { this.connection.ensureCapability({ type: 'doctor_ensure', protocol: 1, id, computerId, capability: 'shell-commands' }); }
+        catch (error) { this.failDelivery(item, error instanceof Error ? error.message : 'Computer recovery needs attention. Your command is saved.'); }
+        return;
       }
-      if (this.entries.get(entry.workspace.id) !== entry) return;
-      entry.shell = [...(entry.shell ?? []).filter(item => item.id !== record.id), record];
+      if (!this.ready || !entry.loaded) return;
+      const scope: Pick<WorkspaceIOCommand, 'repoId' | 'workerId' | 'checkout'> = this.scope(entry), request = item.request;
+      if (scope.repoId !== request.repoId || scope.workerId !== request.workerId || scope.checkout !== request.checkout || entry.revision !== item.revision) {
+        this.failDelivery(item, 'This conversation or worktree changed. The saved command was not replayed.'); return;
+      }
+      const receipt = ShellReceiptSchema.parse(await this.io(entry, { action: 'shellReceipt', id, command: request.command, expectedRevision: item.revision }));
+      if (!current()) return;
+      if (receipt.id !== id || receipt.revision !== item.revision || receipt.state === 'conflict' || receipt.state === 'unavailable') {
+        this.failDelivery(item, 'Your computer could not verify this command. It was not replayed.'); return;
+      }
+      if (receipt.state === 'recorded') {
+        if (receipt.command.command !== request.command || receipt.command.id !== id) throw new Error('Command receipt mismatch');
+        entry.shell = [...(entry.shell ?? []).filter(record => record.id !== id), receipt.command];
+        this.confirmDelivery(id, true); return;
+      }
+      if (item.attempted) { this.failDelivery(item, 'The command outcome is uncertain. Check your computer before trying it again.'); return; }
+      this.requireControl(entry);
+      await entry.shellLoading;
+      if (!current()) return;
+      const attempted = { ...item, attempted: true };
+      await this.deliveryStore.put(attempted);
+      if (!current()) return;
+      this.deliveries.set(id, attempted);
+      // Persist before dispatch. A crash in this window stays uncertain, never replayed.
+      this.requireControl(entry);
+      if (!this.ready || !entry.loaded || entry.revision !== item.revision) { this.scheduleDelivery(attempted); return; }
+      try {
+        const record = ShellCommandSchema.parse(await this.io(entry, { action: 'shellStart', id, command: request.command, expectedRevision: item.revision }));
+        if (epoch !== this.epoch || this.deliveries.get(id) !== attempted || this.entries.get(item.workspaceId) !== entry) return;
+        if (record.id !== id || record.command !== request.command) throw new Error('Command receipt mismatch');
+        entry.shell = [...(entry.shell ?? []).filter(saved => saved.id !== id), record];
+        this.confirmDelivery(id, true);
+      } finally { this.scheduleDelivery(attempted); }
+    } catch {
+      // Reconnect always reconciles the exact receipt; it never creates a new ID.
+    } finally {
+      this.deliveryBusy.delete(id);
+      const pending = this.deliveries.get(id);
+      if (pending && epoch === this.epoch) this.scheduleDelivery(pending);
       this.publish();
-    } finally { this.sending.delete(entry); }
+    }
   }
   private hasDelivery(entry: Conversation) { return [...this.deliveries.values()].some(item => item.workspaceId === entry.workspace.id); }
   private async restoreDeliveries(): Promise<void> {
@@ -252,6 +319,7 @@ export class RemoteWorkbench {
       const entry = this.entries.get(item.workspaceId);
       if (!entry) continue;
       entry.workspace.opened = true;
+      if (isShellDelivery(item)) { this.scheduleDelivery(item); continue; }
       entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, frames: [], terminated: false,
         images: item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name), submittedWhileIdle: true });
       this.runOwners.set(item.request.id, entry);
@@ -259,7 +327,7 @@ export class RemoteWorkbench {
     }
     this.publish();
   }
-  private scheduleDelivery(item: Delivery) {
+  private scheduleDelivery(item: StoredDelivery) {
     const id = item.request.id;
     if (this.closed || item.error || this.deliveryTimers.has(id) || item.identity !== this.identity) return;
     const timer = setTimeout(() => {
@@ -272,7 +340,7 @@ export class RemoteWorkbench {
     const item = this.deliveries.get(id); if (!item) return;
     // Recovery IDs are shared across devices. A frame proves that some message
     // arrived, but only the saved request digest proves that this draft arrived.
-    if (item.request.recoveryOf && !verified) { this.scheduleDelivery(item); return; }
+    if (!isShellDelivery(item) && item.request.recoveryOf && !verified) { this.scheduleDelivery(item); return; }
     this.deliveries.delete(id); clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
     const entry = this.entries.get(item.workspaceId);
     if (entry) entry.providerChoice = undefined;
@@ -280,7 +348,7 @@ export class RemoteWorkbench {
     void this.deliveryStore.remove(item.identity, id).catch(() => {});
     this.publish();
   }
-  private failDelivery(item: Delivery, message: string) {
+  private failDelivery(item: StoredDelivery, message: string) {
     if (this.deliveries.get(item.request.id) !== item) return;
     const failed = { ...item, error: message };
     this.deliveries.set(item.request.id, failed);
@@ -288,7 +356,8 @@ export class RemoteWorkbench {
     void this.deliveryStore.put(failed).catch(() => {});
     this.publish();
   }
-  private async deliver(item: Delivery): Promise<void> {
+  private async deliver(item: StoredDelivery): Promise<void> {
+    if (isShellDelivery(item)) return this.deliverShell(item);
     const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
     if (item.error || !entry || this.closed || this.deliveries.get(id) !== item) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }

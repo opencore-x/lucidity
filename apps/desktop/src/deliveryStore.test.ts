@@ -41,3 +41,26 @@ test('encryption failure cannot replace a saved message', async () => {
     assert.deepEqual(await store.list(record.identity), [record]);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test('versioned shell outbox preserves scope and dispatch uncertainty alongside legacy code drafts', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'desktop-shell-outbox-'));
+  try {
+    const { isShellDelivery } = await import('./deliveryStore.js');
+    const first = new FileDeliveryStore(directory, encryption);
+    const shell = { version: 2 as const, identity: 'account:computer', workspaceId: 'main', revision: 'rev',
+      attempted: true, createdAt: 1, request: { kind: 'shell' as const, id: uuidv7(), repoId: 'repo', checkout: true, command: 'private command' } };
+    await first.put(shell);
+    const reopened = new FileDeliveryStore(directory, encryption), saved = await reopened.list(shell.identity);
+    assert.deepEqual(saved, [shell]); assert.equal(isShellDelivery(saved[0]!), true);
+    assert.deepEqual(await reopened.list('another:computer'), []);
+    await assert.rejects(reopened.put({ ...shell, attempted: false }), /cannot change/);
+    await assert.rejects(reopened.put({ ...shell, request: { ...shell.request, command: 'changed command' } }), /cannot change/);
+    await assert.rejects(reopened.put({ ...shell, revision: 'another' }), /cannot change/);
+    const [folder] = await readdir(path.join(directory, 'outbox'));
+    const file = path.join(directory, 'outbox', folder!, `${shell.request.id}.enc`);
+    assert.equal((await readFile(file, 'utf8')).includes('private command'), false);
+    const locked = new FileDeliveryStore(directory, { ...encryption, available: async () => false });
+    await assert.rejects(locked.put({ ...shell, attempted: false }), /Unlock/);
+    assert.deepEqual(await reopened.list(shell.identity), [shell]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

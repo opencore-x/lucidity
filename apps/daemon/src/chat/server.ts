@@ -119,11 +119,13 @@ export function createChatServer(deps: ChatServerDeps): Server {
       if (!deps.agents) { res.writeHead(503); res.end(JSON.stringify({ error: 'Agent messaging is unavailable on this computer.' })); return; }
       try {
         const input = JSON.parse(await readBody(req));
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
         const execute = () => {
           if (owner !== account()) throw new Error('The account changed. Reconnect before sending.');
-          return deps.agents!.command(input);
+          return deps.agents!.command(input, controller.signal);
         };
-        const result = deps.admission ? await deps.admission.run(execute) : await execute();
+        const result = deps.admission && input.action === 'send' ? await deps.admission.run(execute) : await execute();
         if (owner !== account()) throw new Error('The account changed. Reconnect before reading the reply.');
         res.writeHead(200); res.end(JSON.stringify(result));
       } catch (error) {

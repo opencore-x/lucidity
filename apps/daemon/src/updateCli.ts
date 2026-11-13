@@ -3,12 +3,13 @@ import { join, resolve } from 'node:path';
 import { DaemonUpdateStatusSchema } from '@lucidity/shared';
 import { readUpdateBootstrap } from './updates/bootstrapConfig.js';
 import { prepareUpdateBootstrap } from './updates/bootstrap.js';
+import { migrateUpdateService } from './updates/migrateService.js';
 import { installUpdateService } from './updates/installService.js';
 
 export async function runUpdateCli(args: string[]) {
   const [command, input, ...extra] = args;
-  if (!input || extra.length || !['prepare', 'setup', 'install', 'run', 'status'].includes(command ?? ''))
-    throw new Error('Usage: lucidity updates prepare|setup|install|run|status /absolute/path/to/bootstrap.json');
+  if (!input || extra.length || !['prepare', 'setup', 'install', 'migrate', 'run', 'status'].includes(command ?? ''))
+    throw new Error('Usage: lucidity updates prepare|setup|install|migrate|run|status /absolute/path/to/bootstrap.json');
   const path = resolve(input), config = readUpdateBootstrap(path);
   if (command === 'status') {
     const status = DaemonUpdateStatusSchema.parse(JSON.parse(readFileSync(join(config.directory, 'status.json'), 'utf8')));
@@ -25,6 +26,8 @@ export async function runUpdateCli(args: string[]) {
   } else if (command === 'prepare') {
     const prepared = await prepareUpdateBootstrap(config);
     console.log(`Prepared ${config.release.version}. No service was started.\nConfiguration: ${prepared.configPath}`);
+  } else if (command === 'migrate') {
+    console.log(`Standalone migration: ${await migrateUpdateService(path)}`);
   } else if (command === 'install') {
     console.log(`Updater service installed: ${await installUpdateService(path)}`);
   } else {

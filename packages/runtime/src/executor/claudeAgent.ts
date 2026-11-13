@@ -405,6 +405,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       else session = new ClaudeSession(this.options.query ?? query, options, fingerprint, input, owner.controller.signal);
       active = session.query;
       requireClaudeSubscription(await active.accountInfo());
+      input.onExecutionSettings?.({ stage: 'runtime-confirmed', evidence: 'authenticated-provider-query',
+        settings: { provider: 'claude', model: null, effort: null,
+          provenance: { provider: 'provider-response', model: 'not-reported', effort: 'not-reported' } } });
       owner.check();
       input.onRecovery?.({ ...(session.pid ? { pid: session.pid } : {}),
         ...(session.sessionId ? { sessionId: session.sessionId } : {}), inspectionDisabled: !!command });
@@ -446,6 +449,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         if (grace) { clearTimeout(grace); grace = undefined; }
         if (event.type === 'system' && event.subtype === 'init') {
           session.sessionId = event.session_id;
+          input.onExecutionSettings?.({ stage: 'runtime-confirmed', sessionId: event.session_id, evidence: 'system-init',
+            settings: { provider: 'claude', model: event.model ?? null, effort: null,
+              provenance: { provider: 'provider-response', model: event.model ? 'provider-response' : 'not-reported', effort: 'not-reported' } } });
           input.onRecovery?.({ sessionId: event.session_id });
           yield { type: 'session', sessionId: event.session_id };
         }

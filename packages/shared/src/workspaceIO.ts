@@ -30,7 +30,8 @@ export const WorkspaceIOCommandSchema = z.object({
     z.object({ action: z.literal('terminalRestart'), ...dimensions }),
     z.object({ action: z.literal('run') }),
     z.object({ action: z.literal('stopRun') }),
-    z.object({ action: z.literal('shellStart'), id: z.uuidv7(), command: z.string().trim().min(1).max(10000) }),
+    z.object({ action: z.literal('shellStart'), id: z.uuidv7(), command: z.string().trim().min(1).max(10000), expectedRevision: z.string().max(128).optional() }),
+    z.object({ action: z.literal('shellReceipt'), id: z.uuidv7(), command: z.string().trim().min(1).max(10000), expectedRevision: z.string().max(128) }),
     z.object({ action: z.literal('shellList') }),
     z.object({ action: z.literal('shellStop'), id: z.uuidv7() }),
   ]),
@@ -38,7 +39,7 @@ export const WorkspaceIOCommandSchema = z.object({
   'Select a registered worktree or Main checkout.');
 export type WorkspaceIOCommand = z.infer<typeof WorkspaceIOCommandSchema>;
 export type WorkspaceIOOperation = WorkspaceIOCommand['operation'];
-export const WORKSPACE_IO_READ_ACTIONS: ReadonlySet<string> = new Set(['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead', 'shellList']);
+export const WORKSPACE_IO_READ_ACTIONS: ReadonlySet<string> = new Set(['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead', 'shellList', 'shellReceipt']);
 export const ShellCommandSchema = z.object({
   id: z.uuidv7(), command: z.string(), output: z.string(),
   state: z.enum(['running', 'stopping', 'done', 'failed', 'cancelled', 'interrupted']),
@@ -46,6 +47,12 @@ export const ShellCommandSchema = z.object({
   truncated: z.boolean(),
 });
 export type ShellCommand = z.infer<typeof ShellCommandSchema>;
+export const ShellReceiptSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('missing'), id: z.uuidv7(), revision: z.string() }),
+  z.object({ state: z.literal('recorded'), id: z.uuidv7(), revision: z.string(), command: ShellCommandSchema }),
+  z.object({ state: z.enum(['conflict', 'unavailable']), id: z.uuidv7(), revision: z.string() }),
+]);
+export type ShellReceipt = z.infer<typeof ShellReceiptSchema>;
 export interface ImagePreview { path: string; dataUrl: string; }
 export interface TerminalOutput {
   output: string; running: boolean; exitCode?: number;

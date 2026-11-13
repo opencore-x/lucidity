@@ -489,6 +489,12 @@ async function main(): Promise<void> {
     account: () => recall.binding(),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
+    executionSettings: target => {
+      const request = { ...target, id: '', prompt: '' };
+      const resume = workspaces.resume(request);
+      return executor.executionSettings({ userPrompt: '', resume,
+        modelPreferences: workspaces.modelPreferences({ ...request, resume }, config.codeProvider ?? 'claude') });
+    },
   });
   const chatServer = createChatServer({
     agents,
@@ -548,7 +554,7 @@ async function main(): Promise<void> {
     recallService: recall,
     recall: query => recallContext(recall, query),
     admission,
-    updateReadiness: managed ? { version: managedVersion!, changed: (ready) => managed.relayChanged(ready) } : undefined,
+    updateReadiness: managed ? { version: managedVersion!, changed: (ready, capabilities) => managed.relayChanged(ready, capabilities) } : undefined,
     videos,
     files,
     speech,
@@ -594,6 +600,7 @@ async function main(): Promise<void> {
             agents.validate({ ...request, kind: 'code' });
             return runCodeTurn(request, {
               agentSourceId: () => agents.sourceFor(request),
+              onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
               recall: (query, repoId) => recallContext(recall, query, repoId),
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
@@ -608,8 +615,7 @@ async function main(): Promise<void> {
                 controls.request(request.id, approval, ctx.signal, ctx.send, null),
               send: ctx.send,
               signal: ctx.signal,
-              model: config.codeModel,
-              effort: config.codeEffort,
+              // ProviderRouter resolves live coding defaults and records their provenance.
               modelPreferences: workspaces.modelPreferences(request, config.codeProvider ?? 'claude'),
               allowInPlace: config.allowInPlace,
             });
