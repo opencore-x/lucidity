@@ -1019,6 +1019,7 @@ test('title suggestions use the current coding turn without appearing in chat or
     assert.equal(frames.find(frame => frame.type === 'code_result')?.summary, 'Fixed.');
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'Main work', mode: 'in-place' }, { ...deps, allowInPlace: true });
     assert.doesNotMatch(executor.calls[1]!.userPrompt, /quietly call suggest_worktree_title/);
-    assert.equal(JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, '');
+    assert.equal(executor.calls[1]!.mcp!.configPath, configPath, 'Main reuses the unscoped config');
+    assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, undefined, 'the worker scope never mutates the base config');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });

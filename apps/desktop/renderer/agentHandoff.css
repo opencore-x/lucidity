@@ -1,0 +1,12 @@
+.message.user.agent-handoff,
+.queue-message.agent-handoff {
+  border: 1px solid #c7a33e;
+}
+.agent-handoff-label {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}

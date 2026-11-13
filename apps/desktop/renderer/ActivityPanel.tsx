@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
-import type { ConversationOverviewState } from '@lucidity/shared';
+import { activityRecoveryView, type ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
-import { api, errorText } from './api';
+import { api } from './api';
 import { InlineNotice } from './InlineNotice';
 
 export function ActivityPanel({ workspace, enabled = true, onReady }: { workspace: Workspace; enabled?: boolean; onReady?: () => void }) {
@@ -26,8 +26,9 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
         const next = await api.request('conversationOverview', { workspaceId: workspace.id, retry: retryGeneration });
         if (stale) return;
         setState(next); setError('');
-        if (next.status === 'updating') timer = setTimeout(refresh, 3000);
-      } catch (cause) { if (!stale) setError(errorText(cause)); }
+        const delay = activityRecoveryView(next).refreshAfter;
+        if (delay !== false) timer = setTimeout(refresh, delay);
+      } catch { if (!stale) setError('Couldn’t read Activity. Check your computer connection.'); }
       finally { inFlight = false; if (!stale) setLoading(false); }
     };
     void refresh();
@@ -37,12 +38,13 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
   }, [workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled]);
   const overview = state?.overview;
   useEffect(() => { if (overview) onReady?.(); }, [overview, onReady]);
-  const notice = error || (state?.status === 'error' ? 'Couldn’t update the summary. Try again when your AI provider is available.' : '');
+  const recovery = activityRecoveryView(state);
+  const notice = error || recovery.notice;
   const busy = loading || state?.status === 'updating';
   return <section className="activity-panel" aria-label="Conversation activity">
     {!notice && busy && <div className="activity-status" role="status">{overview ? 'Updating…' : 'Creating…'}</div>}
-    {notice && <InlineNotice className="activity-notice" text={notice} actions={<button disabled={loading}
-      onClick={() => { retry.current = true; setAttempt(value => value + 1); }}>Try again</button>} />}
+    {notice && <InlineNotice className="activity-notice" text={notice} actions={(error || recovery.canRetry) ? <button disabled={loading}
+      onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} />}
     {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}
     {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>

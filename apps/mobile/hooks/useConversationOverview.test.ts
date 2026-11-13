@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 import * as React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import * as ReactQuery from '@tanstack/react-query';
-import { ConversationOverviewStateSchema, type ConversationOverviewState } from '@lucidity/shared';
+import { activityRecoveryView, ConversationOverviewStateSchema, type ConversationOverviewState } from '@lucidity/shared';
 import ts from 'typescript';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,7 +26,7 @@ async function setup(t: TestContext) {
       options = value;
       return ReactQuery.useQuery(value);
     } },
-    '@lucidity/shared': { ConversationOverviewStateSchema },
+    '@lucidity/shared': { ConversationOverviewStateSchema, activityRecoveryView },
     '@/lib/roomClient': { getSharedRoomClient: () => ({ workspaces: (request: { retry: boolean }) => {
       requests.push(request);
       return new Promise<{ overviewState: ConversationOverviewState }>((yes, no) => { resolve = yes; reject = no; });
@@ -48,7 +48,7 @@ async function setup(t: TestContext) {
   let root!: ReactTestRenderer;
   await act(async () => { root = create(React.createElement(ReactQuery.QueryClientProvider, { client }, React.createElement(Probe))); });
   t.after(async () => { await act(async () => root.unmount()); client.clear(); });
-  const flush = () => new Promise(done => setTimeout(done, 10));
+  const flush = () => new Promise<void>(done => setTimeout(done, 10));
   return {
     requests,
     result: () => result,
@@ -58,6 +58,14 @@ async function setup(t: TestContext) {
     },
     finish: async (state: ConversationOverviewState | Error) => {
       await act(async () => { if (state instanceof Error) reject(state); else resolve({ overviewState: state }); await flush(); });
+      // React Query notifies on a later timer; wait for the rendered snapshot, not a fixed 10ms assumption.
+      for (let n = 0; n < 100; n++) {
+        const query = client.getQueryCache().find<ConversationOverviewState>({ queryKey: options.queryKey })!;
+        if (query.state.fetchStatus === 'idle' && (state instanceof Error
+          ? result.notice?.startsWith('Couldn’t read') : result.data === query.state.data)) return;
+        await act(flush);
+      }
+      assert.fail('Overview hook did not render the settled query');
     },
     retry: async () => { await act(async () => { result.retry?.(); result.retry?.(); await flush(); }); },
     backgroundRead: async () => { await act(async () => { void client.refetchQueries(); await flush(); }); },
@@ -88,6 +96,7 @@ test('a failed generation keeps Try again visible during reads and stops interva
   await sheet.backgroundRead();
   assert.equal(sheet.requests[3]?.retry, false, 'progress reads do not regenerate the summary');
   await sheet.finish({ status: 'ready' });
+  assert.equal(sheet.interval(), false);
 });
 
 test('a connection failure stops polling and remains retryable after another failed attempt', async t => {
@@ -98,9 +107,46 @@ test('a connection failure stops polling and remains retryable after another fai
   assert.equal(typeof sheet.result().retry, 'function');
   await sheet.retry();
   assert.equal(sheet.requests.length, 2);
-  assert.equal(sheet.requests[1]?.retry, true);
+  assert.equal(sheet.requests[1]?.retry, false, 'reconnecting does not authorize generation retries');
   await sheet.finish(new Error('Still disconnected'));
   assert.ok(sheet.result().notice);
   assert.equal(sheet.interval(), false);
   assert.equal(typeof sheet.result().retry, 'function');
+});
+
+const recovery = { id: 'repair', problem: 'source_validation' as const, phase: 'waiting' as const, attempts: 1,
+  updatedAt: '2026-11-13T00:00:00Z', nextAttemptAt: '2026-11-13T00:00:15Z', retryAfter: '2026-11-13T00:01:00Z' };
+const overview = { title: 'Saved Activity', summary: 'You chose a design.', updatedAt: '2026-11-13T00:00:00Z',
+  topics: [{ title: 'Design', summary: 'Your choice.', decisions: [] }] };
+
+test('Doctor progress preserves the summary, hides manual retry and never authorizes inference from reads', async t => {
+  const sheet = await setup(t);
+  await sheet.finish({ status: 'error', overview, recovery });
+  assert.deepEqual(sheet.result().data?.overview, overview);
+  assert.match(sheet.result().notice!, /Doctor/);
+  assert.doesNotMatch(sheet.result().notice!, /provider/);
+  assert.equal(sheet.result().retry, undefined);
+  assert.equal(sheet.interval(), 3000);
+  await sheet.backgroundRead();
+  assert.equal(sheet.requests[1]?.retry, false);
+  await sheet.finish({ status: 'updating', overview, recovery: { ...recovery, phase: 'retrying' } });
+  assert.equal(sheet.result().retry, undefined);
+  assert.deepEqual(sheet.result().data?.overview, overview);
+  await sheet.backgroundRead();
+  await sheet.finish({ status: 'ready', overview });
+  assert.equal(sheet.result().notice, undefined);
+  assert.equal(sheet.interval(), false);
+  assert.equal(sheet.requests.filter(request => request.retry).length, 0);
+});
+
+test('Doctor auth pause exposes the real next action and a single explicit retry', async t => {
+  const sheet = await setup(t);
+  await sheet.finish({ status: 'error', overview, recovery: { ...recovery, problem: 'provider_auth', phase: 'needs_action' } });
+  assert.match(sheet.result().notice!, /Sign in/);
+  assert.equal(sheet.interval(), false);
+  await sheet.retry();
+  assert.equal(sheet.requests.length, 2);
+  assert.equal(sheet.requests[1]?.retry, true);
+  await sheet.finish({ status: 'updating', overview, recovery: { ...recovery, phase: 'retrying' } });
+  assert.equal(sheet.result().retry, undefined);
 });

@@ -83,6 +83,10 @@ export class WorkspaceRegistry {
         { ...creation, state: 'failed', message: 'The computer restarted during creation. Inspect the worktree before retrying setup.' });
     }
     for (const worker of workers) this.nameWorktree(worker.workerId);
+    this.overviews?.restore(scope => {
+      if (scope.workerId && this.store.get<SavedWorker>('workers', scope.workerId)?.state !== 'ready') return undefined;
+      return this.overviewHistory(scope);
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -329,7 +333,8 @@ export class WorkspaceRegistry {
 
   overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
     const { key, entries } = this.overviewHistory(command);
-    return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry) ?? { status: 'error' } };
+    return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry,
+      { repoId: command.repoId!, workerId: command.workerId }) ?? { status: 'error' } };
   }
 
   private overviewSource(command: WorkspaceCommand): WorkspaceSnapshot {
@@ -757,6 +762,8 @@ export class WorkspaceRegistry {
 
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
+      ...(request.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
+        ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message } } : {}),
       ...imageMetadata(request.kind === 'code' ? request : undefined),
       ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})

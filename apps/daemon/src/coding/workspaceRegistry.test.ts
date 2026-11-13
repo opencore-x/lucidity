@@ -31,6 +31,28 @@ function fixture() {
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
 
+test('history carries agent attribution without classifying human text as a handoff', async () => {
+  const f = fixture();
+  try {
+    const base = { kind: 'code' as const, mode: 'in-place' as const, repoId: 'repo', stream: true,
+      prompt: 'Agent message from "Main" in "repo". Canonical execution instructions.' };
+    const agentMessage = { sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Review the change.',
+      dispatch: { at: '2026-11-13', source: { title: 'Main checkout', conversationId: 'source' },
+        target: { title: 'Worker', conversationId: 'target', revision: 'revision' }, resolved: null } };
+    const agentId = uuidv7(), oldId = uuidv7(), humanId = uuidv7();
+    f.store.accept({ ...base, id: agentId, senderKind: 'agent', agentMessage });
+    f.store.accept({ ...base, id: oldId, senderKind: 'agent', agentMessage: { ...agentMessage, dispatch: undefined } });
+    f.store.accept({ ...base, id: humanId, senderKind: 'human' });
+    const runs = (await f.registry.command({ action: 'history', repoId: 'repo', checkout: true })).runs!;
+    assert.deepEqual(runs.find(run => run.requestId === agentId)?.agentHandoff,
+      { sender: 'Main checkout', message: 'Review the change.' });
+    assert.equal(runs.find(run => run.requestId === oldId)?.agentHandoff?.sender, 'Another agent');
+    assert.equal(runs.find(run => run.requestId === humanId)?.agentHandoff, undefined);
+    assert.equal(runs.find(run => run.requestId === agentId)?.prompt, base.prompt);
+    assert.equal(f.store.command(agentId)?.kind, 'code');
+  } finally { f.close(); }
+});
+
 test('descriptive worktrees retain distinct compact names across restart and legacy migration', async () => {
   const f = fixture();
   try {

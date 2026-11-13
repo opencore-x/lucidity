@@ -78,7 +78,10 @@ export class WorkspaceTerminals {
       if (!idle) throw new Error('Sixteen terminals are active. Exit one before starting another.');
       this.entries.delete(idle[0]);
     }
-    const shell = this.options.shell ?? (process.platform === 'win32' ? 'powershell.exe' : process.env.SHELL || '/bin/sh');
+    // node-pty 1.1.0 omits the final PATH component when resolving Windows shells.
+    const shell = this.options.shell ?? (process.platform === 'win32'
+      ? path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
+      : process.env.SHELL || '/bin/sh');
     const args = process.platform === 'win32' ? command ? ['-NoProfile', '-Command', command] : ['-NoProfile']
       : command ? ['-l', '-c', command] : ['-l'];
     const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));

@@ -214,3 +214,17 @@ test('attachment filenames survive live, reloaded and steering messages without 
   const steering = conversationView('workspace', [{ ...saved, steering: [{ id: second, prompt: 'Look', imageCount: 1, imageNames: ['Correction.png'] }] }]);
   assert.equal(steering.messages.find(message => message.id === `${second}:user`)?.images?.[0].name, 'Correction.png');
 });
+
+
+test('handoff attribution survives queue, execution and history reload without relabeling human text', () => {
+  const agentHandoff = { sender: 'Main checkout', message: 'Review the change.' };
+  const run = { requestId: 'handoff', prompt: 'Canonical execution instructions', agentHandoff, terminated: false, frames: [] as Record<string, unknown>[] };
+  assert.deepEqual(conversationView('worker', [run]).queue[0]?.agentHandoff, agentHandoff);
+  for (const type of ['delta', 'done', 'error', 'cancelled']) {
+    const view = conversationView('worker', [{ ...run, terminated: type !== 'delta', frames: [{ seq: 1, type, text: 'Reply' }] }]);
+    assert.deepEqual(view.messages[0]?.agentHandoff, agentHandoff);
+    assert.equal(view.messages[0]?.text, agentHandoff.message);
+  }
+  const human = conversationView('worker', [{ ...run, agentHandoff: undefined, prompt: 'Agent message from Main', terminated: true }]);
+  assert.equal(human.messages[0]?.agentHandoff, undefined);
+});

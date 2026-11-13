@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { ActivityRecoverySchema } from './activityRecovery.js';
 import { EFFORT_LEVELS } from './constants.js';
+import { AgentHandoffSchema } from './agentMessages.js';
 
 export const SavedChatMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'lucid', 'notice']), text: z.string(),
@@ -68,6 +70,7 @@ export type ConversationOverview = z.infer<typeof ConversationOverviewSchema>;
 export const ConversationOverviewStateSchema = z.object({
   status: z.enum(['empty', 'updating', 'ready', 'error']),
   overview: ConversationOverviewSchema.optional(),
+  recovery: ActivityRecoverySchema.optional(),
 });
 export type ConversationOverviewState = z.infer<typeof ConversationOverviewStateSchema>;
 
@@ -134,6 +137,7 @@ export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  agentHandoff: AgentHandoffSchema.optional(),
   fileNames: z.array(z.string().min(1).max(180)).max(6).optional(),
   imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
   imageNames: z.array(z.string().min(1).max(255).nullable()).max(6).optional(),

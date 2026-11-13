@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+/** Display attribution only. The execution prompt and its scope stay on the daemon. */
+export const AgentHandoffSchema = z.object({ sender: z.string(), message: z.string() });
+export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
+
 const agentId = z.string().regex(/^[a-f0-9]{64}$/);
 /** Sender-supplied navigation and scope, never authority to perform new actions. */
 export const AgentHandoffContextSchema = z.object({

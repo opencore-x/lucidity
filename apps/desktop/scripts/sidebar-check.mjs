@@ -17,6 +17,9 @@ let receive, finishArchive;
 let rejectArchive = true;
 const commands = [];
 let overviewUpdating = true;
+let activityRecovery;
+let failActivityRead = false;
+let finishActivityRetry;
 let finishNameRefresh;
 let rejectNameRefresh = false;
 let interceptedDrag;
@@ -41,6 +44,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   if (request.kind === 'workspaces') {
     const command = request.command; commands.push(command);
     if (command.action === 'overview') {
+      if (failActivityRead) throw new Error('SECRET provider raw output');
+      if (command.retry) await new Promise(resolve => { finishActivityRetry = resolve; });
+      if (activityRecovery) return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status: 'error', overview, recovery: activityRecovery } } };
       const status = overviewUpdating ? 'updating' : 'ready'; overviewUpdating = false;
       return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status, ...(status === 'ready' ? { overview } : {}) } } };
     }
@@ -217,8 +223,11 @@ try {
   assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'groups preview their new positions before the drop');
   assert.ok(await evaluate('window.sidebarAnimations.includes(200)'), 'surrounding groups animate into position');
   assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('workbench')).repositoryOrder`), [], 'preview does not persist before drop');
-  await call('Input.dispatchDragEvent', { type: 'drop', ...dragPoints[1], data: interceptedDrag });
-  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...dragPoints[1] });
+  await until(() => evaluate(`[...document.querySelectorAll('.repository-group')].every(node => node.getAnimations().every(animation => animation.playState === 'finished'))`));
+  const dropPoint = await evaluate(`(() => { const box = document.querySelector('.repository-group[data-sidebar-dragging]').getBoundingClientRect(); return { x: box.left + 55, y: box.top + 10 }; })()`);
+  await call('Input.dispatchDragEvent', { type: 'dragOver', ...dropPoint, data: interceptedDrag });
+  await call('Input.dispatchDragEvent', { type: 'drop', ...dropPoint, data: interceptedDrag });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...dropPoint });
   await call('Input.setInterceptDrags', { enabled: false });
   assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
   await call('Page.reload');
@@ -482,6 +491,36 @@ try {
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'activity-reveal');
   console.log('PASS: Files waits for Activity, reveals it with reduced-motion support, expands the summary and stops polling when ready.');
+  activityRecovery = { id: 'repair', problem: 'source_validation', phase: 'waiting', attempts: 1,
+    updatedAt: new Date().toISOString(), nextAttemptAt: new Date(Date.now() + 15000).toISOString(), retryAfter: new Date(Date.now() + 60000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Doctor')`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice button'))`), false);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-notice').textContent`), /provider/);
+  const repairReads = commands.filter(command => command.action === 'overview').length;
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  assert.ok(commands.filter(command => command.action === 'overview').length > repairReads);
+  assert.ok(commands.filter(command => command.action === 'overview').every(command => !command.retry));
+  activityRecovery = { ...activityRecovery, phase: 'needs_action', problem: 'provider_auth', retryAfter: new Date(Date.now() - 1000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Sign in')`));
+  await click('.activity-notice button');
+  await until(() => commands.some(command => command.action === 'overview' && command.retry));
+  await until(() => evaluate(`document.querySelector('.activity-notice button')?.disabled === true`));
+  finishActivityRetry();
+  await until(() => evaluate(`document.querySelector('.activity-notice button')?.disabled === false`));
+  failActivityRead = true;
+  await click('.activity-notice button');
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('computer connection')`));
+  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-panel').textContent`), /SECRET/);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  const retries = commands.filter(command => command.action === 'overview' && command.retry).length;
+  failActivityRead = false; activityRecovery = undefined;
+  await click('.activity-notice button');
+  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  assert.equal(commands.filter(command => command.action === 'overview' && command.retry).length, retries);
+  console.log('PASS: Doctor recovery retains Activity, polls without retry authorization, shows auth action and redacts transport failures.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();
