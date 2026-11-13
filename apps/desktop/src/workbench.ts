@@ -1,4 +1,5 @@
 import { uuidv7 } from 'uuidv7';
+import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
@@ -266,8 +267,11 @@ export class RemoteWorkbench {
     }, this.deliveryOptions.retryMs ?? 5000);
     timer.unref?.(); this.deliveryTimers.set(id, timer);
   }
-  private confirmDelivery(id: string) {
+  private confirmDelivery(id: string, verified = false) {
     const item = this.deliveries.get(id); if (!item) return;
+    // Recovery IDs are shared across devices. A frame proves that some message
+    // arrived, but only the saved request digest proves that this draft arrived.
+    if (item.request.recoveryOf && !verified) { this.scheduleDelivery(item); return; }
     this.deliveries.delete(id); clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
     const entry = this.entries.get(item.workspaceId);
     if (entry) entry.providerChoice = undefined;
@@ -299,11 +303,17 @@ export class RemoteWorkbench {
       const receipt = saved.delivery;
       if (!receipt || receipt.requestId !== id) throw new Error('Missing delivery status');
       if (receipt.state === 'accepted') {
+        if (item.request.recoveryOf && receipt.requestDigest !== createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(item.request))).digest('hex')) {
+          this.failDelivery(item, receipt.requestDigest
+            ? 'This conversation continued with a different message. Your saved message is kept.'
+            : 'Your computer could not verify this saved message. Update Lucidity and try again.');
+          return;
+        }
         if (receipt.revision !== item.revision) {
           entry.runs.delete(id); this.runOwners.delete(id);
           this.connection.client?.unwatchTurn(id); this.watches.delete(id);
         }
-        this.confirmDelivery(id); this.scheduleHistory(entry); return;
+        this.confirmDelivery(id, true); this.scheduleHistory(entry); return;
       }
       if (receipt.state !== 'missing') { this.failDelivery(item, 'This message needs attention on your computer before it can continue.'); return; }
       if (receipt.revision !== item.revision) { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }

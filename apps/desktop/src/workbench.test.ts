@@ -4,7 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { RoomClient, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand } from '@lucidity/shared';
+import { CodeRequestSchema, computerAvailability, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { BATCH_ON, BATCH_OFF, requestBatchMode } from '../renderer/batchMode';
 import { MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
@@ -28,6 +28,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const address = wss.address(); if (!address || typeof address === 'string') throw new Error('No TCP port');
   const port = address.port;
   const requests: RoomFrame[] = [], runs = new Map<string, WorkspaceRun>();
+  const requestDigests = new Map<string, string>();
   const preferences = new Map<string, WorkspaceModelPreferences>();
   const shellCommands: ShellCommand[] = [];
   const openedCheckouts = new Set(['repo']);
@@ -62,6 +63,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   };
   const accept = (request: RoomFrame, state = request.afterRequestId ? 'queued' : 'running') => {
     const id = String(request.id);
+    if (request.kind === 'code') requestDigests.set(id, createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(request))).digest('hex'));
     runs.set(id, { requestId: id, prompt: String(request.prompt), frames: [], terminated: false,
       ...(Array.isArray(request.files) ? { fileNames: request.files.map(file => file.name) } : {}),
       ...(request.handoff ? { handoff: { from: (request.handoff as { from: 'claude' | 'codex' }).from, to: request.provider as 'claude' | 'codex' } } : {}) });
@@ -98,7 +100,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         if (command.action === 'delivery-status') {
           const finish = (state = runs.has(command.requestId) ? 'accepted' : 'missing', revision = '0', error?: string) => {
             if (error) reply({ type: 'error', message: error });
-            else reply({ kind: 'workspaces', snapshot: { workers: [], delivery: { requestId: command.requestId, state, revision } } });
+            else reply({ kind: 'workspaces', snapshot: { workers: [], delivery: { requestId: command.requestId, state, revision,
+              ...(state === 'accepted' ? { requestDigest: requestDigests.get(command.requestId) } : {}) } } });
           };
           if (deliveryCheck) deliveryCheck(finish); else finish();
         }
@@ -1450,6 +1453,9 @@ test('durable delivery retries lost sends with one ID, then removes the saved ou
   try {
     const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
+    // Taking control can cancel the observer's startup reads. Check only errors
+    // emitted during delivery, after that connection transition has finished.
+    d.events.length = 0;
     f.holdAcceptance();
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'Deliver once' });
     await until(() => f.requests.filter(r => r.kind === 'code').length >= 2);
@@ -1461,7 +1467,7 @@ test('durable delivery retries lost sends with one ID, then removes the saved ou
     await until(() => !d.current().messages.some(m => m.delivery));
     assert.equal(f.runs.size, 2, 'one original fixture plus exactly one delivered turn');
     await until(() => d.current().canSend === true);
-    assert.equal(d.events.some(e => e.type === 'hostError'), false);
+    assert.deepEqual(d.events.filter(e => e.type === 'hostError'), []);
   } finally { await f.close(); }
 });
 
@@ -1577,4 +1583,43 @@ test('delivery storage failure keeps the draft and never sends', async () => {
     assert.equal(d.current().messages.some(m => m.text === 'Keep draft'), false);
     assert.equal(d.current().canSend, true);
   } finally { await f.close(); }
+});
+
+for (const difference of ['none', 'prompt', 'file bytes'] as const) test(`recovery delivery verifies ${difference === 'none' ? 'matching input' : `conflicting ${difference}`} before deleting its outbox draft`, async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const interrupted = uuidv7();
+    f.accept({ id: interrupted, prompt: 'Interrupted work' });
+    f.append(interrupted, { type: 'error', code: 'interrupted_unknown', message: 'Review this turn.' });
+    await until(() => d.current().reviewRequestId === interrupted);
+    f.holdAcceptance();
+    const files = [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'JVBERg==' }];
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'My recovery instruction', files });
+    await until(() => f.requests.some(request => request.kind === 'code'));
+    const sent = f.requests.find(request => request.kind === 'code')!;
+    const identity = JSON.stringify(['owner', 'host-one']);
+    const original = (await store.list(identity))[0]!;
+    f.onDeliveryCheck(finish => { release = () => finish('accepted'); });
+    f.accept({ ...sent, ...(difference === 'prompt' ? { prompt: 'Recovery from another device' } : {}),
+      ...(difference === 'file bytes' ? { files: [{ ...files[0], dataBase64: 'b3RoZXI=' }] } : {}) });
+    await d.workbench.call('activate', { workspaceId: d.current().id });
+    await until(() => !!release);
+    assert.deepEqual((await store.list(identity))[0]?.request, original.request, 'pushed frames and history cannot confirm shared recovery IDs');
+    assert.ok(d.current().messages.some(message => message.delivery));
+    release!();
+    if (difference === 'none') {
+      await until(() => !d.current().messages.some(message => message.delivery));
+      assert.deepEqual(await store.list(identity), []);
+    } else {
+      await until(() => d.current().messages.some(message => message.delivery?.label.includes('different message')));
+      const saved = (await store.list(identity))[0]!;
+      assert.deepEqual(saved.request, original.request, 'a conflicting recovery preserves the exact original text and bytes');
+      assert.ok(d.current().messages.some(message => message.text === 'My recovery instruction' && message.delivery?.retryable));
+      assert.equal(f.requests.filter(request => request.kind === 'code').length, 1, 'conflicting recovery is never replayed');
+    }
+  } finally { release?.(); await f.close(); }
 });

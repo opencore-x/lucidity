@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { CodeRequestSchema } from '@lucidity/shared';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -644,5 +646,22 @@ test('delivery lookup distinguishes missing messages from durable receipts and v
     await assert.rejects(f.registry.command({ ...scope, requestId: other }), /another conversation/);
     const unknown = uuidv7(); f.store.append(unknown, { type: 'done', text: 'Legacy result' });
     assert.equal((await f.registry.command({ ...scope, requestId: unknown })).delivery?.state, 'unavailable');
+  } finally { f.close(); }
+});
+
+test('delivery digest identifies the exact parsed request including attachment bytes', async () => {
+  const f = fixture();
+  try {
+    const input = { prompt: 'Read this', mode: 'in-place', repoId: 'repo', kind: 'code', id: uuidv7(), queue: true, stream: true,
+      files: [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'JVBERg==' }],
+      images: [{ mediaType: 'image/png', dataBase64: 'aW1hZ2U=' }] };
+    const request = CodeRequestSchema.parse(input);
+    f.store.accept(request);
+    const receipt = (await f.registry.command({ action: 'delivery-status', repoId: 'repo', checkout: true, requestId: request.id })).delivery!;
+    const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(value))).digest('hex');
+    assert.equal(receipt.requestDigest, digest(input), 'schema parsing normalizes key order and sender defaults');
+    assert.notEqual(receipt.requestDigest, digest({ ...input, prompt: 'Different work' }));
+    assert.notEqual(receipt.requestDigest, digest({ ...input, files: [{ ...input.files[0], dataBase64: 'b3RoZXI=' }] }));
+    assert.notEqual(receipt.requestDigest, digest({ ...input, images: [{ ...input.images[0], dataBase64: 'b3RoZXI=' }] }));
   } finally { f.close(); }
 });
