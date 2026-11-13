@@ -23,7 +23,8 @@ test('outbox preserves exact message IDs and attachment bytes across restarts an
     assert.deepEqual(await reopened.list('another:computer'), []);
     const [folder] = await readdir(path.join(directory, 'outbox'));
     const file = path.join(directory, 'outbox', folder!, `${record.request.id}.enc`);
-    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    // Windows uses ACLs rather than POSIX owner/group permission bits.
+    if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal((await readFile(file, 'utf8')).includes('Private draft'), false);
     await reopened.remove(record.identity, record.request.id);
     assert.deepEqual(await first.list(record.identity), []);
