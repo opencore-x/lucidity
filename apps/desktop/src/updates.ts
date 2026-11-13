@@ -1,7 +1,7 @@
 import { WebSocket } from 'ws';
-import { UpdatePhoneStateSchema, updateControlUrl, type UpdatePhoneState } from '@lucidity/shared';
+import { UpdatePhoneStateSchema, updateControlUrl, type UpdatePhoneState, type DoctorRequest, DoctorRequestSchema } from '@lucidity/shared';
 
-/** A separate read-only connection to the paired computer's update supervisor.
+/** A separate capability-recovery connection to the paired computer's update supervisor.
  * It can report this immutable build ID, never choose a release or publish status. */
 export class DesktopUpdates {
   state: UpdatePhoneState | null = null;
@@ -15,6 +15,13 @@ export class DesktopUpdates {
   constructor(private readonly options: {
     apiUrl: string; credential: string; deviceId: string; releaseId: string; changed(): void; retryMs?: number;
   }) {}
+  ensure(request: DoctorRequest): void {
+    const parsed = DoctorRequestSchema.parse(request);
+    if (!this.state?.connected || this.socket?.readyState !== WebSocket.OPEN) return;
+    if (this.state.doctorAvailable !== true) throw new Error('Your computer’s update connection does not support automatic recovery yet. Your command is saved.');
+    if (this.state.computerId !== parsed.computerId) throw new Error('The paired computer changed. Your command is saved.');
+    this.socket.send(JSON.stringify(parsed));
+  }
   start() { if (!this.closed && !this.socket) this.connect(); }
   close() { this.closed = true; this.detach(); }
   private detach() {
@@ -29,7 +36,7 @@ export class DesktopUpdates {
   private connect() {
     if (this.closed) return;
     try {
-      const socket = new WebSocket(updateControlUrl(this.options.apiUrl, 'phone', this.options.deviceId),
+      const socket = new WebSocket(updateControlUrl(this.options.apiUrl, 'phone', this.options.deviceId, true),
         { headers: { Authorization: `Bearer ${this.options.credential}` } });
       this.socket = socket;
       const current = () => this.socket === socket && !this.closed;

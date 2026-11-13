@@ -102,3 +102,19 @@ test('desktop releases use catalog compatibility without changing older mobile d
   assert.deepEqual(decision.devices.map((device) => device.state), ['ready', 'ready', 'update_computer']);
   assert.equal(selectDaemonRelease(next, installed, [{ deviceId: 'pc', releaseId: 'unpublished-build' }]).reason, 'unknown_client');
 });
+
+test('capability recovery selects the lowest compatible published release without bypassing gates', () => {
+  const capable = { ...catalog, daemons: catalog.daemons.map((entry, i) => ({ ...entry, features: i ? ['ask', 'shell-commands', 'shell-receipts'] : ['ask'] })) };
+  const features = ['shell-commands', 'shell-receipts'];
+  const choose = (policy = capable, machine = installed) => selectDaemonRelease(policy, machine, [ipad], features);
+  assert.equal(choose().target?.version, '0.10.0');
+  assert.equal(choose(capable, { ...installed, version: '0.10.0' }).action, 'none');
+  assert.equal(selectDaemonRelease(catalog, installed, [ipad], features).reason, 'missing_capability');
+  assert.equal(choose({ ...capable, distributionPaused: true }).reason, 'distribution_paused');
+  assert.equal(choose({ ...capable, rollout: { percent: 0, salt: 'first' } }).reason, 'rollout');
+  assert.equal(choose({ ...capable, withdrawnVersions: ['0.10.0'] }).target?.version, '0.11.0');
+  assert.equal(choose(capable, { ...installed, failedVersions: ['0.10.0', '0.11.0'] }).reason, 'failed_release');
+  assert.equal(choose(capable, { ...installed, platform: 'win32-x64' }).action, 'blocked');
+  const incompatible = { ...capable, daemons: capable.daemons.map((entry, i) => i ? { ...entry, clientProtocols: [9] } : entry) };
+  assert.equal(choose(incompatible).target, null);
+});

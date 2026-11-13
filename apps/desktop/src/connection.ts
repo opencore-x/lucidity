@@ -4,7 +4,7 @@ import { RoomClient, type RoomClientEvent } from '@lucidity/shared/room-client';
 import { DesktopUpdates, desktopCompatibility } from './updates.js';
 import { DesktopAuth, type CredentialEncryption } from './auth.js';
 import type { ConnectionView, HostEvent } from './protocol.js';
-import type { WorkspaceIOCommand } from '@lucidity/shared';
+import type { WorkspaceIOCommand, DoctorRequest } from '@lucidity/shared';
 import { LocalWorkspaceReader } from './localWorkspace.js';
 
 interface Options {
@@ -59,6 +59,13 @@ export class DesktopConnection {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
+  ensureCapability(request: DoctorRequest): void {
+    if (!this.updates) throw new Error('Use a published Lucidity Code build to prepare your computer. Your command is saved.');
+    if (!this.view.presence?.runtime?.managedUpdates && !this.updates.state?.connected)
+      throw new Error('Install the managed Lucidity updater on your computer to continue. Your command is saved.');
+    this.updates.ensure(request);
+  }
+  doctorProgress(id: string) { return this.updates?.state?.doctor?.find(entry => entry.id === id); }
   async readLocal(computerId: string, command: WorkspaceIOCommand) {
     const view = this.view;
     if (view.auth !== 'signed-in' || !view.connected || !view.presence?.daemonConnected

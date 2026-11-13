@@ -546,7 +546,7 @@ async function main(): Promise<void> {
     recallService: recall,
     recall: query => recallContext(recall, query),
     admission,
-    updateReadiness: managed ? { version: managedVersion!, changed: (ready) => managed.relayChanged(ready) } : undefined,
+    updateReadiness: managed ? { version: managedVersion!, changed: (ready, capabilities) => managed.relayChanged(ready, capabilities) } : undefined,
     videos,
     files,
     speech,

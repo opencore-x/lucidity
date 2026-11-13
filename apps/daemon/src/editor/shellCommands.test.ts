@@ -86,3 +86,27 @@ test('an interrupted receipt after a restart is never silently executed again', 
     assert.equal(f.shell.hasRunning('one'), false);
   } finally { await f.close(); }
 });
+
+test('exact lookup finds receipts beyond display history and fails closed for changed scope or input', async () => {
+  const f = await fixture();
+  try {
+    const id = uuidv7();
+    f.store.set('editor-shell-owners', id, 'one');
+    f.store.set('editor-shell:one', id, { id, command: 'never execute', cwd: f.root, revision: '0', output: '', state: 'running', startedAt: 1, truncated: false });
+    for (let i = 0; i < 21; i++) {
+      const other = uuidv7();
+      f.store.set('editor-shell:one', other, { id: other, command: 'later', cwd: f.root, revision: '0', output: '', state: 'done', startedAt: i + 2, truncated: false });
+    }
+    assert.equal(f.shell.list('one', '0').some(record => record.id === id), false);
+    const receipt = f.shell.receipt('one', f.root, '0', id, 'never execute');
+    assert.equal(receipt.state, 'recorded');
+    if (receipt.state === 'recorded') assert.equal(receipt.command.state, 'interrupted');
+    assert.equal(f.shell.start('one', f.root, '0', id, 'never execute').state, 'interrupted');
+    for (const args of [ ['other', f.root, '0', id, 'never execute'], ['one', f.root, 'changed', id, 'never execute'],
+      ['one', f.root + '/other', '0', id, 'never execute'], ['one', f.root, '0', id, 'changed'] ])
+      assert.equal(f.shell.receipt(...args as [string, string, string, string, string]).state, 'conflict');
+    assert.throws(() => f.shell.start('other', f.root, '0', id, 'never execute'), /another workspace/);
+    assert.equal(f.shell.receipt('one', f.root, '0', uuidv7(), 'new command').state, 'missing');
+    assert.equal(f.shell.hasRunning('one'), false);
+  } finally { await f.close(); }
+});

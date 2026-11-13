@@ -5,6 +5,7 @@ import { attachUpdateControl } from './processControl.js';
 export class ManagedDaemonLifecycle {
   readonly admission = new WorkAdmission();
   private relayReady = false;
+  private capabilities?: { computerId: string; features: string[] };
   private initialized = false;
   private announced = false;
   private closing = false;
@@ -16,7 +17,7 @@ export class ManagedDaemonLifecycle {
 
   constructor(version: string, attach = attachUpdateControl) {
     this.control = attach({
-      version,
+      version, capabilities: () => this.capabilities,
       pause: () => this.admission.pause(),
       resume: () => {
         if (!this.initialized || !this.relayReady || this.closing)
@@ -27,7 +28,8 @@ export class ManagedDaemonLifecycle {
     });
   }
 
-  relayChanged(ready: boolean): void {
+  relayChanged(ready: boolean, capabilities?: { computerId: string; features: string[] }): void {
+    this.capabilities = ready ? capabilities : undefined;
     this.relayReady = ready;
     this.announce();
   }

@@ -955,7 +955,7 @@ export interface RoomClientOptions {
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
-  updateReadiness?: { version: string; changed: (ready: boolean) => void };
+  updateReadiness?: { version: string; changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }) => void };
   admission?: WorkAdmission;
   videos?: VideoStore;
   files?: FileStore;
@@ -1459,7 +1459,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         try {
           const ready = DaemonUpdateReadySchema.safeParse(JSON.parse(raw));
           if (ready.success && ready.data.nonce === readinessNonce && ready.data.version === opts.updateReadiness.version) {
-            opts.updateReadiness.changed(true);
+            opts.updateReadiness.changed(true, { computerId: identity, features: computerRuntime(opts).features });
             return;
           }
         } catch { /* ordinary request */ }

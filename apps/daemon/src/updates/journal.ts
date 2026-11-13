@@ -8,7 +8,7 @@ import {
   daemonVersionSupported, decideDaemonUpdate, type DaemonInstallation, type DaemonRelease,
   ComputerClientSchema, catalogDaemonSupported, computerClientCompatibility, selectDaemonRelease, assertCatalogEvolution,
   type ComputerClient, type CoordinatedUpdateDecision,
-  type ReleaseCatalog,
+  type ReleaseCatalog, DoctorProgressSchema, type DoctorProgress,
 } from '@lucidity/shared';
 import { DaemonLease } from '../daemonLease.js';
 import { ManifestCheckpointSchema, verifyReleaseManifest } from './releases.js';
@@ -22,6 +22,7 @@ const JournalSchema = z.object({
   policy: DaemonUpdatePolicySchema.nullable(),
   clients: z.array(ComputerClientSchema).max(256).default([]),
   checkpoint: ManifestCheckpointSchema.nullable(),
+  doctor: z.array(DoctorProgressSchema).max(256).default([]),
   failedVersions: z.array(DaemonVersionSchema),
   lastFailure: z.enum(['startup', 'recovery']).nullable(),
   pending: z.object({
@@ -33,7 +34,7 @@ const JournalSchema = z.object({
   (value.policy?.sequence === value.checkpoint?.sequence && value.policy?.channel === value.channel),
 { message: 'Release policy and checkpoint must agree' });
 export type UpdateJournalState = z.infer<typeof JournalSchema>;
-type InstallationEnvironment = Omit<DaemonInstallation, 'version' | 'stateEpoch' | 'channel' | 'failedVersions'>;
+type InstallationEnvironment = Omit<DaemonInstallation, 'version' | 'stateEpoch' | 'channel' | 'failedVersions'> & { requiredFeatures?: readonly string[] };
 
 function latestClients(policy: ReleaseCatalog, clients: ComputerClient[]): ComputerClient[] {
   const latest = new Map<string, ComputerClient>();
@@ -68,7 +69,7 @@ export class UpdateJournal {
       this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);');
       if (!this.db.prepare('SELECT id FROM journal WHERE id=1').get()) {
         this.write({ schema: 1, channel: bootstrap.channel, current: { version: bootstrap.version, stateEpoch: bootstrap.stateEpoch },
-          previous: null, policy: null, clients: [], checkpoint: null, failedVersions: [], lastFailure: null, pending: null });
+          previous: null, policy: null, clients: [], doctor: [], checkpoint: null, failedVersions: [], lastFailure: null, pending: null });
       }
       const state = this.read();
       if (state.channel !== bootstrap.channel) throw new Error('Changing the installed update channel requires explicit migration');
@@ -104,6 +105,17 @@ export class UpdateJournal {
     this.write({ ...state, policy: accepted.manifest, checkpoint: accepted.checkpoint });
   }
 
+  saveDoctor(input: DoctorProgress): void {
+    const repair = DoctorProgressSchema.parse(input), state = this.read();
+    const old = state.doctor.find(entry => entry.id === repair.id);
+    if (old && ['accountId', 'computerId', 'deviceId', 'releaseId', 'capability'].some(key =>
+      old[key as keyof DoctorProgress] !== repair[key as keyof DoctorProgress]))
+      throw new Error('Repair ID belongs to a different request');
+    const doctor = state.doctor.filter(entry => entry.id !== repair.id);
+    if (doctor.length >= 256) throw new Error('Too many saved repair requests');
+    this.write({ ...state, doctor: [...doctor, repair] });
+  }
+
   /** Reports must come from the authenticated account's device, never a caller-selected account. */
   recordClient(report: ComputerClient): boolean {
     const device = ComputerClientSchema.parse(report);
@@ -128,7 +140,7 @@ export class UpdateJournal {
     const state = this.read();
     if (!Number.isFinite(now) || !state.policy || Date.parse(state.policy.expiresAt) <= now) throw new Error('A fresh verified release policy is required');
     const installed = { ...environment, ...state.current, channel: state.channel, failedVersions: state.failedVersions };
-    if (state.policy.schema === 2) return selectDaemonRelease(state.policy, installed, state.clients);
+    if (state.policy.schema === 2) return selectDaemonRelease(state.policy, installed, state.clients, environment.requiredFeatures);
     const decision = decideDaemonUpdate(state.policy, installed);
     return { ...decision, devices: [], target: decision.action === 'stage' ? state.policy.release : null };
   }
