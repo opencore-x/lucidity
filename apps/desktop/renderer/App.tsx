@@ -663,9 +663,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         await flushBuffers();
         const state = await api.request('archiveWorkspace', { workspaceId: item.id });
         setSnapshot(state);
-        setUI(current => ({ ...current, opened: current.opened.filter(id => id !== item.id),
-          ...(current.activeWorkspace === item.id ? { activeWorkspace: state.activeId } : {}),
-        }));
+        if (!state.workspaces.some(workspace => workspace.id === item.id)) {
+          setUI(current => ({ ...current, opened: current.opened.filter(id => id !== item.id),
+            ...(current.activeWorkspace === item.id ? { activeWorkspace: state.activeId } : {}),
+          }));
+        }
       });
     } finally {
       archivingWorktrees.current.delete(item.id);

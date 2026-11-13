@@ -6,6 +6,7 @@ import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestS
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
+import { ArchiveDoctor } from './archiveDoctor.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
 export interface WorkbenchConnection {
@@ -55,6 +56,7 @@ export class RemoteWorkbench {
   private queueControls = new Set<Conversation>();
   private sending = new Set<Conversation>();
   private archiving = new Set<Conversation>();
+  private archiveAttempts = new Map<Conversation, { confirmed: boolean; doctor?: ArchiveDoctor }>();
   private watches = new Set<string>();
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
@@ -88,6 +90,8 @@ export class RemoteWorkbench {
   }
   close(): void {
     this.closed = true;
+    for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
+    this.archiveAttempts.clear(); this.archiving.clear();
     for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
     this.deliveryTimers.clear();
     clearInterval(this.poll); clearInterval(this.shellPoll); clearTimeout(this.painting); this.unsubscribe();
@@ -102,6 +106,7 @@ export class RemoteWorkbench {
       const view = this.project(entry);
       approvals.push(...view.approvals);
       const provider = entry.providerChoice ?? this.provider(entry);
+      const archiveDoctor = this.archiveAttempts.get(entry)?.doctor;
       return { ...entry.workspace, ...view, provider,
         conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
@@ -122,6 +127,8 @@ export class RemoteWorkbench {
         composerNotice: !this.online
           ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
           : !this.ready ? connection.message ?? 'Checking computer compatibility…'
+          : archiveDoctor ? archiveDoctor.phase === 'checking'
+            ? 'Doctor is checking the archive…' : 'Archive confirmation pending.'
           : this.archiving.has(entry) ? 'Archiving worktree…'
           : entry.workspace.lifecycle?.state === 'running' ? entry.workspace.lifecycle.message
           : entry.workspace.preparing ? 'Preparing worktree…'
@@ -140,6 +147,8 @@ export class RemoteWorkbench {
     const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
     if (view.auth !== 'signed-in' || (identity && identity !== this.identity)) {
+      for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
+      this.archiveAttempts.clear(); this.archiving.clear();
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       this.epoch++; this.identity = identity; this.entries.clear(); this.runOwners.clear();
@@ -157,6 +166,7 @@ export class RemoteWorkbench {
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery);
     this.publish();
     if (cameOnline) {
+      for (const attempt of this.archiveAttempts.values()) attempt.doctor?.resume();
       // A pre-disconnect refresh cannot establish that the reconnected history is current.
       const previous = this.listing;
       this.background(previous ? previous.catch(() => {}).then(() => this.refresh()) : this.refresh());
@@ -515,6 +525,13 @@ export class RemoteWorkbench {
   private applyList(saved: SavedWorkspace): void {
     if (saved.scope && saved.scope.revision < this.listRevision) return;
     if (saved.scope) this.listRevision = saved.scope.revision;
+    for (const [entry, attempt] of this.archiveAttempts) {
+      if (saved.workers.some(worker => worker.repoId === entry.workspace.repoId &&
+        worker.workerId === entry.workspace.workerId && worker.state === 'archived')) {
+        attempt.confirmed = true; attempt.doctor?.close();
+        this.archiveAttempts.delete(entry); this.archiving.delete(entry);
+      }
+    }
     const retained = new Set<string>();
     const operations = new Map((saved.operations ?? []).map(operation => [operation.workerId, operation]));
     const add = (repo: Repo, worker?: WorkerWorkspace) => {
@@ -922,13 +939,28 @@ export class RemoteWorkbench {
       if (!this.ready) throw new Error('Wait for your computer to reconnect before archiving.');
       if (!entry.workspace.isolated || !entry.workspace.workerId) throw new Error('Main cannot be archived.');
       if (this.archiving.has(entry)) throw new Error('This worktree is already being archived.');
+      const epoch = this.epoch;
+      const attempt: { confirmed: boolean; doctor?: ArchiveDoctor } = { confirmed: false };
+      this.archiveAttempts.set(entry, attempt);
       this.archiving.add(entry); this.publish();
       try {
         const saved = await this.command({ action: 'archive', ...this.scope(entry) });
         if (!saved.workers.some(worker => worker.repoId === entry.workspace.repoId && worker.workerId === entry.workspace.workerId && worker.state === 'archived'))
           throw new Error('The computer did not confirm the archive. Refresh repositories before trying again.');
         this.applyList(saved);
-      } finally { this.archiving.delete(entry); this.publish(); }
+      } catch (error) {
+        if (!this.closed && epoch === this.epoch && !attempt.confirmed) {
+          if (!(error instanceof RoomRequestTimeoutError)) throw error;
+          attempt.doctor = new ArchiveDoctor(async () => {
+            const saved = await this.command({ action: 'list', repoId: entry.workspace.repoId });
+            if (!this.closed && epoch === this.epoch && this.archiveAttempts.get(entry) === attempt) this.applyList(saved);
+          }, () => !this.closed && epoch === this.epoch && this.ready, () => this.publish());
+          void attempt.doctor.check();
+        }
+      } finally {
+        if (!attempt.doctor) { this.archiveAttempts.delete(entry); this.archiving.delete(entry); }
+        this.publish();
+      }
     }
     else if (method === 'newTask') {
       this.requireControl();

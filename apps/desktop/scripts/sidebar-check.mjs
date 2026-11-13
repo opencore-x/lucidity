@@ -6,6 +6,9 @@ import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { RemoteWorkbench } from '../src/workbench.ts';
+import { createRequire } from 'node:module';
+// Match the CommonJS loader used by the TypeScript workbench in this fixture.
+const { RoomRequestTimeoutError } = createRequire(import.meta.url)('@lucidity/shared/room-client');
 
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
@@ -15,6 +18,7 @@ const profile = await mkdtemp(path.join(output, 'browser-'));
 const clients = new Set();
 let receive, finishArchive;
 let rejectArchive = true;
+let loseArchiveReply = false;
 const commands = [];
 let overviewUpdating = true;
 let activityRecovery;
@@ -58,6 +62,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
     if (command.action === 'archive') {
       await new Promise(resolve => { finishArchive = resolve; });
       if (rejectArchive) throw Error('Exit this worktree’s terminal before archiving.');
+      if (loseArchiveReply) throw new RoomRequestTimeoutError(request);
       workers.find(worker => worker.workerId === command.workerId).state = 'archived';
     }
     if (command.action === 'create') workers.push({ ...workers[0], workerId: command.workerId, repoId: command.repoId, title: 'Worktree 2', state: 'ready' });
@@ -365,16 +370,23 @@ try {
   await until(() => evaluate(`!document.querySelector('.chat-aurora')?.dataset.variant`));
   await click(action('Dismiss message'));
   rejectArchive = false;
+  loseArchiveReply = true;
   await click(archive); await until(() => !!finishArchive);
   await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
   assert.equal(await evaluate(`document.querySelectorAll('.workspace-exit').length`), 0, 'pending archive keeps its row');
   finishArchive(); finishArchive = undefined;
+  await until(() => evaluate(`document.querySelector('.composer-footnote')?.textContent.includes('Doctor')`));
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(archive)}).disabled`), true, 'uncertain archive stays visible and cannot be repeated');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.error-toast'))`), false);
+  workers[0].state = 'archived';
   await until(() => evaluate(`Boolean(document.querySelector('.workspace-exit'))`));
   assert.equal(await evaluate(`document.querySelector('.workspace-exit').inert`), true);
   await evaluate(`document.querySelector('.workspace-exit').getAnimations({subtree:true}).forEach(animation => { animation.pause(); animation.currentTime = 220; })`);
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.workspace-exit .workspace-row')).transform`), 'none');
   await writeFile(path.join(output, 'worktree-falling.png'), Buffer.from((await call('Page.captureScreenshot', {format:'png'})).data, 'base64'));
   await until(() => evaluate(`!document.querySelector(${JSON.stringify(archive)})`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.error-toast'))`), false, 'Doctor confirms a lost archive reply without a timeout toast');
+  assert.equal(commands.filter(command => command.action === 'archive').length, 3, 'only the two rejected attempts and explicit retry were sent');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), true);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
   await click(action('New worktree in lucidity'));

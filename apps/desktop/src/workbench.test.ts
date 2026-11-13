@@ -1258,6 +1258,76 @@ test('archive requires control, preserves rejected worktrees and removes only th
   } finally { await f.close(); }
 });
 
+for (const confirmation of ['push', 'read', 'later'] as const) test(`Doctor reconciles an archive timeout through ${confirmation} without replay or an error toast`, async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current()?.messages.length);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const created = await d.workbench.call('newTask', { workspaceId: d.current().id }) as Snapshot;
+    const worker = created.workspaces.find(workspace => workspace.id === created.activeId)!;
+    const request = d.client.request.bind(d.client);
+    let archives = 0, reads = 0;
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'archive') {
+        archives++;
+        if (confirmation === 'push') {
+          f.archiveRemotely(worker.workerId!);
+          await until(() => !d.workbench.snapshot.workspaces.some(item => item.id === worker.id));
+        } else if (confirmation === 'read') f.workers.find(item => item.workerId === worker.workerId)!.state = 'archived';
+        throw new RoomRequestTimeoutError(input);
+      }
+      if (input.kind === 'workspaces' && input.command.action === 'list') reads++;
+      return request(input);
+    };
+    await d.workbench.call('archiveWorkspace', { workspaceId: worker.id });
+    if (confirmation === 'later') {
+      await until(() => reads > 0);
+      const pending = d.workbench.snapshot.workspaces.find(item => item.id === worker.id)!;
+      assert.equal(pending.canArchive, false, 'an uncertain archive cannot be repeated');
+      assert.match(pending.composerNotice!, /Doctor/);
+      assert.equal(pending.canSend, false);
+      f.archiveRemotely(worker.workerId!);
+    }
+    await until(() => !d.workbench.snapshot.workspaces.some(item => item.id === worker.id));
+    assert.equal(archives, 1);
+    assert.equal(reads, confirmation === 'push' ? 0 : 1);
+    assert.equal(d.events.filter(event => event.type === 'hostError').length, 0);
+  } finally { await f.close(); }
+});
+
+for (const cancellation of ['computer', 'confirmation'] as const) test(`Doctor discards an in-flight archive check after ${cancellation}`, async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current()?.messages.length);
+    const originalMainId = d.current().id;
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const created = await d.workbench.call('newTask', { workspaceId: d.current().id }) as Snapshot;
+    const worker = created.workspaces.find(workspace => workspace.id === created.activeId)!;
+    const request = d.client.request.bind(d.client);
+    let release: (() => void) | undefined;
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'archive') throw new RoomRequestTimeoutError(input);
+      if (input.kind === 'workspaces' && input.command.action === 'list' && input.command.repoId) {
+        await new Promise<void>(resolve => { release = resolve; });
+        return { requestId: input.id, kind: 'workspaces', snapshot: { workers: [{ ...f.workers.find(item => item.workerId === worker.workerId)!, state: cancellation === 'computer' ? 'archived' : 'ready' }] } };
+      }
+      return request(input);
+    };
+    await d.workbench.call('archiveWorkspace', { workspaceId: worker.id });
+    await until(() => !!release);
+    if (cancellation === 'computer') {
+      f.switchComputer(); await until(() => d.current()?.id !== originalMainId && d.workbench.snapshot.workspaces.some(item => item.workerId === worker.workerId));
+    } else {
+      f.archiveRemotely(worker.workerId!);
+      await until(() => !d.workbench.snapshot.workspaces.some(item => item.workerId === worker.workerId));
+    }
+    release!();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(d.workbench.snapshot.workspaces.some(item => item.workerId === worker.workerId), cancellation === 'computer');
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
+
 test('an archive push loads an unopened Main before or without an archive reply', async () => {
   for (const remote of [false, true]) {
     const f = await fixture(true);
