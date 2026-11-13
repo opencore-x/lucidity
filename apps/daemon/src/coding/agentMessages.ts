@@ -52,7 +52,7 @@ export class AgentMessages {
       return { currentAgentId: source.id, nextRequestId: uuidv7(),
         agents: agents.slice(command.offset, command.offset + command.limit).map(({ revision, lastRequestId, ...agent }) => agent),
         ...(command.offset + command.limit < agents.length ? { nextOffset: command.offset + command.limit } : {}),
-        coverage: 'Existing accessible Code conversations on this computer. Archived, cleared, unavailable and unstarted conversations are excluded.' };
+        coverage: 'Existing Code conversations and ready worktrees on this computer. Sending to a worktree with started=false starts its first conversation. Archived and unavailable worktrees and cleared main conversations are excluded.' };
     }
     if (command.action === 'read') return this.read(command.sourceId, command.requestId, command.offset);
     const target = this.resolve(command.targetId);

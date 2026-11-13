@@ -166,6 +166,8 @@ export const WorktreeOperationSchema = z.object({
 export type WorktreeOperation = z.infer<typeof WorktreeOperationSchema>;
 export const WorktreeLifecycleRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list') }),
+  z.object({ action: z.literal('create'), repoId: z.string().min(1).max(300), workerId: z.uuidv7(),
+    title: z.string().trim().min(1).max(120).optional() }),
   z.object({ action: z.enum(['archive', 'delete']), id: z.string().uuid(),
     repoId: z.string().min(1), workerId: z.uuidv7(),
     /** Only after the owner explicitly approves discarding the reported unmerged work. */

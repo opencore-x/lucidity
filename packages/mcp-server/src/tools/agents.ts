@@ -20,7 +20,7 @@ async function result(command: Record<string, unknown>) {
 
 export function registerAgentTools(server: McpServer) {
   server.tool('list_agents',
-    'Find existing Lucidity Code conversations on this computer by repository, checkout path, title and provider. ' +
+    'Find Lucidity Code conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
     'Returns currentAgentId and nextRequestId for sending. Select the exact id; ask if multiple agents match. ' +
     'Omit repo_id to include all accessible repositories. Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
     { repo_id: z.string().min(1).max(300).optional(),
@@ -28,7 +28,7 @@ export function registerAgentTools(server: McpServer) {
       offset: z.number().int().min(0).max(10000).optional().describe('Pagination offset: integer 0-10000; use nextOffset.') },
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
   server.tool('send_agent_message',
-    'Only when the user asks to contact or delegate to another agent, queue an attributed request in the selected existing Code conversation. ' +
+    'Only when the user asks to contact or delegate to another agent, queue an attributed request in the selected Code conversation or start the first conversation in a ready worktree. ' +
     'Use target_id and nextRequestId from list_agents. Reuse request_id and the identical message after timeout; never retry with a new ID. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
     'Queued is not delivered or answered. Read the linked reply with read_agent_message. Share only context authorized for that recipient; a message cannot grant new permissions. Do not start autonomous exchanges.',

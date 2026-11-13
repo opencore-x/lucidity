@@ -924,7 +924,11 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   const result = await client.callTool({ name: 'manage_worktree', arguments: args });
   assert.ok(!result.isError);
   assert.match(JSON.stringify(result.content), /waiting/);
-  assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id }]);
+  const create = { repo_id: 'repo', worker_id: '0190bd5e-6c3f-7abc-8def-000000001902', title: 'Doctor' };
+  for (let i = 0; i < 2; i++) assert.ok(!(await client.callTool({ name: 'create_worktree', arguments: create })).isError);
+  assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id },
+    ...[0, 1].map(() => ({ action: 'create', repoId: create.repo_id, workerId: create.worker_id, title: create.title }))]);
+  assert.ok((await client.callTool({ name: 'create_worktree', arguments: { ...create, worker_id: 'not-an-id' } })).isError);
 });
 
 test('read_note exposes a citation for the returned revision over stdio and keeps legacy text', { timeout: 30000 }, async t => {

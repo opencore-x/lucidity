@@ -665,3 +665,30 @@ test('delivery digest identifies the exact parsed request including attachment b
     assert.notEqual(receipt.requestDigest, digest({ ...input, images: [{ ...input.images[0], dataBase64: 'b3RoZXI=' }] }));
   } finally { f.close(); }
 });
+
+test('agent creation receipts reuse one worktree and publish normal workspace changes', async () => {
+  const f = fixture();
+  let changes = 0;
+  const unsubscribe = f.registry.subscribe(() => changes++);
+  try {
+    const request = { action: 'create' as const, repoId: 'repo', workerId: uuidv7() };
+    assert.equal(f.registry.requestCreation(request).state, 'creating');
+    assert.equal(f.registry.requestCreation(request).state, 'creating');
+    assert.throws(() => f.registry.requestCreation({ ...request, title: 'Changed' }), /original input/);
+    for (let i = 0; i < 400 && f.registry.creations()[0]?.state === 'creating'; i++)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(f.registry.requestCreation(request).state, 'ready');
+    assert.equal(f.registry.list().length, 1);
+    assert.equal(f.registry.list()[0]?.title, 'Worktree 1');
+    assert.ok(changes > 0);
+    assert.equal(f.registry.agentConversations()[0]?.started, false);
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restarted.requestCreation(request).state, 'ready');
+    assert.throws(() => restarted.requestCreation({ ...request, repoId: 'unconfigured' }), /repository/i);
+    const interrupted = { ...request, workerId: uuidv7(), state: 'creating' };
+    f.store.set('agent-worktree-creations', interrupted.workerId, interrupted);
+    const recovered = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(recovered.requestCreation(interrupted).state, 'failed');
+    assert.equal(f.registry.list().length, 1, 'restart never repeats uncertain setup');
+  } finally { unsubscribe(); f.close(); }
+});

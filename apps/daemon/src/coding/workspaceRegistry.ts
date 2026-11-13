@@ -43,6 +43,8 @@ export function nextPortBlock(taken: Array<number | undefined>): number {
 type ImportContext = { provider: 'claude' | 'codex'; transcript: string };
 type SavedWorker = WorkerWorkspace & { path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedOperation = WorktreeOperation & { force?: boolean };
+type CreationRequest = Extract<WorktreeLifecycleRequest, { action: 'create' }>;
+type SavedCreation = CreationRequest & { state: 'creating' | 'ready' | 'failed'; message?: string };
 type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages?: WorkspaceSnapshot['legacyMessages']; resume?: string; importContext?: ImportContext };
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
@@ -59,6 +61,10 @@ export class WorkspaceRegistry {
     for (const operation of this.store.list<SavedOperation>('worktree-operations')) {
       if (operation.state === 'running') this.saveOperation({ ...operation, state: 'failed',
         message: 'The computer restarted during this operation. Inspect the worktree before retrying.' });
+    }
+    for (const creation of this.store.list<SavedCreation>('agent-worktree-creations')) {
+      if (creation.state === 'creating') this.store.set('agent-worktree-creations', creation.workerId,
+        { ...creation, state: 'failed', message: 'The computer restarted during creation. Inspect the worktree before retrying setup.' });
     }
   }
 
@@ -87,7 +93,7 @@ export class WorkspaceRegistry {
     return this.store.list<SavedWorker>('workers').filter(w => this.repos().some(r => r.id === w.repoId))
       .map(w => ({ workerId: w.workerId, repoId: w.repoId, path: w.path }));
   }
-  /** Existing Code conversations only; discovery never creates or restores a workspace. */
+  /** Ready worktrees can receive their first turn; discovery itself never starts one. */
   agentConversations() {
     return this.repos().flatMap(repo => {
       if (!resolveRepo(repo.id, this.repos())) return [];
@@ -100,8 +106,10 @@ export class WorkspaceRegistry {
           const conversationId = conversationKey({ ...scope, kind: 'code', mode });
           const checkout = scope.workerId ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
           const resume = this.resume({ ...scope, mode, id: '', prompt: '' });
-          if (!resume && !this.store.unfinished(conversationId)) return [];
+          const started = Boolean(resume || this.store.unfinished(conversationId));
+          if (!started && !scope.workerId) return [];
           return [{ ...scope, mode, conversationId, revision: checkout?.revision ?? '0',
+            started,
             path: workspace.path, provider: resume ? sessionProvider(resume) : undefined,
             status: workspace.status, lastRequestId: this.store.lastCommand(conversationId) }];
         } catch { return []; }
@@ -138,7 +146,33 @@ export class WorkspaceRegistry {
     return this.store.list<SavedOperation>('worktree-operations').find(op => op.workerId === workerId &&
       (op.state === 'waiting' || op.state === 'running'));
   }
-  requestLifecycle(request: Exclude<WorktreeLifecycleRequest, { action: 'list' }>): WorktreeOperation {
+  creations() {
+    return this.store.list<SavedCreation>('agent-worktree-creations').filter(c => this.repos().some(r => r.id === c.repoId));
+  }
+  requestCreation(request: CreationRequest, run: (work: () => Promise<WorkerWorkspace>) => Promise<WorkerWorkspace> = work => work()): SavedCreation {
+    this.repo(request.repoId);
+    const previous = this.store.get<SavedCreation>('agent-worktree-creations', request.workerId);
+    if (previous) {
+      if (previous.repoId !== request.repoId || previous.title !== request.title)
+        throw new Error('This creation ID already belongs to another request. Retry with the original input.');
+      return previous;
+    }
+    if (this.store.get('workers', request.workerId) || this.store.get('deleted-workers', request.workerId))
+      throw new Error('This worktree ID is already in use. Select a new creation ID.');
+    const receipt: SavedCreation = { ...request, state: 'creating' };
+    this.store.set('agent-worktree-creations', request.workerId, receipt);
+    void run(async () => {
+      const worker = await this.create(request.repoId, request.workerId, request.title);
+      this.store.set('agent-worktree-creations', request.workerId, { ...receipt, state: 'ready' });
+      this.changed();
+      return worker;
+    }).catch(error => {
+      this.store.set('agent-worktree-creations', request.workerId, { ...receipt, state: 'failed', message: String(error.message ?? error) });
+      this.changed();
+    });
+    return receipt;
+  }
+  requestLifecycle(request: Extract<WorktreeLifecycleRequest, { action: 'archive' | 'delete' }>): WorktreeOperation {
     this.repo(request.repoId);
     const previous = this.store.get<SavedOperation>('worktree-operations', request.id);
     if (previous) {

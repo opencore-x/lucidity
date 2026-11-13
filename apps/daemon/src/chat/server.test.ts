@@ -209,3 +209,36 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
   await admission.pause();
   assert.equal((await send({ ...request, id: uuidv7() })).status, 400);
 });
+
+test('worktree creation returns a receipt while admission tracks the outstanding creation', async t => {
+  const { WorkspaceRegistry } = await import('../coding/workspaceRegistry.js');
+  const { uuidv7 } = await import('uuidv7');
+  const directory = mkdtempSync(join(tmpdir(), 'worktree-create-http-'));
+  mkdirSync(join(directory, '.git'));
+  const store = new RuntimeStore(join(directory, 'runtime.sqlite'));
+  const workspaces = new WorkspaceRegistry(store, () => [{ id: 'repo', path: directory }]);
+  const admission = new WorkAdmission(); admission.resume();
+  let finish!: () => void, calls = 0;
+  workspaces.create = async () => { calls++; await new Promise<void>(resolve => { finish = resolve; }); return {} as any; };
+  const server = createChatServer({ workspaces, admission, config: { vaultPath: directory } as DaemonConfig, token: 'test-token',
+    executor: { name: 'fixture', run: async () => { throw new Error('Unexpected inference'); } } });
+  t.after(async () => {
+    finish?.(); server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    store.close(); rmSync(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/worktrees`;
+  const request = { action: 'create', repoId: 'repo', workerId: uuidv7() };
+  const send = () => fetch(url, { method: 'POST', headers: { Authorization: 'Bearer test-token' }, body: JSON.stringify(request) });
+  assert.equal((await (await send()).json()).creation.state, 'creating');
+  assert.equal((await (await send()).json()).creation.state, 'creating');
+  assert.equal(calls, 1);
+  assert.equal(admission.activeCount, 1);
+  let drained = false;
+  const drain = admission.pause().then(() => { drained = true; });
+  assert.equal(drained, false);
+  assert.equal((await send()).status, 400);
+  finish(); await drain;
+  assert.equal(workspaces.creations()[0]?.state, 'ready');
+});
