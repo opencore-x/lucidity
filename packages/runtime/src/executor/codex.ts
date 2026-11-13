@@ -553,13 +553,15 @@ export class CodexExecutor implements AgentExecutor {
         sessionId: threadId, durationMs: Math.round(performance.now() - setupStarted), requestId: input.requestId,
       });
       input.onRecovery?.({ sessionId: threadId });
+      const retained = pooled?.fingerprint === fingerprint;
+      // A retained thread object predates this turn and may no longer describe its settings.
+      const reportedModel = retained ? null : thread.model ?? null;
+      const reportedEffort = retained || input.effort ? null : thread.reasoningEffort ?? null;
       input.onExecutionSettings?.({ stage: 'runtime-confirmed', sessionId: threadId,
-        evidence: pooled?.fingerprint === fingerprint ? 'retained-thread-response' : 'thread-start-or-resume-response',
-        settings: { provider: 'codex', model: thread.model ?? null,
-          // The thread response does not echo the later turn/start effort override.
-          effort: input.effort ? null : thread.reasoningEffort ?? null,
-          provenance: { provider: 'provider-response', model: thread.model ? 'provider-response' : 'not-reported',
-            effort: input.effort ? 'turn-override-not-echoed' : thread.reasoningEffort ? 'provider-response' : 'not-reported' } } });
+        evidence: retained ? 'retained-connection-no-new-settings-response' : 'thread-start-or-resume-response',
+        settings: { provider: 'codex', model: reportedModel, effort: reportedEffort,
+          provenance: { provider: 'provider-response', model: reportedModel ? 'provider-response' : 'not-reported',
+            effort: input.effort ? 'turn-override-not-echoed' : reportedEffort ? 'provider-response' : 'not-reported' } } });
       const sessionId =
         isEmptySession(input.resume) &&
         command &&

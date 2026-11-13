@@ -1216,3 +1216,23 @@ test('Codex receipts confirm thread metadata without treating turn effort overri
     await executor.dispose();
   }
 });
+
+test('retained Codex connections do not promote an earlier thread snapshot to current confirmation', async () => {
+  const connection = new RetainedCodex();
+  const original = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await original<T>(method, params);
+    return method === 'thread/start'
+      ? { thread: { id: 'thread' }, model: 'previously-reported-model', reasoningEffort: 'low' } as T : result;
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  const reports: any[] = [];
+  try {
+    const first = await executor.run({ userPrompt: 'first', onExecutionSettings: r => reports.push(r) });
+    await executor.run({ userPrompt: 'next', resume: first.sessionId, onExecutionSettings: r => reports.push(r) });
+    assert.equal(reports[0].settings.model, 'previously-reported-model');
+    assert.equal(reports[1].settings.model, null);
+    assert.equal(reports[1].settings.effort, null);
+    assert.equal(reports[1].evidence, 'retained-connection-no-new-settings-response');
+  } finally { await executor.dispose(); }
+});
