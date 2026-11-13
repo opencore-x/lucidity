@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, lstat, mkdtemp, readdir, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 export async function digest(file, algorithm = 'sha256', encoding = 'hex') {
   const hash = createHash(algorithm);
@@ -44,6 +44,34 @@ export async function kitFiles(directory, prefix = '') {
     else result.push(name);
   }
   return result.sort();
+}
+
+// npm creates Windows junctions for the archive's vendored file dependencies.
+// Materialize only targets within this new installation, never host packages.
+export async function materializeLibraries(directory) {
+  const root = await realpath(directory);
+  const links = [];
+  async function inspect(folder) {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const file = join(folder, entry.name);
+      if ((await lstat(file)).isSymbolicLink()) {
+        const target = await realpath(file), relation = relative(root, target);
+        if (!relation || isAbsolute(relation) || relation === '..' || relation.startsWith(`..${sep}`))
+          throw Error('Installed dependency links outside the kit');
+        await kitFiles(target); // Reject nested links before copying anything.
+        links.push({ file, target });
+      } else if (entry.isDirectory()) await inspect(file);
+    }
+  }
+  await inspect(root);
+  for (const { file, target } of links) {
+    const scratch = await mkdtemp(join(dirname(file), '.lucidity-library-'));
+    try {
+      await cp(target, join(scratch, 'library'), { recursive: true });
+      await unlink(file);
+      await rename(join(scratch, 'library'), file);
+    } finally { await rm(scratch, { recursive: true, force: true }); }
+  }
 }
 
 export function launcher(command, { pause = true } = {}) {

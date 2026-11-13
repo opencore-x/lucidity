@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import { digest, kitFiles, kitInputs, writeLaunchers } from './kit.mjs';
+import { digest, kitFiles, kitInputs, materializeLibraries, writeLaunchers } from './kit.mjs';
 
 const { values } = parseArgs({ options: Object.fromEntries(['installer', 'package', 'node', 'git', 'output'].map(name => [name, { type: 'string' }])) });
 if (Object.values(values).length !== 5 || Object.values(values).some(value => !value))
@@ -48,9 +48,10 @@ try {
   await writeFile(user, ''); await writeFile(global, '');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_/i.test(key) && !/^NODE_OPTIONS$/i.test(key)));
   await mkdir(join(staging, 'runtime'));
-  run(node, [npm, 'install', '--prefix', join(staging, 'runtime'), archive, '--ignore-scripts', '--install-links=true', '--include=optional',
+  run(node, [npm, 'install', '--prefix', join(staging, 'runtime'), archive, '--ignore-scripts', '--install-links=false', '--include=optional',
     '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org/', `--userconfig=${user}`, `--globalconfig=${global}`, `--cache=${join(scratch, 'cache')}`],
   { cwd: scratch, env, timeout: 10 * 60_000, stdio: 'inherit' });
+  await materializeLibraries(join(staging, 'runtime'));
   // The root npm bookkeeping contains build-machine paths. Dependencies retain
   // their licenses and lock; users run the installed CLI, not npm in this folder.
   for (const file of ['package.json', 'package-lock.json', 'node_modules/.package-lock.json'])

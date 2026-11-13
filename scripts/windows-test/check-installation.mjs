@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, 'kit.json'), 'utf8'));
@@ -21,6 +22,12 @@ const options = { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: tru
 assert.equal(resolve(process.execPath).toLowerCase(), resolve(root, 'tools/node/node.exe').toLowerCase());
 assert.equal(execFileSync(process.execPath, [cli, '--version'], options).trim(), manifest.agentVersion);
 assert.match(execFileSync(process.execPath, [cli, '--help'], options), /Open guided computer setup/);
+const updateHelp = spawnSync(process.execPath, [cli, 'updates', 'unknown', 'unused.json'], options);
+assert.equal(updateHelp.status, 1);
+assert.match(updateHelp.stderr, /Usage: lucidity updates prepare\|setup\|install\|migrate\|run\|status/);
+const require = createRequire(cli);
+const runtime = await import(pathToFileURL(require.resolve('@lucidity/runtime')).href);
+assert.match(runtime.loadDefaultPersona(), /Lucid/);
 assert.match(execFileSync(process.execPath, [join(root, 'runtime/node_modules/@openai/codex/bin/codex.js'), '--version'], options), /codex/i);
 assert.match(execFileSync(join(root, 'tools/git/cmd/git.exe'), ['--version'], options), /^git version/);
 console.log(`Private test kit checks passed. Source: ${manifest.commit}\nSign-in and a real coding task still need testing.`);

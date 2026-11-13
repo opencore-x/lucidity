@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { digest, kitFiles, kitInputs, writeLaunchers } from './kit.mjs';
+import { digest, kitFiles, kitInputs, materializeLibraries, writeLaunchers } from './kit.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'lucidity-kit-'));
@@ -66,4 +66,26 @@ test('launchers are relative to their folder and preserve process failures', asy
   assert.match(start, /--deliver stdout\r\nset "RESULT=%ERRORLEVEL%"/);
   assert.match(start, /exit \/b %RESULT%/);
   assert.doesNotMatch(start, /LucidityAcceptance|ExecutionPolicy|install --global/);
+});
+
+test('materialized npm libraries survive removal of their original link targets', async t => {
+  const { root } = await fixture(t);
+  const target = join(root, 'vendor/library');
+  await mkdir(target, { recursive: true });
+  await writeFile(join(target, 'index.js'), 'export const value = 42;');
+  await symlink(target, join(root, 'library'), 'junction');
+  await materializeLibraries(root);
+  await rm(join(root, 'vendor'), { recursive: true });
+  assert.equal(await readFile(join(root, 'library/index.js'), 'utf8'), 'export const value = 42;');
+  assert.ok((await kitFiles(root)).includes('library/index.js'));
+});
+
+test('external npm junctions are rejected without modifying their targets', async t => {
+  const { root } = await fixture(t);
+  const outside = await mkdtemp(join(tmpdir(), 'lucidity-kit-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, 'private.txt'), 'keep');
+  await symlink(outside, join(root, 'library'), 'junction');
+  await assert.rejects(materializeLibraries(root), /outside the kit/);
+  assert.equal(await readFile(join(outside, 'private.txt'), 'utf8'), 'keep');
 });
