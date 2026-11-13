@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ProviderRouter, type ExecutorRunInput, type ExecutorResult } from '@lucidity/runtime';
 import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry } from './overviewSources.js';
-import { ConversationOverviewSchema } from '@lucidity/shared';
+import { ConversationOverviewSchema, ConversationOverviewStateSchema } from '@lucidity/shared';
+import { RuntimeStore } from '../runtimeStore.js';
 
 const content = { title: 'Worktree experience', summary: 'Started with Aurora; now improving archive feedback.',
   topics: [{ title: 'Aurora', summary: 'Added a creation variant.', decisions: [] },
@@ -12,18 +16,29 @@ function fixture(wrap: (generate: (input: ExecutorRunInput) => Promise<ExecutorR
   (input: ExecutorRunInput) => Promise<ExecutorResult> = generate => generate) {
   const rows = new Map<string, unknown>();
   const store = { get: <T>(bucket: string, id: string) => rows.get(`${bucket}:${id}`) as T | undefined,
-    set: (bucket: string, id: string, value: unknown) => { rows.set(`${bucket}:${id}`, value); } };
+    set: (bucket: string, id: string, value: unknown) => { rows.set(`${bucket}:${id}`, value); },
+    list: <T>(bucket: string) => [...rows].filter(([key]) => key.startsWith(`${bucket}:`)).map(([, value]) => value as T) };
   const calls: ExecutorRunInput[] = [];
   let response: string | undefined;
-  const service = new WorkspaceOverviews(store, wrap(async input => {
+  const generate = wrap(async (input: ExecutorRunInput) => {
     calls.push(input);
     const { previous, conversation } = JSON.parse(input.userPrompt);
     const source = conversation.find((e: { role: string }) => e.role === 'user')?.sourceId ?? previous.topics[0].sources[0];
     return { text: response ?? JSON.stringify({ ...content, topics: content.topics.map((t, i) => ({ ...t,
       id: previous?.topics[i]?.id ?? null, mergedFrom: [], sources: [source],
       decisions: t.decisions.map(text => ({ text, sources: [source] })) })) }) };
-  }), { settleMs: 0 });
-  return { service, calls, store, respond: (text: string) => { response = text; } };
+  });
+  let now = Date.parse('2026-11-13T00:00:00Z');
+  const timers = new Map<symbol, { at: number; run: () => void }>();
+  const clock = { now: () => now, schedule(run: () => void, delay: number) {
+    const id = Symbol(); timers.set(id, { at: now + delay, run }); return () => { timers.delete(id); };
+  } };
+  const options = { settleMs: 0, clock };
+  const service = new WorkspaceOverviews(store, generate, options);
+  return { service, calls, store, generate, options, timers,
+    advance(ms: number) { now += ms; for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.run(); } },
+    respond: (text: string) => { response = text; } };
+
 }
 const entry = (text: string): OverviewEntry => overviewEntry({ conversationId: 'a', messageId: text, kind: 'prompt' }, 'user', text);
 
@@ -83,7 +98,8 @@ test('both providers failing preserves the previous summary and stops automatic 
   const next = [...entries, entry('New message')];
   f.service.read('a', next);
   await f.service.drain();
-  assert.deepEqual(f.service.read('a', next), { status: 'error', overview: saved });
+  assert.equal(f.service.read('a', next).status, 'error');
+  assert.deepEqual(f.service.read('a', next).overview, saved);
   assert.equal(attempts, 3);
 });
 
@@ -157,7 +173,7 @@ test('long histories are processed chronologically, then only new messages are s
   assert.equal(f.service.read('a', next).status, 'ready');
 });
 
-test('bad output keeps the previous overview and requires retry or new conversation content', async () => {
+test('bad output keeps the previous overview while Doctor retries after backoff', async () => {
   const f = fixture();
   const entries = [entry('Aurora')];
   f.service.read('a', entries);
@@ -167,10 +183,12 @@ test('bad output keeps the previous overview and requires retry or new conversat
   const next = [...entries, entry('Keep the toast height')];
   f.service.read('a', next);
   await f.service.drain();
-  assert.deepEqual(f.service.read('a', next), { status: 'error', overview: saved });
+  assert.equal(f.service.read('a', next).status, 'error');
+  assert.deepEqual(f.service.read('a', next).overview, saved);
   assert.equal(f.calls.length, 2);
   f.respond(JSON.stringify({ ...content, topics: [{ ...content.topics[0], id: saved!.topics[0]!.id, mergedFrom: [], sources: ['s1'], decisions: [] }] }));
-  assert.equal(f.service.read('a', next, true).status, 'updating');
+  assert.equal(f.service.read('a', next, true).recovery?.phase, 'waiting');
+  f.advance(15_000);
   await f.service.drain();
   assert.equal(f.service.read('a', next).status, 'ready');
 });
@@ -231,6 +249,7 @@ test('completion markers require separate evidence, survive incremental updates 
   entries.push(entry('Continue elsewhere.'));
   f.service.read('a', entries); await f.service.drain();
   assert.deepEqual(f.service.peek('a')!.topics[0], complete);
+  assert.equal(f.service.read('a', entries).status, 'ready', 'an empty incremental topic list is valid');
   assert.deepEqual(JSON.parse(f.calls.at(-1)!.userPrompt).previous.topics[0].decisions[0].completionSources, ['s1']);
   entries.push(entry('The separators still need fixing.'));
   f.respond(update([]));
@@ -336,7 +355,9 @@ test('history rebuilds publish atomically and resume private checkpoints after f
   assert.deepEqual(f.service.peek('a'), old);
   assert.deepEqual(f.service.read('a', entries), { status: 'updating', overview: old });
   release(); await f.service.drain();
-  assert.deepEqual(f.service.read('a', entries), { status: 'error', overview: old });
+  assert.equal(f.service.read('a', entries).status, 'error');
+  assert.deepEqual(f.service.read('a', entries).overview, old);
+  f.advance(60_000);
   f.service.read('a', entries, true);
   await f.service.drain();
   assert.equal(f.service.read('a', entries).status, 'ready');
@@ -365,4 +386,209 @@ test('incremental updates retain earlier nodes and coalesce pending reads', asyn
   for (let i = 0; i < 10; i++) f.service.read('a', latest);
   await f.service.drain();
   assert.equal(f.calls.length, 2, 'unchanged reads and remounts do not spend tokens');
+});
+
+test('Doctor classifies malformed JSON/schema and grounding failures without persisting raw diagnostics', async () => {
+  for (const [output, problem] of [
+    ['SECRET invalid JSON', 'response_format'], ['{"title":"SECRET"}', 'response_format'],
+    [generated(['SECRET nonexistent source']), 'source_validation'],
+  ]) {
+    const f = fixture(), entries = [entry('Safe request')];
+    f.respond(output!);
+    f.service.read('a', entries); await f.service.drain();
+    const state = f.service.read('a', entries);
+    assert.equal(state.recovery?.problem, problem);
+    assert.equal(state.recovery?.phase, 'waiting');
+    assert.equal(ConversationOverviewStateSchema.safeParse(state).success, true);
+    assert.doesNotMatch(JSON.stringify(f.store.get('conversation-overviews', 'a')), /SECRET/);
+    assert.equal(f.service.peek('a'), undefined);
+  }
+});
+
+test('automatic recovery is timer-driven, bounded across reads, new content and restart', async () => {
+  let attempts = 0;
+  const f = fixture(() => async () => { attempts++; throw new Error('503 Service unavailable: SECRET'); });
+  const entries = [entry('Original')];
+  f.service.read('a', entries, false, { repoId: 'repo' }); await f.service.drain();
+  const first = f.service.read('a', entries).recovery!;
+  for (let i = 0; i < 20; i++) {
+    assert.deepEqual(f.service.read('a', entries, true).recovery, first);
+    f.service.peek('a');
+  }
+  assert.equal(attempts, 1);
+  assert.equal(f.timers.size, 1);
+  f.service.dispose();
+  const restarted = new WorkspaceOverviews(f.store, f.generate, f.options);
+  restarted.restore(() => ({ key: 'a', entries }));
+  assert.deepEqual(restarted.read('a', entries).recovery, first);
+  f.advance(14_999); await restarted.drain(); assert.equal(attempts, 1);
+  f.advance(1); await restarted.drain(); assert.equal(attempts, 2);
+  assert.equal(restarted.read('a', entries).recovery?.attempts, 2);
+  entries.push(entry('New content cannot reset the budget'));
+  f.advance(60_000); await restarted.drain(); assert.equal(attempts, 3);
+  assert.equal(restarted.read('a', entries).recovery?.phase, 'paused');
+  for (let i = 0; i < 20; i++) restarted.read('a', [...entries, entry(`More ${i}`)]);
+  f.advance(3_600_000); await restarted.drain();
+  assert.equal(attempts, 3);
+  assert.equal(f.timers.size, 0);
+  assert.doesNotMatch(JSON.stringify(f.store.get('conversation-overviews', 'a')), /SECRET/);
+});
+
+test('authentication and allowance pause without automatic inference; explicit retry is cooled down', async () => {
+  for (const [message, problem, phase] of [['Unauthorized SECRET', 'provider_auth', 'needs_action'],
+    ['usage limit SECRET', 'provider_limit', 'paused']]) {
+    let fail = false, attempts = 0;
+    const f = fixture(generate => async input => { attempts++; if (fail) throw new Error(message); return generate(input); });
+    const entries = [entry('Original')];
+    f.service.read('a', entries); await f.service.drain();
+    const overview = f.service.peek('a');
+    fail = true; entries.push(entry('New'));
+    f.service.read('a', entries); await f.service.drain();
+    assert.equal(f.service.read('a', entries).recovery?.problem, problem);
+    assert.equal(f.service.read('a', entries).recovery?.phase, phase);
+    assert.deepEqual(f.service.peek('a'), overview);
+    for (let i = 0; i < 5; i++) f.service.read('a', entries, true);
+    await f.service.drain(); assert.equal(attempts, 2);
+    assert.equal(f.timers.size, 0);
+    f.advance(60_000); fail = false;
+    f.service.read('a', entries, true); f.service.read('a', entries, true);
+    await f.service.drain();
+    assert.equal(attempts, 3);
+    assert.equal(f.service.read('a', entries).status, 'ready');
+    assert.equal(f.service.read('a', entries).recovery, undefined);
+  }
+});
+
+test('Doctor resumes the last valid private checkpoint and adds a safe correction hint', async () => {
+  let attempt = 0;
+  const f = fixture(generate => async input => ++attempt === 2 ? { text: 'bad JSON SECRET' } : generate(input));
+  const entries = Array.from({ length: 25 }, (_, i) => entry(`message-${i}`));
+  const old = { ...content, updatedAt: '2026-11-13T00:00:00Z' };
+  f.store.set('conversation-overviews', 'a', { covered: 0, fingerprint: '', overview: old });
+  f.service.read('a', entries); await f.service.drain();
+  assert.deepEqual(f.service.peek('a'), old);
+  assert.equal(f.store.get<{ covered: number }>('conversation-overview-drafts', 'a')?.covered, 12);
+  f.advance(15_000); await f.service.drain();
+  assert.equal(attempt, 4, 'initial two batches, then only the unfinished two');
+  assert.deepEqual(f.calls.slice(1).flatMap(c => JSON.parse(c.userPrompt).conversation).map(e => e.text), entries.slice(12).map(e => e.text));
+  assert.match(f.calls[1]!.systemPrompt!, /previous attempt failed JSON\/schema validation/);
+  assert.doesNotMatch(f.calls[1]!.systemPrompt!, /SECRET/);
+  assert.equal(f.service.read('a', entries).status, 'ready');
+});
+
+test('restart charges interrupted attempts and resumes independently of UI reads', async () => {
+  const f = fixture();
+  const entries = [entry('Original')];
+  f.service.read('a', entries, false, { repoId: 'repo' }); await f.service.drain();
+  const saved = f.store.get<Record<string, unknown>>('conversation-overviews', 'a')!;
+  f.store.set('conversation-overviews', 'a', { ...saved, overview: undefined, fingerprint: '', covered: 0,
+    failedFingerprint: saved.fingerprint, requestedCount: 1, running: { id: 'repair', attempts: 2, startedAt: f.options.clock.now() } });
+  f.store.set('conversation-overview-drafts', 'a', undefined);
+  f.service.dispose();
+  const restarted = new WorkspaceOverviews(f.store, f.generate, f.options);
+  restarted.restore(() => ({ key: 'a', entries }));
+  assert.equal(f.store.get<{ recovery: { attempts: number } }>('conversation-overviews', 'a')?.recovery.attempts, 2);
+  f.advance(60_000); await restarted.drain();
+  assert.equal(f.calls.length, 2);
+  assert.equal(restarted.read('a', entries).status, 'ready');
+});
+
+test('changed, cleared, forgotten and inaccessible histories cannot be automatically regenerated', async () => {
+  for (const mode of ['changed', 'cleared', 'forgotten', 'inaccessible']) {
+    const f = fixture(), original = [entry('Original')];
+    let history: { key: string; entries: OverviewEntry[] } | undefined = { key: 'a', entries: original };
+    f.service.restore(() => history);
+    f.respond('bad JSON');
+    f.service.read('a', original, false, { repoId: 'repo' }); await f.service.drain();
+    if (mode === 'changed') history = { key: 'a', entries: [entry('Replacement')] };
+    if (mode === 'cleared') history = { key: 'new-revision', entries: [entry('New chat')] };
+    if (mode === 'forgotten') f.store.set('memory-hidden-conversations', 'a', true);
+    if (mode === 'inaccessible') history = undefined;
+    f.advance(15_000); await f.service.drain();
+    assert.equal(f.calls.length, 1, mode);
+    assert.equal(f.timers.size, 0, mode);
+    if (mode === 'changed') assert.equal(f.service.read('a', history!.entries).recovery?.problem, 'history_changed');
+  }
+});
+
+test('legacy untyped failures remain safe and unknown until an explicit retry', async () => {
+  const f = fixture(), entries = [entry('Original')];
+  f.service.read('a', entries); await f.service.drain();
+  const saved = f.store.get<Record<string, unknown>>('conversation-overviews', 'a')!;
+  f.store.set('conversation-overviews', 'a', { ...saved, fingerprint: '', failedFingerprint: saved.fingerprint, failedWritingVersion: 1 });
+  f.store.set('conversation-overview-drafts', 'a', undefined);
+  const state = f.service.read('a', entries);
+  assert.equal(state.recovery?.problem, 'unknown');
+  assert.equal(state.recovery?.phase, 'paused');
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.calls.length, 1);
+});
+
+test('legacy failures recover from an intact checkpoint without guessing the old cause', async () => {
+  const f = fixture(), entries = [entry('Original')];
+  f.service.read('a', entries); await f.service.drain();
+  const old = f.service.peek('a');
+  entries.push(entry('Next'));
+  f.respond('bad JSON');
+  f.service.read('a', entries); await f.service.drain();
+  const failed = f.store.get<Record<string, unknown>>('conversation-overviews', 'a')!;
+  f.store.set('conversation-overviews', 'a', { ...failed, recovery: undefined, requestedCount: undefined });
+  f.service.dispose();
+  const restored = new WorkspaceOverviews(f.store, f.generate, f.options);
+  assert.equal(restored.read('a', entries).recovery?.problem, 'unknown');
+  assert.equal(restored.read('a', entries).recovery?.phase, 'waiting');
+  assert.deepEqual(restored.peek('a'), old);
+  f.respond(JSON.stringify({ title: null, summary: null, topics: [] }));
+  f.advance(15_000); await restored.drain();
+  assert.equal(restored.read('a', entries).status, 'ready');
+  assert.equal(JSON.parse(f.calls.at(-1)!.userPrompt).conversation.length, 1);
+});
+
+test('failed durable reservations cannot spend tokens or schedule a retry loop', async () => {
+  const f = fixture();
+  let calls = 0;
+  const service = new WorkspaceOverviews({ ...f.store, set() { throw new Error('SQLITE_FULL SECRET'); } },
+    async () => { calls++; return { text: 'unused' }; }, f.options);
+  service.read('a', [entry('Original')]);
+  await assert.rejects(service.drain(), /SQLITE_FULL/);
+  assert.equal(calls, 0);
+  assert.equal(f.timers.size, 0);
+});
+
+test('shutdown cancels scheduled repairs and suppresses publishing an in-flight response', async () => {
+  const controller = new AbortController();
+  const f = fixture();
+  let finish!: (result: ExecutorResult) => void;
+  const service = new WorkspaceOverviews(f.store, () => new Promise(resolve => { finish = resolve; }), { ...f.options, signal: controller.signal });
+  service.read('a', [entry('Original')]);
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort(); finish({ text: generated(['s0']) }); await service.drain();
+  assert.equal(service.peek('a'), undefined);
+  assert.equal(f.timers.size, 0);
+  assert.ok(f.store.get<{ running: unknown }>('conversation-overviews', 'a')?.running, 'restart reconciles the reserved attempt');
+});
+
+test('a reopened SQLite store restores repair deadlines and retained activity without UI polling', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'activity-doctor-'));
+  const f = fixture(), path = join(directory, 'runtime.sqlite'), entries = [entry('Original')];
+  let store = new RuntimeStore(path);
+  let service = new WorkspaceOverviews(store, f.generate, f.options);
+  try {
+    service.read('a', entries, false, { repoId: 'repo' }); await service.drain();
+    const original = service.peek('a');
+    entries.push(entry('Next')); f.respond(generated(['invented']));
+    service.read('a', entries, false, { repoId: 'repo' }); await service.drain();
+    const recovery = service.read('a', entries).recovery;
+    service.dispose(); store.close();
+    store = new RuntimeStore(path);
+    service = new WorkspaceOverviews(store, f.generate, f.options);
+    service.restore(() => ({ key: 'a', entries }));
+    assert.deepEqual(store.get<{ recovery: unknown }>('conversation-overviews', 'a')?.recovery, recovery);
+    assert.deepEqual(service.peek('a'), original);
+    f.respond(JSON.stringify({ title: null, summary: null, topics: [] }));
+    f.advance(15_000); await service.drain();
+    assert.equal(service.read('a', entries).status, 'ready');
+    assert.match(f.calls.at(-1)!.systemPrompt!, /previous attempt failed source\/identity validation/);
+    assert.equal(JSON.parse(f.calls.at(-1)!.userPrompt).conversation.length, 1);
+  } finally { service.dispose(); store.close(); rmSync(directory, { recursive: true, force: true }); }
 });

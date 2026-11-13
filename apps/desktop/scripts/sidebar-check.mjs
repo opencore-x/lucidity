@@ -17,6 +17,8 @@ let receive, finishArchive;
 let rejectArchive = true;
 const commands = [];
 let overviewUpdating = true;
+let activityRecovery;
+let failActivityRead = false;
 let finishNameRefresh;
 let rejectNameRefresh = false;
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
@@ -40,6 +42,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   if (request.kind === 'workspaces') {
     const command = request.command; commands.push(command);
     if (command.action === 'overview') {
+      if (failActivityRead) throw new Error('SECRET provider raw output');
+      if (activityRecovery) return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status: 'error', overview, recovery: activityRecovery } } };
       const status = overviewUpdating ? 'updating' : 'ready'; overviewUpdating = false;
       return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status, overview } } };
     }
@@ -370,6 +374,34 @@ try {
   await new Promise(resolve => setTimeout(resolve, 3200));
   assert.equal(commands.filter(command => command.action === 'overview').length, reads, 'settled summaries stop polling');
   console.log('PASS: Activity is the default panel, updates saved summaries, expands a two-line summary and stops polling when ready.');
+  activityRecovery = { id: 'repair', problem: 'source_validation', phase: 'waiting', attempts: 1,
+    updatedAt: new Date().toISOString(), nextAttemptAt: new Date(Date.now() + 15000).toISOString(), retryAfter: new Date(Date.now() + 60000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Doctor')`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice button'))`), false);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-notice').textContent`), /provider/);
+  const repairReads = commands.filter(command => command.action === 'overview').length;
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  assert.ok(commands.filter(command => command.action === 'overview').length > repairReads);
+  assert.ok(commands.filter(command => command.action === 'overview').every(command => !command.retry));
+  activityRecovery = { ...activityRecovery, phase: 'needs_action', problem: 'provider_auth', retryAfter: new Date(Date.now() - 1000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Sign in')`));
+  await click('.activity-notice button');
+  await until(() => commands.some(command => command.action === 'overview' && command.retry));
+  await until(() => evaluate(`document.querySelector('.activity-notice button')?.disabled === false`));
+  failActivityRead = true;
+  await click('.activity-notice button');
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('computer connection')`));
+  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-panel').textContent`), /SECRET/);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  const retries = commands.filter(command => command.action === 'overview' && command.retry).length;
+  failActivityRead = false; activityRecovery = undefined;
+  await click('.activity-notice button');
+  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  assert.equal(commands.filter(command => command.action === 'overview' && command.retry).length, retries);
+  console.log('PASS: Doctor recovery retains Activity, polls without retry authorization, shows auth action and redacts transport failures.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

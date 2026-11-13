@@ -83,6 +83,10 @@ export class WorkspaceRegistry {
         { ...creation, state: 'failed', message: 'The computer restarted during creation. Inspect the worktree before retrying setup.' });
     }
     for (const worker of workers) if (worker.titleRequestId) this.nameWorktree(worker.workerId);
+    this.overviews?.restore(scope => {
+      if (scope.workerId && this.store.get<SavedWorker>('workers', scope.workerId)?.state !== 'ready') return undefined;
+      return this.overviewHistory(scope);
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -329,7 +333,8 @@ export class WorkspaceRegistry {
 
   overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
     const { key, entries } = this.overviewHistory(command);
-    return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry) ?? { status: 'error' } };
+    return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry,
+      { repoId: command.repoId!, workerId: command.workerId }) ?? { status: 'error' } };
   }
 
   private overviewSource(command: WorkspaceCommand): WorkspaceSnapshot {
