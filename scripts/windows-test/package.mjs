@@ -62,12 +62,10 @@ try {
   for (const file of await kitFiles(staging)) files[file] = await digest(join(staging, file));
   await writeFile(join(staging, 'kit.json'), JSON.stringify({ schema: 1, purpose: 'private-test', ...Object.fromEntries(
     ['commit', 'tree', 'desktopVersion', 'agentVersion'].map(key => [key, inputs[key]])), nodeVersion: version, gitVersion, files }, null, 2));
-  // Run after moving the installed dependencies, so build-directory junctions
-  // and npm links cannot make an unusable kit appear healthy.
-  const relocated = join(scratch, 'relocated kit');
-  await rename(staging, relocated);
-  run(join(relocated, 'tools/node/node.exe'), [join(relocated, 'check-installation.mjs')], { timeout: 5 * 60_000, stdio: 'inherit' });
-  for (const file of await readdir(relocated)) await rename(join(relocated, file), join(output, file));
+  // Check at the final location: this proves relocation and avoids moving
+  // native libraries Windows may still hold briefly after the check exits.
+  for (const file of await readdir(staging)) await rename(join(staging, file), join(output, file));
+  run(join(output, 'tools/node/node.exe'), [join(output, 'check-installation.mjs')], { timeout: 5 * 60_000, stdio: 'inherit' });
   complete = true;
   console.log(`Private test kit: ${output}\nNo account was signed in and no service was installed.`);
 } finally {
