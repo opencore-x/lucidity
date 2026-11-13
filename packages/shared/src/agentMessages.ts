@@ -1,5 +1,24 @@
 import { z } from 'zod';
 
+/** Display attribution only. The execution prompt and its scope stay on the daemon. */
+export const AgentHandoffSchema = z.object({ sender: z.string(), message: z.string() });
+export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
+
+export function agentHandoffStatus(state?: string, blocked = false): string {
+  if (blocked && (state === 'queued' || state === 'sending')) return 'Held';
+  switch (state) {
+    case 'queued': return 'Queued';
+    case 'sending': return 'Sending';
+    case 'running': case 'streaming': return 'Running';
+    case 'done': return 'Replied';
+    case 'failed': case 'error': return 'Failed';
+    case 'cancelled': return 'Stopped';
+    case 'interrupted': return 'Reconnecting';
+    case 'incomplete': return 'Interrupted';
+    default: return 'Status unavailable';
+  }
+}
+
 const agentId = z.string().regex(/^[a-f0-9]{64}$/);
 /** Sender-supplied navigation and scope, never authority to perform new actions. */
 export const AgentHandoffContextSchema = z.object({
