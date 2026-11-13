@@ -5,10 +5,10 @@ import { useThemeColors } from '@/hooks/useColorScheme';
 
 function OverviewButton({ onPress }: { onPress: () => void }) {
   const colors = useThemeColors();
-  return <Pressable accessibilityRole="button" accessibilityLabel="Conversation overview" onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityLabel="Conversation activity" onPress={onPress}
     android_ripple={{ color: colors.border, borderless: true }}
     style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
-    <SfIcon name="info.circle" size={18} color={colors.foreground} />
+    <SfIcon name="map" size={18} color={colors.foreground} />
   </Pressable>;
 }
 

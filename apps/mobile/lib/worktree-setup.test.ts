@@ -9,6 +9,7 @@ const input = { repoId: 'jaquar', workerId: 'w1', computerId: 'mac' };
 const ready: WorkerWorkspace = {
   ...input,
   title: 'Delhi',
+  shortName: 'Worktree 12',
   brief: '',
   workspaceId: 'w1',
   conversationId: 'c1',
@@ -52,6 +53,7 @@ test('creation publishes the tab before a delayed response and keeps messages ty
   complete({ workers: [ready] });
   await pending;
   assert.equal(state.read()?.title, 'Delhi');
+  assert.equal(state.read()?.shortName, 'Worktree 12');
   assert.equal(state.read()?.setupState, 'ready');
   assert.equal(state.read()?.computerId, 'mac');
   assert.equal(state.read()?.messages[0]?.text, 'My first request');

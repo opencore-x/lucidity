@@ -39,7 +39,7 @@ const overview: ConversationOverview = {
   summary: 'Started with Aurora feedback, then improved the archive toast. Now shaping an overview that helps identify each worktree and follow changes in direction.',
   topics: [
     { title: 'Creation Aurora', summary: 'Added a distinct effect while a worktree is being created.', decisions: ['Keep the archive Aurora.'] },
-    { id: 'archive', sources: [source('1'), source('2')], decisionSources: [[source('1')], [source('1')]], title: 'Archive toast', summary: 'Give the toast more time and space above navigation.', decisions: ['Keep the current toast height.', 'Show it for eight seconds.'] },
+    { id: 'archive', sources: [source('1'), source('2')], decisionSources: [[source('1')], [source('1')]], decisionCompletionSources: [[], [source('2')]], title: 'Archive toast', summary: 'Give the toast more time and space above navigation.', decisions: ['Keep the current toast height.', 'Show it for eight seconds.'] },
     { id: 'summaries', sources: [source('3')], decisionSources: [[source('3')], [source('3')]], title: 'Conversation summaries', summary: 'Use the top-right button to open a summary with a connected topic history.', decisions: ['Keep the worktree label in the header.', 'Keep the footer free for the composer.'] },
   ],
 };

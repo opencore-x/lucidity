@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { CodeRequestSchema } from '@lucidity/shared';
+import { CodeRequestSchema, type WorkerWorkspace } from '@lucidity/shared';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import { WorkspaceRegistry, nextPortBlock, nextWorkerTitle } from './workspaceRe
 import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
 import { WorkspaceOverviews } from './workspaceOverview.js';
 import { overviewEntry } from './overviewSources.js';
+import type { TitleGenerator } from './workspaceTitle.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function fixture() {
@@ -30,6 +31,171 @@ function fixture() {
   return { root, remote, repo, base, store, registry, repos,
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
+
+test('descriptive worktrees retain distinct compact names across restart and legacy migration', async () => {
+  const f = fixture();
+  try {
+    const doctor = await f.registry.create('repo', uuidv7(), 'Lucidity Doctor');
+    const normal = await f.registry.create('repo', uuidv7());
+    assert.equal(doctor.title, 'Lucidity Doctor');
+    assert.equal(doctor.shortName, 'Worktree 1');
+    assert.equal(normal.title, 'Worktree 2');
+    assert.equal(normal.shortName, 'Worktree 2');
+    // Simulate records saved before compact names existed, preserving their paths.
+    for (const worker of f.store.list<WorkerWorkspace>('workers')) {
+      delete worker.shortName;
+      f.store.set('workers', worker.workerId, worker);
+    }
+    const migrated = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(migrated.list().find(w => w.workerId === normal.workerId)?.shortName, 'Worktree 2');
+    const custom = migrated.list().find(w => w.workerId === doctor.workerId)!;
+    assert.equal(custom.title, 'Lucidity Doctor');
+    assert.equal(custom.shortName, 'Worktree 3');
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restarted.list().find(w => w.workerId === doctor.workerId)?.shortName, custom.shortName);
+    const next = await restarted.create('repo', uuidv7(), 'Another task');
+    assert.equal(next.shortName, 'Worktree 4');
+    assert.equal((await restarted.create('repo', next.workerId)).shortName, 'Worktree 4');
+  } finally { f.close(); }
+});
+
+test('default titles use the first successful exchange once, survive restart and preserve custom names', async () => {
+  const f = fixture();
+  const exchanges: Array<{ prompt: string; reply: string }> = [];
+  let fail = true;
+  const generate = async (exchange: { prompt: string; reply: string }) => {
+    exchanges.push(exchange);
+    if (fail) throw new Error('Offline');
+    return 'Repair message delivery';
+  };
+  let registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, generate);
+  const complete = (workerId: string, prompt: string, type: 'done' | 'error' = 'done') => {
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId, repoId: 'repo', prompt, stream: true };
+    f.store.accept(request);
+    f.store.append(request.id, type === 'done' ? { type, text: 'Delivery repaired.' } : { type, message: 'Failed' });
+    registry.refreshOverview(request);
+    return request;
+  };
+  try {
+    const worker = await registry.create('repo', uuidv7());
+    complete(worker.workerId, 'Failed attempt', 'error');
+    await registry.drainTitles();
+    assert.equal(exchanges.length, 0);
+    const first = complete(worker.workerId, 'Fix message delivery');
+    registry.refreshOverview(first); // Duplicate terminal delivery shares generation.
+    await registry.drainTitles();
+    assert.equal(exchanges.length, 1);
+    assert.equal(registry.list()[0]!.title, worker.shortName);
+    fail = false;
+    registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, generate);
+    await registry.drainTitles();
+    assert.equal(registry.list()[0]!.title, 'Repair message delivery');
+    assert.equal(registry.list()[0]!.shortName, worker.shortName);
+    complete(worker.workerId, 'Completely different task');
+    await registry.drainTitles();
+    assert.equal(exchanges.length, 2);
+    assert.ok(exchanges.every(e => e.prompt === 'Fix message delivery' && e.reply === 'Delivery repaired.'));
+    for (const title of ['Lucidity Doctor', 'Worktree 2']) {
+      const custom = await registry.create('repo', uuidv7(), title);
+      complete(custom.workerId, 'Rename this');
+      await registry.drainTitles();
+      assert.equal(registry.list().find(w => w.workerId === custom.workerId)!.title, title);
+    }
+    assert.equal(exchanges.length, 2);
+  } finally { await registry.drainTitles(); f.close(); }
+});
+
+test('late title generation does not overwrite renamed or archived worktrees', async () => {
+  const f = fixture();
+  let finish!: (title: string) => void;
+  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined,
+    () => new Promise<string>(resolve => { finish = resolve; }));
+  try {
+    for (const change of [{ title: 'User chosen' }, { state: 'archived' }]) {
+      const worker = await registry.create('repo', uuidv7());
+      const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'Fix it', stream: true };
+      f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Fixed.' });
+      registry.refreshOverview(request);
+      await Promise.resolve();
+      if (change.title) await registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title: change.title });
+      else f.store.set('workers', worker.workerId, { ...f.store.get<object>('workers', worker.workerId), ...change });
+      finish('Generated title'); await registry.drainTitles();
+      assert.notEqual(registry.list().find(w => w.workerId === worker.workerId)!.title, 'Generated title');
+    }
+  } finally { f.close(); }
+});
+
+test('manual rename preserves the worktree identity and rejects invalid or unavailable targets', async () => {
+  const f = fixture();
+  try {
+    const worker = await f.registry.create('repo', uuidv7());
+    const rename = (title: string) => f.registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title });
+    const snapshot = await rename('  Custom task  ');
+    const named = snapshot.workers.find(w => w.workerId === worker.workerId)!;
+    assert.equal(named.title, 'Custom task');
+    assert.equal(named.shortName, worker.shortName);
+    assert.equal(named.branch, worker.branch);
+    assert.equal(named.conversationId, worker.conversationId);
+    for (const title of ['', 'a'.repeat(201), 'Two\nlines']) await assert.rejects(rename(title));
+    await assert.rejects(f.registry.command({ action: 'rename', repoId: 'repo', workerId: uuidv7(), title: 'Missing' }));
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: worker.workerId });
+    await assert.rejects(rename('Archived'));
+  } finally { f.close(); }
+});
+
+test('explicit name refresh uses saved Activity and recent conversation, then stays fixed', async () => {
+  const f = fixture();
+  const contexts: Parameters<TitleGenerator>[0][] = [];
+  let summaryCalls = 0;
+  const overviews = new WorkspaceOverviews(f.store, async () => { summaryCalls++; throw new Error('Not needed'); });
+  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, overviews, async context => {
+    contexts.push(context); return 'Improve Activity';
+  });
+  try {
+    const worker = await registry.create('repo', uuidv7(), 'Custom name');
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'Improve Activity', stream: true };
+    f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Activity improved.' });
+    f.store.set('conversation-overviews', worker.conversationId, { overview: { title: 'Previous task', summary: 'Earlier work', topics: [] } });
+    const snapshot = await registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+    assert.equal(snapshot.workers[0]?.title, 'Improve Activity');
+    assert.equal(snapshot.workers[0]?.shortName, worker.shortName);
+    assert.equal(snapshot.workers[0]?.branch, worker.branch);
+    assert.equal(snapshot.workers[0]?.conversationId, worker.conversationId);
+    assert.equal(summaryCalls, 0);
+    assert.deepEqual(contexts[0]?.refresh, { activity: { title: 'Previous task', summary: 'Earlier work' },
+      conversation: [{ role: 'user', text: 'Improve Activity' }, { role: 'assistant', text: 'Activity improved.' }] });
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base, undefined, async () => { throw new Error('Must stay fixed'); });
+    restarted.refreshOverview(request); await restarted.drainTitles();
+    assert.equal(restarted.list()[0]?.title, 'Improve Activity');
+  } finally { f.close(); }
+});
+
+test('name refresh rejects empty context and duplicate requests, preserves edits, archive and failures', async () => {
+  const f = fixture();
+  let finish!: (title: string) => void;
+  let fail!: (error: Error) => void;
+  const registry = new WorkspaceRegistry(f.store, f.repos, f.base, undefined,
+    () => new Promise<string>((resolve, reject) => { finish = resolve; fail = reject; }));
+  try {
+    for (const change of ['rename', 'archive', 'failure', 'hidden']) {
+      const worker = await registry.create('repo', uuidv7(), 'Original name');
+      const refresh = () => registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+      await assert.rejects(refresh(), /Start a conversation/);
+      const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, workerId: worker.workerId, repoId: 'repo', prompt: 'New work', stream: true };
+      f.store.accept(request); f.store.append(request.id, { type: 'done', text: 'Completed reply.' });
+      const pending = assert.rejects(refresh(), /changed|Offline/);
+      await Promise.resolve();
+      await assert.rejects(refresh(), /already being generated/);
+      if (change === 'rename') await registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title: worker.title });
+      if (change === 'archive') await registry.command({ action: 'archive', repoId: 'repo', workerId: worker.workerId });
+      if (change === 'hidden') f.store.set('memory-hidden-conversations', worker.conversationId, true);
+      if (change === 'failure') fail(new Error('Offline')); else finish('Generated name');
+      await pending;
+      assert.equal(registry.list().find(w => w.workerId === worker.workerId)?.title, 'Original name');
+      if (change === 'archive' || change === 'hidden') await assert.rejects(refresh(), /unavailable/);
+    }
+  } finally { f.close(); }
+});
 
 test('overviews use completed history, accepted corrections and the current Main revision', async () => {
   const f = fixture();
@@ -664,4 +830,31 @@ test('delivery digest identifies the exact parsed request including attachment b
     assert.notEqual(receipt.requestDigest, digest({ ...input, files: [{ ...input.files[0], dataBase64: 'b3RoZXI=' }] }));
     assert.notEqual(receipt.requestDigest, digest({ ...input, images: [{ ...input.images[0], dataBase64: 'b3RoZXI=' }] }));
   } finally { f.close(); }
+});
+
+test('agent creation receipts reuse one worktree and publish normal workspace changes', async () => {
+  const f = fixture();
+  let changes = 0;
+  const unsubscribe = f.registry.subscribe(() => changes++);
+  try {
+    const request = { action: 'create' as const, repoId: 'repo', workerId: uuidv7() };
+    assert.equal(f.registry.requestCreation(request).state, 'creating');
+    assert.equal(f.registry.requestCreation(request).state, 'creating');
+    assert.throws(() => f.registry.requestCreation({ ...request, title: 'Changed' }), /original input/);
+    for (let i = 0; i < 400 && f.registry.creations()[0]?.state === 'creating'; i++)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(f.registry.requestCreation(request).state, 'ready');
+    assert.equal(f.registry.list().length, 1);
+    assert.equal(f.registry.list()[0]?.title, 'Worktree 1');
+    assert.ok(changes > 0);
+    assert.equal(f.registry.agentConversations()[0]?.started, false);
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restarted.requestCreation(request).state, 'ready');
+    assert.throws(() => restarted.requestCreation({ ...request, repoId: 'unconfigured' }), /repository/i);
+    const interrupted = { ...request, workerId: uuidv7(), state: 'creating' };
+    f.store.set('agent-worktree-creations', interrupted.workerId, interrupted);
+    const recovered = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(recovered.requestCreation(interrupted).state, 'failed');
+    assert.equal(f.registry.list().length, 1, 'restart never repeats uncertain setup');
+  } finally { unsubscribe(); f.close(); }
 });

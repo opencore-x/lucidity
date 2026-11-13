@@ -177,6 +177,7 @@ const MAP: Record<string, LucideIcon> = {
   // Swept out of every `systemName` and `systemImage` in the app: ten symbols were reaching
   // the lookup unmapped, and `tray.fill` alone was taking the whole Tasks screen down.
   globe: Lucide.Globe,
+  map: Lucide.Map,
   number: Lucide.Hash,
   stethoscope: Lucide.Stethoscope,
   ladybug: Lucide.Bug,

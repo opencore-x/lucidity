@@ -57,6 +57,8 @@ export const ConversationOverviewContentSchema = z.object({
     mergedFrom: z.array(z.string()).optional(),
     sources: z.array(ConversationSourceSchema).max(8).optional(),
     decisionSources: z.array(z.array(ConversationSourceSchema).max(4)).max(5).optional(),
+    /** Explicit completion reports, aligned with decisions. Missing/empty means no completion claim. */
+    decisionCompletionSources: z.array(z.array(ConversationSourceSchema).max(4)).max(5).optional(),
     firstRecordedAt: z.iso.datetime().optional(),
     lastRecordedAt: z.iso.datetime().optional(),
   })).min(1).max(12),
@@ -79,6 +81,8 @@ export type WorkspaceModelPreferences = z.infer<typeof WorkspaceModelPreferences
 
 export const WorkerWorkspaceSchema = z.object({
   workerId: z.uuidv7(), repoId: z.string().min(1), title: z.string().min(1).max(200),
+  /** Stable compact label, independent of the descriptive title. Older daemons omit it. */
+  shortName: z.string().regex(/^Worktree [1-9]\d*$/).optional(),
   brief: z.string().max(8000).default(''),
   workspaceId: z.string(), conversationId: z.string(),
   state: z.enum(['creating', 'ready', 'setup_failed', 'archived']),
@@ -94,7 +98,7 @@ export const WorkerWorkspaceSchema = z.object({
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
-  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
+  action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
     'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings', 'message-image', 'delivery-status']),
   source: ConversationSourceSchema.optional(),
   /** Retry a failed overview without discarding the last saved one. */
@@ -166,6 +170,8 @@ export const WorktreeOperationSchema = z.object({
 export type WorktreeOperation = z.infer<typeof WorktreeOperationSchema>;
 export const WorktreeLifecycleRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list') }),
+  z.object({ action: z.literal('create'), repoId: z.string().min(1).max(300), workerId: z.uuidv7(),
+    title: z.string().trim().min(1).max(120).optional() }),
   z.object({ action: z.enum(['archive', 'delete']), id: z.string().uuid(),
     repoId: z.string().min(1), workerId: z.uuidv7(),
     /** Only after the owner explicitly approves discarding the reported unmerged work. */

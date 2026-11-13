@@ -22,7 +22,7 @@ function fixture(wrap: (generate: (input: ExecutorRunInput) => Promise<ExecutorR
     return { text: response ?? JSON.stringify({ ...content, topics: content.topics.map((t, i) => ({ ...t,
       id: previous?.topics[i]?.id ?? null, mergedFrom: [], sources: [source],
       decisions: t.decisions.map(text => ({ text, sources: [source] })) })) }) };
-  }));
+  }), { settleMs: 0 });
   return { service, calls, store, respond: (text: string) => { response = text; } };
 }
 const entry = (text: string): OverviewEntry => overviewEntry({ conversationId: 'a', messageId: text, kind: 'prompt' }, 'user', text);
@@ -117,6 +117,31 @@ test('empty conversations do not infer and repeated reads share one isolated gen
   assert.deepEqual(restarted.read('a', [entry('Add an Aurora')]), saved);
 });
 
+test('saved third-person overviews refresh once without requiring a new message', async () => {
+  const f = fixture(), entries = [entry('I uploaded a PDF')];
+  f.service.read('a', entries);
+  await f.service.drain();
+  const saved = f.store.get<Record<string, unknown>>('conversation-overviews', 'a')!;
+  const old = { ...f.service.peek('a')!, summary: 'The user uploaded a PDF.' };
+  f.store.set('conversation-overview-drafts', 'a', undefined);
+  f.store.set('conversation-overviews', 'a', { ...saved, writingVersion: undefined,
+    overview: old, failedFingerprint: saved.fingerprint });
+  f.respond(JSON.stringify({ title: 'PDF uploads', summary: 'You uploaded a PDF.', topics: [
+    { title: 'PDF uploads', summary: 'You uploaded a PDF.', id: null, mergedFrom: [], sources: ['s0'], decisions: [] },
+  ] }));
+  assert.deepEqual(f.service.read('a', entries), { status: 'updating', overview: old });
+  f.service.read('a', entries);
+  await f.service.drain();
+  assert.equal(f.calls.length, 2);
+  const ready = f.service.read('a', entries);
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.overview?.summary, 'You uploaded a PDF.');
+  assert.match(f.calls[1]!.systemPrompt!, /Address the owner directly as "you" and "your"/);
+  assert.match(f.calls[1]!.systemPrompt!, /do not attribute their actions or claims to the owner/);
+  const restarted = new WorkspaceOverviews(f.store, async () => { throw new Error('Already refreshed'); });
+  assert.deepEqual(restarted.read('a', entries), ready);
+});
+
 test('long histories are processed chronologically, then only new messages are sent', async () => {
   const f = fixture();
   const entries = Array.from({ length: 29 }, (_, i) => entry(`message ${i}`));
@@ -182,6 +207,59 @@ test('decisions retain original user references, revisions and recorded dates', 
   assert.match(f.calls[0]!.systemPrompt!, /Decisions may cite only user messages/);
 });
 
+test('completion markers require separate evidence, survive incremental updates and can be reopened', async () => {
+  const f = fixture();
+  const request = entry('Add separators.');
+  f.respond(generated(['s0'], [{ text: 'Add separators.', sources: ['s0'] }]));
+  f.service.read('a', [request]); await f.service.drain();
+  const original = f.service.peek('a')!.topics[0]!;
+  assert.deepEqual(original.decisionCompletionSources, [[]], 'requests and older outputs do not become complete');
+  const reply = overviewEntry({ conversationId: 'a', messageId: 'done', kind: 'reply' }, 'assistant', 'Added separators and checked the layout.', 'done');
+  const update = (completionSources: string[]) => JSON.stringify({ title: null, summary: null, topics: [{
+    id: original.id, mergedFrom: [], title: original.title, summary: original.summary, sources: ['s0'],
+    decisions: [{ text: 'Add separators.', sources: ['s0'], completionSources }],
+  }] });
+  f.respond(update(['s1']));
+  const entries = [request, reply];
+  f.service.read('a', entries); await f.service.drain();
+  const complete = f.service.peek('a')!.topics[0]!;
+  assert.deepEqual(complete.decisionSources, [[request.source]]);
+  assert.deepEqual(complete.decisionCompletionSources, [[reply.source]]);
+  assert.match(f.calls.at(-1)!.systemPrompt!, /Never use a request alone as completion evidence/);
+  assert.equal(JSON.parse(f.calls.at(-1)!.userPrompt).conversation.length, 1);
+  f.respond(JSON.stringify({ title: null, summary: null, topics: [] }));
+  entries.push(entry('Continue elsewhere.'));
+  f.service.read('a', entries); await f.service.drain();
+  assert.deepEqual(f.service.peek('a')!.topics[0], complete);
+  assert.deepEqual(JSON.parse(f.calls.at(-1)!.userPrompt).previous.topics[0].decisions[0].completionSources, ['s1']);
+  entries.push(entry('The separators still need fixing.'));
+  f.respond(update([]));
+  f.service.read('a', entries); await f.service.drain();
+  assert.deepEqual(f.service.peek('a')!.topics[0]!.decisionCompletionSources, [[]]);
+  const confirmed = entry('I checked the separators, they work correctly now.');
+  entries.push(confirmed);
+  f.respond(update(['s4']));
+  f.service.read('a', entries); await f.service.drain();
+  assert.deepEqual(f.service.peek('a')!.topics[0]!.decisionCompletionSources, [[confirmed.source]]);
+});
+
+test('completion evidence rejects missing, future, failed and agent-request sources', async () => {
+  for (const kind of ['missing', 'future', 'failed', 'agent-request']) {
+    const f = fixture();
+    const entries = [entry('Add separators.'), overviewEntry({ conversationId: 'a', messageId: 'report',
+      kind: kind === 'agent-request' ? 'prompt' : 'reply' }, 'assistant', 'Do the work.', kind === 'failed' ? 'error' : 'done')];
+    if (kind === 'future') entries.push(...Array.from({ length: 11 }, (_, i) => entry(`Later ${i}`)));
+    const token = kind === 'missing' ? 's999' : kind === 'future' ? 's12' : 's1';
+    f.respond(JSON.stringify({ title: 'Separators', summary: 'Adjusting separators.', topics: [{
+      id: null, mergedFrom: [], title: 'Layout', summary: 'Adjusting separators.', sources: ['s0'],
+      decisions: [{ text: 'Add separators.', sources: ['s0'], completionSources: [token] }],
+    }] }));
+    f.service.read('a', entries); await f.service.drain();
+    assert.equal(f.service.read('a', entries).status, 'error');
+    assert.equal(f.service.peek('a'), undefined);
+  }
+});
+
 test('unknown references, assistant-only decisions and unsupplied future turns fail closed', async () => {
   for (const kind of ['invented', 'assistant', 'future']) {
     const f = fixture();
@@ -237,4 +315,54 @@ test('a changed decision rebuilds from originals instead of carrying stale sourc
   assert.equal(JSON.parse(f.calls[1]!.userPrompt).previous, null);
   assert.notEqual(replacement.source.revision, old.source.revision);
   assert.deepEqual(f.service.peek('a')!.topics[0]!.sources, [replacement.source]);
+});
+
+test('history rebuilds publish atomically and resume private checkpoints after failure', async () => {
+  let attempts = 0;
+  let release!: () => void;
+  let entered!: () => void;
+  const blocked = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = fixture(generate => async input => {
+    attempts++;
+    if (attempts === 2) { entered(); await gate; throw new Error('Temporary failure'); }
+    return generate(input);
+  });
+  const old = { ...content, summary: 'Your current activity stays visible.', updatedAt: '2026-11-13T00:00:00Z' };
+  f.store.set('conversation-overviews', 'a', { overview: old, covered: 0, fingerprint: '' });
+  const entries = Array.from({ length: 13 }, (_, i) => entry(`atomic-${i}`));
+  f.service.read('a', entries);
+  await blocked;
+  assert.deepEqual(f.service.peek('a'), old);
+  assert.deepEqual(f.service.read('a', entries), { status: 'updating', overview: old });
+  release(); await f.service.drain();
+  assert.deepEqual(f.service.read('a', entries), { status: 'error', overview: old });
+  f.service.read('a', entries, true);
+  await f.service.drain();
+  assert.equal(f.service.read('a', entries).status, 'ready');
+  assert.equal(attempts, 3, 'retry resumes the unfinished batch rather than rereading all history');
+  assert.equal(JSON.parse(f.calls.at(-1)!.userPrompt).conversation.length, 1);
+});
+
+test('incremental updates retain earlier nodes and coalesce pending reads', async () => {
+  const f = fixture(), entries = [entry('First topic')];
+  f.service.read('a', entries); await f.service.drain();
+  const before = f.service.peek('a')!;
+  f.respond(JSON.stringify({ title: null, summary: null, topics: [{ id: null, mergedFrom: [], title: 'Next task',
+    summary: 'You started another task.', sources: ['s2'], decisions: [] }] }));
+  f.service.read('a', [...entries, entry('A new task')]);
+  const latest = [...entries, entry('A new task'), entry('More details')];
+  f.service.read('a', latest);
+  await f.service.drain();
+  const after = f.service.read('a', latest);
+  assert.equal(after.status, 'ready');
+  assert.equal(f.calls.length, 2);
+  assert.equal(JSON.parse(f.calls[1]!.userPrompt).conversation.length, 2);
+  assert.equal(after.overview!.title, before.title);
+  assert.equal(after.overview!.summary, before.summary);
+  assert.deepEqual(after.overview!.topics.slice(0, 2), before.topics);
+  assert.equal(after.overview!.topics.at(-1)!.title, 'Next task');
+  for (let i = 0; i < 10; i++) f.service.read('a', latest);
+  await f.service.drain();
+  assert.equal(f.calls.length, 2, 'unchanged reads and remounts do not spend tokens');
 });

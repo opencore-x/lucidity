@@ -44,6 +44,7 @@ test('timeout retry eligibility is limited to explicit reads', () => {
     { id, kind: 'steer', targetId: id, prompt: 'Change direction' },
     { id, kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true, open: true } },
     { id, kind: 'workspaces', command: { action: 'save-model-settings', repoId: 'repo', checkout: true } },
+    { id, kind: 'workspaces', command: { action: 'refresh-title', repoId: 'repo', workerId: id } },
     { id, kind: 'workspace-io', command: { repoId: 'repo', checkout: true, operation: { action: 'push' } } },
   ];
   for (const request of mutations) {
