@@ -41,7 +41,7 @@ export async function localDaemonRequest(
       ...(endpoint === 'agents' ? { 'X-Lucidity-Account': createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex') } : {}),
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(endpoint === 'agents' && (body as { action?: string })?.action === 'await' ? 55_000 : 15_000),
     redirect: 'error',
   }).catch(() => {
     throw new Error(
