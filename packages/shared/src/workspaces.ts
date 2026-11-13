@@ -79,6 +79,8 @@ export type WorkspaceModelPreferences = z.infer<typeof WorkspaceModelPreferences
 
 export const WorkerWorkspaceSchema = z.object({
   workerId: z.uuidv7(), repoId: z.string().min(1), title: z.string().min(1).max(200),
+  /** Stable compact label, independent of the descriptive title. Older daemons omit it. */
+  shortName: z.string().regex(/^Worktree [1-9]\d*$/).optional(),
   brief: z.string().max(8000).default(''),
   workspaceId: z.string(), conversationId: z.string(),
   state: z.enum(['creating', 'ready', 'setup_failed', 'archived']),

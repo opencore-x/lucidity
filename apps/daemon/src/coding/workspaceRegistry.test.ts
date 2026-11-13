@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { CodeRequestSchema } from '@lucidity/shared';
+import { CodeRequestSchema, type WorkerWorkspace } from '@lucidity/shared';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,6 +30,33 @@ function fixture() {
   return { root, remote, repo, base, store, registry, repos,
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
+
+test('descriptive worktrees retain distinct compact names across restart and legacy migration', async () => {
+  const f = fixture();
+  try {
+    const doctor = await f.registry.create('repo', uuidv7(), 'Lucidity Doctor');
+    const normal = await f.registry.create('repo', uuidv7());
+    assert.equal(doctor.title, 'Lucidity Doctor');
+    assert.equal(doctor.shortName, 'Worktree 1');
+    assert.equal(normal.title, 'Worktree 2');
+    assert.equal(normal.shortName, 'Worktree 2');
+    // Simulate records saved before compact names existed, preserving their paths.
+    for (const worker of f.store.list<WorkerWorkspace>('workers')) {
+      delete worker.shortName;
+      f.store.set('workers', worker.workerId, worker);
+    }
+    const migrated = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(migrated.list().find(w => w.workerId === normal.workerId)?.shortName, 'Worktree 2');
+    const custom = migrated.list().find(w => w.workerId === doctor.workerId)!;
+    assert.equal(custom.title, 'Lucidity Doctor');
+    assert.equal(custom.shortName, 'Worktree 3');
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restarted.list().find(w => w.workerId === doctor.workerId)?.shortName, custom.shortName);
+    const next = await restarted.create('repo', uuidv7(), 'Another task');
+    assert.equal(next.shortName, 'Worktree 4');
+    assert.equal((await restarted.create('repo', next.workerId)).shortName, 'Worktree 4');
+  } finally { f.close(); }
+});
 
 test('overviews use completed history, accepted corrections and the current Main revision', async () => {
   const f = fixture();

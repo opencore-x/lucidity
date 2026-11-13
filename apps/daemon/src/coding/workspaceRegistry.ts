@@ -57,6 +57,20 @@ export class WorkspaceRegistry {
   private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
     private readonly overviews?: WorkspaceOverviews) {
+    // Preserve existing numbered labels first; custom titles receive a stable unused number.
+    const workers = this.store.list<SavedWorker>('workers');
+    for (const worker of workers) {
+      if (!worker.shortName && /^Worktree [1-9]\d*$/.test(worker.title)) {
+        worker.shortName = worker.title;
+        this.store.set('workers', worker.workerId, worker);
+      }
+    }
+    for (const worker of workers.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.workerId.localeCompare(b.workerId))) {
+      if (!worker.shortName) {
+        worker.shortName = nextWorkerTitle(workers.filter(other => other.repoId === worker.repoId).map(other => other.shortName ?? other.title));
+        this.store.set('workers', worker.workerId, worker);
+      }
+    }
     // An archive hook may have run before the crash. Never replay an uncertain mutation.
     for (const operation of this.store.list<SavedOperation>('worktree-operations')) {
       if (operation.state === 'running') this.saveOperation({ ...operation, state: 'failed',
@@ -535,8 +549,9 @@ export class WorkspaceRegistry {
         return this.public(previous);
       }
       const now = new Date().toISOString();
+      const shortName = nextWorkerTitle(this.store.list<SavedWorker>('workers').filter(w => w.repoId === repoId).map(w => w.shortName ?? w.title));
       const worker: SavedWorker = previous ?? {
-        workerId, repoId, title: title || nextWorkerTitle(this.store.list<SavedWorker>('workers').filter((w) => w.repoId === repoId).map((w) => w.title)), brief,
+        workerId, repoId, title: title || shortName, shortName, brief,
         workspaceId: workerId, conversationId: conversationKey({ kind: 'code', repoId, workerId }),
         state: 'creating', createdAt: now, updatedAt: now,
       };
