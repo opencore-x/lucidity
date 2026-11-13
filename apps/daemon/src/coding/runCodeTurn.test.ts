@@ -990,3 +990,35 @@ test('coding turns forward compaction without completing the turn', async () => 
     rmSync(baseDir, { recursive: true, force: true });
   }
 });
+
+test('title suggestions use the current coding turn without appearing in chat or starting inference', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-title-turn-'));
+  try {
+    const events: ExecutorStreamEvent[] = [
+      { type: 'tool_call', name: 'mcp__lucidity__suggest_worktree_title', phase: 'start', itemId: 'title' },
+      { type: 'tool_call', name: 'mcp__lucidity__suggest_worktree_title', phase: 'end', itemId: 'title' },
+      { type: 'tool_call', name: 'Read', phase: 'start', itemId: 'read' },
+      { type: 'tool_call', name: 'Read', phase: 'end', itemId: 'read' },
+      { type: 'delta', text: 'Fixed.' }, { type: 'done', text: 'Fixed.', sessionId: 'session' },
+    ];
+    const executor = fakeExecutor([events, events]);
+    const configPath = join(baseDir, 'mcp.json');
+    writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_WORKTREE_TOOLS: '1', LUCIDITY_RECALL_CONFIG_PATH: '' } } } }));
+    const frames: any[] = [];
+    const deps = { mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor,
+      send: (frame: unknown) => frames.push(frame), baseDir,
+      prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) };
+    await runCodeTurn({ id: UUID, workerId: UUID, repoId: 'repo', prompt: 'Repair billing' }, deps);
+    assert.equal(executor.calls.length, 1);
+    assert.match(executor.calls[0]!.userPrompt, /quietly call suggest_worktree_title/);
+    const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+    assert.equal(env.LUCIDITY_TITLE_REQUEST_ID, UUID);
+    assert.equal(frames.some(frame => frame.name?.includes('suggest_worktree_title')), false);
+    assert.equal(frames.filter(frame => frame.type === 'tool_call').length, 2);
+    assert.equal(frames.find(frame => frame.type === 'done')?.text, 'Fixed.');
+    assert.equal(frames.find(frame => frame.type === 'code_result')?.summary, 'Fixed.');
+    await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'Main work', mode: 'in-place' }, { ...deps, allowInPlace: true });
+    assert.doesNotMatch(executor.calls[1]!.userPrompt, /quietly call suggest_worktree_title/);
+    assert.equal(JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, '');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});

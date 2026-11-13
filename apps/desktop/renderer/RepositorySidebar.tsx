@@ -132,7 +132,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                   <WorktreeTitle name={worktreeName(item)} />
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
-                  {item.isolated && <IconButton label={`Refresh name for ${worktreeName(item)}`} title="Refresh name from Activity"
+                  {item.isolated && <IconButton label={`Refresh name for ${worktreeName(item)}`} title="Refresh name from conversation"
                     disabled={!item.canArchive || pending || refreshing.has(item.id)} onClick={() => { void refreshName(item); }}>
                     {refreshing.has(item.id) ? <LoaderCircle size={14} className="worktree-spinner" role="status" aria-label="Refreshing name…" /> : <RefreshCw size={14} />}
                   </IconButton>}
