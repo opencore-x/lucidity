@@ -475,3 +475,4 @@ export * from './fileUploads.js';
 export * from './turnTiming.js';
 export * from './agentMessages.js';
 export * from './doctor.js';
+export * from './activityRecovery.js';

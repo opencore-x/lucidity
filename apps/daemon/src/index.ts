@@ -315,10 +315,11 @@ async function main(): Promise<void> {
   const admission = managed?.admission ?? new WorkAdmission();
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
+  const roomController = new AbortController();
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
-      chatExecutor.run({ ...input, signal: roomController.signal }))),
+      chatExecutor.run({ ...input, signal: roomController.signal })), { signal: roomController.signal }),
     workspaceTitleGenerator(input => admission.run(() => chatExecutor.run({ ...input, signal: roomController.signal }))));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
@@ -473,7 +474,6 @@ async function main(): Promise<void> {
   automations.start();
 
   // Interactive chat server (lite local gateway): loopback + token auth.
-  const roomController = new AbortController();
   const lucidInvocations = startLucidInvocations({
     admission,
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),

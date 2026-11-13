@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ActivityRecoverySchema } from './activityRecovery.js';
 import { EFFORT_LEVELS } from './constants.js';
 import { AgentHandoffSchema } from './agentMessages.js';
 
@@ -69,6 +70,7 @@ export type ConversationOverview = z.infer<typeof ConversationOverviewSchema>;
 export const ConversationOverviewStateSchema = z.object({
   status: z.enum(['empty', 'updating', 'ready', 'error']),
   overview: ConversationOverviewSchema.optional(),
+  recovery: ActivityRecoverySchema.optional(),
 });
 export type ConversationOverviewState = z.infer<typeof ConversationOverviewStateSchema>;
 
