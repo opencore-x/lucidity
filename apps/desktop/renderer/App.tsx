@@ -32,6 +32,7 @@ import {
   GitBranch,
   GitCompareArrows,
   MessageSquare,
+  Map as MapIcon,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -78,6 +79,7 @@ import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
 import { BATCH_OFF, requestBatchMode } from './batchMode';
 import { ShellCommandCard } from './ShellCommandCard';
+import { ActivityPanel } from './ActivityPanel';
 
 interface UIState {
   tabs: Record<string, string[]>;
@@ -251,7 +253,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [error, setError, updateErrorConnection, updateErrorSnapshot] = useWorkbenchError();
   useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
-  const [view, setView] = useState<'files' | 'changes' | 'search'>('files');
+  const [view, setView] = useState<'activity' | 'files' | 'changes' | 'search'>('activity');
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
   const [diff, setDiff] = useState<FileDiff>();
   const [compare, setCompare] = useState(false);
@@ -331,7 +333,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
   const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
-  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
+  const { files, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
@@ -1532,15 +1534,18 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           <>
             <ResizeHandle
               direction="horizontal"
-              label="Resize files"
+              label="Resize activity and files"
               value={ui.explorerWidth}
               min={230}
               max={440}
               reverse
               onChange={(explorerWidth) => updateUI({ explorerWidth })}
             />
-            <aside className="explorer-sidebar" aria-label="File tools">
+            <aside className="explorer-sidebar" aria-label="Activity and file tools">
               <div className="explorer-heading">
+                <button className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}>
+                  <MapIcon size={13} /> Activity
+                </button>
                 <button
                   className={view === 'files' ? 'active' : ''}
                   onClick={() => setView('files')}
@@ -1554,6 +1559,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   <GitCompareArrows size={13} /> Changes{' '}
                   {changes && <span className="count">{changes.files.length}</span>}
                 </button>
+              </div>
+              {view !== 'activity' && <div className="explorer-actions">
                 <div className="spacer" />
                 <IconButton
                   label="Search in files · ⌘⇧F"
@@ -1570,8 +1577,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 >
                   <Plus size={13} />
                 </IconButton>
-              </div>
-              {view !== 'search' && ws.toolsAvailable && (
+              </div>}
+              {view !== 'activity' && view !== 'search' && ws.toolsAvailable && (
                 <div className="file-filter">
                   <Search size={13} />
                   <input
@@ -1586,7 +1593,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               <div className="file-list">
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
-                {!ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
+                {view === 'activity' ? <ActivityPanel key={`${ws.id}:${ws.conversationRevision ?? '0'}`} workspace={ws} />
+                : !ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
                 : view === 'files' && fileStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading files…</p>
                 : view === 'changes' && gitStatus === 'loading' ? <p className="sidebar-empty" role="status">Loading changes…</p>
                 : view === 'search' && wsId ? (
@@ -1634,7 +1642,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 ) : (
                   <p className="sidebar-empty">{changes ? 'Your working tree is clean.' : 'Git status unavailable.'}</p>
                 )}
-                {truncated && (
+                {view === 'files' && truncated && (
                   <p className="sidebar-empty">Showing the first 15,000 files.</p>
                 )}
               </div>

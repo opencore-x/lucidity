@@ -151,6 +151,29 @@ test('worktree identities stay distinct and archived, deleted or cleared targets
   await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId }), /unavailable/);
 });
 
+test('a ready unstarted worktree accepts its first agent message once and keeps its identity', async t => {
+  const f = fixture(t), workerId = uuidv7();
+  const worker = { workerId, workspaceId: workerId, repoId: 'one/app',
+    conversationId: JSON.stringify(['code', 'one/app', workerId]), title: 'New worktree',
+    state: 'ready', path: f.repos[0]!.path, branch: 'dev',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  f.logs.runtime.set('workers', workerId, worker);
+  const list = await f.service.command({ action: 'list', sourceId: f.ids[0] }) as any;
+  const target = list.agents.find((agent: any) => agent.workerId === workerId);
+  assert.equal(target.started, false);
+  assert.equal(f.calls.length, 0, 'discovery must not start work');
+  const send = { ...f.send, targetId: target.id };
+  await Promise.all([f.service.command(send), f.service.command(send)]);
+  await until(() => f.logs.read(send.requestId).terminated);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0]!.workerId, workerId);
+  assert.equal(f.calls[0]!.resume, undefined);
+  assert.equal(f.service.sourceFor({ repoId: 'one/app', workerId }), target.id);
+  assert.equal((await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: send.requestId }) as any).status, 'done');
+  f.logs.runtime.set('workers', workerId, { ...worker, state: 'setup_failed' });
+  await assert.rejects(f.service.command(send), /unavailable/);
+});
+
 test('await wakes on durable completion, catches up after reconnect and never starts another turn', async t => {
   const f = fixture(t); await f.admission.pause(); await f.service.command(f.send);
   const command = { action: 'await', sourceId: f.ids[0], requestId: f.send.requestId, timeoutMs: 1000 };

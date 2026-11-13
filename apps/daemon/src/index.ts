@@ -14,6 +14,7 @@ import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
+import { workspaceTitleGenerator } from './coding/workspaceTitle.js';
 import { providerFallbackContext } from './providerFallbackContext.js';
 import { join } from 'node:path';
 import {
@@ -317,7 +318,8 @@ async function main(): Promise<void> {
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
-      chatExecutor.run({ ...input, signal: roomController.signal }))));
+      chatExecutor.run({ ...input, signal: roomController.signal }))),
+    workspaceTitleGenerator(input => admission.run(() => chatExecutor.run({ ...input, signal: roomController.signal }))));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });

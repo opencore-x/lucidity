@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realpath } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { CodeRequestSchema, RepoSettingsSchema, WorkspaceModelPreferencesSchema, sessionProvider, type HarnessImage, type WorktreeOperation, type WorktreeLifecycleRequest, type WorkspaceModelPreferences, type RepoSettings, type RunReview, type UnmergedWork, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
@@ -15,6 +15,7 @@ import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
 import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
+import type { TitleGenerator } from './workspaceTitle.js';
 
 function imageMetadata(input?: { images?: HarnessImage[]; imageOnly?: boolean }) {
   return input?.images?.length ? { imageCount: input.images.length,
@@ -41,8 +42,10 @@ export function nextPortBlock(taken: Array<number | undefined>): number {
   return port;
 }
 type ImportContext = { provider: 'claude' | 'codex'; transcript: string };
-type SavedWorker = WorkerWorkspace & { path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
+type SavedWorker = WorkerWorkspace & { titleSource?: 'default' | 'custom' | 'generated'; titleRequestId?: string; titleRevision?: string; path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedOperation = WorktreeOperation & { force?: boolean };
+type CreationRequest = Extract<WorktreeLifecycleRequest, { action: 'create' }>;
+type SavedCreation = CreationRequest & { state: 'creating' | 'ready' | 'failed'; message?: string };
 type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages?: WorkspaceSnapshot['legacyMessages']; resume?: string; importContext?: ImportContext };
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
@@ -53,13 +56,33 @@ export class WorkspaceRegistry {
   private processing = false;
   private archiving = new Set<string>();
   private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
+  private titles = new Map<string, Promise<void>>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
-    private readonly overviews?: WorkspaceOverviews) {
+    private readonly overviews?: WorkspaceOverviews, private readonly generateTitle?: TitleGenerator) {
+    // Preserve existing numbered labels first; custom titles receive a stable unused number.
+    const workers = this.store.list<SavedWorker>('workers');
+    for (const worker of workers) {
+      if (!worker.shortName && /^Worktree [1-9]\d*$/.test(worker.title)) {
+        worker.shortName = worker.title;
+        this.store.set('workers', worker.workerId, worker);
+      }
+    }
+    for (const worker of workers.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.workerId.localeCompare(b.workerId))) {
+      if (!worker.shortName) {
+        worker.shortName = nextWorkerTitle(workers.filter(other => other.repoId === worker.repoId).map(other => other.shortName ?? other.title));
+        this.store.set('workers', worker.workerId, worker);
+      }
+    }
     // An archive hook may have run before the crash. Never replay an uncertain mutation.
     for (const operation of this.store.list<SavedOperation>('worktree-operations')) {
       if (operation.state === 'running') this.saveOperation({ ...operation, state: 'failed',
         message: 'The computer restarted during this operation. Inspect the worktree before retrying.' });
     }
+    for (const creation of this.store.list<SavedCreation>('agent-worktree-creations')) {
+      if (creation.state === 'creating') this.store.set('agent-worktree-creations', creation.workerId,
+        { ...creation, state: 'failed', message: 'The computer restarted during creation. Inspect the worktree before retrying setup.' });
+    }
+    for (const worker of workers) if (worker.titleRequestId) this.nameWorktree(worker.workerId);
   }
 
   subscribe(listener: () => void): () => void {
@@ -87,7 +110,7 @@ export class WorkspaceRegistry {
     return this.store.list<SavedWorker>('workers').filter(w => this.repos().some(r => r.id === w.repoId))
       .map(w => ({ workerId: w.workerId, repoId: w.repoId, path: w.path }));
   }
-  /** Existing Code conversations only; discovery never creates or restores a workspace. */
+  /** Ready worktrees can receive their first turn; discovery itself never starts one. */
   agentConversations() {
     return this.repos().flatMap(repo => {
       if (!resolveRepo(repo.id, this.repos())) return [];
@@ -100,8 +123,10 @@ export class WorkspaceRegistry {
           const conversationId = conversationKey({ ...scope, kind: 'code', mode });
           const checkout = scope.workerId ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
           const resume = this.resume({ ...scope, mode, id: '', prompt: '' });
-          if (!resume && !this.store.unfinished(conversationId)) return [];
+          const started = Boolean(resume || this.store.unfinished(conversationId));
+          if (!started && !scope.workerId) return [];
           return [{ ...scope, mode, conversationId, revision: checkout?.revision ?? '0',
+            started,
             path: workspace.path, provider: resume ? sessionProvider(resume) : undefined,
             status: workspace.status, lastRequestId: this.store.lastCommand(conversationId) }];
         } catch { return []; }
@@ -138,7 +163,33 @@ export class WorkspaceRegistry {
     return this.store.list<SavedOperation>('worktree-operations').find(op => op.workerId === workerId &&
       (op.state === 'waiting' || op.state === 'running'));
   }
-  requestLifecycle(request: Exclude<WorktreeLifecycleRequest, { action: 'list' }>): WorktreeOperation {
+  creations() {
+    return this.store.list<SavedCreation>('agent-worktree-creations').filter(c => this.repos().some(r => r.id === c.repoId));
+  }
+  requestCreation(request: CreationRequest, run: (work: () => Promise<WorkerWorkspace>) => Promise<WorkerWorkspace> = work => work()): SavedCreation {
+    this.repo(request.repoId);
+    const previous = this.store.get<SavedCreation>('agent-worktree-creations', request.workerId);
+    if (previous) {
+      if (previous.repoId !== request.repoId || previous.title !== request.title)
+        throw new Error('This creation ID already belongs to another request. Retry with the original input.');
+      return previous;
+    }
+    if (this.store.get('workers', request.workerId) || this.store.get('deleted-workers', request.workerId))
+      throw new Error('This worktree ID is already in use. Select a new creation ID.');
+    const receipt: SavedCreation = { ...request, state: 'creating' };
+    this.store.set('agent-worktree-creations', request.workerId, receipt);
+    void run(async () => {
+      const worker = await this.create(request.repoId, request.workerId, request.title);
+      this.store.set('agent-worktree-creations', request.workerId, { ...receipt, state: 'ready' });
+      this.changed();
+      return worker;
+    }).catch(error => {
+      this.store.set('agent-worktree-creations', request.workerId, { ...receipt, state: 'failed', message: String(error.message ?? error) });
+      this.changed();
+    });
+    return receipt;
+  }
+  requestLifecycle(request: Extract<WorktreeLifecycleRequest, { action: 'archive' | 'delete' }>): WorktreeOperation {
     this.repo(request.repoId);
     const previous = this.store.get<SavedOperation>('worktree-operations', request.id);
     if (previous) {
@@ -200,7 +251,7 @@ export class WorkspaceRegistry {
   }
   private public(worker: SavedWorker): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____,
-      externalDesktop: _external, importContext: _context, ...row } = worker;
+      externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleRequestId: _titleRequestId, titleRevision: _titleRevision, ...row } = worker;
     return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
       overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
@@ -259,14 +310,15 @@ export class WorkspaceRegistry {
         }
         for (const topic of this.overviews?.peek(key)?.topics ?? []) {
           // Stale derived summaries are never indexed after their evidence changes or disappears.
-          if (!topic.id || !topic.sources?.length || [...topic.sources, ...(topic.decisionSources ?? []).flat()]
+          const supportingSources = [...(topic.sources ?? []), ...(topic.decisionSources ?? []).flat(), ...(topic.decisionCompletionSources ?? []).flat()];
+          if (!topic.id || !topic.sources?.length || supportingSources
             .some(s => !sourceKeys.has(sourceKey(s)))) continue;
           const text = [topic.summary, ...topic.decisions].join('\n');
           documents.push({ id: `topic:${key}:${topic.id}`, revision: createHash('sha256').update(JSON.stringify(topic)).digest('hex'),
             kind: 'topic', authority: 'derived', title: `${title} / ${topic.title}`, text,
             repoId: repo.id, conversationId: key, recordedAt: topic.lastRecordedAt,
             location, sources: topic.sources,
-            sourceIds: [...new Map([...topic.sources, ...(topic.decisionSources ?? []).flat()].map(s => [recallMessageId(s), { id: recallMessageId(s), revision: s.revision }])).values()] });
+            sourceIds: [...new Map(supportingSources.map(s => [recallMessageId(s), { id: recallMessageId(s), revision: s.revision }])).values()] });
         }
       }
     }
@@ -299,6 +351,56 @@ export class WorkspaceRegistry {
     // Legacy single-session worktrees have no durable worker record to attach an overview to.
     if (!request.workerId && request.mode !== 'in-place') return;
     try { this.overview(request); } catch { /* Overview failures cannot change the coding result. */ }
+    if (request.workerId) this.nameWorktree(request.workerId);
+  }
+
+  /** Only the first successful exchange names a default worktree; failures can retry that same source. */
+  private nameWorktree(workerId: string): void {
+    const worker = this.store.get<SavedWorker>('workers', workerId);
+    if (!this.generateTitle || this.titles.has(workerId) || !worker || worker.state !== 'ready' ||
+        (worker.titleSource && worker.titleSource !== 'default') || worker.title !== worker.shortName ||
+        this.store.get('memory-hidden-conversations', worker.conversationId)) return;
+    const first = this.store.completedText(worker.conversationId).find(run =>
+      run.outcome === 'done' && !run.queueAction && run.prompt?.trim() && run.text.trim());
+    if (!first || (worker.titleRequestId && worker.titleRequestId !== first.id)) return;
+    this.store.set('workers', workerId, { ...worker, titleRequestId: first.id });
+    const task = Promise.resolve().then(async () => {
+      const title = await this.generateTitle!({ prompt: first.prompt, reply: first.text });
+      const current = this.store.get<SavedWorker>('workers', workerId);
+      if (!current || current.state !== 'ready' || current.title !== worker.title ||
+          current.titleSource === 'custom' || current.titleSource === 'generated' ||
+          this.store.get('memory-hidden-conversations', current.conversationId)) return;
+      this.save({ ...current, title, titleSource: 'generated', titleRequestId: undefined });
+    }).catch(() => { /* Keep the numbered label; retry the same exchange on the next completed turn or restart. */ })
+      .finally(() => { this.titles.delete(workerId); });
+    this.titles.set(workerId, task);
+  }
+
+  async drainTitles(): Promise<void> { await Promise.all(this.titles.values()); }
+
+  private async refreshTitle(repoId: string, workerId: string): Promise<void> {
+    const worker = this.store.get<SavedWorker>('workers', workerId);
+    if (!worker || worker.repoId !== repoId || worker.state !== 'ready' || this.pending(workerId) || this.archiving.has(workerId))
+      throw new Error('This worktree is unavailable.');
+    if (!this.generateTitle) throw new Error('Name generation is unavailable on this computer.');
+    if (this.titles.has(workerId)) throw new Error('A name is already being generated.');
+    if (this.store.get('memory-hidden-conversations', worker.conversationId)) throw new Error('This conversation is unavailable.');
+    const { key, entries } = this.overviewHistory({ repoId, workerId });
+    const activity = this.overviews?.peek(key);
+    if (!entries.length && !activity) throw new Error('Start a conversation before refreshing its name.');
+    const task = Promise.resolve().then(async () => {
+      const title = await this.generateTitle!({ prompt: '', reply: '', refresh: {
+        activity: activity && { title: activity.title, summary: activity.summary },
+        conversation: entries.slice(-6).map(({ role, text }) => ({ role, text })),
+      } });
+      const current = this.store.get<SavedWorker>('workers', workerId);
+      if (!current || current.state !== 'ready' || current.titleRevision !== worker.titleRevision ||
+          this.pending(workerId) || this.archiving.has(workerId) || this.store.get('memory-hidden-conversations', current.conversationId))
+        throw new Error('The worktree changed while its name was being generated. Its name was kept.');
+      this.save({ ...current, title, titleSource: 'generated', titleRequestId: undefined, titleRevision: randomUUID() });
+    }).finally(() => { this.titles.delete(workerId); });
+    this.titles.set(workerId, task);
+    await task;
   }
 
   recordOverviewSteering(targetId: string, id: string, prompt: string, images?: HarnessImage[], imageOnly?: boolean): void {
@@ -501,8 +603,9 @@ export class WorkspaceRegistry {
         return this.public(previous);
       }
       const now = new Date().toISOString();
+      const shortName = nextWorkerTitle(this.store.list<SavedWorker>('workers').filter(w => w.repoId === repoId).map(w => w.shortName ?? w.title));
       const worker: SavedWorker = previous ?? {
-        workerId, repoId, title: title || nextWorkerTitle(this.store.list<SavedWorker>('workers').filter((w) => w.repoId === repoId).map((w) => w.title)), brief,
+        workerId, repoId, title: title || shortName, shortName, titleSource: title ? 'custom' : 'default', brief,
         workspaceId: workerId, conversationId: conversationKey({ kind: 'code', repoId, workerId }),
         state: 'creating', createdAt: now, updatedAt: now,
       };
@@ -740,6 +843,18 @@ export class WorkspaceRegistry {
     }
     if (!repoId || !workerId) throw new Error('Select a repository and worker.');
     this.repo(repoId);
+    if (action === 'rename') {
+      const worker = this.store.get<SavedWorker>('workers', workerId);
+      if (!worker || worker.repoId !== repoId || worker.state === 'archived') throw new Error('This worktree is unavailable.');
+      const title = command.title?.trim();
+      if (!title || title.length > 200 || /[\r\n\t]/.test(title)) throw new Error('Enter a name of 1–200 characters on one line.');
+      this.save({ ...worker, title, titleSource: 'custom', titleRequestId: undefined, titleRevision: randomUUID() });
+      return this.snapshot(repoId);
+    }
+    if (action === 'refresh-title') {
+      await this.refreshTitle(repoId, workerId);
+      return this.snapshot(repoId);
+    }
     if (['create', 'import', 'restore', 'setup'].includes(action) && this.store.get('deleted-workers', workerId))
       throw new Error('This worktree was deleted. Create a new worktree to continue.');
     if (['create', 'import', 'restore', 'archive', 'delete', 'setup'].includes(action) && (this.pending(workerId) || this.archiving.has(workerId)))
