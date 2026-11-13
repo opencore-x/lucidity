@@ -30,7 +30,6 @@ import {
   FolderOpen,
   GitBranch,
   GitCompareArrows,
-  MessageSquare,
   Map as MapIcon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -900,12 +899,18 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               <div className="editor-toolbar">
                 <div className="editor-tabs">
                   <button
-                    className={`file-tab ${content === 'conversation' ? 'active' : ''}`}
+                    className={`file-tab conversation-tab ${content === 'conversation' ? 'active' : ''}`}
                     aria-pressed={content === 'conversation'}
                     title={`${repositoryName(ws)} / ${worktreeName(ws)} · ${changes?.branch || ws.branch}`}
                     onClick={showConversation}
                   >
-                    <MessageSquare size={13} /><span>{repositoryName(ws)} / {worktreeName(ws)}</span>
+                    <span className="conversation-tab-label">
+                      <span>{repositoryName(ws)}</span>
+                      <span className="conversation-tab-context">
+                        <span>{worktreeName(ws)}</span>
+                        {(changes?.branch || ws.branch) && <><span aria-hidden="true">·</span><span>{changes?.branch || ws.branch}</span></>}
+                      </span>
+                    </span>
                     {needsAttention && content !== 'conversation' && <span className={`workspace-dot ${ws.status}`} role="img" aria-label={statusLabel[ws.status]} />}
                   </button>
                   {diff && (
