@@ -93,6 +93,8 @@ const rendererMethods = new Set([
   'newTask',
   'archiveWorkspace',
   'renameWorkspace',
+  'conversationOverview',
+  'overviewSource',
   'files',
   'read',
   'imagePreview',

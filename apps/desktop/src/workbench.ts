@@ -101,6 +101,7 @@ export class RemoteWorkbench {
       approvals.push(...view.approvals);
       const provider = entry.providerChoice ?? this.provider(entry);
       return { ...entry.workspace, ...view, provider,
+        conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
@@ -785,6 +786,18 @@ export class RemoteWorkbench {
       await this.io(entry, command.operation);
       await entry.shellLoading;
       await this.readShell(entry);
+    }
+    else if (method === 'conversationOverview') {
+      this.requireControl();
+      const result = await this.command({ action: 'overview', ...this.scope(entry), retry: args.retry === true });
+      if (!result.overviewState) throw new Error('Conversation summaries are unavailable on this computer.');
+      return result.overviewState;
+    }
+    else if (method === 'overviewSource') {
+      const result = await this.command({ action: 'overview-source', ...this.scope(entry),
+        source: args.source as Requests['overviewSource']['input']['source'] });
+      if (!result.sourceResult) throw new Error('This original message is unavailable.');
+      return result.sourceResult;
     }
     else if (method === 'messageImage') {
       const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),

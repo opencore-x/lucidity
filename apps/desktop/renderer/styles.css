@@ -357,6 +357,25 @@ kbd {
   color: #dce1e3;
   border-bottom-color: var(--accent);
 }
+.explorer-heading { gap: 10px; }
+.explorer-heading button { gap: 4px; font-size: 12px; white-space: nowrap; }
+.explorer-actions { display: flex; align-items: center; padding: 0 8px; }
+.activity-panel { padding: 16px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.activity-caption { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11px; }
+.activity-panel h2 { margin: 12px 0 8px; font-size: 17px; line-height: 1.4; font-weight: 550; }
+.activity-summary { margin: 0 0 24px; }
+.activity-empty, .activity-notice { color: var(--muted); }
+.activity-topics details { border-left: 1px solid var(--line); padding: 0 0 18px 12px; }
+.activity-topics summary { cursor: pointer; font-weight: 550; }
+.activity-topics summary small { margin-left: 8px; font-size: 10px; color: var(--muted); font-weight: 400; }
+.activity-topics p { color: var(--muted); margin: 8px 0; }
+.activity-topics ul { padding-left: 16px; }
+.activity-topics li { margin-top: 8px; }
+.activity-source { color: var(--text); text-align: left; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; font: inherit; }
+.activity-source:hover { text-decoration-color: currentColor; }
+.activity-source-modal .modal-body { padding: 16px; max-height: 65vh; overflow-y: auto; }
+.activity-source-modal article + article { border-top: 1px solid var(--line); padding-top: 16px; }
+.activity-source-modal p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .file-filter {
   display: flex;
   gap: 6px;

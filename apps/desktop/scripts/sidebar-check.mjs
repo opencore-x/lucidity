@@ -16,6 +16,10 @@ const clients = new Set();
 let receive, finishArchive;
 let rejectArchive = true;
 const commands = [];
+let overviewUpdating = true;
+const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
+const overview = { title: 'Improve the sidebar', summary: 'Refine worktree labels and archive feedback.', sourceVersion: 1, updatedAt: new Date().toISOString(),
+  topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.'], sources: [source], decisionSources: [[source]] }] };
 const workers = [{ workerId: '01900000-0000-7000-8000-000000000001', repoId: 'fixture/lucidity',
   title: 'Sidebar navigation and archive controls', brief: '', workspaceId: 'fixture-worker',
   conversationId: 'worker:fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
@@ -32,6 +36,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude' } };
   if (request.kind === 'workspaces') {
     const command = request.command; commands.push(command);
+    if (command.action === 'overview') {
+      const status = overviewUpdating ? 'updating' : 'ready'; overviewUpdating = false;
+      return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status, overview } } };
+    }
+    if (command.action === 'overview-source') return { kind: 'workspaces', snapshot: { workers: [], sourceResult: { status: 'available', source, role: 'user', text: 'Keep the label on hover.' } } };
     if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
       { requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
         frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] },
@@ -301,6 +310,19 @@ try {
   assert.equal(workers[1].title, 'Custom worktree name');
   workers[1].title = 'Worktree 2'; await workbench.refresh();
   console.log('PASS: live names type in once; manual rename, refresh, hover and reduced motion preserve the correct label.');
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => evaluate(`Boolean(document.querySelector('.activity-panel h2'))`));
+  assert.equal(await evaluate(`document.querySelector('.explorer-heading button.active').textContent.trim()`), 'Activity');
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  assert.equal(await evaluate(`document.querySelector('.activity-topics details').open`), true);
+  await until(() => evaluate(`!document.querySelector('.activity-caption').textContent.includes('Updating')`));
+  await click('.activity-source');
+  await until(() => evaluate(`document.querySelector('.activity-source-modal article p')?.textContent === 'Keep the label on hover.'`));
+  await click('.activity-source-modal [aria-label="Close dialog"]');
+  const reads = commands.filter(command => command.action === 'overview').length;
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  assert.equal(commands.filter(command => command.action === 'overview').length, reads, 'settled summaries stop polling');
+  console.log('PASS: Activity is the default panel, updates saved summaries, opens original messages and stops polling when ready.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

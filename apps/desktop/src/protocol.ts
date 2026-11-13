@@ -1,5 +1,6 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
+import type { ConversationOverviewState, ConversationSource, ConversationSourceResult } from '@lucidity/shared';
 import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
@@ -49,6 +50,7 @@ export interface QueuedPrompt {
 }
 export interface Workspace {
   id: string;
+  conversationRevision?: string;
   name: string;
   shortName?: string;
   path: string;
@@ -137,6 +139,8 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
+  conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
+  overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };
   discardDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
   retryDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
   shellStart: { input: { workspaceId: string; command: string }; output: Snapshot };
