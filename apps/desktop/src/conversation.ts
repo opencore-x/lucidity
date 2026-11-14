@@ -42,7 +42,7 @@ function timestamp(id: string): number | undefined {
  * conversation; this projection contains no executor or executable queue. */
 export function conversationView(workspaceId: string, runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
   const messages: Message[] = legacy.map((message) => ({ id: message.id,
-    role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text,
+    role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text, canReply: message.role !== 'notice' && !!message.text.trim(),
     provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
@@ -66,8 +66,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
         const instruction = instructions[nextInstruction++];
         if (text || tools.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
-          text, tools, provider, at: timestamp(run.requestId), live: false });
-        segments.push({ id: `${instruction.id}:user`, role: 'user', ...userContent(instruction, run.requestId, instruction.id), at: timestamp(instruction.id) });
+          text, tools, provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
+        segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated, ...userContent(instruction, run.requestId, instruction.id), at: timestamp(instruction.id) });
         text = ''; tools = [];
       }
     };
@@ -118,12 +118,12 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const waiting = state === 'queued' && !run.terminated;
     if (waiting) activity = progress ?? 'Waiting for computer…';
     if (waiting && (!run.submittedWhileIdle || blocked)) {
-      if (run.prompt) queue.push({ id: run.requestId, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
+      if (run.prompt) queue.push({ id: run.requestId, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked;
     } else {
-      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', ...userContent(run, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
+      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent(run, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
       messages.push(...segments);
-      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at, ...timing,
+      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
       if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });

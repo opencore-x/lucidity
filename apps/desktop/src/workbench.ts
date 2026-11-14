@@ -111,6 +111,7 @@ export class RemoteWorkbench {
         conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
+        messageRepliesAvailable: this.connection.view.presence?.runtime?.features.includes('message-replies') ?? false,
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
         shellCommandsAvailable: true,
         canStopShell: this.ready && control,
@@ -208,7 +209,7 @@ export class RemoteWorkbench {
         continue;
       }
       const { request } = item;
-      const message = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt,
+      const message = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt, replyTo: request.replyTo,
         images: request.images, imageOnly: request.imageOnly, fileNames: request.files?.map(file => file.name),
         frames: [], terminated: false, submittedWhileIdle: true }], [], entry.workspace.provider).messages[0];
       if (message) view.messages.push({ ...message, delivery: { id: request.id, retryable: !!item.error,
@@ -330,7 +331,7 @@ export class RemoteWorkbench {
       if (!entry) continue;
       entry.workspace.opened = true;
       if (isShellDelivery(item)) { this.scheduleDelivery(item); continue; }
-      entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, frames: [], terminated: false,
+      entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, replyTo: item.request.replyTo, frames: [], terminated: false,
         images: item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name), submittedWhileIdle: true });
       this.runOwners.set(item.request.id, entry);
       this.scheduleDelivery(item);
@@ -374,6 +375,9 @@ export class RemoteWorkbench {
     if (!this.ready) { this.scheduleDelivery(item); return; }
     if (!this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
       this.failDelivery(item, 'Update Lucidity on your computer to finish sending this saved message.'); return;
+    }
+    if (item.request.replyTo && !this.connection.view.presence?.runtime?.features.includes('message-replies')) {
+      this.failDelivery(item, 'Update Lucidity on your computer to send this reply with its original message.'); return;
     }
     this.deliveryBusy.add(id);
     const current = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === item && this.entries.get(item.workspaceId) === entry;
@@ -744,15 +748,23 @@ export class RemoteWorkbench {
       // the relay's asynchronous presence update, so do not reuse stale health.
     }
   }
-  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<string> {
+  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown): Promise<string> {
     if (this.sending.has(entry) || this.hasDelivery(entry)) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
-    try { return await this.sendTurn(entry, text, imageInput, fileInput); }
+    try { return await this.sendTurn(entry, text, imageInput, fileInput, replyInput); }
     finally { this.sending.delete(entry); this.publish(); }
   }
-  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<string> {
+  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown, replyInput?: unknown): Promise<string> {
     this.requireControl(entry);
     if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
+    const replyTo = CodeRequestSchema.shape.replyTo.parse(replyInput);
+    if (replyTo) {
+      if (!this.connection.view.presence?.runtime?.features.includes('message-replies'))
+        throw new Error('Update Lucidity on your computer to reply to earlier messages.');
+      if (text.trim().startsWith('/')) throw new Error('Use a normal message when replying to an earlier message.');
+      const result = await this.command({ action: 'message-source', ...this.scope(entry), source: replyTo });
+      if (result.sourceResult?.status !== 'available') throw new Error('The original message changed or is no longer available. Reopen Reply on that message.');
+    }
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
     if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
     const images = parsed.data?.length ? parsed.data : undefined;
@@ -804,12 +816,12 @@ export class RemoteWorkbench {
     const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
-      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, files, imageOnly, queue: true,
+      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, files, imageOnly, replyTo, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
       ...(this.connection.view.presence?.runtime?.features.includes('durable-delivery') ? { expectedConversationRevision: entry.revision ?? '0' } : {}),
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
-    entry.runs.set(id, { requestId: id, prompt: text, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle: !previous,
+    entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle: !previous,
       ...(files ? { fileNames: files.map(file => file.name) } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
@@ -909,6 +921,15 @@ export class RemoteWorkbench {
       if (!result.overviewState) throw new Error('Conversation summaries are unavailable on this computer.');
       return result.overviewState;
     }
+    else if (method === 'messageSource') {
+      if (!this.connection.view.presence?.runtime?.features.includes('message-replies'))
+        throw new Error('Update Lucidity on your computer to reply to earlier messages.');
+      const result = await this.command({ action: 'message-source', ...this.scope(entry),
+        messageId: typeof args.messageId === 'string' ? args.messageId : undefined,
+        source: args.source as Requests['messageSource']['input']['source'] });
+      if (!result.sourceResult) throw new Error('This original message is unavailable.');
+      return result.sourceResult;
+    }
     else if (method === 'overviewSource') {
       const result = await this.command({ action: 'overview-source', ...this.scope(entry),
         source: args.source as Requests['overviewSource']['input']['source'] });
@@ -921,7 +942,7 @@ export class RemoteWorkbench {
       if (!result.messageImage) throw new Error('This image is unavailable.');
       return result.messageImage;
     }
-    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files); }
+    else if (method === 'send') { if (typeof args.text !== 'string') throw new Error('Write a message.'); await this.send(entry, args.text, args.images, args.files, args.replyTo); }
     else if (method === 'renameWorkspace') {
       this.requireControl();
       if (!entry.workspace.isolated) throw new Error('Main keeps its name.');

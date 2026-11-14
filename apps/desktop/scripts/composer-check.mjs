@@ -52,6 +52,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
 };
 let hold = false, release, historyReads = 0;
 let historyImage, imageReads = 0;
+let replySourceMissing = false;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
@@ -106,6 +107,14 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (request.command.action === 'save-model-settings') modelPreferences.set(request.command.provider, request.command.modelPreferences);
     if (['model-settings', 'save-model-settings'].includes(request.command.action))
       return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
+    if (request.command.action === 'message-source') {
+      const source = request.command.source ?? { version: 1, conversationId: 'fixture-conversation',
+        messageId: request.command.messageId.split(':')[0], requestId: request.command.messageId.split(':')[0],
+        kind: request.command.messageId.endsWith(':reply') ? 'reply' : 'prompt', revision: 'a'.repeat(64) };
+      return { kind: 'workspaces', snapshot: { workers: [], sourceResult: replySourceMissing
+        ? { status: 'unavailable', message: 'Original message is no longer available.' }
+        : { status: 'available', source, role: source.kind === 'reply' ? 'assistant' : 'user', text: 'Original saved message' } } };
+    }
     if (request.command.action === 'message-image') {
       imageReads++;
       assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
@@ -550,7 +559,7 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.queue'))`), false, 'the queued receipt does not move an idle send out of chat');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Stop agent"]'))`), false);
   holdStartup = false; startSend();
-  await until(() => evaluate(`[...document.querySelectorAll('.message.assistant')].filter(node => node.textContent === 'Message received.').length === 3`));
+  await until(() => evaluate(`[...document.querySelectorAll('.message.assistant')].filter(node => node.querySelector('p')?.textContent === 'Message received.').length === 3`));
   assert.equal(await evaluate(`window.queueFlashes`), 0, 'the queue never mounts for the idle send');
   await evaluate(`window.sendObserver.disconnect()`);
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].filter(node => node.textContent.includes('Show my message immediately')).length`), 1);
@@ -887,6 +896,64 @@ try {
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
+  // Reply in place while preserving an unrelated main-composer draft.
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await mentionDraft('Keep my main draft');
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Keep my main draft'`));
+  const replyButton = `document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:user"] [aria-label="Reply to this message"]')`;
+  await evaluate(`${replyButton}.click()`);
+  await until(() => evaluate(`document.querySelector('.inline-reply')?.textContent.includes('Update Lucidity')`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Send reply"]').disabled`), true);
+  connection.view.presence.runtime.features.push('message-replies'); workbench.reconcile();
+  await until(() => evaluate(`document.querySelector('.inline-reply')?.textContent.includes('Continues at the end')`));
+  await evaluate(`document.querySelector('[aria-label="Reply message"]').focus()`);
+  await call('Input.insertText', { text: 'Explain this older message' });
+  await quickOpenKey('Escape', 'Escape', 27);
+  assert.equal(await evaluate(`!!document.querySelector('.inline-reply')`), false);
+  await evaluate(`${replyButton}.click()`);
+  await until(() => evaluate(`!document.querySelector('[aria-label="Send reply"]').disabled`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Reply message"]').value`), 'Explain this older message');
+  assert.equal((await measure()).draft, 'Keep my main draft');
+  replySourceMissing = true;
+  await evaluate(`document.querySelector('[aria-label="Send reply"]').click()`);
+  await until(() => evaluate(`document.querySelector('.inline-reply [role="alert"]')?.textContent.includes('original message')`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Reply message"]').value`), 'Explain this older message');
+  assert.equal((await measure()).draft, 'Keep my main draft');
+  replySourceMissing = false;
+  const beforeReply = sent.length;
+  await evaluate(`document.querySelector('[aria-label="Send reply"]').click()`);
+  await until(() => sent.length === beforeReply + 1);
+  await until(() => evaluate(`!document.querySelector('.inline-reply')`));
+  assert.equal(sent.at(-1).prompt, 'Explain this older message');
+  assert.equal(sent.at(-1).replyTo.messageId, '01900000-0000-7000-8000-000000000001');
+  assert.equal((await measure()).draft, 'Keep my main draft');
+  await evaluate(`document.querySelector('.message-reference').click()`);
+  await until(() => evaluate(`document.querySelector('.message-reference-text')?.textContent==='Original saved message'`));
+  await evaluate(`document.querySelector('dialog[open] [aria-label="Close dialog"]').click()`);
+  // Replying to an agent response uses its own message identity, with one inline editor at a time.
+  await evaluate(`document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:reply"] [aria-label="Reply to this message"]').click()`);
+  await until(() => evaluate(`document.querySelector('.inline-reply-heading')?.textContent==='Reply to agent'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.inline-reply').length`), 1);
+  replySourceMissing = true;
+  await evaluate(`${replyButton}.click()`);
+  await until(() => evaluate(`document.querySelector('.inline-reply [role="alert"]')?.textContent.includes('no longer available')`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Send reply"]').disabled`), true);
+  replySourceMissing = false;
+  await evaluate(`document.querySelector('[aria-label="Close reply"]').click()`);
+  queuedRuns = queuedRuns.filter(run => run.requestId !== '01900000-0000-7000-8000-000000000005');
+  queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Can you explain this screenshot?',
+    imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: false, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
+  await workbench.refresh();
+  await evaluate(`document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000005:user"] [aria-label="Reply to this message"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.inline-reply .message-image-thumbnail')`));
+  await evaluate(`document.querySelector('[aria-label="Reply message"]').focus()`);
+  await call('Input.insertText', { text: 'Can we make this clearer?' });
+  await evaluate(`document.querySelector('.inline-reply').scrollIntoView({block:'center'})`);
+  const replyShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'inline-reply.png'), Buffer.from(replyShot.data, 'base64'));
+  assert.equal(await evaluate(`document.querySelectorAll('.inline-reply').length`), 1);
+  console.log('PASS: inline replies reference user/agent messages, retain main and reply drafts, recover failures, handle old daemons and missing sources, and show saved image thumbnails.');
+  await evaluate(`document.querySelector('[aria-label="Close reply"]').click()`);
   const beforeDoctor = sent.length;
   let repair;
   let phase = 'preparing';

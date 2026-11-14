@@ -5,7 +5,7 @@ import { api, errorText } from './api';
 import { ImageHoverPreview } from './ImageHoverPreview';
 import { Modal } from './ui';
 
-function Attachment({ workspaceId, image }: { workspaceId: string; image: MessageImage }) {
+function Attachment({ workspaceId, image, thumbnail }: { workspaceId: string; image: MessageImage; thumbnail?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [dataUrl, setDataUrl] = useState(image.dataUrl);
   const [error, setError] = useState('');
@@ -28,7 +28,7 @@ function Attachment({ workspaceId, image }: { workspaceId: string; image: Messag
   const chip = <button type="button" className="message-image-open" disabled={!dataUrl && !error}
     aria-label={error ? `Retry ${label}` : dataUrl ? `Open ${label}` : `Loading ${label}`}
     onClick={() => dataUrl ? setExpanded(true) : setRetry(value => value + 1)}>
-    <FileImage size={15} aria-hidden="true" />
+    {thumbnail && dataUrl ? <img className="message-image-thumbnail" src={dataUrl} alt={label} /> : <FileImage size={15} aria-hidden="true" />}
     <span className="message-image-name">{label}</span>
     {error && <span className="message-image-retry">Retry</span>}
   </button>;
@@ -40,9 +40,9 @@ function Attachment({ workspaceId, image }: { workspaceId: string; image: Messag
   </div>;
 }
 
-export function MessageImages({ workspaceId, images, fileNames = [] }: { workspaceId: string; images: MessageImage[]; fileNames?: string[] }) {
+export function MessageImages({ workspaceId, images, fileNames = [], thumbnails }: { workspaceId: string; images: MessageImage[]; fileNames?: string[]; thumbnails?: boolean }) {
   return <div className="message-images">
-    {images.map(image => <Attachment key={`${workspaceId}:${image.requestId}:${image.steeringId ?? ''}:${image.index}`} workspaceId={workspaceId} image={image} />)}
+    {images.map(image => <Attachment key={`${workspaceId}:${image.requestId}:${image.steeringId ?? ''}:${image.index}`} workspaceId={workspaceId} image={image} thumbnail={thumbnails} />)}
     {fileNames.map((name, index) => <span className="message-image" key={`file:${index}:${name}`}>
       <span className="message-image-open message-document" title={name}>
         <FileText size={15} aria-hidden="true" /><span className="message-image-name">{name}</span>

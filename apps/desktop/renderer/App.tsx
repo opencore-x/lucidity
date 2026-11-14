@@ -10,6 +10,8 @@ import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
+import { MessageReply, MessageReference } from './MessageReply';
+import type { ConversationSource } from '@lucidity/shared';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
@@ -25,6 +27,7 @@ import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
+  Reply,
   Check,
   ChevronDown,
   ChevronRight,
@@ -93,6 +96,7 @@ interface UIState {
   tabs: Record<string, string[]>;
   selected: Record<string, string>;
   drafts: Record<string, string>;
+  replyDrafts: Record<string, string>;
   batchModes: Record<string, boolean>;
   terminal: boolean;
   left: boolean;
@@ -113,6 +117,7 @@ const defaultUI: UIState = {
   tabs: {},
   selected: {},
   drafts: {},
+  replyDrafts: {},
   batchModes: {},
   terminal: false,
   left: true,
@@ -263,6 +268,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
+  const [replyTarget, setReplyTarget] = useState<{ workspaceId: string; messageId: string }>();
   const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError] = useWorkbenchError();
   const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -353,6 +359,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
+  const currentWorkspaceId = useRef(wsId);
+  currentWorkspaceId.current = wsId;
   const activityKey = `${wsId ?? ''}:${ws?.conversationRevision ?? '0'}`;
   const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
@@ -806,6 +814,23 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     }
     sending.current = false;
     setBusy(false);
+  }
+  async function sendReply(messageId: string, text: string, source: ConversationSource) {
+    if (!wsId || !ws?.canSend || busy || sending.current || editingQueue.current === wsId)
+      throw new Error('Wait for the current message to finish sending. Your reply draft is kept.');
+    const id = wsId, key = JSON.stringify([id, messageId]);
+    sending.current = true; setBusy(true);
+    try {
+      const state = await api.request('send', { workspaceId: id, text, replyTo: source });
+      if (currentWorkspaceId.current === id) followChat.current = true;
+      setSnapshot(state);
+      setUI(current => {
+        if (current.replyDrafts[key] !== text) return current;
+        const replyDrafts = { ...current.replyDrafts }; delete replyDrafts[key];
+        return { ...current, replyDrafts };
+      });
+      setReplyTarget(current => current?.workspaceId === id && current.messageId === messageId ? undefined : current);
+    } finally { sending.current = false; setBusy(false); }
   }
   const approval = snapshot?.approvals.find((a) => a.workspaceId === wsId);
   const recovered = buffers.filter(
@@ -1308,9 +1333,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     ) : (
                       <article
                         key={`${ws.id}:${message.id}`}
+                        data-message-id={message.id}
                         className={`message ${message.role}${message.agentHandoff ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
                         aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff.sender) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
+                        {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
                         {message.agentHandoff && <AgentMessageLabel sender={message.agentHandoff.sender} />}
                         {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
                           pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
@@ -1332,6 +1359,17 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
                         {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                         {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
+                        {message.canReply && !message.delivery && <div className="message-reply-action">
+                          <button type="button" aria-label="Reply to this message" onClick={() => { followChat.current = false; setReplyTarget({ workspaceId: ws.id, messageId: message.id }); }}>
+                            <Reply size={13} aria-hidden="true" />Reply
+                          </button>
+                        </div>}
+                        {replyTarget?.workspaceId === ws.id && replyTarget.messageId === message.id && <MessageReply
+                          key={`${ws.id}:${message.id}:reply`} workspaceId={ws.id} message={message}
+                          text={ui.replyDrafts[JSON.stringify([ws.id, message.id])] ?? ''} disabled={busy || !ws.canSend}
+                          available={!!ws.messageRepliesAvailable}
+                          onChange={text => setUI(current => ({ ...current, replyDrafts: { ...current.replyDrafts, [JSON.stringify([ws.id, message.id])]: text } }))}
+                          onClose={() => setReplyTarget(undefined)} onSend={(text, source) => sendReply(message.id, text, source)} />}
                       </article>
                     ))}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}

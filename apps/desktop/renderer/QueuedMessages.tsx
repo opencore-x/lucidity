@@ -87,9 +87,9 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
       <div className="queue-actions">
         <span className="queue-edit">
           <IconButton label="Edit queued message"
-            title={editBlocked ? 'Send or clear your draft before editing a queued message.'
+            title={prompt.replyTo ? 'Cancel this reply and reply again to keep its original message reference.' : editBlocked ? 'Send or clear your draft before editing a queued message.'
               : !workspace.canEditQueued ? 'Connect to an updated paired computer to edit queued messages.' : 'Edit queued message'}
-            disabled={!!pending || changingBatch || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
+            disabled={!!prompt.replyTo || !!pending || changingBatch || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
             onClick={() => void run('editQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'editQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Pencil size={15} />}
@@ -103,8 +103,8 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
           </IconButton>
         </span>
         <span className="queue-send">
-          <IconButton label="Send to current turn" title={prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
-            disabled={prompt.pending || !!pending || changingBatch || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
+          <IconButton label="Send to current turn" title={prompt.replyTo ? 'This reply will run as a separate turn with its original message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
+            disabled={!!prompt.replyTo || prompt.pending || !!pending || changingBatch || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <ArrowUp size={15} />}
