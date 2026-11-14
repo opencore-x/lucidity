@@ -38,7 +38,7 @@ const repos = ['fixture/lucidity', 'fixture/journal'];
 let avatarUnavailable = false;
 const avatarRequests = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
-  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
+  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Mac mini' } } },
   subscribe(listener) { receive = listener; return () => {}; },
 };
 connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
@@ -93,7 +93,9 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'connection' ? connection.view : await workbench.call(method, input);
+      if (method === 'renameDevice') connection.view.device.name = input.name.trim();
+      if (method === 'takeControl') { connection.view.presence.readOnly = false; connection.view.presence.controllerId = connection.view.device.id; }
+      const result = ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -149,6 +151,50 @@ try {
     const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
     await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
   };
+  // A device roster is metadata, never a request to transfer control to a remote device.
+  connection.view.device = { id: 'desktop', name: 'Mac mini', kind: 'desktop' };
+  Object.assign(connection.view.presence, { deviceId: 'desktop', controllerId: 'ipad', readOnly: true,
+    devices: [ { ...connection.view.device, connected: true }, { id: 'ipad', name: 'iPad', kind: 'tablet', connected: true }, { id: 'iphone', name: 'iPhone', kind: 'phone', connected: false } ] });
+  const publishConnection = () => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`); };
+  publishConnection();
+  await until(() => evaluate(`document.querySelector('.computer-controller')?.textContent === 'iPad'`));
+  await click('.computer-badge .popover-trigger');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.computer-explanation'))`), false);
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
+  assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
+  connection.view.localComputerId = 'different-computer'; publishConnection();
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'same display name never establishes local identity');
+  connection.view.localComputerId = 'fixture-computer'; publishConnection();
+  await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 2`));
+  assert.match(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
+  assert.match(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), /Mac miniThis deviceConnected/);
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.computer-description');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'host description fits one line');
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');const edit=el.querySelector('.device-edit');return el.getBoundingClientRect().height <= Math.max(parseFloat(getComputedStyle(el).lineHeight), edit?.getBoundingClientRect().height ?? 0) + 1})()`), true, 'device name, connection and local identity share a row');
+  assert.match(await evaluate(`document.querySelector('.control-devices').textContent`), /iPad.*iPhone/s);
+  await hover('.coding-computer-card');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '1');
+  await click('.device-edit');
+  await evaluate(`document.querySelector('#control-device-name').focus(); document.querySelector('#control-device-name').select()`);
+  await call('Input.insertText', { text: 'Office Mac' });
+  await click('.device-rename .primary-button');
+  await until(() => connection.view.device.name === 'Office Mac').catch(async error => { console.error('Rename state', connection.view.device, await evaluate(`document.querySelector('.computer-badge').textContent`)); throw error; });
+  if (!await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
+  await until(() => evaluate(`document.querySelector('.coding-computer-card strong')?.textContent === 'Office Mac'`));
+  await writeFile(path.join(output, 'device-menu.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await click('.computer-devices > .primary-button');
+  await until(() => evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').animationName`), 'control-shimmer');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').display`), 'none');
+  await call('Emulation.setEmulatedMedia', { features: [] });
+  if (await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
+  connection.view.connected = false; publishConnection();
+  await until(() => evaluate(`!document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  connection.view.connected = true; publishConnection();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`), false, 'reconnect must not announce a new transfer');
+  console.log('PASS: named device roster, quiet hairline rows, hover rename, confirmed transfer and reduced-motion feedback.');
   // Exercise the factory defaults against active work and worktree creation.
   const originalSnapshot = workbench.snapshot;
   const auroraSnapshot = structuredClone(originalSnapshot);
@@ -506,33 +552,73 @@ try {
   activityRecovery = { id: 'repair', problem: 'source_validation', phase: 'waiting', attempts: 1,
     updatedAt: new Date().toISOString(), nextAttemptAt: new Date(Date.now() + 15000).toISOString(), retryAfter: new Date(Date.now() + 60000).toISOString() };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
-  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Doctor')`));
-  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice button'))`), false);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('summary will retry')`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice .inline-notice-actions button'))`), false);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
-  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-notice').textContent`), /provider/);
+  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-notice').textContent`), /provider|Doctor/);
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.notification-stack').getBoundingClientRect().bottom - (innerHeight - 12)) < 1`), 'notices float at the bottom of the window');
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.notification-stack').getBoundingClientRect().width - (document.querySelector('.explorer-sidebar').getBoundingClientRect().width - 24)) < 1`), 'stack follows the sidebar width');
   const repairReads = commands.filter(command => command.action === 'overview').length;
   await new Promise(resolve => setTimeout(resolve, 3200));
   assert.ok(commands.filter(command => command.action === 'overview').length > repairReads);
   assert.ok(commands.filter(command => command.action === 'overview').every(command => !command.retry));
+  activityRecovery = { ...activityRecovery, phase: 'paused', problem: 'unknown', retryAfter: new Date(Date.now() - 1000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Couldn’t update the summary. Showing the last saved version.')`));
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.activity-notice .inline-notice-actions button').getBoundingClientRect().left - document.querySelector('.activity-notice .inline-notice-text').getBoundingClientRect().left) < 1`), 'retry action aligns with the message text');
+  const notify = message => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'hostError', message })}\n\n`); };
+  notify('Couldn’t open the file. Try again.');
+  notify('Couldn’t connect to your computer.');
+  notify('Couldn’t open the file. Try again.');
+  await until(() => evaluate(`document.querySelectorAll('.notification-stack .error-toast').length === 2`));
+  assert.equal(await evaluate(`document.querySelectorAll('.notification-stack > .inline-notice').length`), 3, 'summary and distinct errors share one stack');
+  assert.ok(await evaluate(`(() => { const cards = [...document.querySelectorAll('.notification-stack > .inline-notice')].map(node => node.getBoundingClientRect()); return cards.every((card, index) => !index || card.top >= cards[index - 1].bottom + 7); })()`), 'cards never overlap each other');
+  await writeFile(path.join(output, 'notification-stack.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.error-toast .notice-dismiss');
+  assert.equal(await evaluate(`document.querySelectorAll('.notification-stack > .inline-notice').length`), 2, 'closing a card preserves the other notices');
+  await click('.error-toast .notice-dismiss');
+  await click('[aria-label="Dismiss summary notice"]');
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice'))`), false, 'refetching the same recovery does not undo dismissal');
+  activityRecovery = { ...activityRecovery, id: 'new-repair', updatedAt: new Date().toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`Boolean(document.querySelector('.activity-notice'))`));
+  await writeFile(path.join(output, 'activity-recovery.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  const savedTopics = overview.topics;
+  overview.topics = Array.from({ length: 18 }, (_, index) => ({ ...savedTopics[0], id: `topic-${index}`, title: `Topic ${index}` }));
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelectorAll('.activity-topics details').length === 18`));
+  const overlayBottom = await evaluate(`document.querySelector('.notification-stack').getBoundingClientRect().bottom`);
+  await evaluate(`document.querySelector('.activity-content').scrollTop = document.querySelector('.activity-content').scrollHeight`);
+  assert.equal(await evaluate(`document.querySelector('.notification-stack').getBoundingClientRect().bottom`), overlayBottom, 'overlay stays fixed while topics scroll');
+  assert.ok(await evaluate(`document.querySelector('.activity-topics details:last-child').getBoundingClientRect().bottom <= document.querySelector('.notification-stack').getBoundingClientRect().top`), 'last topic can scroll clear of the overlay');
+  overview.topics = savedTopics;
+  const pausedRecovery = activityRecovery;
+  activityRecovery = undefined;
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title, 'a successful summary update clears the error even with identical saved content');
+  activityRecovery = pausedRecovery;
   activityRecovery = { ...activityRecovery, phase: 'needs_action', problem: 'provider_auth', retryAfter: new Date(Date.now() - 1000).toISOString() };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Sign in')`));
-  await click('.activity-notice button');
+  await click('.activity-notice .inline-notice-actions button');
   await until(() => commands.some(command => command.action === 'overview' && command.retry));
-  await until(() => evaluate(`document.querySelector('.activity-notice button')?.disabled === true`));
+  await until(() => evaluate(`document.querySelector('.activity-notice .inline-notice-actions button')?.disabled === true`));
   finishActivityRetry();
-  await until(() => evaluate(`document.querySelector('.activity-notice button')?.disabled === false`));
+  await until(() => evaluate(`document.querySelector('.activity-notice .inline-notice-actions button')?.disabled === false`));
   failActivityRead = true;
-  await click('.activity-notice button');
+  await click('.activity-notice .inline-notice-actions button');
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('computer connection')`));
-  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-panel').textContent`), /SECRET/);
+  assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack').textContent`), /SECRET/);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
   const retries = commands.filter(command => command.action === 'overview' && command.retry).length;
   failActivityRead = false; activityRecovery = undefined;
-  await click('.activity-notice button');
+  await click('.activity-notice .inline-notice-actions button');
   await until(() => evaluate(`!document.querySelector('.activity-notice')`));
   assert.equal(commands.filter(command => command.action === 'overview' && command.retry).length, retries);
-  console.log('PASS: Doctor recovery retains Activity, polls without retry authorization, shows auth action and redacts transport failures.');
+  console.log('PASS: Bottom notification stack preserves scrolling, clears resolved summary failures, polls safely and redacts transport failures.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

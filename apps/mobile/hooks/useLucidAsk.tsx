@@ -30,6 +30,7 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
+import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
 import { ComputerUpdateProvider } from './useComputerUpdates';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
@@ -352,18 +353,19 @@ function useLucidAskState() {
   // the client below waits rather than dialing without one — an anonymous socket falls back to
   // last-writer-wins on the relay, which is the two-device storm (#221) we're avoiding.
   const [deviceId, setDeviceId] = React.useState<string | null>(null);
+  const [deviceProfile, setDeviceProfile] = React.useState<import('@lucidity/shared').ControlDeviceProfile>();
   React.useEffect(() => {
     let alive = true;
-    void getDeviceId().then((id) => {
-      if (alive) setDeviceId(id);
+    void Promise.all([getDeviceId(), getControlDevice()]).then(([id, profile]) => {
+      if (alive) { setDeviceId(id); setDeviceProfile(profile); }
     });
     return () => {
       alive = false;
     };
   }, []);
   const url = React.useMemo(
-    () => (deviceId ? roomWsUrl(ROOM_API_URL, deviceId, COMPUTER_RELEASE_ID) : null),
-    [deviceId]
+    () => (deviceId && deviceProfile ? roomWsUrl(ROOM_API_URL, deviceId, COMPUTER_RELEASE_ID, deviceProfile) : null),
+    [deviceId, deviceProfile]
   );
 
   React.useEffect(() => {
@@ -411,6 +413,8 @@ function useLucidAskState() {
       // re-dial the socket every time it changed identity.
       onChatEvent: (e) => chatSinkRef.current?.(e),
     });
+    // An account switch may recreate the client after a rename, without reloading the provider.
+    client.setDeviceProfile(currentControlDevice());
     clientRef.current = client;
     // Publish for out-of-provider screens (Settings → Daemon Settings). Cleared on
     // teardown so a stale client is never handed out.

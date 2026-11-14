@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { activityRecoveryView, type ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { api } from './api';
 import { InlineNotice } from './InlineNotice';
 
-export function ActivityPanel({ workspace, enabled = true, onReady }: { workspace: Workspace; enabled?: boolean; onReady?: () => void }) {
+export function ActivityPanel({ workspace, enabled = true, onReady, notificationTarget }: { workspace: Workspace; enabled?: boolean; onReady?: () => void; notificationTarget: HTMLElement | null }) {
   const [state, setState] = useState<ConversationOverviewState>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -41,11 +42,12 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
   const recovery = activityRecoveryView(state);
   const notice = error || recovery.notice;
   const busy = loading || state?.status === 'updating';
+  const [dismissedNotice, setDismissedNotice] = useState('');
+  const noticeKey = JSON.stringify([error ? 'read' : 'update', state?.recovery?.id, state?.recovery?.updatedAt, notice]);
   return <section className="activity-panel" aria-label="Conversation activity">
-    {!notice && busy && <div className="activity-status" role="status">{overview ? 'Updating…' : 'Creating…'}</div>}
-    {notice && <InlineNotice className="activity-notice" text={notice} actions={(error || recovery.canRetry) ? <button disabled={loading}
-      onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} />}
-    {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}
+    <div className="activity-content">
+    {!notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : overview ? 'Updating…' : 'Creating…'}</div>}
+    {!overview && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
     {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
         <summary>{topic.title}{index === 0 && <small>Latest</small>}</summary>
@@ -59,6 +61,11 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
         })}</ul>}
       </details>)}</div>
     </>}
+    </div>
+    {notificationTarget && notice && dismissedNotice !== noticeKey && createPortal(<InlineNotice className="activity-notice" text={notice}
+      onDismiss={() => setDismissedNotice(noticeKey)} dismissLabel="Dismiss summary notice"
+      actions={(error || recovery.canRetry) ? <button disabled={loading}
+        onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} />, notificationTarget)}
   </section>;
 }
 

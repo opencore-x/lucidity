@@ -1,4 +1,5 @@
 import './agentHandoff.css';
+import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
@@ -9,6 +10,7 @@ import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
+import { MessageReference, type MessageTag } from './MessageTag';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
@@ -24,6 +26,7 @@ import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
+  Tag,
   Check,
   ChevronDown,
   ChevronRight,
@@ -92,6 +95,7 @@ interface UIState {
   tabs: Record<string, string[]>;
   selected: Record<string, string>;
   drafts: Record<string, string>;
+  messageTags: Record<string, MessageTag | undefined>;
   batchModes: Record<string, boolean>;
   terminal: boolean;
   left: boolean;
@@ -112,6 +116,7 @@ const defaultUI: UIState = {
   tabs: {},
   selected: {},
   drafts: {},
+  messageTags: {},
   batchModes: {},
   terminal: false,
   left: true,
@@ -262,7 +267,17 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
-  const [error, setError, updateErrorConnection, updateErrorSnapshot] = useWorkbenchError();
+  const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError] = useWorkbenchError();
+  const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!notificationTarget) return;
+    const host = notificationTarget.parentElement;
+    const measure = () => host?.style.setProperty('--notification-height', `${notificationTarget.getBoundingClientRect().height + 24}px`);
+    const observer = new ResizeObserver(measure);
+    observer.observe(notificationTarget);
+    measure();
+    return () => { observer.disconnect(); host?.style.removeProperty('--notification-height'); };
+  }, [notificationTarget]);
   useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
@@ -347,7 +362,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
   const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
-  const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError, refreshing, refresh } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
+  const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError, refreshing, refresh } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
@@ -683,7 +698,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (creatingWorktree.current) return;
     creatingWorktree.current = true;
     setCreatingRepository(repositoryId(item));
-    setError('');
     try {
       await act(async () => {
         const state = await api.request('newTask', { workspaceId: item.id });
@@ -740,7 +754,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         else prepared.push(await prepareComposerFile(file));
       }
       setImages(current => ({ ...current, [id]: [...(current[id] ?? []), ...prepared] }));
-      setError('');
       if (activeWorkspace.current === id) textarea.current?.focus();
     } catch (cause) { setError(errorText(cause)); }
     finally {
@@ -752,6 +765,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !ws?.canSend) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
+    const tag = ui.messageTags[id];
+    if (tag && (!tag.source || !ws.messageRepliesAvailable)) {
+      setError(tag.error || 'Wait for the tagged message to load, or remove it.'); return;
+    }
+    if (tag && /^[!/]/.test(draft.trimStart())) {
+      setError('Remove the tagged message before running a command.'); return;
+    }
     const attached = attachments[id];
     const attachedItems = images[id] ?? [];
     const attachedImages = attachedItems.filter((item): item is ComposerImage => !isComposerDocument(item));
@@ -769,23 +789,24 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     followChat.current = true;
     sending.current = true;
     setBusy(true);
-    const input = { workspaceId: id, text,
+    const input = { workspaceId: id, text, replyTo: tag?.source,
       files: attachedFiles.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
       images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
     // The workbench publishes the pending turn before the computer acknowledges it.
     // Move this draft out of the editor now; keep the captured payload for rollback.
-    setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: '' } }));
+    setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: '' },
+      messageTags: { ...current.messageTags, [id]: undefined } }));
     setAttachments(current => ({ ...current, [id]: undefined }));
     setImages(current => ({ ...current, [id]: [] }));
     const state = await act(() => shellCommand !== undefined
       ? api.request('shellStart', { workspaceId: id, command: shellCommand })
-      : steer ? api.request('steer', input) : api.request('send', input));
+      : steer && !tag ? api.request('steer', input) : api.request('send', input));
     if (state) {
       setSnapshot(state);
     } else {
       setUI(current => {
         const newerDraft = current.drafts[id] || '';
-        return { ...current, drafts: { ...current.drafts,
+        return { ...current, messageTags: { ...current.messageTags, [id]: tag ?? current.messageTags[id] }, drafts: { ...current.drafts,
           [id]: text + (text && newerDraft ? '\n\n' : '') + newerDraft } };
       });
       // Restore selection context as text so a newly attached selection is not lost.
@@ -820,11 +841,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
     </IconButton>
   </>;
-  const errorNotice = error && <div className="error-toast" role="alert">
-    <CircleAlert size={15} aria-hidden="true" />
-    <span>{error}</span>
-    <IconButton label="Dismiss message" onClick={() => setError('')}><X size={14} /></IconButton>
-  </div>;
 
   return (
     <div
@@ -850,7 +866,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>
-      {active && error && (!ui.right || !ws) && <aside className="error-notice-fallback" aria-label="Notifications">{errorNotice}</aside>}
       {personalContent}
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
@@ -1305,10 +1320,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     ) : (
                       <article
                         key={`${ws.id}:${message.id}`}
+                        data-message-id={message.id}
                         className={`message ${message.role}${message.agentHandoff ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
-                        aria-label={message.agentHandoff ? `Agent handoff from ${message.agentHandoff.sender}` : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff.sender) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
-                        {message.agentHandoff && <div className="agent-handoff-label">Agent handoff · {message.agentHandoff.sender}</div>}
+                        {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
+                        {message.agentHandoff && <AgentMessageLabel sender={message.agentHandoff.sender} />}
                         {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
                           pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
                           <button onClick={() => void act(async () => {
@@ -1329,6 +1346,16 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
                         {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                         {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
+                        {message.canReply && !message.delivery && <div className="message-tag-action">
+                          <button type="button" aria-label="Tag this message" disabled={busy || editingQueueWorkspace === ws.id} onClick={() => {
+                            setUI(current => ({ ...current, messageTags: { ...current.messageTags, [ws.id]: {
+                              id: crypto.randomUUID(), messageId: message.id,
+                              label: message.role === 'user' ? 'Your message' : 'Agent message',
+                              images: message.images?.map(({ dataUrl, ...image }) => image),
+                            } } }));
+                            requestAnimationFrame(() => { if (activeWorkspace.current === ws.id) textarea.current?.focus(); });
+                          }}><Tag size={13} aria-hidden="true" />Tag</button>
+                        </div>}
                       </article>
                     ))}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
@@ -1401,11 +1428,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           }
                         } finally { sending.current = false; setBusy(false); }
                       }}
-                      editBlocked={busy || !!editingQueueWorkspace || !!ui.drafts[ws.id] || !!images[ws.id]?.length || !!attachments[ws.id] || preparingImages[ws.id]}
+                      editBlocked={busy || !!editingQueueWorkspace || !!ui.drafts[ws.id] || !!images[ws.id]?.length || !!attachments[ws.id] || !!ui.messageTags[ws.id] || preparingImages[ws.id]}
                       onAction={async (action, promptId) => {
                         if (action === 'editQueued') {
                           const id = ws.id;
-                          if (editingQueue.current || sending.current || latestUI.current.drafts[id] || images[id]?.length || attachments[id] || preparing.current.has(id)) return;
+                          if (editingQueue.current || sending.current || latestUI.current.drafts[id] || images[id]?.length || attachments[id] || latestUI.current.messageTags[id] || preparing.current.has(id)) return;
                           editingQueue.current = id;
                           setEditingQueueWorkspace(id);
                           try {
@@ -1471,13 +1498,14 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       )}
                       <ComposerEditor key={ws.id} ref={textarea}
                         workspaceId={ws.id} filesAvailable={ws.toolsAvailable}
+                        tag={ui.messageTags[ws.id]} tagAvailable={ws.messageRepliesAvailable}
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
-                        onChange={(text, nextImages) => {
-                          setUI(current => current.drafts[ws.id] === text ? current : {
-                            ...current, drafts: { ...current.drafts, [ws.id]: text },
-                          });
+                        onChange={(text, nextImages, tag) => {
+                          setUI(current => ({ ...current, drafts: { ...current.drafts, [ws.id]: text },
+                            messageTags: { ...current.messageTags, [ws.id]: tag },
+                          }));
                           setImages(current => ({ ...current, [ws.id]: nextImages }));
                         }}
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
@@ -1505,11 +1533,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         )}
                         <button
                           className="send-button"
-                          title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                          title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
                           aria-label={
                             shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !ws.canSend || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !ws.canSend || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || !ws.messageRepliesAvailable)) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
                           <ArrowUp size={17} />
@@ -1559,7 +1587,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onChange={(explorerWidth) => updateUI({ explorerWidth })}
             />
             <aside className="explorer-sidebar" aria-label="Activity and file tools">
-              {errorNotice}
               <div className="explorer-heading">
                 <button className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}>
                   <MapIcon size={13} /> Activity
@@ -1597,11 +1624,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   </div>}
                 </div>
               )}
-              <div className="file-list">
-                {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
-                {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
-                <div hidden={view !== 'activity'} className={view === 'activity' && automaticActivity ? 'activity-reveal' : undefined}>
-                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} />
+              <div className={`file-list${view === 'activity' ? ' activity-file-list' : ''}`}>
+                {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
+                {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
+                <div hidden={view !== 'activity'} className={`activity-viewport${view === 'activity' && automaticActivity ? ' activity-reveal' : ''}`}>
+                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notificationTarget={notificationTarget} />
                 </div>
                 {view === 'activity' ? null
                 : !ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
@@ -1678,40 +1705,25 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   ))}
                 </div>
               )}
-              {view !== 'activity' && ws.toolsAvailable && <GitStatusFooter changes={changes} branch={ws.branch}
-                error={gitError} refreshing={refreshing} onRefresh={refresh} />}
+              {ws.toolsAvailable && <GitStatusFooter changes={changes} branch={ws.branch}
+                error={gitError} />}
             </aside>
           </>
         )}
       </div>
-      {recovery && (
-        <div className="undo-toast">
-          <span>Deleted {recovery.path}</span>
-          <button
-            onClick={() =>
-              void act(async () => {
-                const restored = await api.request('restoreFile', {
-                  workspaceId: recovery.workspaceId,
-                  recoveryId: recovery.recoveryId,
-                });
-                setRecovery(undefined);
-                if (recovery.workspaceId === wsId) {
-                  setFiles((current) => [...current, restored.path].sort());
-                  openFile(restored.path);
-                }
-              })
+      {active && <aside ref={setNotificationTarget} className={`notification-stack${ui.right && ws ? ' notification-stack-in-sidebar' : ''}`} aria-label="Notifications">
+        {errors.map(notice => <InlineNotice key={notice.id} className="error-toast" text={notice.message} onDismiss={() => dismissError(notice.id)} />)}
+        {recovery && <InlineNotice className="undo-toast" text={`Deleted ${recovery.path}`}
+          onDismiss={() => setRecovery(undefined)} dismissLabel="Dismiss deletion notice"
+          actions={<button onClick={() => void act(async () => {
+            const restored = await api.request('restoreFile', { workspaceId: recovery.workspaceId, recoveryId: recovery.recoveryId });
+            setRecovery(undefined);
+            if (recovery.workspaceId === wsId) {
+              setFiles(current => [...current, restored.path].sort());
+              openFile(restored.path);
             }
-          >
-            Undo
-          </button>
-          <IconButton
-            label="Dismiss deletion notice"
-            onClick={() => setRecovery(undefined)}
-          >
-            <X size={13} />
-          </IconButton>
-        </div>
-      )}
+          })}>Undo</button>} />}
+      </aside>}
       <AnnouncementDialog open={announcing && active} workspaces={sidebarWorkspaces} onClose={() => setAnnouncing(false)} />
       {modal === 'repositories' && <RepositoryPicker workspaces={snapshot?.workspaces || []}
         onClose={() => setModal(null)} onSelect={item => void activateWorkspace(item).then(ok => { if (ok) setModal(null); })} />}

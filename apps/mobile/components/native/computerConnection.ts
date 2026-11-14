@@ -66,9 +66,9 @@ export const SETUP_COMMAND = 'npm install -g @opencorelabs/lucidity\nlucidity --
 export const SETUP_REQUIREMENTS =
   'Requires Node.js 22 or newer. Keep Lucidity running on your computer for AI work.';
 export const MODELS_FOOTER =
-  'Requests can use the other available provider. Existing conversations move only when their saved history can be carried safely.';
+  'Activity summaries use the agent in each coding conversation. Requests can use the other available provider. Existing conversations move only when their saved history can be carried safely.';
 export const FALLBACK_FOOTER =
-  'AI requests automatically use the other available provider when it is safe to retry. This includes summaries and background jobs. Their text goes to that provider and uses its subscription. Work already underway is preserved.';
+  'AI requests automatically use the other available provider when it is safe to retry. This includes background jobs. Their text goes to that provider and uses its subscription. Work already underway is preserved.';
 export const READ_ONLY_DETAIL = 'Another device currently controls AI requests.';
 export const STALE_PROVIDERS = 'Last reported by your computer. Reconnect to refresh.';
 

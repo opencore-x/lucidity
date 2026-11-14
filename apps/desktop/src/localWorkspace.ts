@@ -27,6 +27,10 @@ export class LocalWorkspaceReader {
     return this.discovery;
   }
 
+  async computerId(): Promise<string | undefined> {
+    return (await this.endpoint())?.computerId;
+  }
+
   async read(computerId: string, command: WorkspaceIOCommand): Promise<{ result: unknown } | undefined> {
     if (!WORKSPACE_IO_READ_ACTIONS.has(command.operation.action) || Date.now() < this.retryAt) return;
     const endpoint = await this.endpoint();

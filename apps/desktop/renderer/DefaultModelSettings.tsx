@@ -25,7 +25,7 @@ export function DefaultModelSettings({ computerId, role, config, onChange, disab
   if (!choices.some(m => m.id === model)) choices.push({ id: model, label: `${model} (saved selection)` });
   return <section className="settings-section">
     <h3>{role === 'chat' ? 'Chat & Voice' : 'Coding'}</h3>
-    <p className="settings-section-description">{role === 'chat' ? 'Powers Ask Lucid and voice conversations.' : 'Powers repository coding, daily briefings and weekly reviews.'} Defaults apply to new conversations. Existing conversations keep their provider.</p>
+    <p className="settings-section-description">{role === 'chat' ? 'Powers Ask Lucid and voice conversations.' : 'Powers repository coding, daily briefings and weekly reviews. Activity summaries use the agent in each coding conversation.'} Defaults apply to new conversations. Existing conversations keep their provider.</p>
     <fieldset disabled={disabled}>
       <SettingRow label="Provider" htmlFor={`${role}-provider`}>
         <select id={`${role}-provider`} value={provider} onChange={e => onChange({ [`${role}Provider`]: e.target.value, [`${role}Model`]: 'default', [`${role}Effort`]: 'auto' })}>

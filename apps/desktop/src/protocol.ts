@@ -13,7 +13,9 @@ export interface ConnectionView {
   connected: boolean;
   workReady?: boolean;
   presence: ComputerPresence | null;
+  localComputerId?: string;
   message?: string;
+  device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }
 export type Provider = 'claude' | 'codex';
 export type ApprovalMode = 'auto' | 'default';
@@ -28,6 +30,8 @@ export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'notice';
   text: string;
+  canReply?: boolean;
+  replyTo?: ConversationSource;
   provider?: Provider;
   at?: number;
   live?: boolean;
@@ -43,6 +47,7 @@ export interface Message {
   delivery?: { id: string; label: string; retryable: boolean };
 }
 export interface QueuedPrompt {
+  replyTo?: ConversationSource;
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   fileNames?: string[];
   imageCount?: number;
@@ -90,6 +95,7 @@ export interface Workspace {
   canEditQueued?: boolean;
   composerNotice?: string;
   toolsAvailable?: boolean;
+  messageRepliesAvailable?: boolean;
   imagePreviewsAvailable?: boolean;
   shellCommandsAvailable?: boolean;
   canStopShell?: boolean;
@@ -147,6 +153,7 @@ export type SaveResult =
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
   providerMcpStatus: { input: { workspaceId: string }; output: import('@lucidity/shared').AgentMcpServer[] };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
+  messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
   overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };
   discardDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
   retryDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
@@ -157,6 +164,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
+  renameDevice: { input: { name: string }; output: ConnectionView };
   commit: {
     input: { workspaceId: string; message: string; files: string[] };
     output: { message: string; head: string };
@@ -229,7 +237,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     output: Snapshot;
   };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
-  send: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
+  send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
   steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
   stop: { input: { workspaceId: string }; output: Snapshot };
   approve: {

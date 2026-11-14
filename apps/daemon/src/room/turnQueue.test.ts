@@ -500,3 +500,17 @@ test('a replay with a durable receipt but no queue entry never executes again', 
     assert.throws(() => q.enqueue({ ...req, prompt: 'Different work' }), /different input/);
   } finally { f.close(); }
 });
+
+test('queued replies retain their references and cannot become plain-text steering or drafts', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const q = f.create(async () => { assert.fail('Must not steer an unresolved reply'); }), a = request(), b = request(a.id);
+    b.replyTo = { version: 1, conversationId: 'saved', messageId: a.id, kind: 'prompt', revision: 'a'.repeat(64) };
+    f.gates.set(a.id, gate); q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.throws(() => q.draft(b.id, true), /reference/);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /separate turn/);
+    gate.resolve(); await until(() => f.calls.length === 2);
+    assert.deepEqual(f.calls[1]!.replyTo, b.replyTo);
+  } finally { gate.resolve(); f.close(); }
+});

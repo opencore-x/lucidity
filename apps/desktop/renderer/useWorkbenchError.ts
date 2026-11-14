@@ -9,31 +9,39 @@ const controlErrors = new Set([
 ]);
 
 export function useWorkbenchError() {
-  const [notice, setNotice] = useState<{ message: string; needsControl: boolean; workspaceId?: string }>({ message: '', needsControl: false });
+  const [notices, setNotices] = useState<{ id: number; message: string; needsControl: boolean; workspaceId?: string }[]>([]);
+  const nextId = useRef(0);
   const controlling = useRef(false);
   const workspaces = useRef<Set<string> | undefined>(undefined);
   const setError = useCallback((message: string, workspaceId?: string) => {
+    if (!message) { setNotices([]); return; }
     if (workspaceId && workspaces.current && !workspaces.current.has(workspaceId)) return;
     const needsControl = controlErrors.has(message);
-    setNotice({
+    const notice = {
+      id: ++nextId.current,
       workspaceId,
       // A late rejection must still report that the action failed, but must not
       // describe an old connection's ownership as the desktop's current state.
       message: needsControl && controlling.current
         ? 'The request was blocked before reaching your computer. Please try again.' : message,
       needsControl: needsControl && !controlling.current,
-    });
+    };
+    setNotices(current => current.some(item => item.message === notice.message && item.workspaceId === workspaceId)
+      ? current : [...current, notice]);
   }, []);
   const updateConnection = useCallback((view: ConnectionView) => {
     const next = view.auth === 'signed-in' && view.connected && view.presence?.readOnly === false;
     const regainedControl = next && !controlling.current;
     controlling.current = next;
-    if (regainedControl) setNotice(current => current.needsControl ? { message: '', needsControl: false } : current);
+    if (regainedControl) setNotices(current => current.filter(item => !item.needsControl));
   }, []);
   const updateSnapshot = useCallback((snapshot: Snapshot) => {
     workspaces.current = new Set(snapshot.workspaces.map(workspace => workspace.id));
-    setNotice(current => current.workspaceId && !workspaces.current!.has(current.workspaceId)
-      ? { message: '', needsControl: false } : current);
+    setNotices(current => {
+      const remaining = current.filter(item => !item.workspaceId || workspaces.current!.has(item.workspaceId));
+      return remaining.length === current.length ? current : remaining;
+    });
   }, []);
-  return [notice.message, setError, updateConnection, updateSnapshot] as const;
+  const dismiss = useCallback((id: number) => setNotices(current => current.filter(item => item.id !== id)), []);
+  return [notices, setError, updateConnection, updateSnapshot, dismiss] as const;
 }

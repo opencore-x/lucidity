@@ -46,6 +46,21 @@ test('the AI handshake carries the same immutable release identity used by updat
   assert.equal(new URL(roomWsUrl('https://example.com', 'dev', null)).searchParams.has('release'), false);
 });
 
+test('device metadata is encoded and a rename does not interrupt the current socket', async t => {
+  const url = new URL(roomWsUrl('https://example.com', 'stable-id', null, { name: 'My iPad & keyboard', kind: 'tablet' }));
+  assert.equal(url.searchParams.get('device'), 'stable-id');
+  assert.equal(url.searchParams.get('deviceName'), 'My iPad & keyboard');
+  assert.equal(url.searchParams.get('deviceKind'), 'tablet');
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const original = socket();
+  socket().message({ ...client.getComputerPresence(), devices: [] });
+  client.setDeviceProfile({ name: 'Travel iPad', kind: 'tablet' });
+  assert.equal(socket(), original);
+  assert.deepEqual(JSON.parse(original.sent.at(-1)!), { type: 'client_hello', name: 'Travel iPad', kind: 'tablet' });
+});
+
 test('attachment delivery validates paths and deduplicates replayed frames', async (t) => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());

@@ -4,6 +4,7 @@ import { ArrowUp, File, FileImage, FileText, LoaderCircle, Pencil, Trash2 } from
 import type { QueuedPrompt, Workspace } from '../src/protocol';
 import { IconButton } from './ui';
 import { BATCH_OFF } from './batchMode';
+import { AgentMessageLabel } from './AgentMessageLabel';
 
 type QueueAction = 'dropQueued' | 'steerQueued' | 'editQueued';
 
@@ -82,13 +83,13 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     </div>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <span>{prompt.agentHandoff && <strong className="agent-handoff-label">Agent handoff · {prompt.agentHandoff.sender}<br /></strong>}<QueueAttachments prompt={prompt} />{prompt.text}</span>
+      <span>{prompt.agentHandoff && <AgentMessageLabel sender={prompt.agentHandoff.sender} />}<QueueAttachments prompt={prompt} />{prompt.text}</span>
       <div className="queue-actions">
         <span className="queue-edit">
           <IconButton label="Edit queued message"
-            title={editBlocked ? 'Send or clear your draft before editing a queued message.'
+            title={prompt.replyTo ? 'Cancel this message and tag the original again to keep its reference.' : editBlocked ? 'Send or clear your draft before editing a queued message.'
               : !workspace.canEditQueued ? 'Connect to an updated paired computer to edit queued messages.' : 'Edit queued message'}
-            disabled={!!pending || changingBatch || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
+            disabled={!!prompt.replyTo || !!pending || changingBatch || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
             onClick={() => void run('editQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'editQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Pencil size={15} />}
@@ -102,8 +103,8 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
           </IconButton>
         </span>
         <span className="queue-send">
-          <IconButton label="Send to current turn" title={prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
-            disabled={prompt.pending || !!pending || changingBatch || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
+          <IconButton label="Send to current turn" title={prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
+            disabled={!!prompt.replyTo || prompt.pending || !!pending || changingBatch || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <ArrowUp size={15} />}

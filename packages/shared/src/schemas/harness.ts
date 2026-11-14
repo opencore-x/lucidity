@@ -10,7 +10,7 @@ import {
 import { ArtifactSchema } from '../artifacts.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
-import { WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
+import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
 import { WorkspaceIOCommandSchema } from '../workspaceIO.js';
 import { RecallCommandSchema, RecallResponseSchema } from '../recall.js';
 import {
@@ -128,6 +128,8 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
   agentMessage: AgentMessageSchema.optional(),
+  /** Original message resolved by the daemon within this conversation. */
+  replyTo: ConversationSourceSchema.optional(),
   recoveryOf: z.uuidv7().optional(),
   recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),

@@ -29,6 +29,7 @@ async function connect(
     recallRepoId?: string;
     worktrees?: boolean;
     titleRequestId?: string;
+    summaryRequestId?: string;
     agentSourceId?: string;
     clientName?: string;
   } = {},
@@ -63,6 +64,7 @@ async function connect(
       LUCIDITY_RECALL_REPO_ID: options.recallRepoId ?? '',
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
       LUCIDITY_TITLE_REQUEST_ID: options.titleRequestId ?? '',
+      LUCIDITY_SUMMARY_REQUEST_ID: options.summaryRequestId ?? '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
     },
     stderr: 'pipe',
@@ -946,6 +948,16 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   assert.ok(!(await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Repair billing checks' } })).isError);
   assert.deepEqual(bodies.at(-1), { action: 'suggest-title', requestId: args.request_id, title: 'Repair billing checks' });
   assert.ok((await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Two\nlines' } })).isError);
+  assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'update_summary'));
+  const summary = await connect(t, { daemonConfig: config, worktrees: true, summaryRequestId: args.request_id });
+  assert.ok(!(await summary.client.callTool({ name: 'get_summary_context', arguments: { offset: 20 } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'summary-context', offset: 20, requestId: args.request_id });
+  const update = { title: 'Delivery', summary: 'You are fixing delivery.', topics: [{ id: null, mergedFrom: [],
+    title: 'Delivery', summary: 'You chose receipts.', sources: ['s0'], decisions: [] }] };
+  assert.ok(!(await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'a'.repeat(64), update } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'update-summary', revision: 'a'.repeat(64), update, requestId: args.request_id });
+  assert.ok((await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'invalid', update } })).isError);
+
 
 });
 

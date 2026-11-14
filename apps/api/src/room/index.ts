@@ -7,6 +7,7 @@ import { RoomRegistry, type Role, type RoomStats } from './registry.js';
 import { observerMaySend } from './observerRequests.js';
 import {
   ComputerHelloSchema,
+  ControlDeviceProfileSchema,
   CodingActivitySnapshotSchema,
   DaemonUpdateProbeSchema,
   type Computer,
@@ -178,6 +179,7 @@ export function createRoomHandler(
             daemonConnected,
             machine,
             readOnly: registry.isObserver(userId, phone),
+            ...registry.controlPresence(userId, phone),
             computer,
             runtime: daemonConnected ? (runtimes.get(userId) ?? null) : null,
           }),
@@ -198,7 +200,8 @@ export function createRoomHandler(
     const machine = c.req.query('machine');
     // Which device this is, and whether it's claiming the room from another one (#221).
     // The phone sends a stable per-install id; `takeover` is its "Use here" button.
-    const deviceId = c.req.query('device');
+    const deviceId = c.req.query('device')?.slice(0, 128);
+    const profile = ControlDeviceProfileSchema.safeParse({ name: c.req.query('deviceName'), kind: c.req.query('deviceKind') });
     const releaseId = c.req.query('release');
     const takeover = c.req.query('takeover') === '1';
     const observeOnly = c.req.query('observe') === '1';
@@ -268,6 +271,7 @@ export function createRoomHandler(
             takeover,
             observe: observeOnly,
             explicitControl,
+            profile: profile.success ? profile.data : undefined,
           })
         )
           return;
@@ -288,6 +292,7 @@ export function createRoomHandler(
               type: 'presence',
               ...registry.presence(userId),
               readOnly: registry.isObserver(userId, ws),
+              ...registry.controlPresence(userId, ws),
             }),
           );
           registry.replayTo(userId, ws);
@@ -314,6 +319,14 @@ export function createRoomHandler(
         if (controlText.length < 32_768) {
           try {
             const frame = JSON.parse(controlText);
+            if (frame?.type === 'client_hello') {
+              const parsed = ControlDeviceProfileSchema.safeParse(frame);
+              if (role === 'phone' && parsed.success) {
+                registry.identify(userId, ws, parsed.data);
+                void pushPresence(userId);
+              }
+              return;
+            }
             if (frame?.type === 'coding_activity') {
               const parsed = CodingActivitySnapshotSchema.safeParse(frame);
               if (role === 'daemon' && parsed.success && parsed.data.computerId === identity.id

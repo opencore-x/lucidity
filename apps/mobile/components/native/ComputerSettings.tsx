@@ -376,7 +376,7 @@ function LucidDaemonScreen() {
                 for latency); Coding is the heavy, non-interactive work (tuned for depth). */}
             <ModelCard
               title="Chat & Voice"
-              blurb="Powers Ask Lucid and voice — the replies you wait on."
+              blurb="Powers Ask Lucid and voice conversations."
               provider={config.chatProvider ?? 'claude'}
               onProvider={(provider) =>
                 commitLive({ chatProvider: provider, chatModel: 'default', chatEffort: 'auto' })
@@ -393,7 +393,7 @@ function LucidDaemonScreen() {
             />
             <ModelCard
               title="Coding"
-              blurb="Powers repo coding turns, plus the daily briefing and weekly review."
+              blurb="Powers coding, daily briefings and weekly reviews. Activity summaries use the agent in each coding conversation."
               provider={config.codeProvider ?? 'claude'}
               onProvider={(provider) =>
                 commitLive({ codeProvider: provider, codeModel: 'default', codeEffort: 'auto' })

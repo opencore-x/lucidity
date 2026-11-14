@@ -1,9 +1,11 @@
+import { registerSummaryTools } from './summary.js';
 import { randomUUID } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { localDaemonRequest } from '../localDaemon.js';
 
 export function registerWorktreeTools(server: McpServer) {
+  registerSummaryTools(server);
   const titleRequestId = process.env.LUCIDITY_TITLE_REQUEST_ID;
   if (titleRequestId) server.tool('suggest_worktree_title',
     'Quietly save a short worktree title suggestion using the context of this coding turn. Use only when the task is clear. This is internal metadata: do not announce it or include it in your chat reply. It never renames files or branches; the app decides when to display it. No extra model request is needed.',

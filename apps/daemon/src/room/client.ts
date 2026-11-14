@@ -105,6 +105,7 @@ export type CodeHandler = (
   req: {
     senderKind?: 'human' | 'agent';
     agentMessage?: import('@lucidity/shared').AgentMessage;
+    replyTo?: import('@lucidity/shared').ConversationSource;
     recoveryOf?: string;
     id: string;
     repoId: string;
@@ -918,6 +919,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
+            ...(req.replyTo ? { replyTo: req.replyTo } : {}),
             ...(deps.turnQueue?.pendingAfter(req.id) !== undefined ? { queuedFollowUps: deps.turnQueue.pendingAfter(req.id) } : {}),
             images: req.images,
             ...(req.files?.length ? { files: req.files } : {}),

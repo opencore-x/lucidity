@@ -24,6 +24,7 @@ let fileReads = 0;
 const openedLinks = [], citationReads = [];
 const fixtureFolders = [], createdFolders = [];
 let gitReads = 0;
+let gitFailure = false;
 let fixtureChanges = { branch: 'main', head: 'fixture', files: [] };
 const fixtureFiles = ['LICENSE', 'apps/mobile/LICENSE', 'apps/web/LICENSE', 'docs/License notes.md', 'src/index.ts'];
 const tableFixture = [
@@ -51,6 +52,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
 };
 let hold = false, release, historyReads = 0;
 let historyImage, imageReads = 0;
+let replySourceMissing = false;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
@@ -76,7 +78,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (request.command.operation.action === 'read') { citationReads.push(request.command.operation.path); return { kind: 'workspace-io', result: { path: request.command.operation.path, text: Array.from({ length: 20 }, (_, i) => `// Line ${i + 1}`).join('\n'), version: 'fixture' } }; }
     if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, directories: fixtureFolders, truncated: false } }; }
     if (request.command.operation.action === 'createFolder') { const folder = request.command.operation.path; createdFolders.push(folder); fixtureFolders.push(folder); return { kind: 'workspace-io', result: { path: folder } }; }
-    if (request.command.operation.action === 'changes') { gitReads++; return { kind: 'workspace-io', result: fixtureChanges }; }
+    if (request.command.operation.action === 'changes') { gitReads++; if (gitFailure) throw new Error('Git status unavailable'); return { kind: 'workspace-io', result: fixtureChanges }; }
     if (request.command.operation.action === 'info') return { kind: 'workspace-io', result: { path: '/fixture/repo', runCommand: '' } };
   }
   if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
@@ -105,6 +107,14 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (request.command.action === 'save-model-settings') modelPreferences.set(request.command.provider, request.command.modelPreferences);
     if (['model-settings', 'save-model-settings'].includes(request.command.action))
       return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: modelPreferences.get(request.command.provider) ?? null } };
+    if (request.command.action === 'message-source') {
+      const source = request.command.source ?? { version: 1, conversationId: 'fixture-conversation',
+        messageId: request.command.messageId.split(':')[0], requestId: request.command.messageId.split(':')[0],
+        kind: request.command.messageId.endsWith(':reply') ? 'reply' : 'prompt', revision: 'a'.repeat(64) };
+      return { kind: 'workspaces', snapshot: { workers: [], sourceResult: replySourceMissing
+        ? { status: 'unavailable', message: 'Original message is no longer available.' }
+        : { status: 'available', source, role: source.kind === 'reply' ? 'assistant' : 'user', text: 'Original saved message' } } };
+    }
     if (request.command.action === 'message-image') {
       imageReads++;
       assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
@@ -549,7 +559,7 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.queue'))`), false, 'the queued receipt does not move an idle send out of chat');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Stop agent"]'))`), false);
   holdStartup = false; startSend();
-  await until(() => evaluate(`[...document.querySelectorAll('.message.assistant')].filter(node => node.textContent === 'Message received.').length === 3`));
+  await until(() => evaluate(`[...document.querySelectorAll('.message.assistant')].filter(node => node.querySelector('p')?.textContent === 'Message received.').length === 3`));
   assert.equal(await evaluate(`window.queueFlashes`), 0, 'the queue never mounts for the idle send');
   await evaluate(`window.sendObserver.disconnect()`);
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].filter(node => node.textContent.includes('Show my message immediately')).length`), 1);
@@ -860,7 +870,7 @@ try {
     frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
   queuedRuns.push(handoffRun);
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent handoff')`));
+  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Message from another agent')`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
   await workbench.refresh();
@@ -875,10 +885,169 @@ try {
     return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-label').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
-  assert.equal(handoffStyle.label, 'Agent handoff · Desktop Distribution Implementation');
+  assert.equal(handoffStyle.label, 'Message from another agent · Desktop Distribution Implementation');
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
+  assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-message-square'))`), true);
+  handoffRun.agentHandoff.sender = 'Another agent';
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent === 'Message from another agent'`));
+  handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
+  // Hover actions stay inside their message, close to assistant text, and below the composer.
+  for (const role of ['user', 'assistant']) {
+    const selector = `.message.${role} [aria-label="Tag this message"]`;
+    await evaluate(`document.querySelector('${selector}').scrollIntoView({ block: 'center' })`);
+    const bounds = await evaluate(`(() => {
+      const button = document.querySelector('${selector}'), b = button.getBoundingClientRect(), m = button.closest('.message').getBoundingClientRect();
+      return { x: b.x, y: b.y, width: b.width, height: b.height, left: m.left, right: m.right, top: m.top, bottom: m.bottom };
+    })()`);
+    assert.ok(bounds.x >= bounds.left && bounds.x + bounds.width <= bounds.right && bounds.y >= bounds.top && bounds.y + bounds.height <= bounds.bottom, 'Tag fits inside its message');
+    assert.ok(bounds.height <= 24, 'Tag is compact');
+    if (role === 'assistant') assert.ok(bounds.x - bounds.left <= 4, 'assistant Tag stays beside the response text');
+    for (const point of [{ x: bounds.x + 3, y: bounds.y - 2 }, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }]) {
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('${selector}')).opacity`), '1', 'Tag stays visible while moving onto it');
+    }
+  }
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.message [aria-label="Tag this message"]')].at(-1);
+    const viewport = document.querySelector('.messages'), composer = document.querySelector('.composer-input').getBoundingClientRect();
+    const tag = button.getBoundingClientRect();
+    viewport.scrollTop += tag.y + tag.height / 2 - (composer.y + composer.height / 2);
+    button.focus({ preventScroll: true }); window.occludedTag = button;
+  })()`);
+  assert.equal(await evaluate(`(() => {
+    const tag = window.occludedTag.getBoundingClientRect(), x = tag.x + tag.width / 2, y = tag.y + tag.height / 2;
+    return !!document.elementFromPoint(x, y)?.closest('.composer');
+  })()`), true, 'the composer intercepts hits over an underlying visible Tag');
+  await evaluate(`window.occludedTag.blur()`);
+  console.log('PASS: compact Tag buttons remain reachable inside message hover areas; assistant tags align with text and the composer covers underlying tags.');
+  // Tags are attachment chips in the existing editor, never a second composer or pasted source text.
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await mentionDraft('Explain this older message');
+  await until(() => evaluate(`document.querySelector('.composer-editor').dataset.draft === 'Explain this older message'`));
+  const tagButton = `document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:user"] [aria-label="Tag this message"]')`;
+  const agentTagButton = `document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000001:reply"] [aria-label="Tag this message"]')`;
+  const tagChip = `.composer-editor [data-attachment-kind="message"]`;
+  await evaluate(`${tagButton}.click()`);
+  await until(() => evaluate(`document.querySelector('.message-tag-error')?.textContent.includes('Update Lucidity')`));
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
+  connection.view.presence.runtime.features.push('message-replies'); workbench.reconcile();
+  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
+  assert.equal((await measure()).draft, 'Explain this older message');
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-editor').length`), 1);
+  assert.equal(await evaluate(`!!document.querySelector('.inline-reply')`), false);
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('.composer-editor')`), true);
+  await evaluate(`(() => { const node = document.querySelector('.composer-message-tag').parentElement, parent = node.parentNode;
+    window.getSelection().collapse(parent, [...parent.childNodes].indexOf(node) + 1); })()`);
+  await quickOpenKey('Backspace', 'Backspace', 8);
+  await until(() => evaluate(`!document.querySelector('${tagChip}')`));
+  assert.equal((await measure()).draft, 'Explain this older message', 'keyboard deletion preserves surrounding text');
+  await quickOpenKey('z', 'KeyZ', 90, 4);
+  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
+  const savedTag = await evaluate(`Object.values(JSON.parse(localStorage.getItem('workbench')).messageTags).find(Boolean)`);
+  assert.equal(savedTag.source.messageId, '01900000-0000-7000-8000-000000000001');
+  assert.equal(savedTag.text, undefined, 'the saved chip contains a reference, not a copied message');
+  await evaluate(`document.querySelector('[aria-label="Remove tagged message"]').click()`);
+  await until(() => evaluate(`!document.querySelector('${tagChip}')`));
+  assert.equal((await measure()).draft, 'Explain this older message', 'removing the chip preserves the typed draft');
+  await drop([screenshot]);
+  await until(() => evaluate(`!!document.querySelector('.composer-editor [data-attachment-kind="image"]')`));
+  const taggedDraft = (await measure()).draft;
+  await evaluate(`${tagButton}.click()`);
+  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
+  assert.equal((await measure()).draft, taggedDraft);
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-editor [data-attachment-kind="image"]').length`), 1, 'tagging keeps existing attachments');
+  // Replacing a tag leaves one chip, linked to the chosen agent message.
+  await evaluate(`${agentTagButton}.click()`);
+  await until(() => evaluate(`document.querySelector('${tagChip}')?.textContent === 'Agent message'`));
+  assert.equal(await evaluate(`document.querySelectorAll('${tagChip}').length`), 1);
+  await evaluate(`${tagButton}.click()`);
+  await until(() => evaluate(`document.querySelector('${tagChip}')?.textContent === 'Your message'`));
+  replySourceMissing = true;
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => evaluate(`[...document.querySelectorAll('.error-toast')].some(e => e.textContent.includes('original message'))`));
+  await until(() => evaluate(`!!document.querySelector('${tagChip}') && !document.querySelector('.send-button').disabled`));
+  assert.equal((await measure()).draft, taggedDraft, 'failed preflight restores the draft');
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-editor [data-attachment-kind="image"]').length`), 1, 'failed preflight restores images');
+  replySourceMissing = false;
+  const beforeTagSend = sent.length;
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => sent.length === beforeTagSend + 1);
+  await until(() => evaluate(`!document.querySelector('${tagChip}')`));
+  assert.equal(sent.at(-1).prompt, taggedDraft);
+  assert.equal(sent.at(-1).replyTo.messageId, '01900000-0000-7000-8000-000000000001');
+  assert.equal(sent.at(-1).images.length, 1);
+  assert.equal((await measure()).draft, '');
+  await evaluate(`document.querySelector('.message .message-reference').click()`);
+  await until(() => evaluate(`document.querySelector('.message-reference-text')?.textContent === 'Original saved message'`));
+  await evaluate(`document.querySelector('dialog[open] [aria-label="Close dialog"]').click()`);
+  await mentionDraft('Explain the agent response');
+  await evaluate(`${agentTagButton}.click()`);
+  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
+  const activeTaggedRun = { requestId: '01900000-0000-7000-8000-000000000022', prompt: 'Active tag fixture', terminated: false,
+    frames: [{ seq: 1, type: 'queue_state', state: 'running' }] };
+  queuedRuns.push(activeTaggedRun); await workbench.refresh();
+  await until(() => evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`));
+  const beforeTaggedSteer = steers.length, beforeTaggedFollowup = sent.length;
+  await evaluate(`document.querySelector('.composer-editor').focus()`);
+  await enter(4);
+  await until(() => sent.length === beforeTaggedFollowup + 1);
+  await until(() => evaluate(`!${agentTagButton}.disabled`));
+  assert.equal(steers.length, beforeTaggedSteer, 'tagged messages queue normally instead of losing context through steering');
+  assert.equal(sent.at(-1).replyTo.kind, 'reply');
+  activeTaggedRun.terminated = true; activeTaggedRun.frames.push({ seq: 2, type: 'done', text: 'Finished.' });
+  await workbench.refresh();
+  // Missing sources remain removable and cannot silently send an untagged message.
+  await mentionDraft('Keep this text');
+  replySourceMissing = true;
+  await evaluate(`${tagButton}.click()`);
+  await until(() => evaluate(`document.querySelector('.message-tag-error')?.textContent.includes('no longer available')`));
+  assert.equal(await evaluate(`document.querySelector('.send-button').disabled`), true);
+  replySourceMissing = false;
+  await evaluate(`document.querySelector('[aria-label="Remove tagged message"]').click()`);
+  assert.equal((await measure()).draft, 'Keep this text');
+  // Commands do not discard a selected reference; normal sends can still queue it.
+  await mentionDraft('!git status');
+  await evaluate(`${tagButton}.click()`);
+  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
+  const beforeTaggedCommand = sent.length;
+  await enter();
+  await until(() => evaluate(`[...document.querySelectorAll('.error-toast')].some(e => e.textContent.includes('Remove the tagged message'))`));
+  assert.equal(sent.length, beforeTaggedCommand);
+  assert.equal((await measure()).draft, '!git status');
+  assert.equal(await evaluate(`!!document.querySelector('${tagChip}')`), true);
+  await evaluate(`document.querySelector('[aria-label="Remove tagged message"]').click()`);
+  queuedRuns = queuedRuns.filter(run => run.requestId !== '01900000-0000-7000-8000-000000000005');
+  queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Can you explain this screenshot?',
+    imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: false, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
+  await workbench.refresh();
+  await mentionDraft('Can we make this clearer?');
+  await evaluate(`document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000005:user"] [aria-label="Tag this message"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
+  assert.equal(await evaluate(`document.querySelector('${tagChip} img')`), null, 'the composer shows a chip, not the original image or text');
+  await evaluate(`document.querySelector('${tagChip} .message-reference').click()`);
+  await until(() => evaluate(`!!document.querySelector('dialog[open] .message-image-thumbnail')`));
+  await evaluate(`document.querySelector('dialog[open] [aria-label="Close dialog"]').click()`);
+  await evaluate(`document.querySelectorAll('.error-toast .notice-dismiss').forEach(button => button.click())`);
+  await until(() => evaluate(`!document.querySelector('.error-toast')`));
+  await evaluate(`(() => {
+    const users = [...document.querySelectorAll('.message.user [aria-label="Tag this message"]')];
+    users.at(-1)?.focus({ preventScroll: true });
+  })()`);
+  const replyTagPoint = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.message.assistant [aria-label="Tag this message"]')].at(-1);
+    button.scrollIntoView({ block: 'center' });
+    const b = button.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  })()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...replyTagPoint });
+  const tagShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'message-tag.png'), Buffer.from(tagShot.data, 'base64'));
+  console.log('PASS: message tags use attachment chips in the main editor, preserve drafts/images, recover failed sends, reject commands and missing sources, and preview original images.');
+  await evaluate(`document.querySelector('[aria-label="Remove tagged message"]').click()`);
   const beforeDoctor = sent.length;
   let repair;
   let phase = 'preparing';
@@ -934,25 +1103,33 @@ try {
   assert.equal(await evaluate(`document.querySelector('.git-status-detail').textContent`), 'Unknown', 'older computers never imply zero outgoing commits');
   fixtureChanges = { ...fixtureChanges, branch: 'feature/long-branch-for-sidebar-layout', upstream: 'origin/main', ahead: 3, behind: 2 };
   const readsBeforeRefresh = gitReads;
-  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`!!document.querySelector('[aria-label="3 unpushed commits"]') && !!document.querySelector('[aria-label="2 incoming commits"]')`));
-  assert.ok(gitReads > readsBeforeRefresh, 'refresh rereads Git status');
+  assert.ok(gitReads > readsBeforeRefresh, 'returning to the app rereads Git status');
+  assert.equal(await evaluate(`document.querySelector('.git-status-footer button')`), null, 'status footer has no misleading sync action');
   for (const width of [230, 440]) {
     await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
     assert.equal(await evaluate(`(() => {const panel=document.querySelector('.explorer-sidebar');const footer=panel.querySelector('.git-status-footer');return panel.scrollWidth<=panel.clientWidth && footer.scrollWidth<=footer.clientWidth})()`), true, 'footer fits narrow and wide sidebars');
   }
   fixtureChanges = { branch: 'main', head: 'fixture', files: [], upstream: null };
-  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.git-status-detail')?.textContent==='No upstream'`));
   assert.equal(await evaluate(`!!document.querySelector('.git-status-counts')`), false);
   fixtureChanges = { ...fixtureChanges, upstream: 'origin/main', ahead: 3, behind: 2 };
-  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`!!document.querySelector('.git-status-counts')`));
+  gitFailure = true;
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Changes')).click(); document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`!![...document.querySelectorAll('.sidebar-empty button')].find(b=>b.textContent==='Retry')`));
+  gitFailure = false;
+  await evaluate(`[...document.querySelectorAll('.sidebar-empty button')].find(b=>b.textContent==='Retry').click()`);
+  await until(() => evaluate(`!document.querySelector('.sidebar-empty button') && !!document.querySelector('.git-status-counts')`));
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Files')).click()`);
   await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'; document.activeElement.blur()`);
   const hoverBounds = await evaluate(`(() => {const r=document.querySelector('.explorer-filter').getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverBounds });
   await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
-  await evaluate(`document.querySelector('.error-toast button')?.click()`);
+  await evaluate(`document.querySelectorAll('.error-toast .notice-dismiss').forEach(button => button.click())`);
   await until(() => evaluate(`!document.querySelector('.error-toast')`));
   const clip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const panelShot = await call('Page.captureScreenshot', { format: 'png', clip });
@@ -973,20 +1150,22 @@ try {
   }
   assert.equal(openedLinks.length, 1, 'file citations never reach the system browser');
   await clickLink('Other worktree');
-  await until(() => evaluate(`document.querySelector('.explorer-sidebar .error-toast')?.textContent.includes('outside the current worktree')`));
+  await until(() => evaluate(`document.querySelector('.notification-stack .error-toast')?.textContent.includes('outside the current worktree')`));
   for (const width of [230, 440]) {
-    await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
-    assert.equal(await evaluate(`(() => {const n=document.querySelector('.error-toast'), s=getComputedStyle(n), r=n.getBoundingClientRect(), p=n.parentElement.getBoundingClientRect(); return r.left>=p.left && r.right<=p.right && n.scrollWidth<=n.clientWidth && s.borderRadius==='4px' && s.boxShadow==='none';})()`), true);
+    await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'; document.querySelector('.workbench').style.setProperty('--explorer-width', '${width}px')`);
+    assert.equal(await evaluate(`(() => {const n=document.querySelector('.error-toast'), s=getComputedStyle(n), r=n.getBoundingClientRect(), p=n.parentElement.getBoundingClientRect(); return r.left>=p.left && r.right<=p.right && n.scrollWidth<=n.clientWidth && s.borderRadius==='2px' && s.boxShadow==='none';})()`), true);
+    assert.equal(await evaluate(`document.querySelector('.notification-stack').getBoundingClientRect().width`), width - 24);
   }
-  await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'`);
+  await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'; document.querySelector('.workbench').style.setProperty('--explorer-width', '320px')`);
   const noticeClip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const noticeShot = await call('Page.captureScreenshot', { format: 'png', clip: noticeClip });
   await writeFile(path.join(output, 'link-notice.png'), Buffer.from(noticeShot.data, 'base64'));
   await evaluate(`document.querySelector('[aria-label="Toggle files · ⌘⌥B"]').click()`);
-  await until(() => evaluate(`!!document.querySelector('.error-notice-fallback .error-toast')`));
+  await until(() => evaluate(`!!document.querySelector('.notification-stack .error-toast')`));
+  assert.equal(await evaluate(`document.querySelector('.notification-stack').getBoundingClientRect().width`), 360, 'closed sidebar uses the fixed fallback width');
   await evaluate(`document.querySelector('[aria-label="Dismiss message"]').click()`);
   await until(() => evaluate(`!document.querySelector('.error-toast')`));
-  console.log('PASS: web and file citations route separately; quiet notices fit the sidebar and remain dismissible when it is hidden.');
+  console.log('PASS: web and file citations route separately; boxy notices fit the shared stack and remain dismissible when the sidebar is hidden.');
   // Discovery is on demand and remains separate from model inference.
   assert.equal(mcpRequests.length, 0);
   await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
@@ -1028,7 +1207,7 @@ try {
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
   await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
   console.log('PASS: MCP popover loading globe, scoped discovery, counts, statuses, refresh, errors, stale replies and dismissal.');
-  console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, refresh and narrow footer layout.');
+  console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, automatic refresh, error retry and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));
   console.log('PASS: one search field, hover and keyboard creation actions, and nested empty folder creation without opening an editor.');

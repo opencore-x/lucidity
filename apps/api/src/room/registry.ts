@@ -25,7 +25,7 @@
  * daemon running for hours with the phone away can't grow the buffer without end.
  */
 
-import type { DeviceConflict } from '@lucidity/shared';
+import type { DeviceConflict, ControlDeviceProfile, ControlDevice } from '@lucidity/shared';
 
 export type Role = 'phone' | 'daemon';
 
@@ -45,6 +45,7 @@ interface RoomPeers {
    *  basis for telling "my own stale socket is reconnecting" apart from "a second device
    *  wants in" — see {@link RoomRegistry.join}. Absent for peers that send no id. */
   devices?: Partial<Record<Role, string>>;
+  profiles?: Map<string, ControlDeviceProfile>;
 }
 
 /** What a joining peer tells the relay about itself. */
@@ -58,6 +59,7 @@ export interface JoinOptions {
   observe?: boolean;
   /** Start as an observer unless this device already owns control or explicitly claims it. */
   explicitControl?: boolean;
+  profile?: ControlDeviceProfile;
 }
 
 /** Close code for a peer turned away because another device holds the room. Distinct from
@@ -248,6 +250,7 @@ export class RoomRegistry {
         }
         observers.set(socket, opts.deviceId);
         this.observers.set(userId, observers);
+        this.identify(userId, socket, opts.profile);
         return true;
       }
       if (otherDevice && !opts.takeover) {
@@ -266,7 +269,31 @@ export class RoomRegistry {
     if (opts.deviceId) (r.devices ??= {})[role] = opts.deviceId;
     else delete r.devices?.[role];
     if (role === 'daemon') r.daemonMachine = opts.machine?.trim() || undefined;
+    if (role === 'phone') this.identify(userId, socket, opts.profile);
     return true;
+  }
+
+  identify(userId: string, socket: PeerSocket, profile?: ControlDeviceProfile): void {
+    const r = this.rooms.get(userId);
+    const id = r?.phone === socket ? r.devices?.phone : this.observers.get(userId)?.get(socket);
+    if (!r || !id) return;
+    const profiles = r.profiles ??= new Map();
+    if (!profile && profiles.has(id)) return;
+    profiles.delete(id);
+    profiles.set(id, profile ?? { name: 'Other device', kind: 'desktop' });
+    while (profiles.size > 32) profiles.delete(profiles.keys().next().value!);
+  }
+
+  controlPresence(userId: string, socket: PeerSocket): { deviceId?: string; controllerId: string | null; devices: ControlDevice[] } {
+    const r = this.rooms.get(userId);
+    const observers = this.observers.get(userId);
+    const connected = new Set(observers?.values());
+    if (r?.phone) connected.add(r.devices?.phone);
+    return {
+      deviceId: r?.phone === socket ? r.devices?.phone : observers?.get(socket),
+      controllerId: r?.devices?.phone ?? null,
+      devices: [...(r?.profiles ?? [])].map(([id, profile]) => ({ id, ...profile, connected: connected.has(id) })),
+    };
   }
 
   /**
