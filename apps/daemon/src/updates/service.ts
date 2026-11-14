@@ -21,6 +21,8 @@ export class UpdateService {
     environment: () => Parameters<UpdateJournal['decision']>[0];
     fetchCatalog: (signal: AbortSignal) => Promise<string>;
     prepare: (release: DaemonRelease, signal: AbortSignal) => Promise<void>;
+    transaction?: (operation: () => Promise<void>) => Promise<void>;
+    maintain?: () => Promise<void>;
     now?: () => number;
     binding?: () => { accountId: string; computerId: string } | undefined;
     liveCapabilities?: () => { computerId: string; features: readonly string[] } | undefined;
@@ -149,7 +151,16 @@ export class UpdateService {
   poll(): Promise<void> {
     if (this.stopping) return Promise.resolve();
     if (this.pending) return this.pending;
-    return this.pending = this.cycle().finally(() => { this.pending = undefined; });
+    const operation = async () => {
+      try { await this.cycle(); }
+      finally {
+        // Retention must never roll back a healthy runtime or hide an update failure.
+        try { await this.options.maintain?.(); }
+        catch { console.error('[updater] Installation cleanup failed; see the installation maintenance report'); }
+      }
+    };
+    return this.pending = (this.options.transaction ? this.options.transaction(operation) : operation())
+      .finally(() => { this.pending = undefined; });
   }
 
   private async cycle(): Promise<void> {

@@ -20,7 +20,7 @@ async function fixture(run: (fixture: {
   pack: (prefix?: string) => Promise<{ release: DaemonRelease; fetch: typeof fetch }>;
   edit: (path: string, change: (json: any) => any) => Promise<void>;
 }) => Promise<void>) {
-  const directory = await mkdtemp(join(tmpdir(), 'lucidity-runtime-install-'));
+  const directory = realpathSync(await mkdtemp(join(tmpdir(), 'lucidity-runtime-install-')));
   const packageRoot = join(directory, 'package');
   const store = join(directory, 'runtimes');
   const version = '0.10.0';
@@ -62,9 +62,9 @@ test('isolated npm ci uses the signed lock without executing hooks or starting t
   await assert.rejects(access(join(runtime.cwd, 'script-ran')));
   await assert.rejects(access(join(runtime.cwd, 'vendor/shared/script-ran')));
   const receipt = await readFile(join(runtime.cwd, '.lucidity-release.json'), 'utf8');
-  await assert.rejects(prepareDaemonRuntime(artifact.release, store, { npmCli, fetch: artifact.fetch }));
+  assert.deepEqual(await prepareDaemonRuntime(artifact.release, store, { npmCli, fetch: async () => { throw new Error('reuse must not download'); } }), runtime);
   assert.equal(await readFile(join(runtime.cwd, '.lucidity-release.json'), 'utf8'), receipt);
-  assert.deepEqual(await readdir(store), ['0.10.0']);
+  assert.deepEqual((await readdir(store)).filter(name => name !== '.maintenance'), ['0.10.0']);
   await assert.rejects(preparedDaemonRuntime(store, { ...artifact.release, bytes: artifact.release.bytes + 1 }), /differs/);
 }));
 
@@ -72,7 +72,7 @@ test('corrupt download never creates a runtime slot', () => fixture(async ({ sto
   const artifact = await pack();
   await assert.rejects(prepareDaemonRuntime({ ...artifact.release, integrity: `sha512-${Buffer.alloc(64).toString('base64')}` }, store,
     { npmCli, fetch: artifact.fetch }), /integrity/);
-  assert.deepEqual(await readdir(store), []);
+  assert.deepEqual((await readdir(store)).filter(name => name !== '.maintenance'), []);
 }));
 
 test('missing lock, unmanaged entry, wrong package and unsupported dependency origins fail before npm runs', async () => {
@@ -93,7 +93,7 @@ test('missing lock, unmanaged entry, wrong package and unsupported dependency or
     // A non-existent npm CLI would fail differently if validation allowed execution.
     await assert.rejects(prepareDaemonRuntime(artifact.release, store, { npmCli: join(packageRoot, 'no-npm.js'), fetch: artifact.fetch }),
       /npm-shrinkwrap|managed update|identity|download origin|locked SHA-512|vendored runtime links|Dependency specifier/);
-    assert.deepEqual(await readdir(store), []);
+    assert.deepEqual((await readdir(store)).filter(name => name !== '.maintenance'), []);
   });
 });
 
@@ -105,12 +105,25 @@ test('archive links and parent traversal cannot write outside the staging direct
     const artifact = await pack(unsafe === 'traversal' ? '../escape' : undefined);
     await assert.rejects(prepareDaemonRuntime(artifact.release, store, { npmCli, fetch: artifact.fetch }), /unsafe/);
     assert.equal(await readFile(outside, 'utf8'), 'preserve');
-    assert.deepEqual(await readdir(store), []);
+    assert.deepEqual((await readdir(store)).filter(name => name !== '.maintenance'), []);
   });
 });
 
 test('cancelled preparation leaves no partial installation', () => fixture(async ({ store, pack }) => {
   const artifact = await pack();
   await assert.rejects(prepareDaemonRuntime(artifact.release, store, { npmCli, fetch: artifact.fetch, signal: AbortSignal.abort() }));
-  assert.deepEqual(await readdir(store), []);
+  assert.deepEqual((await readdir(store)).filter(name => name !== '.maintenance'), []);
+}));
+
+test('development refresh uses the same locked installer and reuses identical local artifacts', () => fixture(async ({ directory, edit, pack }) => {
+  await edit('package.json', value => { delete value.lucidityUpdate; return value; });
+  await pack();
+  const { prepareDevelopmentRuntime } = await import('./installer.js');
+  const store = join(directory, 'installations'), archive = join(directory, 'package.tgz');
+  const first = await prepareDevelopmentRuntime(archive, '0.10.0', store, { npmCli });
+  assert.match(first.name, /^0\.10\.0-dev-[a-f0-9]{16}$/);
+  assert.equal(first.cwd, join(store, first.name, 'node_modules/@opencorelabs/lucidity'));
+  assert.deepEqual(await prepareDevelopmentRuntime(archive, '0.10.0', store, { npmCli: '/not-needed/npm.js' }), first);
+  assert.deepEqual((await readdir(store)).filter(n => !n.startsWith('.')), [first.name]);
+  await assert.rejects(access(join(first.cwd, 'script-ran')));
 }));

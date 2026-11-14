@@ -266,3 +266,23 @@ test('Doctor cannot skip candidate verification when the authenticated binding d
   assert.equal(f.journal.read().current.version, '0.9.5');
   assert.ok(f.journal.read().failedVersions.includes('0.10.0'));
 });
+
+test('one installation transaction covers preparation, readiness and nonfatal maintenance', async t => {
+  const f = fixture(t); let locked = false;
+  f.journal.recordClient({ deviceId: 'iphone', releaseId: 'ios-new' });
+  const options: ConstructorParameters<typeof UpdateService>[0] = f.options;
+  options.transaction = async operation => { assert.equal(locked, false); locked = true;
+    try { await operation(); } finally { locked = false; } };
+  options.prepare = async () => { assert.equal(locked, true); };
+  let maintained = 0;
+  options.maintain = async () => {
+    assert.equal(locked, true); assert.equal(f.host.ready, true);
+    assert.equal(f.journal.read().current.version, '0.10.0');
+    assert.equal(f.journal.read().previous?.version, '0.9.5'); maintained++;
+    throw new Error('cleanup failed');
+  };
+  await f.service.poll();
+  assert.equal(maintained, 1); assert.equal(locked, false);
+  assert.equal(f.journal.read().pending, null); assert.equal(f.gate.accepting, true);
+  assert.equal(f.events.includes('start:0.9.5'), false);
+});

@@ -7,6 +7,7 @@ import { UpdateBootstrapSchema, type UpdateBootstrap } from './bootstrapConfig.j
 import { UpdateJournal } from './journal.js';
 import { fetchReleaseCatalog } from './feed.js';
 import { prepareDaemonRuntime, preparedDaemonRuntime } from './installer.js';
+import { withInstallationStore } from './installationStore.js';
 
 export function assertBootstrapRuntime(config: UpdateBootstrap, platform = `${process.platform}-${process.arch}`, nodeVersion = process.versions.node) {
   if (!config.release.platforms.includes(platform as typeof config.release.platforms[number]) ||
@@ -37,10 +38,12 @@ export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: 
   const runtimes = join(config.directory, 'runtimes');
   const temporary = `${configPath}.${randomUUID()}.tmp`;
   try {
+    return await withInstallationStore(runtimes, 'managed', async lease => {
     try {
       const existing = UpdateBootstrapSchema.parse(JSON.parse(await readFile(configPath, 'utf8')));
       if (!isDeepStrictEqual(existing, config)) throw new Error('An existing bootstrap cannot be overwritten; use its configuration');
       const runtime = await preparedDaemonRuntime(runtimes, config.release);
+      await lease.inspect(config.release.version);
       if (!(await stat(join(runtime.cwd, 'dist/updateService.js'))).isFile()) throw new Error('Prepared package has no updater entry');
       await acceptBootstrapCatalog(config, journal, options);
       options.signal?.throwIfAborted();
@@ -54,7 +57,7 @@ export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: 
     try { runtime = await preparedDaemonRuntime(runtimes, config.release); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      runtime = await prepareDaemonRuntime(config.release, runtimes, { npmCli: config.npmCli, ...options });
+      runtime = await prepareDaemonRuntime(config.release, runtimes, { npmCli: config.npmCli, ...options, lease });
     }
     const supervisorEntry = join(runtime.cwd, 'dist/updateService.js');
     if (!(await stat(supervisorEntry)).isFile()) throw new Error('Prepared package has no updater entry');
@@ -66,6 +69,7 @@ export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: 
     finally { await file.close(); }
     await rename(temporary, configPath);
     return { configPath, runtime, supervisorEntry };
+    });
   } finally {
     try { await rm(temporary, { force: true }); } finally { journal.close(); }
   }

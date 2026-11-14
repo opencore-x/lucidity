@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile, rename, rm, rmdir, stat, realpath } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -7,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { Unpack } from 'tar';
 import { DaemonReleaseSchema, type DaemonRelease, DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
 import { downloadDaemonRelease } from './download.js';
+import { InstallationStore, withInstallationStore, writeMetadata, owned } from './installationStore.js';
 
 const exec = promisify(execFile);
 const PACKAGE = '@opencorelabs/lucidity';
@@ -44,11 +46,11 @@ async function unpack(archive: string, destination: string, signal?: AbortSignal
 }
 
 /** Validate the signed lock before invoking npm. Registry packages need immutable integrity. */
-export async function validateRuntimePackage(directory: string, release: DaemonRelease): Promise<void> {
+export async function validateRuntimePackage(directory: string, release: DaemonRelease, managed = true): Promise<void> {
   const manifest = await json(join(directory, 'package.json'));
   if (manifest.name !== PACKAGE || manifest.version !== release.version || manifest.type !== 'module')
     throw new Error('Runtime package identity differs from release');
-  if (manifest.lucidityUpdate?.protocol !== DAEMON_UPDATE_PROTOCOL || manifest.lucidityUpdate?.stateEpoch !== release.stateEpoch)
+  if (managed && (manifest.lucidityUpdate?.protocol !== DAEMON_UPDATE_PROTOCOL || manifest.lucidityUpdate?.stateEpoch !== release.stateEpoch))
     throw new Error('Runtime does not declare the managed update contract');
   const lock = await json(join(directory, 'npm-shrinkwrap.json'));
   if (lock.lockfileVersion !== 3 || lock.name !== PACKAGE || lock.version !== release.version || !lock.packages || typeof lock.packages !== 'object')
@@ -94,26 +96,59 @@ export async function validateRuntimePackage(directory: string, release: DaemonR
 }
 
 /** Never install into the global npm prefix or change the current installation. */
-export async function prepareDaemonRuntime(release: DaemonRelease, store: string, options: {
+type PrepareOptions = {
   /** Bootstrap supplies the npm CLI entry; invoke through Node, never a shell/.cmd file. */
   npmCli: string;
   fetch?: typeof fetch;
   signal?: AbortSignal;
-}): Promise<{ entry: string; cwd: string }> {
+  lease?: InstallationStore;
+};
+
+export function prepareDaemonRuntime(release: DaemonRelease, store: string, options: PrepareOptions) {
+  return prepareRuntime(release, store, options, 'managed', release.version);
+}
+
+/** Explicit local development input shares the guarded extraction and locked npm installer. */
+export async function prepareDevelopmentRuntime(archive: string, version: string, store: string, options: PrepareOptions) {
+  if ((await owned(archive, false)).size > 512 * 1024 ** 2) throw new Error('Development archive exceeds size limit');
+  const bytes = await readFile(archive);
+  const name = `${version}-dev-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}`;
+  const release: DaemonRelease = { version, archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`,
+    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`, bytes: bytes.length,
+    platforms: ['darwin-arm64'], nodeMinimum: '22.13.0', stateEpoch: 1, updateProtocol: 1 };
+  const runtime = await prepareRuntime(release, store, { ...options, fetch: async () => new Response(bytes) }, 'development', name);
+  return { ...runtime, name };
+}
+
+async function prepareRuntime(release: DaemonRelease, store: string, options: PrepareOptions,
+  kind: 'managed' | 'development', name: string): Promise<{ entry: string; cwd: string }> {
   DaemonReleaseSchema.parse(release);
   if (!isAbsolute(options.npmCli)) throw new Error('Bootstrap must supply an absolute npm CLI path');
   const root = resolve(store);
-  await mkdir(root, { recursive: true, mode: 0o700 });
+  return withInstallationStore(root, kind, async lease => {
+  const destination = lease.slot(name);
+  try {
+    await owned(destination, true);
+    const cwd = join(destination, lease.packageRelative());
+    const receipt = DaemonReleaseSchema.parse(await json(join(cwd, '.lucidity-release.json')));
+    if (!isDeepStrictEqual(receipt, release)) throw new Error('Prepared runtime differs from artifact');
+    await validateRuntimePackage(cwd, release, kind === 'managed');
+    await lease.inspect(name);
+    await lease.recordPrepared(name, release.integrity);
+    return { cwd, entry: join(cwd, 'dist/index.js') };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
   const staging = await mkdtemp(join(root, '.prepare-'));
   const runtime = join(staging, 'runtime');
-  const destination = join(root, release.version);
+  await writeMetadata(join(staging, '.lucidity-stage.json'), { schema: 1, kind: lease.kind });
   const signal = AbortSignal.any([AbortSignal.timeout(15 * 60_000), ...(options.signal ? [options.signal] : [])]);
   try {
     await mkdir(runtime, { mode: 0o700 });
     const archive = join(staging, 'release.tgz');
     await downloadDaemonRelease(release, archive, { fetch: options.fetch, signal });
     await unpack(archive, runtime, signal);
-    await validateRuntimePackage(runtime, release);
+    await validateRuntimePackage(runtime, release, kind === 'managed');
     const lockBefore = await readFile(join(runtime, 'npm-shrinkwrap.json'));
     const userConfig = join(staging, 'user.npmrc');
     const globalConfig = join(staging, 'global.npmrc');
@@ -130,7 +165,7 @@ export async function prepareDaemonRuntime(release: DaemonRelease, store: string
     await exec(process.execPath, [options.npmCli, 'ls', '--all', '--json', ...common],
       { cwd: runtime, env, signal, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
     if (!(await readFile(join(runtime, 'npm-shrinkwrap.json'))).equals(lockBefore)) throw new Error('Installer modified the signed dependency lock');
-    await validateRuntimePackage(runtime, release);
+    await validateRuntimePackage(runtime, release, kind === 'managed');
     signal.throwIfAborted();
     await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(release), { mode: 0o600, flag: 'wx' });
     // Reclaim only an empty reservation left by a crash before rename. rmdir never
@@ -141,11 +176,18 @@ export async function prepareDaemonRuntime(release: DaemonRelease, store: string
       await rmdir(destination);
       await mkdir(destination, { mode: 0o700 });
     }
-    const installed = join(destination, 'runtime');
+    const installed = join(destination, lease.packageRelative());
+    await mkdir(resolve(installed, '..'), { recursive: true, mode: 0o700 });
     try { await rename(runtime, installed); }
     catch (error) { await rmdir(destination).catch(() => {}); throw error; }
+    await lease.recordPrepared(name, release.integrity);
+    await lease.inspect(name);
     return { entry: join(installed, 'dist/index.js'), cwd: installed };
-  } finally { await rm(staging, { recursive: true, force: true }); }
+  } finally {
+    await lease.assertLocked(); await owned(staging, true);
+    await rm(staging, { recursive: true, force: true });
+  }
+  }, options.lease);
 }
 
 /** Read a prepared slot against the current signed declaration before launching it. */
