@@ -5,7 +5,7 @@ import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestS
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
-import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
+import { conversationView, createConversationProjector, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { McpInventoryCache } from './mcpInventory.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
@@ -31,6 +31,7 @@ interface Conversation {
   shell?: ShellCommand[];
   shellLoading?: Promise<void>;
   shellReadAt?: number;
+  project?: ReturnType<typeof createConversationProjector>;
 }
 interface Receipt { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
@@ -209,7 +210,8 @@ export class RemoteWorkbench {
   }
   private project(entry: Conversation) {
     const pending = [...this.deliveries.values()].filter(item => item.workspaceId === entry.workspace.id);
-    const view = conversationView(entry.workspace.id, [...entry.runs.values()].filter(run => !this.deliveries.has(run.requestId)), entry.legacy, entry.workspace.provider);
+    entry.project ??= createConversationProjector(entry.workspace.id);
+    const view = entry.project([...entry.runs.values()].filter(run => !this.deliveries.has(run.requestId)), entry.legacy, entry.workspace.provider);
     const computer = this.connection.view.presence?.computer?.name || 'your computer';
     for (const item of pending) {
       if (isShellDelivery(item)) {

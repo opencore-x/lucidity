@@ -9,6 +9,22 @@ export interface ConversationRun extends WorkspaceRun {
   submittedWhileIdle?: boolean;
 }
 
+/** Runs are replaced by mergeRun when history or live frames change. Reuse the
+ * projection of unchanged histories instead of replaying every background turn
+ * on every snapshot. The caller may append local delivery/shell messages. */
+export function createConversationProjector(workspaceId: string) {
+  let previous: { runs: ConversationRun[]; legacy: WorkspaceSnapshot['legacyMessages']; fallback: Provider;
+    view: ReturnType<typeof conversationView> } | undefined;
+  return (runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'], fallback: Provider) => {
+    if (!previous || previous.legacy !== legacy || previous.fallback !== fallback ||
+      previous.runs.length !== runs.length || runs.some((run, i) => run !== previous!.runs[i])) {
+      previous = { runs, legacy, fallback, view: conversationView(workspaceId, runs, legacy, fallback) };
+    }
+    const view = previous.view;
+    return { ...view, messages: [...view.messages], queue: [...view.queue], approvals: [...view.approvals] };
+  };
+}
+
 export function mergeRun(previous: ConversationRun | undefined, incoming: ConversationRun): ConversationRun {
   const frames = new Map<number, Record<string, unknown>>();
   for (const frame of [...(previous?.frames ?? []), ...incoming.frames])
