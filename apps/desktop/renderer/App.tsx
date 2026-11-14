@@ -21,7 +21,7 @@ import { ChatActivity } from './ChatActivity';
 import { ChatAurora } from './ChatAurora';
 import { workspaceAurora } from './workspaceStatus';
 import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
   Check,
@@ -574,7 +574,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       clearInterval(timer);
     };
   }, [wsId, editorView, diff?.path]);
-  function openFile(file: string) {
+  const openFile = useCallback((file: string) => {
     if (!wsId) return;
     closedTabs.current[wsId] = (closedTabs.current[wsId] || []).filter(path => path !== file);
     setUI((current) => ({
@@ -589,7 +589,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setEditorView('files');
     setCompare(false);
     setQuick(false);
-  }
+  }, [wsId]);
+  const openMessageFile = useCallback((path: string, line?: number, column?: number) => {
+    openFile(path);
+    setLocation(line ? { path, line, column: column ?? 1, key: Date.now() } : undefined);
+  }, [openFile]);
   function closeChanges() {
     setDiff(undefined);
     if (editorView === 'changes') {
@@ -1315,7 +1319,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           </> : undefined} />}
                         {(!!message.images?.length || !!message.fileNames?.length) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames} />}
                         {message.text || (message.live && message.role === 'assistant') ? (
-                          <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} onError={setError} />
+                          <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}

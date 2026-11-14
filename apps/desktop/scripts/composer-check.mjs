@@ -20,12 +20,14 @@ let holdStartup = false, startSend;
 const sent = [], attempted = [];
 const modelRequests = [], modelPreferences = new Map();
 let fileReads = 0;
+const openedLinks = [], citationReads = [];
 const fixtureFolders = [], createdFolders = [];
 let gitReads = 0;
 let fixtureChanges = { branch: 'main', head: 'fixture', files: [] };
 const fixtureFiles = ['LICENSE', 'apps/mobile/LICENSE', 'apps/web/LICENSE', 'docs/License notes.md', 'src/index.ts'];
 const tableFixture = [
   'Markdown rendering fixture.',
+  '[File citation](/fixture/repo/src/index.ts:12:3) [Relative citation](src/index.ts#L12C3) [File URL](file:///fixture/repo/src/index.ts#L12C3) [Other worktree](/other/repo/file.ts)',
   '',
   '| Area | What to bring to desktop |',
   '| --- | --- |',
@@ -68,6 +70,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
   if (request.kind === 'workspace-io') {
+    if (request.command.operation.action === 'read') { citationReads.push(request.command.operation.path); return { kind: 'workspace-io', result: { path: request.command.operation.path, text: Array.from({ length: 20 }, (_, i) => `// Line ${i + 1}`).join('\n'), version: 'fixture' } }; }
     if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, directories: fixtureFolders, truncated: false } }; }
     if (request.command.operation.action === 'createFolder') { const folder = request.command.operation.path; createdFolders.push(folder); fixtureFolders.push(folder); return { kind: 'workspace-io', result: { path: folder } }; }
     if (request.command.operation.action === 'changes') { gitReads++; return { kind: 'workspace-io', result: fixtureChanges }; }
@@ -133,7 +136,8 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'connection' ? connection.view : await workbench.call(method, input);
+      const result = method === 'connection' ? connection.view : method === 'openExternal'
+        ? (openedLinks.push(input.url), null) : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -943,6 +947,36 @@ try {
   const clip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const panelShot = await call('Page.captureScreenshot', { format: 'png', clip });
   await writeFile(path.join(output, 'explorer-panel.png'), Buffer.from(panelShot.data, 'base64'));
+  const clickLink = async label => {
+    await evaluate(`[...document.querySelectorAll('.message a')].find(a => a.textContent === ${JSON.stringify(label)}).click()`);
+  };
+  await clickLink('attachments');
+  await until(() => openedLinks.length === 1);
+  assert.equal(openedLinks[0], 'https://example.test/attachments');
+  for (const label of ['File citation', 'Relative citation', 'File URL']) {
+    await clickLink(label);
+    await until(() => evaluate(`!!document.querySelector('.file-tab.active[title="src/index.ts"]')`));
+    await until(() => citationReads.includes('src/index.ts'));
+    assert.equal(await evaluate(`!!document.querySelector('.error-toast')`), false);
+    await evaluate(`document.querySelector('[aria-label="Close src/index.ts"]').click()`);
+    await until(() => evaluate(`!document.querySelector('.file-tab[title="src/index.ts"]')`));
+  }
+  assert.equal(openedLinks.length, 1, 'file citations never reach the system browser');
+  await clickLink('Other worktree');
+  await until(() => evaluate(`document.querySelector('.explorer-sidebar .error-toast')?.textContent.includes('outside the current worktree')`));
+  for (const width of [230, 440]) {
+    await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
+    assert.equal(await evaluate(`(() => {const n=document.querySelector('.error-toast'), s=getComputedStyle(n), r=n.getBoundingClientRect(), p=n.parentElement.getBoundingClientRect(); return r.left>=p.left && r.right<=p.right && n.scrollWidth<=n.clientWidth && s.borderRadius==='4px' && s.boxShadow==='none';})()`), true);
+  }
+  await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'`);
+  const noticeClip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+  const noticeShot = await call('Page.captureScreenshot', { format: 'png', clip: noticeClip });
+  await writeFile(path.join(output, 'link-notice.png'), Buffer.from(noticeShot.data, 'base64'));
+  await evaluate(`document.querySelector('[aria-label="Toggle files · ⌘⌥B"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.error-notice-fallback .error-toast')`));
+  await evaluate(`document.querySelector('[aria-label="Dismiss message"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.error-toast')`));
+  console.log('PASS: web and file citations route separately; quiet notices fit the sidebar and remain dismissible when it is hidden.');
   console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, refresh and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));
