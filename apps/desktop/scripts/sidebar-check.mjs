@@ -163,7 +163,16 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
   assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
-  await hover('.control-devices li:first-child');
+  connection.view.localComputerId = 'different-computer'; publishConnection();
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'same display name never establishes local identity');
+  connection.view.localComputerId = 'fixture-computer'; publishConnection();
+  await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 2`));
+  assert.match(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
+  assert.match(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), /Mac miniConnectedThis device/);
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.computer-description');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'host description fits one line');
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'device name, connection and local identity share a row');
+  assert.match(await evaluate(`document.querySelector('.control-devices').textContent`), /iPad.*iPhone/s);
+  await hover('.coding-computer-card');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '1');
   await click('.device-edit');
   await evaluate(`document.querySelector('#control-device-name').focus(); document.querySelector('#control-device-name').select()`);
@@ -171,7 +180,7 @@ try {
   await click('.device-rename .primary-button');
   await until(() => connection.view.device.name === 'Office Mac').catch(async error => { console.error('Rename state', connection.view.device, await evaluate(`document.querySelector('.computer-badge').textContent`)); throw error; });
   if (!await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
-  await until(() => evaluate(`document.querySelector('.control-devices li:first-child strong')?.textContent === 'Office Mac'`));
+  await until(() => evaluate(`document.querySelector('.coding-computer-card strong')?.textContent === 'Office Mac'`));
   await writeFile(path.join(output, 'device-menu.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   await click('.computer-devices > .primary-button');
   await until(() => evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`));

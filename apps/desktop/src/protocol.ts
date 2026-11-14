@@ -13,6 +13,7 @@ export interface ConnectionView {
   connected: boolean;
   workReady?: boolean;
   presence: ComputerPresence | null;
+  localComputerId?: string;
   message?: string;
   device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }

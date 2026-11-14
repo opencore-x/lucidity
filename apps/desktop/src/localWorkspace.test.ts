@@ -34,6 +34,7 @@ test('local reads authenticate the paired host, preserve file errors, and fall b
   const reader = () => new LocalWorkspaceReader({ directory, timeoutMs: mode === 'slow' ? 30 : 1_000,
     fetch: (...args) => { fetches++; return fetch(...args); } });
   const local = reader();
+  assert.equal(await local.computerId(), 'paired');
   assert.equal(await local.read('different-computer', read), undefined);
   assert.equal(await local.read('paired', { ...read, operation: { action: 'push' } }), undefined);
   assert.equal(calls, 0, 'wrong computers and writes never contact the local service');
@@ -53,4 +54,5 @@ test('local reads authenticate the paired host, preserve file errors, and fall b
   }
   await rm(join(directory, 'editor-endpoint.json'));
   assert.equal(await reader().read('paired', read), undefined, 'older hosts use the relay');
+  assert.equal(await reader().computerId(), undefined, 'missing local identity cannot merge a same-named remote host');
 });

@@ -29,6 +29,7 @@ export class DesktopConnection {
   private credential?: string;
   private updates?: DesktopUpdates;
   private message?: string;
+  private localComputerId?: string;
   private profile: ControlDeviceProfile = { name: 'Desktop', kind: 'desktop' };
   private readonly listeners = new Set<(event: RoomClientEvent) => void>();
   constructor(private readonly options: Options) {
@@ -42,10 +43,11 @@ export class DesktopConnection {
     return { workReady: compatibility.ready, auth: auth.status, account: auth.account, approvalCode: auth.code,
       connected: this.client?.connected ?? false, presence: this.client?.presence ?? null,
       message: auth.error ?? compatibility.message ?? this.message,
-      device: { id: this.auth.deviceId, ...this.profile } };
+      localComputerId: this.localComputerId, device: { id: this.auth.deviceId, ...this.profile } };
   }
   async start(): Promise<void> {
     this.profile = await loadDeviceProfile(this.options.directory);
+    this.localComputerId = await this.local.computerId();
     try { await this.auth.load(); }
     catch { this.publish(); }
   }
@@ -108,7 +110,13 @@ export class DesktopConnection {
         this.client = client;
         client.subscribe((event) => {
           if (this.client !== client) return;
-          if (event.type === 'connection') { this.message = event.reason; this.publish(); }
+          if (event.type === 'connection') {
+            this.message = event.reason; this.publish();
+            void this.local.computerId().then(id => {
+              if (this.client !== client || id === this.localComputerId) return;
+              this.localComputerId = id; this.publish();
+            });
+          }
           for (const listener of this.listeners) listener(event);
         });
         client.start();
