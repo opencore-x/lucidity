@@ -73,11 +73,11 @@ after(() => {
 function connect(
   role: 'phone' | 'daemon',
   userId: string,
-  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean },
+  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; name?: string; kind?: string },
   key?: string,
 ) {
   const q = device
-    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}`
+    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
     : '';
   const ws = new WebSocket(
     `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`,
@@ -94,6 +94,27 @@ function connect(
   );
   return { ws, inbox, open, closed };
 }
+
+test('presence identifies the controller and broadcasts an observer rename without taking control', async t => {
+  const mac = connect('phone', 'named-devices', { id: 'mac', name: 'Mac mini', kind: 'desktop' });
+  await mac.open;
+  const ipad = connect('phone', 'named-devices', { id: 'ipad', name: 'iPad', kind: 'tablet', observe: true });
+  const daemon = connect('daemon', 'named-devices');
+  t.after(() => { mac.ws.close(); ipad.ws.close(); daemon.ws.close(); });
+  await Promise.all([ipad.open, daemon.open]);
+  const presence = (peer: typeof mac) => peer.inbox.map(frame => JSON.parse(frame)).filter(frame => frame.type === 'presence').at(-1);
+  await waitFor(() => presence(mac)?.devices?.length === 2);
+  assert.equal(presence(ipad).controllerId, 'mac');
+  assert.equal(presence(ipad).deviceId, 'ipad');
+  assert.equal(presence(ipad).readOnly, true);
+  ipad.ws.send(JSON.stringify({ type: 'client_hello', id: 'mac', name: 'Travel iPad', kind: 'tablet' }));
+  await waitFor(() => presence(mac)?.devices?.find((d: {id: string}) => d.id === 'ipad')?.name === 'Travel iPad');
+  assert.equal(presence(mac).devices.find((d: {id: string}) => d.id === 'mac').name, 'Mac mini');
+  assert.equal(presence(mac).controllerId, 'mac');
+  assert.equal(daemon.inbox.some(frame => frame.includes('client_hello')), false);
+  ipad.ws.close();
+  await waitFor(() => presence(mac)?.devices?.find((d: {id: string}) => d.id === 'ipad')?.connected === false);
+});
 
 test('computer credential forwards the first frame and revocation closes only its socket', async () => {
   const key = 'luc_pc_socket_test';

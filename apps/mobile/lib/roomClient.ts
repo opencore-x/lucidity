@@ -1550,6 +1550,15 @@ export class LucidRoomClient {
     this.reconnect();
   }
 
+  setDeviceProfile(profile: import('@lucidity/shared').ControlDeviceProfile): void {
+    const url = new URL(this.opts.url);
+    url.searchParams.set('deviceName', profile.name);
+    url.searchParams.set('deviceKind', profile.kind);
+    this.opts.url = url.toString();
+    try { if (this.status === 'open' && this.computerPresence?.devices) this.ws?.send(JSON.stringify({ type: 'client_hello', ...profile })); }
+    catch { /* The next handshake carries the saved name after a socket closes. */ }
+  }
+
   /** A Send gesture claims control, then waits for the relay to confirm it. */
   useHereForSend(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.reject(new Error('Send cancelled. Your draft is kept.'));
@@ -2101,9 +2110,9 @@ export class LucidRoomClient {
  *  stable per-install id: it's how the relay tells this phone reconnecting (replace itself,
  *  silently) from a second device wanting in (turned away, so the two can't evict each other
  *  in a loop — #221). Omit it and the relay falls back to plain last-writer-wins. */
-export function roomWsUrl(apiUrl: string, deviceId?: string, releaseId?: string | null): string {
+export function roomWsUrl(apiUrl: string, deviceId?: string, releaseId?: string | null, profile?: import('@lucidity/shared').ControlDeviceProfile): string {
   const base = apiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
-  return `${base}/api/room?role=phone&observe=1${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}`;
+  return `${base}/api/room?role=phone&observe=1${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}${profile ? `&deviceName=${encodeURIComponent(profile.name)}&deviceKind=${profile.kind}` : ''}`;
 }
 
 // The live room client, published by LucidProvider so screens mounted OUTSIDE the

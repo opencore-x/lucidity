@@ -15,6 +15,26 @@ class Socket implements ClientSocket {
   close() { this.readyState = 3; }
 }
 
+test('device names travel with stable identity and renaming keeps the socket open', t => {
+  const socket = new Socket();
+  let handshake = '';
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'stable-mac', deviceProfile: { name: 'Mac mini', kind: 'desktop' },
+    socket: url => { handshake = url; return socket; }, requestId: () => id });
+  t.after(() => client.close());
+  client.start(); socket.onopen?.({});
+  assert.equal(new URL(handshake).searchParams.get('deviceName'), 'Mac mini');
+  client.renameDevice('Mac mini');
+  assert.equal(socket.sent.length, 0, 'an older relay must not receive an unknown control frame');
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true, devices: [] }) });
+  client.renameDevice('Office Mac');
+  assert.deepEqual(JSON.parse(socket.sent.at(-1)!), { type: 'client_hello', name: 'Office Mac', kind: 'desktop' });
+  assert.equal(socket.readyState, 1);
+  assert.throws(() => client.renameDevice('   '));
+  client.takeControl();
+  assert.equal(new URL(handshake).searchParams.get('deviceName'), 'Office Mac');
+  assert.equal(new URL(handshake).searchParams.get('device'), 'stable-mac');
+});
+
 test('response timeouts identify the operation without exposing file contents or replaying it', async t => {
   const socket = new Socket();
   const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', socket: () => socket,

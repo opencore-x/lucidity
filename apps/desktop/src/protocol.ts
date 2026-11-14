@@ -14,6 +14,7 @@ export interface ConnectionView {
   workReady?: boolean;
   presence: ComputerPresence | null;
   message?: string;
+  device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }
 export type Provider = 'claude' | 'codex';
 export type ApprovalMode = 'auto' | 'default';
@@ -157,6 +158,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
+  renameDevice: { input: { name: string }; output: ConnectionView };
   commit: {
     input: { workspaceId: string; message: string; files: string[] };
     output: { message: string; head: string };
