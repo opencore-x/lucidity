@@ -453,6 +453,27 @@ test('history preloads wait for focus, load only opened tabs two at a time, and 
   } finally { await f.close(); }
 });
 
+test('history preloads wait for the restored focus when selection changes during startup', async () => {
+  const f = await fixture(true); preloadWorkers(f);
+  const held = new Map<string, () => void>();
+  f.onHistory((command, release) => held.set(command.workerId ?? 'main', release));
+  try {
+    const d = f.desktop(); await until(() => held.has('main'));
+    const target = d.workbench.snapshot.workspaces.find(w => w.workerId === preloadId(3))!;
+    const restoring = d.workbench.call('activate', { workspaceId: target.id });
+    await until(() => held.has(preloadId(3)));
+    held.get('main')!();
+    await until(() => !(d.workbench as any).listing);
+    assert.equal((d.workbench as any).historyPreloads.size, 0, 'background reads wait for the restored focused conversation');
+    held.get(preloadId(3))!(); await restoring;
+    await until(() => held.has(preloadId(1)));
+    f.onHistory((_command, release) => release());
+    held.get(preloadId(0))!(); held.get(preloadId(1))!();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.equal(d.workbench.snapshot.activeId, target.id);
+  } finally { await f.close(); }
+});
+
 test('history preload errors stay quiet and clicking retries without stalling the remaining tabs', async () => {
   const f = await fixture(true); preloadWorkers(f, 3);
   let fail = true;
@@ -497,6 +518,44 @@ test('history preload queues stop on disconnect, close and computer changes', as
       }
     } finally { await f.close(); }
   }
+});
+
+test('reconnecting history ignores late preloads and loads focus before starting a fresh background batch', async () => {
+  const f = await fixture(true); preloadWorkers(f);
+  const held: Array<() => void> = [];
+  let reconnecting = false, releaseFocus: (() => void) | undefined;
+  f.onHistory((command, release) => {
+    if (command.workerId) held.push(release);
+    else if (reconnecting) releaseFocus = release;
+    else release();
+  });
+  try {
+    const d = f.desktop();
+    await until(() => held.length === 2);
+    const focusedId = d.workbench.snapshot.activeId;
+    assert.equal(d.current().historyLoading, false, 'slow background reads do not keep focused history loading');
+    assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    reconnecting = true;
+    f.daemonOnline(); await until(() => !!releaseFocus);
+    // The previous connection's replies arrive after reconnection, while the
+    // fresh focused read is still pending. They must not mark history current.
+    for (const release of held.splice(0)) release();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    const entries = [...(d.workbench as any).entries.values()] as Array<{ loaded: boolean; workspace: { workerId?: string } }>;
+    assert.equal(entries.some(entry => entry.workspace.workerId && entry.loaded), false);
+    assert.equal(held.length, 0, 'background work waits for the fresh focused history');
+    releaseFocus!();
+    await until(() => held.length === 2);
+    assert.equal(d.current().historyLoading, false);
+    f.onHistory((_command, release) => release());
+    for (const release of held.splice(0)) release();
+    await until(() => historyRequests(f).some(command => command.workerId === preloadId(3)));
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.equal(historyRequests(f).filter(command => command.workerId === preloadId(0)).length, 2);
+    assert.equal(d.workbench.snapshot.activeId, focusedId);
+    assert.equal(d.events.some(event => event.type === 'hostError'), false);
+  } finally { await f.close(); }
 });
 
 test('history preloads skip removed and preparing worktrees before starting the next read', async () => {

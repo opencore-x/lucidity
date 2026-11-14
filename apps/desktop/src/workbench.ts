@@ -550,6 +550,8 @@ export class RemoteWorkbench {
     }
   }
   private preloadHistory(): void {
+    // The renderer can restore a different selected tab during the initial read.
+    if (this.activeId && this.entries.get(this.activeId)?.loading) return;
     while (this.ready && !this.closed && this.historyPreloads.size < 2 && this.historyPreloadQueue.length) {
       const entry = this.historyPreloadQueue.shift()!;
       if (this.entries.get(entry.workspace.id) !== entry || entry.workspace.id === this.activeId ||
@@ -656,7 +658,10 @@ export class RemoteWorkbench {
       if (this.entries.get(entry.workspace.id) === entry) throw error;
     });
     entry.loading = operation; this.publish();
-    try { await operation; } finally { if (entry.loading === operation) entry.loading = undefined; this.publish(); }
+    try { await operation; } finally {
+      if (entry.loading === operation) entry.loading = undefined;
+      this.publish(); this.preloadHistory();
+    }
   }
   private async loadHistory(entry: Conversation, older: boolean, open: boolean): Promise<void> {
     const generation = this.historyGeneration;
