@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
-import { encodeSession } from '@lucidity/runtime';
+import { encodeSession, ProviderRouter } from '@lucidity/runtime';
 import { runCodeTurn } from './runCodeTurn.js';
 import { buildCodingMcpConfig } from '../mcp/config.js';
 import type { DaemonConfig } from '../config.js';
@@ -83,6 +83,38 @@ test('agent turns retain attribution and get their own conversation MCP context 
 });
 
 const UUID = '00000000-0000-7000-8000-000000000000';
+
+test('explicit agent starts reach the selected provider with pinned settings and never fall back', async () => {
+  const repo = initRepo();
+  try {
+    for (const provider of ['claude', 'codex'] as const) {
+      let alternateCalls = 0;
+      const selected = fakeExecutor([[{ type: 'done', text: 'Selected', sessionId: 'new-session' }]]);
+      const alternate: AgentExecutor = { name: 'alternate', async run() { throw new Error('unused'); },
+        async *runStream() { alternateCalls++; yield { type: 'done', text: 'Wrong provider' }; } };
+      const executor = new ProviderRouter({ claude: provider === 'claude' ? selected : alternate,
+        codex: provider === 'codex' ? selected : alternate }, () => ({ provider: provider === 'claude' ? 'codex' : 'claude', model: 'wrong-default' }));
+      const request = { id: UUID, workerId: UUID, repoId: 'repo', provider, prompt: 'Review the patch.',
+        agentMessage: { sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Review',
+          initialSettings: { provider, model: 'selected-model', effort: 'high' } } };
+      const frames: any[] = [], reports: any[] = [];
+      const deps = { repos: [{ id: 'repo', path: repo }], executor, send: (frame: unknown) => frames.push(frame),
+        modelPreferences: { provider, model: 'selected-model', effort: 'high' as const },
+        onExecutionSettings: (report: unknown) => reports.push(report),
+        prepareWorkspace: async () => ({ path: repo, branch: 'test', mode: 'worktree' as const }) };
+      await runCodeTurn(request, deps);
+      assert.equal(selected.calls.length, 1); assert.equal(alternateCalls, 0);
+      assert.equal(selected.calls[0]!.model, 'selected-model');
+      assert.equal(selected.calls[0]!.effort, 'high');
+      assert.equal(reports[0].settings.provider, provider);
+      assert.equal(reports.some(report => report.stage === 'runtime-confirmed'), false);
+      selected.runStream = async function* () { throw new Error('Provider usage limit reached'); };
+      await runCodeTurn(request, deps);
+      assert.equal(alternateCalls, 0, 'explicit provider requests must fail rather than silently switch');
+      assert.match(frames.at(-1).message, /usage limit/);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
 
 test('fresh and resumed Code turns refresh recall without replacing the provider session', async () => {
   const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-recall-code-'));

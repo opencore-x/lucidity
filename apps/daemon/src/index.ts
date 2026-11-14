@@ -488,10 +488,17 @@ async function main(): Promise<void> {
     account: () => recall.binding(),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
-    executionSettings: target => {
-      const request = { ...target, id: '', prompt: '' };
+    models: async provider => {
+      const models = await providers[provider].models();
+      const health = providers[provider].health();
+      if (health.auth === 'login_required' || health.allowance === 'exhausted')
+        throw new Error(`The ${provider} provider is unavailable. Check its sign-in and usage allowance.`);
+      return models;
+    },
+    executionSettings: (target, initial) => {
+      const request = { ...target, id: '', prompt: '', provider: initial?.provider };
       const resume = workspaces.resume(request);
-      return executor.executionSettings({ userPrompt: '', resume,
+      return executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
         modelPreferences: workspaces.modelPreferences({ ...request, resume }, config.codeProvider ?? 'claude') });
     },
   });
@@ -601,8 +608,9 @@ async function main(): Promise<void> {
     progressChecks,
     codeHandler:
       config.repos.length || config.repoRoots.length
-        ? (request, ctx) => {
-            agents.validate({ ...request, kind: 'code' });
+        ? async (request, ctx) => {
+            const initial = await agents.prepareExecution({ ...request, kind: 'code' });
+            if (initial) workspaces.initializeAgentSettings(request, initial);
             return runCodeTurn(request, {
               agentSourceId: () => agents.sourceFor(request),
               onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
