@@ -362,7 +362,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
   const unavailableTools = ws?.preparing ? 'Files will be available when worktree setup finishes.' : 'Update Lucidity on your paired computer to use files, Git and terminals.';
-  const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError, refreshing, refresh } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, (ui.right && view !== 'activity') || quick);
+  const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError, refreshing, refresh } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
   activeWorkspace.current = wsId;
   const problems = useProblems(wsId);
   const selected = wsId ? ui.selected[wsId] : undefined;
@@ -1705,7 +1705,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   ))}
                 </div>
               )}
-              {view !== 'activity' && ws.toolsAvailable && <GitStatusFooter changes={changes} branch={ws.branch}
+              {ws.toolsAvailable && <GitStatusFooter changes={changes} branch={ws.branch}
                 error={gitError} />}
             </aside>
           </>
