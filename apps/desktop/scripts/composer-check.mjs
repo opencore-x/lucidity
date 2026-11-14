@@ -1179,6 +1179,7 @@ try {
   await until(() => evaluate(`!!document.querySelector('.composer-mcp-loading canvas')`));
   assert.equal(await evaluate(`document.querySelector('.composer-mcp-loading canvas').getBoundingClientRect().width`), 160);
   assert.equal(mcpRequests[0].request.context.repoId, 'fixture/repo');
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('.composer-mcp-popover')`), true, 'loading keeps keyboard focus on the stable dialog');
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Refresh MCP connections"]')`), false, 'the globe is the only initial loading indicator');
   const mcpClip = await evaluate(`(() => {const r=document.querySelector('.composer-mcp-popover').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const loadingShot = await call('Page.captureScreenshot', { format: 'png', clip: mcpClip });

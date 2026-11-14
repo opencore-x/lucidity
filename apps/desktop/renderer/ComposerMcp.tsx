@@ -55,19 +55,17 @@ export function ComposerMcp({ workspaceId, provider, scope, inventory }: { works
 }
 
 function McpInventory({ workspaceId, state = { loading: true } }: { workspaceId: string; state?: McpInventoryState }) {
-  const refresh = useRef<HTMLButtonElement>(null);
   const initialLoading = state.loading && !state.servers;
   function load(force = false) {
     // The workbench publishes loading, results and errors for this exact scope.
     void api.request('providerMcpStatus', { workspaceId, refresh: force }).catch(() => {});
   }
   useEffect(() => {
-    refresh.current?.focus();
     void load();
   }, [workspaceId]);
   return <>
     <div className="composer-mcp-heading"><span>MCPs</span>
-      {!initialLoading && <button ref={refresh} className="icon-button" aria-label="Refresh MCP connections" aria-disabled={state.loading}
+      {!initialLoading && <button className="icon-button" aria-label="Refresh MCP connections" aria-disabled={state.loading}
         title={state.loading ? 'Refreshing MCP connections…' : 'Refresh MCP connections'}
         onClick={() => { if (!state.loading) load(true); }}><RefreshCw size={14} className={state.loading ? 'mcp-refresh-spinner' : undefined} /></button>}
     </div>
