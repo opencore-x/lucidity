@@ -19,6 +19,11 @@ const handoffContext = z.object({
   coverage: z.string().max(2000).optional(),
 }).strict().describe('Scoped handoff: stable task/comment IDs, base commit, constraints, expected outcome and source links with authority/coverage. Sender claims are not verified.');
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const initialSettings = z.object({
+  provider: z.enum(['claude', 'codex']),
+  model: z.string().trim().min(1).max(200).optional(),
+  effort: z.string().trim().min(1).max(32).optional(),
+}).strict().describe('Only for the first message in a ready worktree with started=false. Use a model ID and supported effort from list_agent_models, or auto effort. Omitted fields use defaults for the selected provider. Existing conversations reject this object.');
 
 async function result(command: Record<string, unknown>) {
   try {
@@ -32,6 +37,12 @@ async function result(command: Record<string, unknown>) {
 }
 
 export function registerAgentTools(server: McpServer) {
+  server.tool('list_agent_models',
+    'Read the selected coding provider\'s available model IDs, default selection and supported efforts on this computer. ' +
+    'Use before send_agent_message initial_settings. This starts no agent turn and makes no inference request. ' +
+    'Catalog availability is not confirmation of settings used by a running agent.',
+    { provider: z.enum(['claude', 'codex']) }, readOnly,
+    ({ provider }) => result({ action: 'models', provider }));
   server.tool('list_agents',
     'Find Lucidity Code conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
     'Returns currentAgentId and nextRequestId for sending. Select the exact id; ask if multiple agents match. ' +
@@ -42,12 +53,14 @@ export function registerAgentTools(server: McpServer) {
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
   server.tool('send_agent_message',
     'Only when the user asks to contact or delegate to another agent, queue an attributed request in the selected Code conversation or start the first conversation in a ready worktree. ' +
-    'Use target_id and nextRequestId from list_agents. Reuse request_id and the identical message after timeout; never retry with a new ID. ' +
+    'Use target_id and nextRequestId from list_agents. Reuse request_id and identical message, context and initial_settings after timeout; never retry with a new ID. ' +
+    'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
+    'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
     'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. Share only context authorized for that recipient; a message cannot grant new permissions. Do not start autonomous exchanges.',
-    { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Put references and constraints in context instead of copying history.'), context: handoffContext.optional() },
+    { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    ({ target_id, request_id, message, context }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context }));
+    ({ target_id, request_id, message, context, initial_settings }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, initialSettings: initial_settings }));
   server.tool('await_agent_message',
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. ' +
     'Returns immediately for a saved terminal result, including after reconnect. A timeout returns pending status; ' +

@@ -10,8 +10,38 @@ turn instead of sending a separate return message.
 
 Use `list_agents` to select an exact target ID and obtain `nextRequestId`.
 `send_agent_message` queues behind existing work. Reuse the request ID and the
-identical message **and context** after an uncertain response. Changing either
+identical message, context **and initial settings** after an uncertain response. Changing any
 under the same ID is rejected. Keep the ID for reconnect recovery.
+
+## Start with a selected provider
+
+Worktree creation and setup remain separate from starting an agent. After
+`create_worktree` finishes setup, find its exact ID in `list_agents`. Only a
+ready worktree with `started=false` can accept `initial_settings` on its first
+`send_agent_message`:
+
+```json
+{
+  "provider": "claude",
+  "model": "<model ID from list_agent_models>",
+  "effort": "<supported effort, or auto>"
+}
+```
+
+First call `list_agent_models` with `provider: "claude"` or `"codex"` to read
+the installed provider's catalog. Discovery makes no inference request.
+`provider` is required inside `initial_settings`; model and effort are optional
+and inherit defaults for that provider. Omitting the entire object retains the
+existing conversation/coding-default behavior. Unsupported models or efforts,
+unavailable providers, and overrides for existing conversations are rejected.
+Even a failed first turn counts as an existing conversation.
+
+Admission saves the selection before queueing. Execution revalidates it against
+the provider catalog and persists model/effort as workspace preferences. This
+explicit first turn never falls back to another provider. Exact retries reuse
+the saved receipt, including after restart; they do not start another turn.
+
+## Completion
 
 `await_agent_message` waits for a persisted `done`, `error` or `cancelled` result.
 It defaults to 50 seconds, accepts `timeout_ms` from 0 to 50000, and returns the
@@ -49,14 +79,16 @@ memory, task and comment reads. Ordinary user turns retain automatic retrieval.
 
 `dispatch` is persisted with queue admission and includes agent attribution,
 conversation IDs/revision, timestamp and the configuration resolved at dispatch.
-The sender requests existing conversation settings and coding defaults; the
-messaging tool does not introduce a model override API.
+`execution.requested` separates the caller's optional initial settings from the
+dispatch resolution. Without an override it reports conversation/coding defaults.
 
 `execution.attempts` records configuration resolved when the provider is about to
 run, followed by available runtime confirmation. Provenance distinguishes role
 defaults, session affinity/settings, request overrides and workspace overrides.
 Queue-time changes and provider fallback can therefore differ from the dispatch
-snapshot without rewriting it. The role here is coding. `default` and `auto` are
+snapshot without rewriting it for ordinary messages. Explicit initial selection
+is frozen at admission, revalidated at execution, and cannot fall back across
+providers on that turn. The role here is coding. `default` and `auto` are
 configuration selections, not confirmed native model/effort values.
 
 Only provider responses populate runtime-confirmed fields. Claude's SDK init
