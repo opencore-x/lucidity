@@ -27,6 +27,7 @@ import type { AgentMessages } from '../coding/agentMessages.js';
 import { uuidv7 } from 'uuidv7';
 
 export interface ChatServerDeps {
+  developmentMaintenance?: { command(input: unknown): unknown };
   agents?: Pick<AgentMessages, 'command'>;
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallContext?: (query: string) => Promise<string | undefined>;
@@ -97,7 +98,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/agents'].includes(req.url ?? '')
+      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/agents', '/maintenance'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -106,6 +107,14 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (req.headers['authorization'] !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.url === '/maintenance') {
+      if (req.headers.origin) { res.writeHead(403); res.end(); return; }
+      if (!deps.developmentMaintenance) { res.writeHead(404); res.end(); return; }
+      res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
+      try { res.end(JSON.stringify(deps.developmentMaintenance.command(JSON.parse(await readBody(req))))); }
+      catch { res.writeHead(409); res.end(JSON.stringify({ error: 'Refresh admission is unavailable or owned by another operation' })); }
       return;
     }
     if (req.url === '/agents') {

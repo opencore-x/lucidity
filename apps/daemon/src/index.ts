@@ -41,6 +41,7 @@ import {
 } from './config.js';
 import { LaneQueue } from './queue.js';
 import { WorkAdmission } from './updates/admission.js';
+import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
 import { ManagedDaemonLifecycle } from './updates/managedLifecycle.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -313,6 +314,7 @@ async function main(): Promise<void> {
 
   if (!turnLogs) throw new Error('Daemon storage is unavailable.');
   const admission = managed?.admission ?? new WorkAdmission();
+  const development = managed ? undefined : new DevelopmentAdmission(admission, await developmentStartupNonce(CONFIG_DIR));
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const roomController = new AbortController();
@@ -470,7 +472,7 @@ async function main(): Promise<void> {
     daily('09:30'),
   );
   importJobHistory(automationStore, join(CONFIG_DIR, 'runs'));
-  if (!managed) admission.resume();
+  if (!managed && !development?.startupPaused) admission.resume();
   automations.start();
 
   // Interactive chat server (lite local gateway): loopback + token auth.
@@ -497,6 +499,7 @@ async function main(): Promise<void> {
     },
   });
   const chatServer = createChatServer({
+    developmentMaintenance: development,
     agents,
     memoryContext: query => recall.memoryContext(query),
     recall,
@@ -554,7 +557,8 @@ async function main(): Promise<void> {
     recallService: recall,
     recall: query => recallContext(recall, query),
     admission,
-    updateReadiness: managed ? { version: managedVersion!, changed: (ready, capabilities) => managed.relayChanged(ready, capabilities) } : undefined,
+    updateReadiness: { version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+      changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
     videos,
     files,
     speech,
@@ -721,6 +725,7 @@ async function main(): Promise<void> {
   const cleanup = (): Promise<void> => {
     if (cleaningUp) return cleaningUp;
     console.error('[daemon] shutting down.');
+    development?.dispose();
     const drained = admission.pause();
     speech.dispose();
     const stoppedAutomations = automations.stop();
@@ -755,6 +760,7 @@ async function main(): Promise<void> {
   process.on('SIGTERM', shutdown);
   await chatListening;
   managed?.initialize(cleanup);
+  development?.initialize();
 }
 
 main().catch((err) => {
