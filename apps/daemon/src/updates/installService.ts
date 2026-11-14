@@ -10,6 +10,7 @@ import { UpdateJournal } from './journal.js';
 import { updateServicePlan, UPDATE_SERVICE_LABEL, UPDATE_SERVICE_UNIT, type ServiceCommand } from './servicePlan.js';
 import { registerUpdateService } from './registerService.js';
 import { acceptBootstrapCatalog, assertBootstrapRuntime } from './bootstrap.js';
+import { withInstallationStore } from './installationStore.js';
 export { registerUpdateService } from './registerService.js';
 
 const execute = ({ command, args }: ServiceCommand) => {
@@ -47,6 +48,8 @@ export async function installUpdateService(configPath: string) {
   const journal = new UpdateJournal(join(config.directory, 'journal'), { version: config.release.version, stateEpoch: config.release.stateEpoch, channel: config.channel });
   let lease: DaemonLease | undefined;
   try {
+    await withInstallationStore(join(config.directory, 'runtimes'), 'managed', async store => {
+    await store.inspect(config.release.version);
     lease = new DaemonLease(CONFIG_DIR);
     // Preparation and installation can happen days apart. Do not register a
     // withdrawn supervisor or reset a partially completed update transaction.
@@ -56,6 +59,7 @@ export async function installUpdateService(configPath: string) {
     await acceptBootstrapCatalog(config, journal);
     await mkdir(LOGS_DIR, { recursive: true, mode: 0o700 });
     await registerUpdateService(plan);
+    });
   } finally { lease?.close(); journal.close(); }
   // The child rechecks the daemon ownership lock after this registration boundary.
   execute(plan.start);

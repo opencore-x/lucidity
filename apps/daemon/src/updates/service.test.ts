@@ -1,13 +1,15 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, realpathSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { type ReleaseCatalog, type DaemonRelease } from '@lucidity/shared';
 import { UpdateJournal } from './journal.js';
 import { WorkAdmission } from './admission.js';
 import { UpdateService } from './service.js';
+import { withInstallationStore, type InstallationStore } from './installationStore.js';
+import { retainInstallations } from './retention.js';
 
 const pair = generateKeyPairSync('ed25519');
 const keys = { release: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() };
@@ -54,7 +56,7 @@ function fixture(t: TestContext, policy = catalog) {
   };
   const service = new UpdateService(options);
   t.after(async () => { await service.stop(); journal.close(); rmSync(directory, { recursive: true, force: true }); });
-  return { service, options, journal, gate, events, host };
+  return { service, options, journal, gate, events, host, directory };
 }
 
 test('phone recommendation downloads while work runs, then drains and activates once', async (t) => {
@@ -285,4 +287,34 @@ test('one installation transaction covers preparation, readiness and nonfatal ma
   assert.equal(maintained, 1); assert.equal(locked, false);
   assert.equal(f.journal.read().pending, null); assert.equal(f.gate.accepting, true);
   assert.equal(f.events.includes('start:0.9.5'), false);
+});
+
+for (const fail of [false, true]) test(`managed retention follows the verified journal after ${fail ? 'rollback' : 'activation'}`, async t => {
+  const f = fixture(t), root = join(realpathSync(f.directory), 'runtimes');
+  const prepareSlot = (version: string) => {
+    const pkg = join(root, version, 'runtime'); mkdirSync(join(pkg, 'dist'), { recursive: true }); mkdirSync(join(pkg, 'bin'));
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@opencorelabs/lucidity', version }));
+    writeFileSync(join(pkg, 'dist/index.js'), 'fixture'); writeFileSync(join(pkg, 'bin/lucidity.js'), 'fixture');
+  };
+  await withInstallationStore(root, 'managed', async () => { for (const v of ['0.9.3', '0.9.4', '0.9.5']) prepareSlot(v); });
+  let lease: InstallationStore | undefined;
+  const options: ConstructorParameters<typeof UpdateService>[0] = f.options;
+  options.transaction = action => withInstallationStore(root, 'managed', async store => { lease = store; try { await action(); } finally { lease = undefined; } });
+  options.prepare = async release => { assert.ok(lease); prepareSlot(release.version); };
+  const start = f.host.start.bind(f.host);
+  if (fail) f.host.start = async version => { if (version === '0.10.0') throw new Error('bad startup'); await start(version); };
+  let cleaned = false;
+  options.maintain = async () => {
+    const result = await retainInstallations(lease!, async () => {
+      const state = f.journal.read(); assert.equal(state.pending, null);
+      return { healthy: f.host.ready, active: join(root, state.current.version),
+        rollback: state.previous ? join(root, state.previous.version) : undefined,
+        references: [{ path: join(root, '0.9.4'), reason: 'pinned supervisor' }] };
+    });
+    assert.deepEqual(result.errors, []); cleaned = true;
+  };
+  f.journal.recordClient({ deviceId: 'iphone', releaseId: 'ios-new' });
+  await f.service.poll();
+  assert.equal(cleaned, true);
+  assert.deepEqual(readdirSync(root).filter(n => !n.startsWith('.')).sort(), fail ? ['0.9.4', '0.9.5'] : ['0.10.0', '0.9.4', '0.9.5']);
 });

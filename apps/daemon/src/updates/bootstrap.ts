@@ -59,6 +59,7 @@ export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: 
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       runtime = await prepareDaemonRuntime(config.release, runtimes, { npmCli: config.npmCli, ...options, lease });
     }
+    await lease.inspect(config.release.version);
     const supervisorEntry = join(runtime.cwd, 'dist/updateService.js');
     if (!(await stat(supervisorEntry)).isFile()) throw new Error('Prepared package has no updater entry');
     // Preparation can take minutes. A withdrawal during download must prevent activation.
