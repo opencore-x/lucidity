@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, errorText } from './api';
 import { Modal } from './ui';
 export interface FileAction {
-  kind: 'create' | 'rename' | 'delete';
+  kind: 'create' | 'createFolder' | 'rename' | 'delete';
   path: string;
   version?: string;
 }
@@ -20,8 +20,9 @@ export function FileActionModal({
   const [name, setName] = useState(action.kind === 'rename' ? action.path : '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const title =
-    action.kind === 'create'
+    action.kind === 'createFolder' ? 'New folder' : action.kind === 'create'
       ? 'New file'
       : action.kind === 'rename'
         ? 'Rename file'
@@ -47,6 +48,8 @@ export function FileActionModal({
             next: name.trim(),
           }),
         );
+      else if (action.kind === 'createFolder')
+        onDone(await api.request('createFolder', { workspaceId, path: name.trim() }));
       else
         onDone(
           await api.request('createFile', { workspaceId, path: name.trim() }),
@@ -57,7 +60,7 @@ export function FileActionModal({
     }
   }
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal title={title} onClose={onClose} initialFocus={input}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -71,12 +74,12 @@ export function FileActionModal({
           </p>
         ) : (
           <label>
-            File path
+            {action.kind === 'createFolder' ? 'Folder path' : 'File path'}
             <input
-              autoFocus
+              ref={input}
               required
               value={name}
-              placeholder="src/new-file.ts"
+              placeholder={action.kind === 'createFolder' ? 'src/new-folder' : 'src/new-file.ts'}
               maxLength={4096}
               onChange={(e) => setName(e.target.value)}
             />

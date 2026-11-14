@@ -200,6 +200,17 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
     headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
   assert.equal((await send({ action: 'list' }, 'wrong-token')).status, 401);
   assert.equal((await send({ action: 'delete', workerId })).status, 400);
+  const titleRequest = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: 'repo', workerId, prompt: 'Fix delivery', stream: true };
+  store.accept(titleRequest);
+  const suggestion = { action: 'suggest-title', requestId: titleRequest.id, title: 'Fix message delivery' };
+  assert.equal((await send(suggestion, 'wrong-token')).status, 401);
+  assert.equal((await send({ ...suggestion, title: 'Worktree 1' })).status, 400);
+  assert.equal((await send({ ...suggestion, workerId })).status, 400, 'the caller cannot select another target');
+  assert.deepEqual(await (await send(suggestion)).json(), { saved: true });
+  assert.equal(workspaces.list()[0]?.title, 'Fixture', 'metadata does not rename an active turn');
+  store.append(titleRequest.id, { type: 'done', text: 'Fixed.' });
+  assert.equal((await send(suggestion)).status, 400, 'completed turns cannot submit late suggestions');
+
   const request = { action: 'archive', id: uuidv7(), repoId: 'repo', workerId };
   const response = await send(request);
   assert.equal(response.status, 200);

@@ -26,6 +26,7 @@ import type { HostEvent } from './protocol.js';
 import { applicationMenu } from './menu.js';
 import { FileDeliveryStore } from './deliveryStore.js';
 import { developmentOrigin } from './development.js';
+import { browserLink } from './messageLinks.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
 app.setName('Lucidity Code');
@@ -82,12 +83,16 @@ const rendererMethods = new Set([
   'push',
   'pullRequest',
   'providerModels',
+  'providerMcpStatus',
   'createFile',
+  'createFolder',
   'renameFile',
   'deleteFile',
   'restoreFile',
   'search',
   'snapshot',
+  'announcementTargets',
+  'sendAnnouncement',
   'activate',
   'olderHistory',
   'newTask',
@@ -134,16 +139,7 @@ async function openRepository() {
   return callHost('chooseRepository');
 }
 async function openExternal(url: unknown) {
-  if (typeof url !== 'string' || url.length > 8192)
-    throw new Error('Invalid link.');
-  const parsed = new URL(url);
-  if (
-    !['https:', 'http:'].includes(parsed.protocol) ||
-    parsed.username ||
-    parsed.password
-  )
-    throw new Error('Only web links can open in the browser.');
-  await shell.openExternal(parsed.href);
+  await shell.openExternal(browserLink(url));
 }
 async function createWindow() {
   window = new BrowserWindow({

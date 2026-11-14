@@ -13,6 +13,7 @@ export const WorkspaceIOCommandSchema = z.object({
     z.object({ action: z.literal('read'), ...file, format: z.enum(['text', 'image']).optional() }),
     z.object({ action: z.literal('save'), ...file, text: z.string().max(2 * 1024 * 1024), version }),
     z.object({ action: z.literal('createFile'), ...file }),
+    z.object({ action: z.literal('createFolder'), ...file }),
     z.object({ action: z.literal('renameFile'), ...file, next: file.path }),
     z.object({ action: z.literal('deleteFile'), ...file, version }),
     z.object({ action: z.literal('restoreFile'), recoveryId: z.uuid() }),

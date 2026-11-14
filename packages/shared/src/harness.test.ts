@@ -11,6 +11,20 @@ import {
 const ID = '019ea7c7-8446-75fa-b6fc-41c7e7cb7204';
 const ID2 = '019ea7c7-8446-75fa-b6fc-41c7e7cb7205';
 
+test('MCP status carries worktree scope and strips provider configuration', () => {
+  const context = { repoId: 'fixture/repo', workerId: ID2 };
+  const request = HarnessRequestSchema.parse({ id: ID, kind: 'mcp-status', provider: 'codex', context });
+  assert.equal(request.kind, 'mcp-status');
+  if (request.kind === 'mcp-status') assert.deepEqual(request.context, context);
+  const response = { requestId: ID, kind: 'mcp-status', provider: 'codex', servers: [
+    { name: 'Lucidity', status: 'connected', toolCount: 48, config: { secret: 'private' } },
+  ] };
+  const parsed = HarnessResponseSchema.parse(response);
+  assert.equal(parsed.kind, 'mcp-status');
+  if (parsed.kind === 'mcp-status') assert.deepEqual(parsed.servers, [{ name: 'Lucidity', status: 'connected', toolCount: 48 }]);
+  assert.equal(HarnessResponseSchema.safeParse({ ...response, servers: [{ name: 'bad', status: 'connected', toolCount: -1 }] }).success, false);
+});
+
 test('ask request parses and defaults senderKind to human', () => {
   const parsed = HarnessRequestSchema.parse({
     id: ID,

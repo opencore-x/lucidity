@@ -14,6 +14,12 @@ Desktop progress distinguishes offline recovery, preparing and active-work drain
 
 Remaining task #583 acceptance: native service migration and Windows/Linux migration adapters, a released catalog/bootstrap with Doctor support, and bounded AI diagnosis of unfamiliar failures. Mobile has no `shellStart` submission adapter or shell-intent outbox in this checkout; mobile integration remains separate. The pinned supervisor cannot silently upgrade itself. Repair records are bounded at 256 per supervisor journal and currently require a future retention/migration policy; overflow fails closed. Tests and builds here do not authorize deployment, publication, service activation or replay of uncertain commands.
 
+## Doctor archive confirmation, 14 November 2026
+
+Desktop archive timeouts are reconciled with the exact repository/worktree state. An archived workspace update can confirm success before the original request times out. Otherwise Doctor makes up to five status checks with increasing delays, pauses offline, and resumes after reconnection. It never resends the archive command. Read failures remain quiet; an unresolved result keeps the worktree visible with a small pending status and prevents another archive attempt in that desktop session. Explicit archive rejection still surfaces its actionable message.
+
+This is a deterministic desktop recovery policy, not an AI diagnosis or a service restart. Checks stop on completion, app close, or account/computer changes. Recovery state is session-local; reopening the app reads the daemon's saved worktree state rather than replaying an intent. Tests cover lost replies, delayed completion, bounded reads, cancellation and isolation from a newly selected computer.
+
 ## Doctor Activity recovery, 13 November 2026
 
 Activity summary repair runs inside the daemon through the existing provider router and work-admission gate. It is a deterministic, tool-free recovery policy, independent of the shell-capability updater. It does not install software or restart services.

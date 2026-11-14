@@ -14,7 +14,6 @@ import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
-import { workspaceTitleGenerator } from './coding/workspaceTitle.js';
 import { providerFallbackContext } from './providerFallbackContext.js';
 import { join } from 'node:path';
 import {
@@ -321,8 +320,7 @@ async function main(): Promise<void> {
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
     new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
-      chatExecutor.run({ ...input, signal: roomController.signal })), { signal: roomController.signal }),
-    workspaceTitleGenerator(input => admission.run(() => chatExecutor.run({ ...input, signal: roomController.signal }))));
+      chatExecutor.run({ ...input, signal: roomController.signal })), { signal: roomController.signal }));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
@@ -568,6 +566,9 @@ async function main(): Promise<void> {
     controls,
     models: (provider) => providers[provider].models(),
     usage: (provider) => providers[provider].usage(),
+    mcpStatus: (provider, context) => providers[provider].mcpStatus({
+      ...commandContext(context, config), mcp: context ? codingMcp : mcp,
+    }),
     commands: async (provider, context) => {
       const commands = await providers[provider].commands({
         ...commandContext(context, config), mcp: context ? codingMcp : mcp,

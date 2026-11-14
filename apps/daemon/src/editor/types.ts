@@ -5,6 +5,7 @@ export interface FileContent {
 }
 export interface FileIndex {
   paths: string[];
+  directories?: string[];
   truncated: boolean;
 }
 export interface Change {
@@ -15,6 +16,9 @@ export interface Change {
 export interface Changes {
   branch: string;
   head: string;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
   files: Change[];
 }
 export interface FileDiff {

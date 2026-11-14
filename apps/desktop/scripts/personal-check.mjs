@@ -1,4 +1,4 @@
-/** Exercise all three production modes with account API fixtures and a temporary vault. */
+/** Exercise the available production modes with account API fixtures and a temporary vault. */
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -161,7 +161,7 @@ try {
   await click(leftToggle); await waitFor('.sidebar');
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
   await text('.composer-editor', 'Keep this Code draft');
-  assert.equal(await evaluate(`document.querySelector('.mode-switcher').textContent`), 'CodeTasksNotes');
+  assert.equal(await evaluate(`document.querySelector('.mode-switcher').textContent`), 'CodeTasks');
   assert.equal(await evaluate(`!!document.querySelector('.titlebar .brand')`), false);
   await mode('Tasks'); await waitFor('.task-row');
   failCreate = true; await text('[aria-label="New task"]', 'Plan the first release'); await button('Add');
@@ -176,42 +176,20 @@ try {
   await text('[aria-label="New comment"]', 'Keep the scope to three modes.'); await button('Post comment'); await until(() => comments.length === 1);
   await screenshot('tasks');
   await mode('Code'); assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
-  await mode('Notes'); await waitFor('.note-list-item');
-  await evaluate(`([...document.querySelectorAll('.note-list-item')].find(b=>b.textContent.includes('Welcome'))).click()`); await waitFor('[aria-label="Note Markdown"]');
-  await text('[aria-label="Note Markdown"]', '# Welcome\n\nUnsaved note draft.');
-  await mode('Tasks'); await mode('Notes');
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Note Markdown"]').value`), '# Welcome\n\nUnsaved note draft.');
-  await writeFile(path.join(vaultRoot, 'Welcome.md'), '# Changed elsewhere'); await button('Save'); await waitFor('.note-conflict');
-  assert.equal(await readFile(path.join(vaultRoot, 'Welcome.md'), 'utf8'), '# Changed elsewhere');
-  await text('[aria-label="Conflict copy name"]', 'Recovered draft'); await button('Save copy');
-  await until(() => evaluate(`document.querySelector('.note-heading')?.textContent.includes('Recovered draft')`));
-  assert.equal(await readFile(path.join(vaultRoot, 'Recovered draft.md'), 'utf8'), '# Welcome\n\nUnsaved note draft.');
-  await text('[aria-label="Note Markdown"]', '# Recovery\n\nA draft that survives restart.');
-  await call('Page.reload'); await waitFor('.note-list-item');
-  assert.equal(await evaluate(`document.querySelector('.mode-switcher button[aria-pressed=true]').textContent`), 'Notes');
-  await evaluate(`([...document.querySelectorAll('.note-list-item')].find(b=>b.textContent.includes('Recovered draft.md'))).click()`); await waitFor('[aria-label="Note Markdown"]');
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Note Markdown"]').value`), '# Recovery\n\nA draft that survives restart.');
-  await button('Save'); await until(async () => (await readFile(path.join(vaultRoot, 'Recovered draft.md'), 'utf8')).includes('A draft that survives restart'));
-  await button('Preview'); await screenshot('notes');
-  await button('Edit'); await text('[aria-label="Note Markdown"]', '# Recovery after deletion');
-  await rm(path.join(vaultRoot, 'Recovered draft.md')); await call('Page.reload'); await waitFor('.note-list-item');
-  await until(() => evaluate(`([...document.querySelectorAll('.note-list-item')].some(b=>b.textContent.includes('Recovered draft.md')))`));
-  await evaluate(`([...document.querySelectorAll('.note-list-item')].find(b=>b.textContent.includes('Recovered draft.md'))).click()`);
-  await waitFor('[aria-label="Note Markdown"]'); await waitFor('.note-conflict');
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Note Markdown"]').value`), '# Recovery after deletion');
-  await text('[aria-label="Conflict copy name"]', 'Restored note'); await button('Save copy');
-  await until(async () => { try { return (await readFile(path.join(vaultRoot, 'Restored note.md'), 'utf8')) === '# Recovery after deletion'; } catch { return false; } });
+  await evaluate(`localStorage.setItem('desktop-mode:fixture', 'notes')`);
+  await call('Page.reload'); await waitFor('.mode-switcher');
+  assert.equal(await evaluate(`document.querySelector('.mode-switcher button[aria-pressed=true]').textContent`), 'Code', 'saved Notes mode falls back to Code');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Notes workspace"]')`), false);
   await mode('Tasks'); await waitFor('.task-row');
   await text('[aria-label="Search all tasks"]', 'Plan the desktop');
   await until(() => evaluate(`document.querySelectorAll('.task-row').length===1 && document.querySelector('.task-row').textContent.includes('Plan the desktop')`));
   await click('.task-row-body'); await waitFor('[aria-label="Task title"]'); await button('Complete task');
   await until(() => rows.some(t => t.title === 'Plan the desktop release' && t.status === 'completed'));
-  await click('[aria-label="Close task"]'); await mode('Notes');
-  await button('Preview');
+  await click('[aria-label="Close task"]');
   await checkSettings({ fixture: settings, evaluate, click, text, button, waitFor, until, screenshot, call });
   for (const [width, height, zoom] of [[1480, 960, 1], [1000, 650, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await evaluate(`document.body.style.zoom = ${zoom}`);
-    for (const name of ['Code', 'Tasks', 'Notes']) {
+    for (const name of ['Code', 'Tasks']) {
       await mode(name);
       await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 30, y: height - 30 });
       const selectedStyle = () => evaluate(`(() => { const button = document.querySelector('.mode-switcher button[aria-pressed=true]'), style = getComputedStyle(button), rect = button.getBoundingClientRect(); return { background: style.backgroundColor, color: style.color, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()`);
@@ -262,7 +240,7 @@ try {
         await until(() => evaluate(`document.querySelector('.settings-page') === null`));
         assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(more)})`), true);
         await click(more); await waitFor('.mode-more .popover-content');
-        for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: width - 150, y: 15, button: 'left', clickCount: 1 });
+        for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: width / 2, y: 15, button: 'left', clickCount: 1 });
         assert.equal(await evaluate(`document.querySelector('.mode-more .popover-content') === null`), true);
         assert.equal(await evaluate(`Boolean(document.querySelector('.titlebar [aria-label^="Toggle"], .breadcrumb-repository'))`), false);
         for (const [toggle, left, right] of [[leftToggle, false, true], [rightToggle, false, false], [leftToggle, true, false], [rightToggle, true, true]]) {
@@ -276,7 +254,8 @@ try {
             });
           })()`);
           assert.deepEqual(controls, [true, true, true, true], 'middle toolbar controls remain visible with either sidebar hidden');
-          assert.equal(await evaluate(`document.querySelector('.editor-tabs > button').textContent`), 'repo / Main');
+          assert.equal(await evaluate(`document.querySelector('.conversation-tab-label > span:first-child').textContent`), 'repo');
+          assert.equal(await evaluate(`document.querySelector('.conversation-tab-context').textContent`), 'Main·main');
           if (!left && !right) await screenshot(`focused-${width}-${zoom}`);
         }
         assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
@@ -291,7 +270,7 @@ try {
   await click('.mode-menu-item'); await waitFor('.settings-page[open]');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[id^="aurora-"][role="switch"]')].map(input => input.checked)`), [true, false, false], 'aurora choices survive a renderer restart');
   await click('.settings-back');
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, modes: 3, taskCreates: rows.length - 2, comments: comments.length, conflictProtected: true, draftRestart: true }, null, 2));
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, modes: 2, taskCreates: rows.length - 2, comments: comments.length, hiddenNotesFallback: true }, null, 2));
   console.log(`Personal workspace acceptance passed: ${output}`);
 } finally {
   socket?.close(); child?.kill(); for (const response of clients) response.end(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); workbench.close();

@@ -1,16 +1,15 @@
 import { memo, useEffect, useRef } from 'react';
-import { MODE_DRAWS, resolvePreset, type Ctx2D, type OrbState } from '@lucidity/shared/thinking-orb';
+import { MODE_DRAWS, resolvePreset, type Ctx2D, type OrbState, type OrbSize } from '@lucidity/shared/thinking-orb';
 import { observeVisibility } from './visibility';
 
-export const ThinkingOrb = memo(function ThinkingOrb({ state = 'working', paused = false }: {
-  state?: OrbState; paused?: boolean;
+export const ThinkingOrb = memo(function ThinkingOrb({ state = 'working', paused = false, size = 20 }: {
+  state?: OrbState; paused?: boolean; size?: OrbSize;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const element = canvas.current;
     const context = element?.getContext('2d');
     if (!element || !context) return;
-    const size = 20;
     const preset = resolvePreset(state, size);
     const draw = MODE_DRAWS[preset.mode];
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -58,6 +57,6 @@ export const ThinkingOrb = memo(function ThinkingOrb({ state = 'working', paused
       motion.removeEventListener('change', sync);
       window.removeEventListener('resize', resize);
     };
-  }, [state, paused]);
-  return <canvas ref={canvas} className="thinking-orb" width={20} height={20} aria-hidden="true" />;
+  }, [state, paused, size]);
+  return <canvas ref={canvas} className="thinking-orb" style={{ width: size, height: size }} width={size} height={size} aria-hidden="true" />;
 });

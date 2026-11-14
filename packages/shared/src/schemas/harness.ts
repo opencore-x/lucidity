@@ -492,6 +492,14 @@ export const CommandsRequestSchema = HarnessRequestBase.extend({
   }).optional(),
 });
 
+export const McpStatusRequestSchema = CommandsRequestSchema.extend({ kind: z.literal('mcp-status') });
+export const AgentMcpServerSchema = z.object({
+  name: z.string().min(1).max(200),
+  status: z.enum(['connected', 'pending', 'failed', 'needs-auth', 'disabled', 'unknown']),
+  toolCount: z.number().int().nonnegative().optional(),
+});
+export type AgentMcpServer = z.infer<typeof AgentMcpServerSchema>;
+
 // Read the daemon's current config for the Daemon Settings screen.
 export const GetConfigRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('getConfig'),
@@ -553,6 +561,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   ModelsRequestSchema,
   UsageRequestSchema,
   CommandsRequestSchema,
+  McpStatusRequestSchema,
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -817,6 +826,12 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
   ),
 });
 
+export const McpStatusResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('mcp-status'),
+  provider: AgentProviderSchema,
+  servers: z.array(AgentMcpServerSchema).max(1000),
+});
+
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   HarnessResponseBase.extend({ kind: z.literal('file-upload'), receipt: FileUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('video-upload'), receipt: VideoUploadReceiptSchema }),
@@ -839,6 +854,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   ModelsResponseSchema,
   UsageResponseSchema,
   CommandsResponseSchema,
+  McpStatusResponseSchema,
   AskResponseSchema,
   BriefingResponseSchema,
   JournalResponseSchema,

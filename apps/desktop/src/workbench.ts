@@ -1,11 +1,12 @@
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
-import { computerAvailability, sessionProvider, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
+import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
+import { ArchiveDoctor } from './archiveDoctor.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
 export interface WorkbenchConnection {
@@ -55,6 +56,7 @@ export class RemoteWorkbench {
   private queueControls = new Set<Conversation>();
   private sending = new Set<Conversation>();
   private archiving = new Set<Conversation>();
+  private archiveAttempts = new Map<Conversation, { confirmed: boolean; doctor?: ArchiveDoctor }>();
   private watches = new Set<string>();
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
@@ -88,6 +90,8 @@ export class RemoteWorkbench {
   }
   close(): void {
     this.closed = true;
+    for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
+    this.archiveAttempts.clear(); this.archiving.clear();
     for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
     this.deliveryTimers.clear();
     clearInterval(this.poll); clearInterval(this.shellPoll); clearTimeout(this.painting); this.unsubscribe();
@@ -102,6 +106,7 @@ export class RemoteWorkbench {
       const view = this.project(entry);
       approvals.push(...view.approvals);
       const provider = entry.providerChoice ?? this.provider(entry);
+      const archiveDoctor = this.archiveAttempts.get(entry)?.doctor;
       return { ...entry.workspace, ...view, provider,
         conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
@@ -122,6 +127,8 @@ export class RemoteWorkbench {
         composerNotice: !this.online
           ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
           : !this.ready ? connection.message ?? 'Checking computer compatibility…'
+          : archiveDoctor ? archiveDoctor.phase === 'checking'
+            ? 'Doctor is checking the archive…' : 'Archive confirmation pending.'
           : this.archiving.has(entry) ? 'Archiving worktree…'
           : entry.workspace.lifecycle?.state === 'running' ? entry.workspace.lifecycle.message
           : entry.workspace.preparing ? 'Preparing worktree…'
@@ -140,6 +147,8 @@ export class RemoteWorkbench {
     const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
     if (view.auth !== 'signed-in' || (identity && identity !== this.identity)) {
+      for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
+      this.archiveAttempts.clear(); this.archiving.clear();
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       this.epoch++; this.identity = identity; this.entries.clear(); this.runOwners.clear();
@@ -157,6 +166,7 @@ export class RemoteWorkbench {
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery);
     this.publish();
     if (cameOnline) {
+      for (const attempt of this.archiveAttempts.values()) attempt.doctor?.resume();
       // A pre-disconnect refresh cannot establish that the reconnected history is current.
       const previous = this.listing;
       this.background(previous ? previous.catch(() => {}).then(() => this.refresh()) : this.refresh());
@@ -515,6 +525,13 @@ export class RemoteWorkbench {
   private applyList(saved: SavedWorkspace): void {
     if (saved.scope && saved.scope.revision < this.listRevision) return;
     if (saved.scope) this.listRevision = saved.scope.revision;
+    for (const [entry, attempt] of this.archiveAttempts) {
+      if (saved.workers.some(worker => worker.repoId === entry.workspace.repoId &&
+        worker.workerId === entry.workspace.workerId && worker.state === 'archived')) {
+        attempt.confirmed = true; attempt.doctor?.close();
+        this.archiveAttempts.delete(entry); this.archiving.delete(entry);
+      }
+    }
     const retained = new Set<string>();
     const operations = new Map((saved.operations ?? []).map(operation => [operation.workerId, operation]));
     const add = (repo: Repo, worker?: WorkerWorkspace) => {
@@ -550,13 +567,13 @@ export class RemoteWorkbench {
       const repo = this.repos.find((r) => r.id === worker.repoId);
       if (repo && worker.state !== 'archived') add(repo, worker);
     }
-    // Archive replies contain only one repository. Remove explicitly archived
-    // worktrees without treating the other repositories as deleted.
+    // Scoped replies are authoritative only for the repositories they name.
+    // Legacy replies without a scope can only remove explicitly archived worktrees.
     const archived = new Set(saved.workers.filter(worker => worker.state === 'archived')
       .map(worker => this.workspaceId(worker.repoId, worker.workerId)));
     const previous = this.activeId ? this.entries.get(this.activeId)?.workspace : undefined;
     for (const [id, entry] of this.entries) {
-      if (archived.has(id) || (saved.scope && !retained.has(id))) {
+      if (archived.has(id) || (saved.scope?.repoIds.includes(entry.workspace.repoId!) && !retained.has(id))) {
         for (const runId of entry.runs.keys()) { this.connection.client?.unwatchTurn(runId); this.watches.delete(runId); this.runOwners.delete(runId); }
         this.entries.delete(id);
       }
@@ -622,8 +639,10 @@ export class RemoteWorkbench {
       if (preferences.modelPreferences) {
         entry.workspace.model = preferences.modelPreferences.model; entry.workspace.effort = preferences.modelPreferences.effort;
       } else {
-        entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : '';
-        entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : undefined;
+        const saved = sessionPreferences(entry.resume);
+        const retained = saved?.provider === provider ? saved : undefined;
+        entry.workspace.model = provider === this.config?.codeProvider ? this.config.codeModel : retained?.model ?? '';
+        entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : retained?.effort ?? 'auto';
       }
     }
     this.watchActive();
@@ -725,13 +744,13 @@ export class RemoteWorkbench {
       // the relay's asynchronous presence update, so do not reuse stale health.
     }
   }
-  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<void> {
+  private async send(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<string> {
     if (this.sending.has(entry) || this.hasDelivery(entry)) throw new Error('This message is still being sent.');
     this.sending.add(entry); this.publish();
-    try { await this.sendTurn(entry, text, imageInput, fileInput); }
+    try { return await this.sendTurn(entry, text, imageInput, fileInput); }
     finally { this.sending.delete(entry); this.publish(); }
   }
-  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<void> {
+  private async sendTurn(entry: Conversation, text: string, imageInput?: unknown, fileInput?: unknown): Promise<string> {
     this.requireControl(entry);
     if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
@@ -799,10 +818,10 @@ export class RemoteWorkbench {
         request: CodeRequestSchema.parse(request) };
       try { await this.deliveryStore.put(delivery); }
       catch { entry.runs.delete(id); this.runOwners.delete(id); throw new Error('Could not save this message on your device. Your draft is kept.'); }
-      if (this.identity !== delivery.identity || this.entries.get(entry.workspace.id) !== entry || this.closed) return;
+      if (this.identity !== delivery.identity || this.entries.get(entry.workspace.id) !== entry || this.closed) throw new Error('Connection changed. Check saved delivery before sending again.');
       this.deliveries.set(id, delivery); this.publish();
       void this.deliver(delivery);
-      return;
+      return id;
     }
     const receipt = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => this.finishReceipt(id, new Error('Your computer has not confirmed this message yet. Reconnect to recover its status.')), 30_000);
@@ -822,12 +841,40 @@ export class RemoteWorkbench {
       if (!entry.runs.get(id)?.frames.length) { entry.runs.delete(id); this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
       throw error;
     } finally { this.publish(); }
+    return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
     if (method === 'snapshot') return this.snapshot;
     if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
     const args = (input ?? {}) as Record<string, unknown>;
+    if (method === 'announcementTargets') {
+      if (!this.ready) throw new Error('Wait for your computer to reconnect.');
+      if (!Array.isArray(args.workspaceIds) || args.workspaceIds.length > 100 || args.workspaceIds.some(id => typeof id !== 'string'))
+        throw new Error('Select up to 100 conversations.');
+      const entries = [...new Set(args.workspaceIds)].map(id => this.entry(id));
+      const epoch = this.epoch;
+      const errors: Record<string, string> = {};
+      for (let offset = 0; offset < entries.length; offset += 4) {
+        await Promise.all(entries.slice(offset, offset + 4).map(async entry => {
+          try { await this.history(entry); }
+          catch (cause) { errors[entry.workspace.id] = cause instanceof Error ? cause.message : String(cause); }
+        }));
+        if (epoch !== this.epoch || !this.ready) throw new Error('The connection changed. Reopen announcements.');
+      }
+      return { workspaces: this.snapshot.workspaces.filter(workspace => entries.some(entry => entry.workspace.id === workspace.id) &&
+        (errors[workspace.id] || workspace.messages.some(message => message.role === 'user') || workspace.queue.length)), errors };
+    }
     const entry = this.entry(args.workspaceId);
+    if (method === 'sendAnnouncement') {
+      if (typeof args.text !== 'string' || !args.text.trim() || args.text.length > 6000 || /^[!/]/.test(args.text.trim()))
+        throw new Error('Write a normal message of up to 6,000 characters, without a command prefix.');
+      this.requireControl(entry);
+      await this.history(entry);
+      if (!entry.runs.size && !entry.legacy?.some(message => message.role === 'user'))
+        throw new Error('Start this conversation before sending announcements.');
+      const requestId = await this.send(entry, args.text.trim());
+      return { requestId };
+    }
     if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.history(entry, false, true); }
     else if (method === 'olderHistory') await this.history(entry, true);
     else if (method === 'discardDelivery') {
@@ -892,13 +939,28 @@ export class RemoteWorkbench {
       if (!this.ready) throw new Error('Wait for your computer to reconnect before archiving.');
       if (!entry.workspace.isolated || !entry.workspace.workerId) throw new Error('Main cannot be archived.');
       if (this.archiving.has(entry)) throw new Error('This worktree is already being archived.');
+      const epoch = this.epoch;
+      const attempt: { confirmed: boolean; doctor?: ArchiveDoctor } = { confirmed: false };
+      this.archiveAttempts.set(entry, attempt);
       this.archiving.add(entry); this.publish();
       try {
         const saved = await this.command({ action: 'archive', ...this.scope(entry) });
         if (!saved.workers.some(worker => worker.repoId === entry.workspace.repoId && worker.workerId === entry.workspace.workerId && worker.state === 'archived'))
           throw new Error('The computer did not confirm the archive. Refresh repositories before trying again.');
         this.applyList(saved);
-      } finally { this.archiving.delete(entry); this.publish(); }
+      } catch (error) {
+        if (!this.closed && epoch === this.epoch && !attempt.confirmed) {
+          if (!(error instanceof RoomRequestTimeoutError)) throw error;
+          attempt.doctor = new ArchiveDoctor(async () => {
+            const saved = await this.command({ action: 'list', repoId: entry.workspace.repoId });
+            if (!this.closed && epoch === this.epoch && this.archiveAttempts.get(entry) === attempt) this.applyList(saved);
+          }, () => !this.closed && epoch === this.epoch && this.ready, () => this.publish());
+          void attempt.doctor.check();
+        }
+      } finally {
+        if (!attempt.doctor) { this.archiveAttempts.delete(entry); this.archiving.delete(entry); }
+        this.publish();
+      }
     }
     else if (method === 'newTask') {
       this.requireControl();
@@ -912,6 +974,14 @@ export class RemoteWorkbench {
         const id = this.workspaceId(worker.repoId, worker.workerId);
         if (this.activeId === id) await this.history(this.entry(id));
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
+    } else if (method === 'providerMcpStatus') {
+      if (!this.connection.view.presence?.runtime?.features.includes('mcp-status'))
+        throw new Error('Update Lucidity on your computer to view MCP connections.');
+      const provider = this.provider(entry);
+      const response = await this.request({ id: uuidv7(), kind: 'mcp-status', provider, context: this.scope(entry) });
+      if (response.kind !== 'mcp-status' || response.provider !== provider)
+        throw new Error('Could not check MCP connections for this agent. Try again.');
+      return response.servers;
     } else if (method === 'providerModels') {
       const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider });
       if (response.kind !== 'models' || response.provider !== args.provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
@@ -1009,6 +1079,8 @@ export class RemoteWorkbench {
         await this.history(entry);
       } finally { this.queueControls.delete(entry); }
     } else {
+      if (method === 'createFolder' && !this.connection.view.presence?.runtime?.features.includes('workspace-folders'))
+        throw new Error('Update or restart the Lucidity service on your computer to create folders.');
       if (method === 'imagePreview' && !this.connection.view.presence?.runtime?.features.includes('image-preview'))
         throw new Error('Image previews need an update on your paired computer.');
       const action = method === 'imagePreview' ? 'read'

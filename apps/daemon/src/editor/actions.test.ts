@@ -54,6 +54,21 @@ test('create and rename never replace an existing file and reject external paren
     /ONE/,
   );
 });
+test('empty folders survive indexing and cannot replace files or escape the checkout', async t => {
+  const { root, repo, workspace, files, store } = await fixture(t);
+  await files.createFolder(workspace.id, 'empty/nested');
+  await files.createFolder(workspace.id, 'ignored/private');
+  const index = await store.files(workspace.id);
+  assert.deepEqual(index.directories, ['empty', 'empty/nested']);
+  assert.equal(index.paths.some(path => path.startsWith('empty')), false);
+  await assert.rejects(files.createFolder(workspace.id, 'one.ts'));
+  await assert.rejects(files.createFolder(workspace.id, 'empty'));
+  await fs.mkdir(path.join(root, 'outside'));
+  await fs.symlink(path.join(root, 'outside'), path.join(repo, 'escape'));
+  for (const folder of ['escape/new', '../outside/new', '.git/new'])
+    await assert.rejects(files.createFolder(workspace.id, folder));
+  await assert.rejects(fs.access(path.join(root, 'outside/new')));
+});
 test('deletion requires the current version and undo cannot overwrite a replacement', async (t) => {
   const { repo, store, workspace, files } = await fixture(t);
   const file = await store.read(workspace.id, 'one.ts');

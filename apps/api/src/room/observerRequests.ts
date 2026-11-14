@@ -1,5 +1,5 @@
 const READ_KINDS = new Set([
-  'pull', 'getConfig', 'getAutomations', 'models', 'usage', 'commands',
+  'pull', 'getConfig', 'getAutomations', 'models', 'usage', 'commands', 'mcp-status',
   'repos', 'prs', 'journal',
 ]);
 const READ_WORKSPACE_ACTIONS = new Set([

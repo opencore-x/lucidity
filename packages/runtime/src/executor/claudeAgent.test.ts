@@ -367,6 +367,31 @@ test('invalid resolved Claude authentication closes the query before the model l
   assert.equal(closed, true);
 });
 
+test('Claude MCP discovery returns only status and counts without an inference prompt', async () => {
+  for (const fail of [false, true]) {
+    let closed = false;
+    let incoming: AsyncIterable<SDKUserMessage> | undefined;
+    const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+      incoming = args.prompt as AsyncIterable<SDKUserMessage>;
+      assert.deepEqual(args.options?.settingSources, ['user', 'project', 'local']);
+      return {
+        async accountInfo() { return { apiProvider: 'firstParty', tokenSource: 'claude.ai' }; },
+        async mcpServerStatus() {
+          if (fail) throw new Error('Failed');
+          return [{ name: 'lucidity', status: 'connected', tools: [{ name: 'one' }], config: { secret: 'hidden' } }];
+        },
+        close() { closed = true; },
+        async return() { return { done: true, value: undefined }; },
+      };
+    }) as unknown as typeof query;
+    const result = new ClaudeAgentExecutor({ query: fakeQuery }).mcpStatus({ cwd: '/repo', permissionMode: 'auto' });
+    if (fail) await assert.rejects(result, /Failed/);
+    else assert.deepEqual(await result, [{ name: 'lucidity', status: 'connected', toolCount: 1 }]);
+    assert.ok(closed);
+    assert.equal((await incoming![Symbol.asyncIterator]().next()).done, true);
+  }
+});
+
 test('Claude discovery returns SDK metadata without a prompt and closes its child', async () => {
   let incoming: AsyncIterable<SDKUserMessage> | undefined;
   let closed = false;

@@ -135,6 +135,7 @@ export interface AgentExecutor {
   /** Interrupt a turn owned by this adapter, including conductor workers. */
   interrupt?(requestId: string): Promise<boolean>;
   models?(): Promise<ExecutorModel[]>;
+  mcpStatus?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentMcpServer[]>;
   usage?(): Promise<import('@lucidity/shared').AiUsage>;
   /** Commands implemented by this adapter and available in the provider runtime. */
   commands?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentCommandOption[]>;

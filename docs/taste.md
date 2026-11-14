@@ -184,6 +184,8 @@ Use mobile's thinking-orb animations and activity wording in desktop chat too. T
 
 ## Desktop typography, 10 November 2026
 
+**13 November update:** use a neutral, boxy Code / Tasks switcher with a hairline border and segment divider, matching the computer control on the right. This supersedes the rounded violet switcher below. Hide Notes until it is ready; a saved Notes selection opens Code.
+
 **11 November update:** replace the top-left header mark with an Affinity-inspired
 rounded Code / Tasks / Notes switcher. This supersedes the header-mark preference
 below, while retaining the application icon. Do not add Teams to desktop. Removing
