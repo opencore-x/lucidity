@@ -21,7 +21,7 @@ async function fixture(run: (data: {
   config: ReturnType<typeof UpdateBootstrapSchema.parse>; catalog: ReleaseCatalog;
   fetch: typeof fetch; calls: string[];
 }) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), 'lucidity-bootstrap-'));
+  const root = realpathSync(await mkdtemp(join(tmpdir(), 'lucidity-bootstrap-')));
   try {
     const pkg = join(root, 'package');
     await mkdir(join(pkg, 'dist'), { recursive: true }); await mkdir(join(pkg, 'bin'));
