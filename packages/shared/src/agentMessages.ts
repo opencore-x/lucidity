@@ -31,11 +31,20 @@ export const AgentExecutionSettingsSchema = z.object({
 });
 export type AgentExecutionSettings = z.infer<typeof AgentExecutionSettingsSchema>;
 
+/** Only the first message of a fresh worktree may choose execution settings. */
+export const AgentInitialSettingsSchema = z.object({
+  provider: z.enum(['claude', 'codex']),
+  model: z.string().trim().min(1).max(200).optional(),
+  effort: z.string().trim().min(1).max(32).optional(),
+}).strict();
+export type AgentInitialSettings = z.infer<typeof AgentInitialSettingsSchema>;
+
 export const AgentMessageSchema = z.object({
   sourceId: agentId,
   targetId: agentId,
   message: z.string().trim().min(1).max(6000),
   context: AgentHandoffContextSchema.optional(),
+  initialSettings: AgentInitialSettingsSchema.optional(),
   /** Daemon-owned admission snapshot, never accepted from send callers. */
   dispatch: z.object({
     at: z.string(),
@@ -47,6 +56,7 @@ export const AgentMessageSchema = z.object({
 export type AgentMessage = z.infer<typeof AgentMessageSchema>;
 
 export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('models'), sourceId: agentId, provider: z.enum(['claude', 'codex']) }).strict(),
   z.object({ action: z.literal('list'), sourceId: agentId,
     repoId: z.string().min(1).max(300).optional(),
     limit: z.number().int().min(1).max(20).default(10),

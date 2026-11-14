@@ -293,6 +293,7 @@ export async function runCodeTurn(
       model,
       effort,
       modelPreferences: deps.modelPreferences,
+      ...(req.agentMessage?.initialSettings ? { automaticFallback: false } : {}),
       resume: req.resume,
       provider: req.resume ? undefined : req.provider,
       signal,

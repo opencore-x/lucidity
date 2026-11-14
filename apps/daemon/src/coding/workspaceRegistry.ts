@@ -127,12 +127,13 @@ export class WorkspaceRegistry {
           const conversationId = conversationKey({ ...scope, kind: 'code', mode });
           const checkout = scope.workerId ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
           const resume = this.resume({ ...scope, mode, id: '', prompt: '' });
-          const started = Boolean(resume || this.store.unfinished(conversationId));
+          const lastRequestId = this.store.lastCommand(conversationId);
+          const started = Boolean(resume || (scope.workerId && lastRequestId) || this.store.unfinished(conversationId));
           if (!started && !scope.workerId) return [];
           return [{ ...scope, mode, conversationId, revision: checkout?.revision ?? '0',
             started,
             path: workspace.path, provider: resume ? sessionProvider(resume) : undefined,
-            status: workspace.status, lastRequestId: this.store.lastCommand(conversationId) }];
+            status: workspace.status, lastRequestId }];
         } catch { return []; }
       });
     });
@@ -660,6 +661,14 @@ export class WorkspaceRegistry {
   modelPreferences(request: CodeTurnRequest, defaultProvider: 'claude' | 'codex'): WorkspaceModelPreferences | undefined {
     const provider = sessionProvider(request.resume) ?? request.provider ?? defaultProvider;
     return this.store.get<WorkspaceModelPreferences>('workspace-models', this.modelKey(request, provider));
+  }
+
+  /** Called only after initial-message admission and execution validation. */
+  initializeAgentSettings(request: CodeTurnRequest, preferences: WorkspaceModelPreferences): void {
+    if (!request.workerId || !request.agentMessage?.initialSettings || request.resume || request.handoff ||
+        this.store.commands(conversationKey({ ...request, kind: 'code' }), { before: request.id, limit: 1 }).length)
+      throw new Error('Initial settings require a new worktree conversation.');
+    this.store.set('workspace-models', this.modelKey(request, preferences.provider), WorkspaceModelPreferencesSchema.parse(preferences));
   }
 
   private modelSettings(command: WorkspaceCommand): WorkspaceSnapshot {
