@@ -417,7 +417,7 @@ kbd {
   transition: opacity 120ms ease;
 }
 .explorer-create-actions .icon-button { width: 26px; height: 26px; }
-.explorer-filter:hover .explorer-create-actions,
+.explorer-sidebar:hover .explorer-create-actions,
 .explorer-filter:focus-within .explorer-create-actions { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .explorer-create-actions { opacity: 1; pointer-events: auto; } }
 @media (prefers-reduced-motion: reduce) { .explorer-create-actions { transition: none; } }

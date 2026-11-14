@@ -903,12 +903,19 @@ try {
   await evaluate(`document.activeElement.blur()`);
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
   await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '0'`));
-  const filterBox = await evaluate(`(() => {const r=document.querySelector('.explorer-filter').getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
-  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...filterBox });
-  await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
+  for (const selector of ['.explorer-heading', '.file-list', '.git-status-footer']) {
+    const point = await evaluate(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+    await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '0'`));
+  }
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Changes')).click()`);
+  assert.equal(await evaluate(`!!document.querySelector('.explorer-create-actions')`), false, 'creation actions belong to Files');
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Files')).click()`);
   await evaluate(`document.querySelector('[aria-label="New folder"]').focus()`);
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity`), '1', 'keyboard focus keeps actions visible');
+  await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
   await evaluate(`document.querySelector('[aria-label="New folder"]').click()`);
   await until(() => evaluate(`!!document.querySelector('dialog[open] input')`));
   assert.equal(await evaluate(`document.activeElement === document.querySelector('dialog[open] input')`), true);

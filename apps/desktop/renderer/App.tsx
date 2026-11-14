@@ -1585,14 +1585,14 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     value={filter}
                     onChange={(event) => setFilter(event.target.value)}
                   />
-                  <div className="explorer-create-actions">
+                  {view === 'files' && <div className="explorer-create-actions">
                     <IconButton label="New file" disabled={!ws.writable} onClick={() => setFileAction({ kind: 'create', path: '' })}>
                       <FilePlus2 size={15} />
                     </IconButton>
                     <IconButton label="New folder" disabled={!ws.writable} onClick={() => setFileAction({ kind: 'createFolder', path: '' })}>
                       <FolderPlus size={15} />
                     </IconButton>
-                  </div>
+                  </div>}
                 </div>
               )}
               <div className="file-list">
