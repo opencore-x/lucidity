@@ -884,3 +884,20 @@ test('replies resolve exact saved text and images, preserve IDs, and reject chan
     assert.equal((await f.registry.command({ action: 'message-source', ...scope, messageId: `${original.id}:user` })).sourceResult?.status, 'unavailable');
   } finally { f.close(); }
 });
+
+
+test('replying to interrupted assistant output references the displayed text rather than the terminal error', async () => {
+  const f = fixture();
+  try {
+    const original = titleTurn(f);
+    f.store.append(original.id, { type: 'delta', text: 'The investigation found an invalid path.' });
+    f.store.append(original.id, { type: 'error', message: 'Provider disconnected' });
+    const result = (await f.registry.command({ action: 'message-source', repoId: 'repo', checkout: true,
+      messageId: `${original.id}:reply` })).sourceResult!;
+    assert.equal(result.status, 'available');
+    if (result.status !== 'available') throw new Error('Missing source');
+    assert.equal(result.text, 'The investigation found an invalid path.');
+    assert.ok(f.registry.replyContext({ ...original, replyTo: result.source }).text.includes(result.text));
+    assert.ok(!f.registry.replyContext({ ...original, replyTo: result.source }).text.includes('Provider disconnected'));
+  } finally { f.close(); }
+});

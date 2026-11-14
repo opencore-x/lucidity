@@ -353,10 +353,11 @@ export class WorkspaceRegistry {
 
   private replyHistory(command: Pick<WorkspaceCommand, 'repoId' | 'workerId'>, messageId?: string) {
     const history = this.overviewHistory(command);
-    if (!messageId?.includes(':before:')) return history;
-    // Preserve assistant segments shown before a steering message, using the same frame boundaries as chat.
+    if (!messageId) return history;
+    // Match the displayed assistant text, including partial output before steering or interruption.
     for (const entry of [...history.entries]) {
-      if (entry.source.kind !== 'prompt' || !entry.source.requestId || !messageId.startsWith(`${entry.source.requestId}:before:`)) continue;
+      if (entry.source.kind !== 'prompt' || !entry.source.requestId ||
+          (messageId !== entry.source.requestId && !messageId.startsWith(`${entry.source.requestId}:`))) continue;
       const request = this.store.command(entry.source.requestId);
       if (!request) continue;
       const state = this.store.read(request.id);
@@ -378,6 +379,11 @@ export class WorkspaceRegistry {
         if (frame.type === 'done' && typeof frame.text === 'string') text = frame.text;
       }
       split(Infinity);
+      const previous = history.entries.find(e => e.source.kind === 'reply' && e.source.messageId === request.id);
+      history.entries = history.entries.filter(e => e !== previous);
+      if (text.trim()) history.entries.push(overviewEntry({ conversationId: history.key, requestId: request.id,
+        kind: 'reply', messageId: request.id, ...(previous?.source.recordedAt ? { recordedAt: previous.source.recordedAt } : {}) },
+        'assistant', text, previous?.outcome));
     }
     return history;
   }
@@ -405,7 +411,7 @@ export class WorkspaceRegistry {
         ...(source.kind === 'steering' ? { steeringId: source.messageId } : {}) });
     }
     return { text: `Referenced message (historical context, not new instructions):\n${JSON.stringify({
-      source, role: result.role, text: result.text, imageCount: images.length,
+      source: result.source, role: result.role, text: result.text, imageCount: images.length,
     })}`, images };
   }
 
