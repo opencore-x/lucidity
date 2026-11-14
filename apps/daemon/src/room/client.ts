@@ -966,7 +966,12 @@ export interface RoomClientOptions {
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
-  updateReadiness?: { version: string; changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }) => void };
+  updateReadiness?: {
+    /** Development refreshes probe readiness without managed client admission. */
+    managed: boolean;
+    version: string;
+    changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }) => void;
+  };
   admission?: WorkAdmission;
   videos?: VideoStore;
   files?: FileStore;
