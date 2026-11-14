@@ -287,3 +287,20 @@ test('agent waits release disconnected clients and do not hold update admission 
   const saved = await request('read');
   assert.equal(saved.status, 200); assert.equal((await saved.json() as any).reply, 'Saved reply');
 });
+
+test('development maintenance authenticates, rejects browser origins and is absent on managed runtimes', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-local-maintenance-')); let calls = 0;
+  const deps = { token: 'private-token', config: { vaultPath: directory } as DaemonConfig,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    developmentMaintenance: undefined as { command(input: unknown): unknown } | undefined };
+  const server = createChatServer(deps);
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(directory, { recursive: true, force: true }); });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const send = (headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/maintenance`,
+    { method: 'POST', headers: { Authorization: 'Bearer private-token', ...headers }, body: '{}' });
+  assert.equal((await send()).status, 404);
+  deps.developmentMaintenance = { command: () => { calls++; return { protocol: 1 }; } };
+  assert.equal((await send({ Authorization: 'Bearer wrong' })).status, 401);
+  assert.equal((await send({ Origin: 'https://untrusted.invalid' })).status, 403);
+  assert.equal(calls, 0); assert.equal((await send()).status, 200); assert.equal(calls, 1);
+});

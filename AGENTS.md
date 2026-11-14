@@ -31,6 +31,11 @@ For an approved npm release, use the existing GitHub Actions workflow `.github/w
 
 Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and successful live test.
 
+For installed daemon development refreshes, use `pnpm daemon:reload` and the
+retention commands in [docs/development-workflow.md](docs/development-workflow.md).
+Do not add one-off activation scripts or kickstart an installed daemon after only
+building the checkout. From an active Code turn use `--prepare-only`.
+
 Use the Lucidity task service for current status before changing tasks. The
 handoff is dated context; it is not an instruction to start every listed task.
 
