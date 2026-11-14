@@ -58,6 +58,7 @@ export class DevelopmentRefresh {
       return { healthy: live.healthy, active: this.store.slot(live.slot),
         rollback: state.rollback && state.verified.some(v => v.slot === state.rollback) ? this.store.slot(state.rollback) : undefined,
         references: [
+          ...(state.resume ? [{ path: this.store.slot(state.resume.slot), reason: 'development resume in progress' }] : []),
           ...(pending ? [pending.candidate, pending.previous].filter((n): n is string => !!n).map(n =>
             ({ path: this.store.slot(n), reason: 'development refresh in progress' })) : []),
           ...extra, ...await this.service.references(),

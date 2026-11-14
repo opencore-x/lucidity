@@ -91,3 +91,16 @@ test('legacy readiness import validates the exact installation and inventory doe
   await writeMetadata(file, { phase: 'complete', at: new Date().toISOString(), candidate: '/outside/0.9.6/dist/index.js' });
   await assert.rejects(f.refresh.adoptRollback(file));
 }));
+
+test('cleanup retains an unresolved resume even after the service selects another installation', () => fixture(async f => {
+  const { runtime } = await f.refresh.prepare(await f.archive('candidate'), '0.9.6', npmCli);
+  f.service.resume = async () => { throw new Error('lost resume reply'); };
+  await assert.rejects(f.refresh.activate(), /lost resume/);
+  f.live.slot = '0.9.6-dev-old';
+  const result = await new DevelopmentRefresh(f.store, f.service).cleanup();
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.deleted.length, 0);
+  assert.ok(result.retained.find(slot => slot.name === runtime.name)?.reasons.includes('development resume in progress'));
+  assert.ok(existsSync(f.store.slot(runtime.name)));
+  assert.equal((await f.refresh.state()).resume?.slot, runtime.name);
+}));
