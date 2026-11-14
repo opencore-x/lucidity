@@ -1179,8 +1179,7 @@ try {
   await until(() => evaluate(`!!document.querySelector('.composer-mcp-loading canvas')`));
   assert.equal(await evaluate(`document.querySelector('.composer-mcp-loading canvas').getBoundingClientRect().width`), 160);
   assert.equal(mcpRequests[0].request.context.repoId, 'fixture/repo');
-  await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
-  assert.equal(mcpRequests.length, 1, 'refresh cannot duplicate pending discovery');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Refresh MCP connections"]')`), false, 'the globe is the only initial loading indicator');
   const mcpClip = await evaluate(`(() => {const r=document.querySelector('.composer-mcp-popover').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const loadingShot = await call('Page.captureScreenshot', { format: 'png', clip: mcpClip });
   await writeFile(path.join(output, 'mcp-loading.png'), Buffer.from(loadingShot.data, 'base64'));
