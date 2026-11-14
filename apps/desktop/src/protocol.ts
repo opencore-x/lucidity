@@ -57,6 +57,8 @@ export interface QueuedPrompt {
 }
 export interface Workspace {
   id: string;
+  mcpScope?: string;
+  mcp?: import('./mcpInventory.js').McpInventoryState;
   conversationRevision?: string;
   name: string;
   shortName?: string;
@@ -151,7 +153,7 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
-  providerMcpStatus: { input: { workspaceId: string }; output: import('@lucidity/shared').AgentMcpServer[] };
+  providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
   messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
   overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };

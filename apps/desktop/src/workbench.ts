@@ -7,6 +7,7 @@ import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type Ro
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
+import { McpInventoryCache } from './mcpInventory.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
 export interface WorkbenchConnection {
@@ -39,6 +40,7 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
 export class RemoteWorkbench {
   private identity?: string;
   private epoch = 0;
+  private mcp = new McpInventoryCache(() => this.publish());
   private revision = 0;
   private online = false;
   private ready = false;
@@ -90,6 +92,7 @@ export class RemoteWorkbench {
   }
   close(): void {
     this.closed = true;
+    this.mcp.clear();
     for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
     this.archiveAttempts.clear(); this.archiving.clear();
     for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
@@ -108,6 +111,7 @@ export class RemoteWorkbench {
       const provider = entry.providerChoice ?? this.provider(entry);
       const archiveDoctor = this.archiveAttempts.get(entry)?.doctor;
       return { ...entry.workspace, ...view, provider,
+        mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
@@ -153,6 +157,7 @@ export class RemoteWorkbench {
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       this.epoch++; this.identity = identity; this.entries.clear(); this.runOwners.clear();
+      this.mcp.clear();
       this.activeId = undefined; this.creatingWorker = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
       for (const id of this.watches) this.connection.client?.unwatchTurn(id);
       this.watches.clear();
@@ -161,6 +166,7 @@ export class RemoteWorkbench {
     const online = !!identity && view.connected && !!view.presence?.daemonConnected;
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
+    if (ready !== this.ready) this.mcp.clear();
     if (!ready) for (const entry of this.entries.values()) entry.loaded = false;
     this.ready = ready;
     this.online = online;
@@ -481,6 +487,9 @@ export class RemoteWorkbench {
     const features = this.connection.view.presence?.runtime?.features;
     return !!(features?.includes('queue-control') && features.includes('steer'));
   }
+  private mcpKey(entry: Conversation): string {
+    return JSON.stringify([this.epoch, this.mcp.revision, entry.workspace.id, this.provider(entry), entry.resume, entry.revision]);
+  }
   async refresh(): Promise<void> {
     if (!this.ready) return;
     if (this.listing) return this.listing;
@@ -494,6 +503,7 @@ export class RemoteWorkbench {
       this.command({ action: 'list' }),
     ]);
     if (repos.kind !== 'repos' || config.kind !== 'config') throw new Error('Update Lucidity on your paired computer to list repositories and worktrees.');
+    if (JSON.stringify(this.config) !== JSON.stringify(config.config)) this.mcp.clear();
     this.repos = repos.repos; this.config = config.config;
     // Older computers have no navigation metadata. Read history without opening
     // conversations or starting work; keep every repository available in Open.
@@ -996,13 +1006,16 @@ export class RemoteWorkbench {
         if (this.activeId === id) await this.history(this.entry(id));
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
     } else if (method === 'providerMcpStatus') {
-      if (!this.connection.view.presence?.runtime?.features.includes('mcp-status'))
-        throw new Error('Update Lucidity on your computer to view MCP connections.');
       const provider = this.provider(entry);
-      const response = await this.request({ id: uuidv7(), kind: 'mcp-status', provider, context: this.scope(entry) });
-      if (response.kind !== 'mcp-status' || response.provider !== provider)
-        throw new Error('Could not check MCP connections for this agent. Try again.');
-      return response.servers;
+      return this.mcp.load(this.mcpKey(entry), async () => {
+        if (!this.ready) throw new Error('Reconnect to your computer to check MCP connections.');
+        if (!this.connection.view.presence?.runtime?.features.includes('mcp-status'))
+          throw new Error('Update Lucidity on your computer to view MCP connections.');
+        const response = await this.request({ id: uuidv7(), kind: 'mcp-status', provider, context: this.scope(entry) });
+        if (response.kind !== 'mcp-status' || response.provider !== provider)
+          throw new Error('Could not check MCP connections for this agent. Try again.');
+        return response.servers;
+      }, args.refresh === true);
     } else if (method === 'providerModels') {
       const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider });
       if (response.kind !== 'models' || response.provider !== args.provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
