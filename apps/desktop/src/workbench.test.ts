@@ -50,6 +50,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
+  let historyHandler: ((command: any, release: (error?: string) => void) => void) | undefined;
   let holdModelPreferences: ((release: () => void) => void) | undefined;
   let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
@@ -131,8 +132,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           if (failUnusedHistory && command.repoId === 'unused') { reply({ type: 'error', message: 'History unavailable' }); return; }
           if (navigation && command.open) openedCheckouts.add(command.repoId);
           const snapshot = structuredClone({ workers, runs: command.repoId === 'repo' && !command.workerId ? [...runs.values()] : [], ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume } : {}) } } : {}) });
-          const release = () => reply({ kind: 'workspaces', snapshot });
-          if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
+          const release = (error?: string) => error ? reply({ type: 'error', message: error }) : reply({ kind: 'workspaces', snapshot });
+          if (historyHandler) historyHandler(command, release);
+          else if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
         } else if (command.action === 'create') {
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
@@ -254,6 +256,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     holdAcceptance: () => { holdAcceptance = true; },
     resumeAcceptance: () => { holdAcceptance = false; },
     holdHistory: (callback: (release: () => void) => void) => { holdHistory = callback; },
+    onHistory: (callback: typeof historyHandler) => { historyHandler = callback; },
     switchComputer: () => { computer = 'host-two'; runs.clear(); broadcast(presence()); },
     daemonOffline: () => broadcast({ ...presence(false), daemonConnected: false }),
     daemonOnline: () => broadcast(presence(false)),
@@ -409,6 +412,105 @@ test('initial history loads visibly but refreshing saved history keeps the compo
     assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
     release!(); await refreshing;
     assert.equal(d.current().canSend, true);
+  } finally { await f.close(); }
+});
+
+const preloadId = (i: number) => `01900000-0000-7000-8000-${String(i).padStart(12, '0')}`;
+function preloadWorkers(f: Awaited<ReturnType<typeof fixture>>, count = 4) {
+  for (let i = 0; i < count; i++) f.workers.push({ workerId: preloadId(i), repoId: 'repo',
+    title: `Saved conversation ${i}`, brief: '', workspaceId: `preload-${i}`, conversationId: `worker:preload-${i}`,
+    state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+}
+const historyRequests = (f: Awaited<ReturnType<typeof fixture>>) => f.requests
+  .filter(r => r.kind === 'workspaces' && (r.command as any).action === 'history').map(r => r.command as any);
+
+test('history preloads wait for focus, load only opened tabs two at a time, and share a clicked tab', async () => {
+  const f = await fixture(true); preloadWorkers(f);
+  const held = new Map<string, () => void>();
+  f.onHistory((command, release) => held.set(command.workerId ?? 'main', release));
+  try {
+    const d = f.desktop();
+    await until(() => held.has('main'));
+    assert.equal(historyRequests(f).length, 1, 'focused conversation has priority');
+    held.get('main')!();
+    await until(() => held.has(preloadId(1)));
+    assert.deepEqual(historyRequests(f).map(c => c.workerId), [undefined, preloadId(0), preloadId(1)]);
+    const focused = d.workbench.snapshot.activeId;
+    const target = d.workbench.snapshot.workspaces.find(w => w.workerId === preloadId(0))!;
+    const clicked = d.workbench.call('activate', { workspaceId: target.id });
+    assert.notEqual(d.workbench.snapshot.activeId, focused);
+    held.get(preloadId(0))!(); await clicked;
+    await until(() => held.has(preloadId(2)));
+    assert.equal(historyRequests(f).filter(c => c.workerId === preloadId(0)).length, 1);
+    held.get(preloadId(1))!();
+    await until(() => held.has(preloadId(3)));
+    held.get(preloadId(2))!(); held.get(preloadId(3))!();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.equal(historyRequests(f).length, 5);
+    assert.equal(historyRequests(f).some(c => c.repoId === 'unused' || c.before || c.open), false);
+    assert.equal(d.workbench.snapshot.activeId, target.id, 'preloads never change selection');
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('history preload errors stay quiet and clicking retries without stalling the remaining tabs', async () => {
+  const f = await fixture(true); preloadWorkers(f, 3);
+  let fail = true;
+  f.onHistory((command, release) => release(command.workerId === preloadId(0) && fail ? 'History unavailable' : undefined));
+  try {
+    const d = f.desktop();
+    await until(() => historyRequests(f).some(c => c.workerId === preloadId(2)));
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.equal(d.events.some(e => e.type === 'hostError'), false);
+    fail = false;
+    const target = d.workbench.snapshot.workspaces.find(w => w.workerId === preloadId(0))!;
+    await d.workbench.call('activate', { workspaceId: target.id });
+    assert.equal(historyRequests(f).filter(c => c.workerId === preloadId(0)).length, 2);
+    assert.equal(d.workbench.snapshot.workspaces.find(w => w.id === target.id)?.historyLoading, false);
+  } finally { await f.close(); }
+});
+
+test('history preload queues stop on disconnect, close and computer changes', async () => {
+  for (const interruption of ['offline', 'close', 'computer'] as const) {
+    const f = await fixture(true); preloadWorkers(f);
+    const held: Array<() => void> = [];
+    f.onHistory((command, release) => command.workerId ? held.push(release) : release());
+    try {
+      const d = f.desktop();
+      await until(() => held.length === 2);
+      if (interruption === 'offline') { f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady); }
+      else if (interruption === 'close') d.workbench.close();
+      else {
+        f.onHistory((_command, release) => release());
+        const previousId = d.current().id;
+        f.switchComputer(); await until(() => d.current()?.id !== previousId);
+      }
+      const count = historyRequests(f).length;
+      for (const release of held) release();
+      await until(() => (d.workbench as any).historyPreloads.size === 0);
+      if (interruption !== 'computer') assert.equal(historyRequests(f).length, count);
+      assert.equal(d.events.some(e => e.type === 'hostError'), false);
+      if (interruption === 'offline') {
+        f.onHistory((_command, release) => release()); f.daemonOnline();
+        await until(() => historyRequests(f).some(c => c.workerId === preloadId(3)));
+        await until(() => (d.workbench as any).historyPreloads.size === 0);
+      }
+    } finally { await f.close(); }
+  }
+});
+
+test('history preloads skip removed and preparing worktrees before starting the next read', async () => {
+  const f = await fixture(true); preloadWorkers(f);
+  f.workers[3]!.state = 'creating';
+  const held: Array<() => void> = [];
+  f.onHistory((command, release) => command.workerId ? held.push(release) : release());
+  try {
+    const d = f.desktop(); await until(() => held.length === 2);
+    f.archiveRemotely(preloadId(2));
+    await until(() => !d.workbench.snapshot.workspaces.some(w => w.workerId === preloadId(2)));
+    for (const release of held) release();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.deepEqual(historyRequests(f).filter(c => c.workerId).map(c => c.workerId), [preloadId(0), preloadId(1)]);
   } finally { await f.close(); }
 });
 

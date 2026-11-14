@@ -63,6 +63,9 @@ export class RemoteWorkbench {
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
   private listing?: Promise<void>;
+  private historyGeneration = 0;
+  private historyPreloadQueue: Conversation[] = [];
+  private historyPreloads = new Set<Conversation>();
   private repos: Repo[] = [];
   private config?: Extract<HarnessResponse, { kind: 'config' }>['config'];
   private unsubscribe: () => void;
@@ -92,6 +95,7 @@ export class RemoteWorkbench {
   }
   close(): void {
     this.closed = true;
+    this.historyPreloadQueue = [];
     this.mcp.clear();
     for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
     this.archiveAttempts.clear(); this.archiving.clear();
@@ -157,6 +161,7 @@ export class RemoteWorkbench {
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       this.epoch++; this.identity = identity; this.entries.clear(); this.runOwners.clear();
+      this.historyPreloadQueue = [];
       this.mcp.clear();
       this.activeId = undefined; this.creatingWorker = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
       for (const id of this.watches) this.connection.client?.unwatchTurn(id);
@@ -167,7 +172,11 @@ export class RemoteWorkbench {
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
     if (ready !== this.ready) this.mcp.clear();
-    if (!ready) for (const entry of this.entries.values()) entry.loaded = false;
+    if (!ready) {
+      this.historyGeneration++;
+      this.historyPreloadQueue = [];
+      for (const entry of this.entries.values()) entry.loaded = false;
+    }
     this.ready = ready;
     this.online = online;
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery);
@@ -498,6 +507,7 @@ export class RemoteWorkbench {
   }
   private async loadList(): Promise<void> {
     const epoch = this.epoch;
+    const generation = this.historyGeneration;
     const [repos, config, saved] = await Promise.all([
       this.request({ id: uuidv7(), kind: 'repos' }), this.request({ id: uuidv7(), kind: 'getConfig' }),
       this.command({ action: 'list' }),
@@ -530,7 +540,28 @@ export class RemoteWorkbench {
     }
     this.applyList(saved);
     await this.restoreDeliveries();
-    if (this.activeId) await this.history(this.entry(this.activeId));
+    try {
+      if (this.activeId) await this.history(this.entry(this.activeId));
+    } finally {
+      if (epoch === this.epoch && generation === this.historyGeneration && this.ready && !this.closed) {
+        this.historyPreloadQueue = [...this.entries.values()].filter(entry => entry.workspace.opened);
+        this.preloadHistory();
+      }
+    }
+  }
+  private preloadHistory(): void {
+    while (this.ready && !this.closed && this.historyPreloads.size < 2 && this.historyPreloadQueue.length) {
+      const entry = this.historyPreloadQueue.shift()!;
+      if (this.entries.get(entry.workspace.id) !== entry || entry.workspace.id === this.activeId ||
+          !entry.workspace.opened || entry.loaded || entry.loading || entry.workspace.preparing ||
+          entry.workspace.preparationError || this.archiving.has(entry)) continue;
+      this.historyPreloads.add(entry);
+      // Background failures leave the conversation available for an explicit retry.
+      void this.history(entry).catch(() => {}).finally(() => {
+        this.historyPreloads.delete(entry);
+        this.preloadHistory();
+      });
+    }
   }
   private workspaceId(repo: string, worker?: string): string {
     // Stable across desktop restarts, distinct across accounts, computers and modes.
@@ -606,8 +637,17 @@ export class RemoteWorkbench {
     this.publish();
   }
   private async history(entry: Conversation, older = false, open = false): Promise<void> {
-    if (!this.ready) return;
-    if (entry.loading) { await entry.loading; if (!older && !open) return; }
+    if (!this.ready || this.closed) return;
+    if (entry.loading) {
+      const preloading = this.historyPreloads.has(entry);
+      try {
+        await entry.loading;
+        if (!older && entry.loaded && (!open || preloading)) return;
+      } catch (error) {
+        if (!open || !preloading) throw error;
+      }
+    }
+    if (!this.ready || this.closed) return;
     if (this.entries.get(entry.workspace.id) !== entry) return;
     if (older && !entry.workspace.nextBefore) return;
     const operation = this.loadHistory(entry, older, open).catch(error => {
@@ -619,10 +659,12 @@ export class RemoteWorkbench {
     try { await operation; } finally { if (entry.loading === operation) entry.loading = undefined; this.publish(); }
   }
   private async loadHistory(entry: Conversation, older: boolean, open: boolean): Promise<void> {
+    const generation = this.historyGeneration;
+    const current = () => !this.closed && this.ready && generation === this.historyGeneration && this.entries.get(entry.workspace.id) === entry;
     const preferencesRevision = entry.preferencesRevision;
     const before = older ? entry.workspace.nextBefore : undefined;
     const saved = await this.command({ action: 'history', ...this.scope(entry), before, ...(open ? { open: true } : {}) });
-    if (this.entries.get(entry.workspace.id) !== entry) return;
+    if (!current()) return;
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
       for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
       entry.runs.clear(); entry.legacy = []; entry.shell = []; entry.resume = undefined;
@@ -641,13 +683,15 @@ export class RemoteWorkbench {
     if (older || !entry.loaded) entry.workspace.nextBefore = saved.nextBefore;
     entry.loaded = true;
     if (!older && !entry.workspace.preparing) await this.readShell(entry);
+    if (!current()) return;
     if (!entry.workspace.preparing && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
       const info = await this.io(entry, { action: 'info' }) as { path: string; runCommand: string };
-      if (this.entries.get(entry.workspace.id) !== entry) return;
+      if (!current()) return;
       entry.workspace.path = info.path; entry.workspace.runCommand = info.runCommand;
     }
     const provider = entry.providerChoice ?? this.provider(entry, saved.continuationProvider);
     const preferences = await this.command({ action: 'model-settings', ...this.scope(entry), provider });
+    if (!current()) return;
     if (preferencesRevision === entry.preferencesRevision && provider === (entry.providerChoice ?? this.provider(entry, saved.continuationProvider))) {
       entry.workspace.provider = provider;
       if (preferences.modelPreferences) {
