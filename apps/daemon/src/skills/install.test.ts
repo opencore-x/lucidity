@@ -111,6 +111,9 @@ test('dangling skill links fail preflight without creating other skills', t => {
 test('invalid clients and extra arguments fail before any installation', t => {
   const root = fixture(t);
   assert.throws(() => installSkills('typo', root), /Use lucidity skills/);
+  assert.throws(() => installAutomationSkill('typo', root), {
+    message: 'Use lucidity automations install-skill [claude|codex|both] from your project directory.',
+  });
   assert.throws(() => runSkillsCli(['install', 'both', 'ignored'], root), /Use lucidity skills/);
   assert.equal(existsSync(join(root, '.agents')), false);
 });
