@@ -14,9 +14,9 @@ export function GitStatusFooter({ changes, branch, error }: {
     : `${changes.upstream}: counts unavailable. Fetch the upstream branch to update its remote state.`;
   return <footer className="git-status-footer" aria-label="Repository status">
     <span className="git-status-branch" title={`${name}\n${detail}`}><GitBranch size={13} /><span>{name}</span></span>
-    {counts ? <span className="git-status-counts" title={detail}>
-      <span aria-label={`${changes.ahead} unpushed commits`}><ArrowUp size={12} />{changes.ahead}</span>
-      <span aria-label={`${changes.behind} incoming commits`}><ArrowDown size={12} />{changes.behind}</span>
+    {counts ? <span className="git-status-counts">
+      <span aria-label={`${changes.ahead} unpushed commits`} title={`${changes.ahead} unpushed commits · Outgoing to ${changes.upstream}`}><ArrowUp size={12} />{changes.ahead}</span>
+      <span aria-label={`${changes.behind} incoming commits`} title={`${changes.behind} incoming commits · From ${changes.upstream}, based on the last fetch`}><ArrowDown size={12} />{changes.behind}</span>
     </span> : <span className="git-status-detail" title={detail}>{error ? 'Unavailable' : !changes ? 'Checking…'
       : changes.branch === 'detached' ? 'Detached' : changes.upstream === null ? 'No upstream' : 'Unknown'}</span>}
   </footer>;

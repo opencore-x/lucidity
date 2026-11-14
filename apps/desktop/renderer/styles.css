@@ -445,10 +445,11 @@ kbd {
   font-size: 12px;
 }
 .git-status-branch { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.git-status-footer { padding-right: 14px; }
 .git-status-branch > svg { flex-shrink: 0; }
 .git-status-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-status-counts, .git-status-counts > span { display: flex; align-items: center; gap: 3px; }
-.git-status-counts { gap: 8px; font-variant-numeric: tabular-nums; }
+.git-status-counts { gap: 4px; font-variant-numeric: tabular-nums; }
 .git-status-counts, .git-status-detail { flex-shrink: 0; white-space: nowrap; }
 .git-status-footer .icon-button { width: 24px; height: 24px; flex-shrink: 0; }
 .git-status-footer .icon-button:focus-visible { outline: 1px solid var(--text); outline-offset: -1px; }
