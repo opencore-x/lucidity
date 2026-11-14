@@ -156,6 +156,7 @@ export interface DispatchDeps {
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
+  mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
   harness: LucidHarness;
   askContext: (query?: string) => Promise<AskContext>;
   briefingContext: () => Promise<BriefingContext>;
@@ -507,6 +508,16 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       send({ kind: 'video-upload', requestId: req.id, receipt: await deps.videos.command(req.command) });
     } catch (error) {
       send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.' });
+    }
+    return;
+  }
+  if (req.kind === 'mcp-status') {
+    try {
+      if (!deps.mcpStatus) throw new Error('MCP status is unavailable.');
+      send({ kind: 'mcp-status', requestId: req.id, provider: req.provider, servers: await deps.mcpStatus(req.provider, req.context) });
+    } catch {
+      // Provider diagnostics can contain server configuration or credentials.
+      send({ type: 'error', requestId: req.id, message: 'Could not check MCP connections. Try again.' });
     }
     return;
   }
@@ -970,6 +981,7 @@ export interface RoomClientOptions {
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
+  mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
   config: DaemonConfig;
   harness: LucidHarness;
   vault: Vault;
@@ -1282,6 +1294,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       models: opts.models,
       usage: opts.usage,
       commands: opts.commands,
+      mcpStatus: opts.mcpStatus,
       askContext,
       briefingContext,
       send: turnSend,

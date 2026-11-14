@@ -583,6 +583,8 @@ test('a second client observes an active turn but cannot execute or resolve appr
   await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-automations'));
   observer.send(JSON.stringify({ id: 'read-commands', kind: 'commands', provider: 'codex' }));
   await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-commands'));
+  observer.send(JSON.stringify({ id: 'read-mcp', kind: 'mcp-status', provider: 'codex' }));
+  await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-mcp'));
   for (const action of ['list', 'history', 'settings', 'model-settings', 'overview-source']) {
     const id = `read-workspace-${action}`;
     observer.send(JSON.stringify({ id, kind: 'workspaces', command: { action, repoId: 'fixture' } }));

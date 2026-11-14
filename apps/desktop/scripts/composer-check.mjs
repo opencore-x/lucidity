@@ -19,13 +19,16 @@ let holdAcceptance = false, confirmSend;
 let holdStartup = false, startSend;
 const sent = [], attempted = [];
 const modelRequests = [], modelPreferences = new Map();
+const mcpRequests = [];
 let fileReads = 0;
+const openedLinks = [], citationReads = [];
 const fixtureFolders = [], createdFolders = [];
 let gitReads = 0;
 let fixtureChanges = { branch: 'main', head: 'fixture', files: [] };
 const fixtureFiles = ['LICENSE', 'apps/mobile/LICENSE', 'apps/web/LICENSE', 'docs/License notes.md', 'src/index.ts'];
 const tableFixture = [
   'Markdown rendering fixture.',
+  '[File citation](/fixture/repo/src/index.ts:12:3) [Relative citation](src/index.ts#L12C3) [File URL](file:///fixture/repo/src/index.ts#L12C3) [Other worktree](/other/repo/file.ts)',
   '',
   '| Area | What to bring to desktop |',
   '| --- | --- |',
@@ -67,7 +70,10 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
+  if (request.kind === 'mcp-status') return new Promise((resolve, reject) => mcpRequests.push({ request,
+    resolve: servers => resolve({ kind: 'mcp-status', provider: request.provider, servers }), reject }));
   if (request.kind === 'workspace-io') {
+    if (request.command.operation.action === 'read') { citationReads.push(request.command.operation.path); return { kind: 'workspace-io', result: { path: request.command.operation.path, text: Array.from({ length: 20 }, (_, i) => `// Line ${i + 1}`).join('\n'), version: 'fixture' } }; }
     if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, directories: fixtureFolders, truncated: false } }; }
     if (request.command.operation.action === 'createFolder') { const folder = request.command.operation.path; createdFolders.push(folder); fixtureFolders.push(folder); return { kind: 'workspace-io', result: { path: folder } }; }
     if (request.command.operation.action === 'changes') { gitReads++; return { kind: 'workspace-io', result: fixtureChanges }; }
@@ -133,7 +139,8 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'connection' ? connection.view : await workbench.call(method, input);
+      const result = method === 'connection' ? connection.view : method === 'openExternal'
+        ? (openedLinks.push(input.url), null) : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -899,12 +906,19 @@ try {
   await evaluate(`document.activeElement.blur()`);
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
   await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '0'`));
-  const filterBox = await evaluate(`(() => {const r=document.querySelector('.explorer-filter').getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
-  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...filterBox });
-  await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
+  for (const selector of ['.explorer-heading', '.file-list', '.git-status-footer']) {
+    const point = await evaluate(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+    await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '0'`));
+  }
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Changes')).click()`);
+  assert.equal(await evaluate(`!!document.querySelector('.explorer-create-actions')`), false, 'creation actions belong to Files');
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Files')).click()`);
   await evaluate(`document.querySelector('[aria-label="New folder"]').focus()`);
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity`), '1', 'keyboard focus keeps actions visible');
+  await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
   await evaluate(`document.querySelector('[aria-label="New folder"]').click()`);
   await until(() => evaluate(`!!document.querySelector('dialog[open] input')`));
   assert.equal(await evaluate(`document.activeElement === document.querySelector('dialog[open] input')`), true);
@@ -943,6 +957,77 @@ try {
   const clip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const panelShot = await call('Page.captureScreenshot', { format: 'png', clip });
   await writeFile(path.join(output, 'explorer-panel.png'), Buffer.from(panelShot.data, 'base64'));
+  const clickLink = async label => {
+    await evaluate(`[...document.querySelectorAll('.message a')].find(a => a.textContent === ${JSON.stringify(label)}).click()`);
+  };
+  await clickLink('attachments');
+  await until(() => openedLinks.length === 1);
+  assert.equal(openedLinks[0], 'https://example.test/attachments');
+  for (const label of ['File citation', 'Relative citation', 'File URL']) {
+    await clickLink(label);
+    await until(() => evaluate(`!!document.querySelector('.file-tab.active[title="src/index.ts"]')`));
+    await until(() => citationReads.includes('src/index.ts'));
+    assert.equal(await evaluate(`!!document.querySelector('.error-toast')`), false);
+    await evaluate(`document.querySelector('[aria-label="Close src/index.ts"]').click()`);
+    await until(() => evaluate(`!document.querySelector('.file-tab[title="src/index.ts"]')`));
+  }
+  assert.equal(openedLinks.length, 1, 'file citations never reach the system browser');
+  await clickLink('Other worktree');
+  await until(() => evaluate(`document.querySelector('.explorer-sidebar .error-toast')?.textContent.includes('outside the current worktree')`));
+  for (const width of [230, 440]) {
+    await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
+    assert.equal(await evaluate(`(() => {const n=document.querySelector('.error-toast'), s=getComputedStyle(n), r=n.getBoundingClientRect(), p=n.parentElement.getBoundingClientRect(); return r.left>=p.left && r.right<=p.right && n.scrollWidth<=n.clientWidth && s.borderRadius==='4px' && s.boxShadow==='none';})()`), true);
+  }
+  await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'`);
+  const noticeClip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+  const noticeShot = await call('Page.captureScreenshot', { format: 'png', clip: noticeClip });
+  await writeFile(path.join(output, 'link-notice.png'), Buffer.from(noticeShot.data, 'base64'));
+  await evaluate(`document.querySelector('[aria-label="Toggle files · ⌘⌥B"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.error-notice-fallback .error-toast')`));
+  await evaluate(`document.querySelector('[aria-label="Dismiss message"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.error-toast')`));
+  console.log('PASS: web and file citations route separately; quiet notices fit the sidebar and remain dismissible when it is hidden.');
+  // Discovery is on demand and remains separate from model inference.
+  assert.equal(mcpRequests.length, 0);
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent.includes('Update Lucidity')`));
+  assert.equal(mcpRequests.length, 0, 'older computers are not sent unsupported requests');
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
+  connection.view.presence.runtime.features.push('mcp-status'); workbench.reconcile();
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => mcpRequests.length === 1);
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-loading canvas').getBoundingClientRect().width`), 160);
+  assert.equal(mcpRequests[0].request.context.repoId, 'fixture/repo');
+  await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
+  assert.equal(mcpRequests.length, 1, 'refresh cannot duplicate pending discovery');
+  const mcpClip = await evaluate(`(() => {const r=document.querySelector('.composer-mcp-popover').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+  const loadingShot = await call('Page.captureScreenshot', { format: 'png', clip: mcpClip });
+  await writeFile(path.join(output, 'mcp-loading.png'), Buffer.from(loadingShot.data, 'base64'));
+  mcpRequests[0].resolve([{ name: 'Lucidity', status: 'connected', toolCount: 48 }, { name: 'Figma', status: 'needs-auth' }, { name: 'Offline server', status: 'failed' }]);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-content')?.textContent.includes('48 tools')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-mcp-status.connected').length`), 1);
+  const readyShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'mcp-ready.png'), Buffer.from(readyShot.data, 'base64'));
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.composer-mcp-popover') && document.activeElement===document.querySelector('[aria-label="MCP connections"]')`));
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => mcpRequests.length === 2);
+  await quickOpenKey('Escape', 'Escape', 27);
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => mcpRequests.length === 3);
+  mcpRequests[1].resolve([{ name: 'Stale server', status: 'connected', toolCount: 999 }]);
+  mcpRequests[2].resolve([]);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent==='No MCP servers found.'`));
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-popover').textContent.includes('Stale server')`), false);
+  await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
+  await until(() => mcpRequests.length === 4);
+  mcpRequests[3].reject(Error('Could not check MCP connections. Try again.'));
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent.includes('Could not check')`));
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
+  await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
+  console.log('PASS: MCP popover loading globe, scoped discovery, counts, statuses, refresh, errors, stale replies and dismissal.');
   console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, refresh and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));

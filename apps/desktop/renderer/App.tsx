@@ -21,7 +21,7 @@ import { ChatActivity } from './ChatActivity';
 import { ChatAurora } from './ChatAurora';
 import { workspaceAurora } from './workspaceStatus';
 import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
   Check,
@@ -55,6 +55,7 @@ import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
 import { ComposerModel } from './ComposerModel';
+import { ComposerMcp } from './ComposerMcp';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
 import { SearchPanel } from './SearchPanel';
@@ -574,7 +575,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       clearInterval(timer);
     };
   }, [wsId, editorView, diff?.path]);
-  function openFile(file: string) {
+  const openFile = useCallback((file: string) => {
     if (!wsId) return;
     closedTabs.current[wsId] = (closedTabs.current[wsId] || []).filter(path => path !== file);
     setUI((current) => ({
@@ -589,7 +590,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     setEditorView('files');
     setCompare(false);
     setQuick(false);
-  }
+  }, [wsId]);
+  const openMessageFile = useCallback((path: string, line?: number, column?: number) => {
+    openFile(path);
+    setLocation(line ? { path, line, column: column ?? 1, key: Date.now() } : undefined);
+  }, [openFile]);
   function closeChanges() {
     setDiff(undefined);
     if (editorView === 'changes') {
@@ -663,9 +668,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         await flushBuffers();
         const state = await api.request('archiveWorkspace', { workspaceId: item.id });
         setSnapshot(state);
-        setUI(current => ({ ...current, opened: current.opened.filter(id => id !== item.id),
-          ...(current.activeWorkspace === item.id ? { activeWorkspace: state.activeId } : {}),
-        }));
+        if (!state.workspaces.some(workspace => workspace.id === item.id)) {
+          setUI(current => ({ ...current, opened: current.opened.filter(id => id !== item.id),
+            ...(current.activeWorkspace === item.id ? { activeWorkspace: state.activeId } : {}),
+          }));
+        }
       });
     } finally {
       archivingWorktrees.current.delete(item.id);
@@ -813,6 +820,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
     </IconButton>
   </>;
+  const errorNotice = error && <div className="error-toast" role="alert">
+    <CircleAlert size={15} aria-hidden="true" />
+    <span>{error}</span>
+    <IconButton label="Dismiss message" onClick={() => setError('')}><X size={14} /></IconButton>
+  </div>;
 
   return (
     <div
@@ -838,14 +850,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>
-      {active && error && (
-        <div className="error-toast" role="alert">
-          <span>{error}</span>
-          <IconButton label="Dismiss message" onClick={() => setError('')}>
-            <X size={14} />
-          </IconButton>
-        </div>
-      )}
+      {active && error && (!ui.right || !ws) && <aside className="error-notice-fallback" aria-label="Notifications">{errorNotice}</aside>}
       {personalContent}
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
@@ -1315,7 +1320,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           </> : undefined} />}
                         {(!!message.images?.length || !!message.fileNames?.length) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames} />}
                         {message.text || (message.live && message.role === 'assistant') ? (
-                          <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} onError={setError} />
+                          <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}
@@ -1479,6 +1484,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       />
                       <div className="composer-actions">
                         <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
+                        {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} />}
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton
@@ -1553,6 +1559,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onChange={(explorerWidth) => updateUI({ explorerWidth })}
             />
             <aside className="explorer-sidebar" aria-label="Activity and file tools">
+              {errorNotice}
               <div className="explorer-heading">
                 <button className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}>
                   <MapIcon size={13} /> Activity
@@ -1580,14 +1587,14 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     value={filter}
                     onChange={(event) => setFilter(event.target.value)}
                   />
-                  <div className="explorer-create-actions">
+                  {view === 'files' && <div className="explorer-create-actions">
                     <IconButton label="New file" disabled={!ws.writable} onClick={() => setFileAction({ kind: 'create', path: '' })}>
                       <FilePlus2 size={15} />
                     </IconButton>
                     <IconButton label="New folder" disabled={!ws.writable} onClick={() => setFileAction({ kind: 'createFolder', path: '' })}>
                       <FolderPlus size={15} />
                     </IconButton>
-                  </div>
+                  </div>}
                 </div>
               )}
               <div className="file-list">

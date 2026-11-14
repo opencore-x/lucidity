@@ -342,6 +342,35 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     }
   }
 
+  async mcpStatus(input: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'> = {}): Promise<import('@lucidity/shared').AgentMcpServer[]> {
+    const incoming = new AsyncQueue<SDKUserMessage>();
+    const abortController = new AbortController();
+    const active = (this.options.query ?? query)({ prompt: incoming, options: {
+      ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken), abortController,
+    } });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          requireClaudeSubscription(await active.accountInfo());
+          const deadline = Date.now() + 12_000;
+          let servers = await active.mcpServerStatus();
+          while (servers.some(server => server.status === 'pending') && Date.now() < deadline && !abortController.signal.aborted) {
+            await new Promise(resolve => setTimeout(resolve, 300));
+            if (abortController.signal.aborted) break;
+            servers = await active.mcpServerStatus();
+          }
+          return servers.map(server => ({ name: server.name.slice(0, 200), status: server.status,
+            ...(server.tools ? { toolCount: server.tools.length } : {}),
+          }));
+        })(),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('MCP discovery timed out.')), 20_000); }),
+      ]);
+    } finally {
+      clearTimeout(timer); incoming.end(); abortController.abort(); active.close(); await active.return();
+    }
+  }
+
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {
     for await (const event of this.runStream(input))
       if (event.type === 'done') return event;

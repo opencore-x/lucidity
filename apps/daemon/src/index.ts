@@ -562,6 +562,9 @@ async function main(): Promise<void> {
     controls,
     models: (provider) => providers[provider].models(),
     usage: (provider) => providers[provider].usage(),
+    mcpStatus: (provider, context) => providers[provider].mcpStatus({
+      ...commandContext(context, config), mcp: context ? codingMcp : mcp,
+    }),
     commands: async (provider, context) => {
       const commands = await providers[provider].commands({
         ...commandContext(context, config), mcp: context ? codingMcp : mcp,

@@ -298,6 +298,47 @@ export class CodexExecutor implements AgentExecutor {
     }
   }
 
+  async mcpStatus(input: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'> = {}): Promise<import('@lucidity/shared').AgentMcpServer[]> {
+    const rpc = this.connect(input.cwd);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          await initializeCodex(rpc);
+          const inherited = await rpc.request<{ config: Record<string, unknown> }>('config/read', { includeLayers: false, cwd: input.cwd });
+          // An ephemeral thread loads the same integrations without sending a prompt or changing the user's session.
+          const { thread } = await rpc.request<{ thread: { id: string } }>('thread/start', {
+            ephemeral: true, cwd: input.cwd, approvalPolicy: 'never', sandbox: 'read-only',
+            config: codexRunConfig({ ...input, userPrompt: '' }, inherited.config),
+          });
+          const servers: import('@lucidity/shared').AgentMcpServer[] = [];
+          let cursor: string | null = null;
+          const seen = new Set<string>();
+          do {
+            const page: { data: Array<{ name: string; runtimeStatus?: string | null; tools?: Record<string, unknown>; toolsError?: string | null; authStatus?: string }>; nextCursor: string | null } =
+              await rpc.request('mcpServerStatus/list', { threadId: thread.id, detail: 'toolsAndAuthOnly', cursor, limit: 100 });
+            for (const server of page.data) {
+              const status = server.runtimeStatus;
+              servers.push({ name: server.name.slice(0, 200),
+                status: status === 'connected' ? 'connected'
+                  : status === 'authenticationRequired' || server.authStatus === 'notLoggedIn' ? 'needs-auth'
+                  : status === 'disabled' ? 'disabled'
+                  : status === 'failed' || status === 'cancelled' || server.toolsError ? 'failed'
+                  : status === 'starting' || status === 'notStarted' ? 'pending' : 'unknown',
+                ...(server.tools && !server.toolsError ? { toolCount: Object.keys(server.tools).length } : {}),
+              });
+            }
+            cursor = page.nextCursor;
+            if (cursor && (seen.has(cursor) || servers.length >= 1000)) throw new Error('MCP discovery returned too many results.');
+            if (cursor) seen.add(cursor);
+          } while (cursor);
+          return servers;
+        })(),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('MCP discovery timed out.')), 20_000); }),
+      ]);
+    } finally { clearTimeout(timer); await rpc.close(); }
+  }
+
   async commands(
     input: Pick<ExecutorRunInput, 'cwd' | 'permissionMode'> = {},
   ): Promise<AgentCommandOption[]> {

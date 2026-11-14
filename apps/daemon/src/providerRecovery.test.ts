@@ -27,6 +27,28 @@ test('usage reaches the provider through the production executor wrappers withou
   assert.deepEqual(await executor.usage(), usage);
 });
 
+test('MCP discovery traverses the production wrappers and shares only in-flight work', async () => {
+  const servers = [{ name: 'Lucidity', status: 'connected' as const, toolCount: 48 }];
+  const inputs: unknown[] = [];
+  let resolve!: () => void;
+  const pending = new Promise<void>(done => { resolve = done; });
+  const executor = new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor({ ...neverRun,
+    mcpStatus: async input => { inputs.push(input); await pending; return servers; },
+  }, 'codex'), 'codex', new ExecutionOwnership()));
+  const input = { cwd: '/worktree', permissionMode: 'auto' as const };
+  const first = executor.mcpStatus(input);
+  const duplicate = executor.mcpStatus(input);
+  const other = executor.mcpStatus({ ...input, cwd: '/other' });
+  assert.equal(inputs.length, 2);
+  resolve();
+  assert.deepEqual(await first, servers);
+  assert.deepEqual(await duplicate, servers);
+  await other;
+  await executor.mcpStatus(input);
+  assert.equal(inputs.length, 3);
+  assert.deepEqual(executor.health(), { auth: 'unknown', allowance: 'unknown' });
+});
+
 for (const provider of ['claude', 'codex'] as const) for (const boundary of ['native-complete', 'receipt-committed'])
   test(`${provider} SIGKILL at ${boundary} recovers only retained evidence`, async (t) => {
     const f = fixture(t);

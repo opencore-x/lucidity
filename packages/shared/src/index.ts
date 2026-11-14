@@ -431,6 +431,8 @@ export type {
 
 export { AgentModelOptionSchema } from './schemas/harness.js';
 export type { AgentModelOption } from './schemas/harness.js';
+export { AgentMcpServerSchema } from './schemas/harness.js';
+export type { AgentMcpServer } from './schemas/harness.js';
 
 export * from './computer.js';
 export * from './daemonUpdates.js';

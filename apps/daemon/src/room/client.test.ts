@@ -1352,6 +1352,20 @@ test('an ask handed over from the other provider starts there with the conversat
   assert.doesNotMatch(received!.prompt, /git status/, 'a chat handoff has no repository to check');
 });
 
+test('MCP status forwards workspace scope and keeps diagnostics off the wire', async () => {
+  const { deps, sent } = harness();
+  deps.mcpStatus = async (provider, context) => {
+    assert.equal(provider, 'codex');
+    assert.deepEqual(context, { repoId: 'project', workerId: 'worker', mode: 'worktree' });
+    return [{ name: 'lucidity', status: 'connected', toolCount: 48 }];
+  };
+  await dispatchRequest(JSON.stringify({ id: rid(900), kind: 'mcp-status', provider: 'codex', context: { repoId: 'project', workerId: 'worker', mode: 'worktree' } }), deps);
+  assert.deepEqual(sent.at(-1), { kind: 'mcp-status', requestId: rid(900), provider: 'codex', servers: [{ name: 'lucidity', status: 'connected', toolCount: 48 }] });
+  deps.mcpStatus = async () => { throw new Error('secret provider config'); };
+  await dispatchRequest(JSON.stringify({ id: rid(901), kind: 'mcp-status', provider: 'claude' }), deps);
+  assert.deepEqual(sent.at(-1), { type: 'error', requestId: rid(901), message: 'Could not check MCP connections. Try again.' });
+});
+
 test('command discovery returns the selected provider catalog and surfaces failures', async () => {
   const { deps, sent } = harness();
   const commands = [
