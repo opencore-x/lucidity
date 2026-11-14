@@ -38,7 +38,7 @@ const repos = ['fixture/lucidity', 'fixture/journal'];
 let avatarUnavailable = false;
 const avatarRequests = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
-  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
+  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Mac mini' } } },
   subscribe(listener) { receive = listener; return () => {}; },
 };
 connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
@@ -93,7 +93,9 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'connection' ? connection.view : await workbench.call(method, input);
+      if (method === 'renameDevice') connection.view.device.name = input.name.trim();
+      if (method === 'takeControl') { connection.view.presence.readOnly = false; connection.view.presence.controllerId = connection.view.device.id; }
+      const result = ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
@@ -149,6 +151,41 @@ try {
     const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
     await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
   };
+  // A device roster is metadata, never a request to transfer control to a remote device.
+  connection.view.device = { id: 'desktop', name: 'Mac mini', kind: 'desktop' };
+  Object.assign(connection.view.presence, { deviceId: 'desktop', controllerId: 'ipad', readOnly: true,
+    devices: [ { ...connection.view.device, connected: true }, { id: 'ipad', name: 'iPad', kind: 'tablet', connected: true }, { id: 'iphone', name: 'iPhone', kind: 'phone', connected: false } ] });
+  const publishConnection = () => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`); };
+  publishConnection();
+  await until(() => evaluate(`document.querySelector('.computer-controller')?.textContent === 'iPad'`));
+  await click('.computer-badge .popover-trigger');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.computer-explanation'))`), false);
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
+  assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
+  await hover('.control-devices li:first-child');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '1');
+  await click('.device-edit');
+  await evaluate(`document.querySelector('#control-device-name').focus(); document.querySelector('#control-device-name').select()`);
+  await call('Input.insertText', { text: 'Office Mac' });
+  await click('.device-rename .primary-button');
+  await until(() => connection.view.device.name === 'Office Mac').catch(async error => { console.error('Rename state', connection.view.device, await evaluate(`document.querySelector('.computer-badge').textContent`)); throw error; });
+  if (!await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
+  await until(() => evaluate(`document.querySelector('.control-devices li:first-child strong')?.textContent === 'Office Mac'`));
+  await writeFile(path.join(output, 'device-menu.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await click('.computer-devices > .primary-button');
+  await until(() => evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').animationName`), 'control-shimmer');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').display`), 'none');
+  await call('Emulation.setEmulatedMedia', { features: [] });
+  if (await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
+  connection.view.connected = false; publishConnection();
+  await until(() => evaluate(`!document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  connection.view.connected = true; publishConnection();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`), false, 'reconnect must not announce a new transfer');
+  console.log('PASS: named device roster, quiet hairline rows, hover rename, confirmed transfer and reduced-motion feedback.');
   // Exercise the factory defaults against active work and worktree creation.
   const originalSnapshot = workbench.snapshot;
   const auroraSnapshot = structuredClone(originalSnapshot);

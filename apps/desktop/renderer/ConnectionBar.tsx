@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Monitor, LogIn, Settings, ChevronsUpDown, LogOut } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Monitor, Smartphone, Tablet, Pencil, LogIn, Settings, ChevronsUpDown, LogOut } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
@@ -14,6 +14,23 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [failedAvatar, setFailedAvatar] = useState<string>();
+  const [editingName, setEditingName] = useState(false);
+  const [name, setName] = useState('');
+  const [moved, setMoved] = useState(false);
+  const deviceMenu = useRef<HTMLDivElement>(null);
+  const previousControl = useRef<{ identity: string; readOnly: boolean } | undefined>(undefined);
+  const identity = `${view.account?.id ?? ''}:${view.presence?.computer?.id ?? ''}:${view.device?.id ?? ''}`;
+  useEffect(() => {
+    if (view.auth !== 'signed-in') { previousControl.current = undefined; setMoved(false); return; }
+    if (!view.connected || !view.presence?.daemonConnected || view.presence.readOnly === undefined) { setMoved(false); return; }
+    const before = previousControl.current;
+    previousControl.current = { identity, readOnly: view.presence.readOnly };
+    if (view.presence.readOnly) { setMoved(false); return; }
+    if (before?.identity !== identity || !before.readOnly) return;
+    setMoved(true);
+    const timer = setTimeout(() => setMoved(false), 3000);
+    return () => clearTimeout(timer);
+  }, [identity, view.auth, view.connected, view.presence?.daemonConnected, view.presence?.readOnly]);
   useEffect(() => {
     let active = true;
     const unsubscribe = api.subscribe((event) => { if (active && event.type === 'connection') setView(event.connection); });
@@ -27,10 +44,13 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
     finally { setBusy(false); }
   }
   const computer = view.presence?.computer?.name ?? view.presence?.machine ?? 'Paired computer';
+  const controller = view.presence?.devices?.find(device => device.id === view.presence?.controllerId);
+  const remoteControl = view.connected && !!view.presence?.readOnly;
+  const ControllerIcon = controller?.kind === 'phone' ? Smartphone : controller?.kind === 'tablet' ? Tablet : Monitor;
   const title = view.auth === 'signed-out' ? 'Continue your work on any device'
     : view.auth === 'waiting' ? 'Approve sign-in in your browser'
       : !view.connected ? 'Connecting to your computer…'
-        : view.presence?.daemonConnected ? `${computer} · ${view.presence.readOnly ? 'Viewing' : 'In control'}`
+        : view.presence?.daemonConnected ? `${computer} · ${view.presence.readOnly ? controller ? `Controlled from ${controller.name}` : 'Viewing' : 'In control here'}`
           : view.presence?.computer === null ? 'No computer paired' : `${computer} is offline`;
   const message = error || view.message;
   const controls = <div className="connection-bar" role="region" aria-label="Computer connection">
@@ -69,13 +89,42 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   }
   if (!compact) return controls;
   const attention = !!message || !view.connected || !view.presence?.daemonConnected || view.presence.readOnly;
-  return <Popover label="Connected computer" className={`computer-badge${attention ? ' connection-attention' : ''}`}
-    trigger={<><span className="computer-badge-icon"><Monitor size={15} aria-hidden="true" /></span><span className="computer-badge-name">{computer}</span></>}>
-    <div className="computer-explanation">
-      <strong>Your coding computer</strong>
-      <p>This is the paired computer that runs your coding agents and holds your repositories and worktrees.</p>
-      <span role="status">{title}</span>
+  const devices = view.presence?.devices ?? [];
+  const ownId = view.device?.id ?? view.presence?.deviceId;
+  const roster = view.device && !devices.some(device => device.id === ownId)
+    ? [...devices, { ...view.device, connected: view.connected }] : devices;
+  const saveName = async () => {
+    // Keep focus inside the menu when the form is disabled and then removed.
+    deviceMenu.current?.querySelector<HTMLButtonElement>('.device-edit')?.focus();
+    setBusy(true); setError('');
+    try { setView(await api.request('renameDevice', { name })); setEditingName(false); }
+    catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  };
+  return <Popover label="Connected computer" className={`computer-badge${attention ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
+    trigger={<><span className="computer-badge-icon"><Monitor size={15} aria-hidden="true" /></span><span className="computer-badge-name">{moved ? 'Control moved here' : computer}</span>
+      {remoteControl && <span className="computer-controller"><ControllerIcon size={13} aria-hidden="true" /><span>{controller?.name ?? 'Another device'}</span></span>}
+      <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `Controlled from ${controller?.name ?? 'another device'}` : ''}</span></>}>
+    <div className="computer-devices" aria-label={title} ref={deviceMenu}>
+      <div className="coding-computer-card"><Monitor size={18} aria-hidden="true" /><div>
+        <strong>{computer}</strong><span>Runs your agents and holds your repositories.</span>
+        <span>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span>
+      </div></div>
+      {!roster.length && <span role="status">{title}</span>}
       {message && <span className="connection-error" role="alert">{message}</span>}
+      {!!roster.length && <ul className="control-devices" aria-label="Your devices">{roster.map(device => {
+        const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
+        const own = device.id === ownId;
+        return <li key={device.id}><Icon size={16} aria-hidden="true" /><div><strong>{own ? view.device?.name ?? device.name : device.name}</strong>
+          <span>{[own && 'This device', view.connected && device.id === view.presence?.controllerId && 'In control', (!view.connected || !device.connected) && 'Offline'].filter(Boolean).join(' · ') || 'Connected'}</span></div>
+          {own && <button className="icon-button device-edit" aria-label="Rename this device" onClick={() => { setName(view.device?.name ?? device.name); setEditingName(true); }}><Pencil size={13} /></button>}
+        </li>;
+      })}</ul>}
+      {editingName && <form className="device-rename" onSubmit={event => { event.preventDefault(); void saveName(); }}>
+        <label htmlFor="control-device-name">Device name</label><input id="control-device-name" autoFocus maxLength={120} value={name} onChange={event => setName(event.target.value)} />
+        <div><button className="quiet-button" type="button" disabled={busy} onClick={() => setEditingName(false)}>Cancel</button><button className="primary-button" disabled={busy || !name.trim()}>Save</button></div>
+      </form>}
+      {view.connected && view.workReady !== false && view.presence?.daemonConnected && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use here</button>}
     </div>
   </Popover>;
 }

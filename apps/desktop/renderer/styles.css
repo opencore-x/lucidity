@@ -2092,8 +2092,27 @@ kbd {
 .computer-badge-name { align-self: center; padding: 4px 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .computer-badge .popover-trigger:hover { background: var(--surface-raised); }
 .computer-badge.connection-attention .popover-trigger { color: #e3bb94; }
-.computer-explanation { display: flex; flex-direction: column; gap: 10px; padding: 10px; font-size: 12px; line-height: 1.5; }
-.computer-explanation p { margin: 0; color: var(--muted); }
+.computer-badge .popover-trigger { max-width: min(360px, 40vw); position: relative; }
+.computer-controller { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 4px 9px 4px 0; }
+.computer-controller > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.computer-badge.control-moved .popover-trigger::after { content: ''; pointer-events: none; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 25%, #ffffff30 50%, transparent 75%); transform: translateX(-100%); animation: control-shimmer 900ms ease-out 1; }
+@keyframes control-shimmer { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .computer-badge.control-moved .popover-trigger::after { animation: none; display: none; } }
+.control-devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: min(420px, 60vh); overflow-y: auto; }
+.control-devices li { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--overlay-border); border-radius: 4px; }
+.control-devices li > svg { flex-shrink: 0; color: var(--muted); }
+.control-devices li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.control-devices li span { font-size: 11px; color: var(--muted); }
+.control-devices .device-edit { opacity: 0; }
+.control-devices li:hover .device-edit, .control-devices li:focus-within .device-edit { opacity: 1; }
+@media (hover: none) { .control-devices .device-edit { opacity: 1; } }
+.device-rename { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.device-rename > div { display: flex; justify-content: flex-end; gap: 8px; }
+.computer-devices { display: flex; flex-direction: column; gap: 8px; padding: 2px; font-size: 12px; line-height: 1.5; }
+.coding-computer-card { display: flex; align-items: flex-start; gap: 10px; padding: 12px 10px; border: 1px solid var(--overlay-border); border-radius: 4px; background: var(--surface-raised); }
+.coding-computer-card > svg { flex: none; margin-top: 2px; color: var(--muted); }
+.coding-computer-card > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.coding-computer-card span { font-size: 11px; color: var(--muted); }
 .sidebar-profile { width: 100%; height: 100%; min-width: 0; }
 .sidebar-profile .popover-trigger { width: 100%; height: 100%; gap: 10px; padding: 10px 16px; border-radius: 0; text-align: left; }
 .sidebar-profile .popover-trigger:hover { background: var(--surface-raised); }
