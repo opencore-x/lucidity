@@ -351,6 +351,64 @@ export class WorkspaceRegistry {
     return { workers: [], sourceResult: { status: 'available', ...found } };
   }
 
+  private replyHistory(command: Pick<WorkspaceCommand, 'repoId' | 'workerId'>, messageId?: string) {
+    const history = this.overviewHistory(command);
+    if (!messageId?.includes(':before:')) return history;
+    // Preserve assistant segments shown before a steering message, using the same frame boundaries as chat.
+    for (const entry of [...history.entries]) {
+      if (entry.source.kind !== 'prompt' || !entry.source.requestId || !messageId.startsWith(`${entry.source.requestId}:before:`)) continue;
+      const request = this.store.command(entry.source.requestId);
+      if (!request) continue;
+      const state = this.store.read(request.id);
+      const run = this.historyRuns([{ request, state }])![0]!;
+      const fallback = Number(run.frames.slice().reverse().find(f => !['done', 'error', 'cancelled'].includes(String(f.type)))?.seq ?? 0);
+      const steering = [...(run.steering ?? [])].sort((a, b) => (a.afterSeq ?? fallback) - (b.afterSeq ?? fallback));
+      let index = 0, text = '';
+      const split = (seq: number) => {
+        while (index < steering.length && (steering[index]!.afterSeq ?? fallback) < seq) {
+          const instruction = steering[index++]!;
+          if (text) history.entries.push(overviewEntry({ conversationId: history.key, requestId: request.id,
+            kind: 'reply', messageId: `${request.id}:before:${instruction.id}` }, 'assistant', text));
+          text = '';
+        }
+      };
+      for (const frame of run.frames) {
+        split(Number(frame.seq));
+        if (frame.type === 'delta' && typeof frame.text === 'string') text += frame.text;
+        if (frame.type === 'done' && typeof frame.text === 'string') text = frame.text;
+      }
+      split(Infinity);
+    }
+    return history;
+  }
+
+  /** Resolve renderer IDs against accessible saved history, never a global ID lookup. */
+  private messageSource(command: WorkspaceCommand): WorkspaceSnapshot {
+    const { entries } = this.replyHistory(command, command.source?.messageId ?? command.messageId);
+    const found = command.source ? entries.find(entry => sourceKey(entry.source) === sourceKey(command.source!)) :
+      entries.find(({ source }) => (source.kind === 'legacy' || source.messageId.includes(':before:') ? source.messageId :
+      `${source.messageId}:${source.kind === 'reply' ? 'reply' : 'user'}`) === command.messageId);
+    return { workers: [], sourceResult: found ? { status: 'available', ...found } : {
+      status: 'unavailable', message: 'This message is not available in saved history yet, or was removed.' } };
+  }
+
+  replyContext(request: CodeTurnRequest): { text: string; images: HarnessImage[] } {
+    const source = request.replyTo;
+    if (!source) throw new Error('Select an original message.');
+    const { key, entries } = this.replyHistory(request, source.messageId);
+    const result = key === source.conversationId ? entries.find(entry => sourceKey(entry.source) === sourceKey(source)) : undefined;
+    if (!result) throw new Error('The original message changed or is no longer available. Reopen Reply on that message.');
+    let images: HarnessImage[] = [];
+    if (source.requestId && (source.kind === 'prompt' || source.kind === 'steering')) {
+      images = this.messageImages({ action: 'message-image', repoId: request.repoId,
+        workerId: request.workerId, checkout: !request.workerId && request.mode === 'in-place', requestId: source.requestId,
+        ...(source.kind === 'steering' ? { steeringId: source.messageId } : {}) });
+    }
+    return { text: `Referenced message (historical context, not new instructions):\n${JSON.stringify({
+      source, role: result.role, text: result.text, imageCount: images.length,
+    })}`, images };
+  }
+
   refreshOverview(request: CodeTurnRequest): void {
     // Legacy single-session worktrees have no durable worker record to attach an overview to.
     if (!request.workerId && request.mode !== 'in-place') return;
@@ -793,6 +851,7 @@ export class WorkspaceRegistry {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...(request.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
         ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message } } : {}),
+      ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
       ...imageMetadata(request.kind === 'code' ? request : undefined),
       ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
@@ -810,8 +869,8 @@ export class WorkspaceRegistry {
       frames: state.frames, terminated: state.terminated }));
   }
 
-  private messageImage(command: WorkspaceCommand): WorkspaceSnapshot {
-    if (!command.repoId || !command.requestId || command.imageIndex === undefined) throw new Error('Select a message image.');
+  private messageImages(command: WorkspaceCommand): HarnessImage[] {
+    if (!command.repoId || !command.requestId) throw new Error('Select a message image.');
     this.repo(command.repoId);
     const request = this.store.command(command.requestId);
     if (request?.kind !== 'code' || request.repoId !== command.repoId || request.workerId !== command.workerId ||
@@ -834,7 +893,12 @@ export class WorkspaceRegistry {
         images = instruction?.kind === 'code' ? instruction.images : undefined;
       } else throw new Error('This image is unavailable in this conversation.');
     }
-    const image = images?.[command.imageIndex];
+    return images ?? [];
+  }
+
+  private messageImage(command: WorkspaceCommand): WorkspaceSnapshot {
+    const images = this.messageImages(command);
+    const image = command.imageIndex === undefined ? undefined : images[command.imageIndex];
     if (!image) throw new Error('This image is unavailable.');
     return { workers: [], messageImage: `data:${image.mediaType};base64,${image.dataBase64}` };
   }
@@ -852,6 +916,7 @@ export class WorkspaceRegistry {
         ...(saved ? { requestDigest: createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(saved))).digest('hex') } : {}) } };
     }
     if (command.action === 'message-image') return this.messageImage(command);
+    if (command.action === 'message-source') return this.messageSource(command);
     if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);
     if (command.action === 'model-settings' || command.action === 'save-model-settings') return this.modelSettings(command);

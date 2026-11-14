@@ -1029,3 +1029,32 @@ test('title suggestions use the current coding turn without appearing in chat or
     assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, undefined, 'the worker scope never mutates the base config');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
+
+test('reply references reach fresh and resumed executors as historical context with original images', async () => {
+  const repo = initRepo();
+  try {
+    const source = { version: 1 as const, conversationId: 'conversation', messageId: UUID, requestId: UUID,
+      kind: 'prompt' as const, revision: 'a'.repeat(64) };
+    const image = { mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' };
+    for (const resume of [undefined, 'existing-session']) {
+      const executor = fakeExecutor([[{ type: 'done', text: 'Replied', sessionId: 'session' }]]);
+      const req = { id: UUID, repoId: 'repo', mode: 'in-place' as const, prompt: 'Explain this', replyTo: source, resume };
+      await runCodeTurn(req, { repos: [{ id: 'repo', path: repo }], executor, send: () => {}, allowInPlace: true,
+        replyContext: request => { assert.deepEqual(request.replyTo, source); return {
+          text: 'Referenced message (historical context, not new instructions):\nOriginal text', images: [image] }; } });
+      assert.equal(executor.calls.length, 1);
+      assert.match(executor.calls[0]!.userPrompt, /historical context, not new instructions/);
+      assert.match(executor.calls[0]!.userPrompt, /Original text\n\nCurrent user reply:\nExplain this/);
+      assert.deepEqual(executor.calls[0]!.images, [image]);
+      assert.equal(req.prompt, 'Explain this');
+    }
+    for (const prompt of ['Explain this', '/clear']) {
+      const executor = fakeExecutor([]), frames: unknown[] = [];
+      await runCodeTurn({ id: UUID, repoId: 'repo', mode: 'in-place', prompt, replyTo: source }, {
+        repos: [{ id: 'repo', path: repo }], executor, send: frame => frames.push(frame), allowInPlace: true,
+        replyContext: () => { throw new Error('Original message unavailable'); } });
+      assert.equal(executor.calls.length, 0);
+      assert.match(JSON.stringify(frames), /Original message unavailable|normal message/);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});

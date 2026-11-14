@@ -102,8 +102,9 @@ export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings', 'message-image', 'delivery-status']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'delivery-status']),
   source: ConversationSourceSchema.optional(),
+  messageId: z.string().min(1).max(400).optional(),
   /** Retry a failed overview without discarding the last saved one. */
   retry: z.boolean().optional(),
   imageIndex: z.number().int().min(0).max(5).optional(), steeringId: z.string().optional(),
@@ -137,6 +138,7 @@ export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  replyTo: ConversationSourceSchema.optional(),
   agentHandoff: AgentHandoffSchema.optional(),
   fileNames: z.array(z.string().min(1).max(180)).max(6).optional(),
   imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),

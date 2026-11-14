@@ -845,3 +845,42 @@ test('agent creation receipts reuse one worktree and publish normal workspace ch
     assert.equal(f.registry.list().length, 1, 'restart never repeats uncertain setup');
   } finally { unsubscribe(); f.close(); }
 });
+
+test('replies resolve exact saved text and images, preserve IDs, and reject changed or cleared scope', async () => {
+  const f = fixture();
+  try {
+    const image = { name: 'Original.png', mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' };
+    const original = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const,
+      repoId: 'repo', mode: 'in-place' as const, prompt: 'Explain the screenshot', images: [image], stream: true };
+    f.store.accept(original);
+    f.store.append(original.id, { type: 'delta', text: 'Before the correction.' });
+    const steeringId = uuidv7();
+    f.registry.recordOverviewSteering(original.id, steeringId, 'The correction', [image]);
+    f.store.append(original.id, { type: 'done', text: 'Final answer.' });
+    const scope = { repoId: 'repo', checkout: true };
+    for (const [messageId, expected, imageCount] of [
+      [`${original.id}:user`, original.prompt, 1], [`${steeringId}:user`, 'The correction', 1],
+      [`${original.id}:reply`, 'Final answer.', 0], [`${original.id}:before:${steeringId}`, 'Before the correction.', 0],
+    ] as const) {
+      const result = (await f.registry.command({ action: 'message-source', ...scope, messageId })).sourceResult!;
+      assert.equal(result.status, 'available');
+      if (result.status !== 'available') throw new Error('Missing source');
+      const reply = CodeRequestSchema.parse({ ...original, id: uuidv7(), images: undefined, prompt: 'Explain this', replyTo: result.source });
+      const context = f.registry.replyContext(reply);
+      assert.ok(context.text.includes(expected));
+      assert.deepEqual(context.images, imageCount ? [image] : []);
+      assert.throws(() => f.registry.replyContext({ ...reply, replyTo: { ...result.source, revision: 'f'.repeat(64) } }), /changed/);
+      assert.throws(() => f.registry.replyContext({ ...reply, replyTo: { ...result.source, conversationId: 'another' } }), /no longer available/);
+      assert.throws(() => f.registry.replyContext({ ...reply, workerId: uuidv7() }), /not registered/);
+      f.store.accept(reply);
+      f.store.append(reply.id, { type: 'done', text: 'Explained.' });
+      const runs = (await f.registry.command({ action: 'history', ...scope })).runs!;
+      assert.deepEqual(runs.find(run => run.requestId === reply.id)?.replyTo, result.source);
+    }
+    const source = (await f.registry.command({ action: 'message-source', ...scope, messageId: `${original.id}:user` })).sourceResult!;
+    assert.equal(source.status, 'available');
+    await f.registry.command({ action: 'clear-history', ...scope });
+    if (source.status === 'available') assert.throws(() => f.registry.replyContext({ ...original, replyTo: source.source }), /no longer available/);
+    assert.equal((await f.registry.command({ action: 'message-source', ...scope, messageId: `${original.id}:user` })).sourceResult?.status, 'unavailable');
+  } finally { f.close(); }
+});

@@ -612,6 +612,7 @@ async function main(): Promise<void> {
               uploadedFileContext: ids => files.context(ids),
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
+              replyContext: request => workspaces.replyContext(request),
               recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
               repos: listAllowlist(config),
               executor,
