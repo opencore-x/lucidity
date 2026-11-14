@@ -1600,8 +1600,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 </div>
               )}
               <div className={`file-list${view === 'activity' ? ' activity-file-list' : ''}`}>
-                {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
-                {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
+                {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
+                {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
                 <div hidden={view !== 'activity'} className={`activity-viewport${view === 'activity' && automaticActivity ? ' activity-reveal' : ''}`}>
                   <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notificationTarget={notificationTarget} />
                 </div>
@@ -1681,7 +1681,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 </div>
               )}
               {view !== 'activity' && ws.toolsAvailable && <GitStatusFooter changes={changes} branch={ws.branch}
-                error={gitError} refreshing={refreshing} onRefresh={refresh} />}
+                error={gitError} />}
             </aside>
           </>
         )}

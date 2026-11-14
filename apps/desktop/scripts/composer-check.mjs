@@ -24,6 +24,7 @@ let fileReads = 0;
 const openedLinks = [], citationReads = [];
 const fixtureFolders = [], createdFolders = [];
 let gitReads = 0;
+let gitFailure = false;
 let fixtureChanges = { branch: 'main', head: 'fixture', files: [] };
 const fixtureFiles = ['LICENSE', 'apps/mobile/LICENSE', 'apps/web/LICENSE', 'docs/License notes.md', 'src/index.ts'];
 const tableFixture = [
@@ -76,7 +77,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     if (request.command.operation.action === 'read') { citationReads.push(request.command.operation.path); return { kind: 'workspace-io', result: { path: request.command.operation.path, text: Array.from({ length: 20 }, (_, i) => `// Line ${i + 1}`).join('\n'), version: 'fixture' } }; }
     if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, directories: fixtureFolders, truncated: false } }; }
     if (request.command.operation.action === 'createFolder') { const folder = request.command.operation.path; createdFolders.push(folder); fixtureFolders.push(folder); return { kind: 'workspace-io', result: { path: folder } }; }
-    if (request.command.operation.action === 'changes') { gitReads++; return { kind: 'workspace-io', result: fixtureChanges }; }
+    if (request.command.operation.action === 'changes') { gitReads++; if (gitFailure) throw new Error('Git status unavailable'); return { kind: 'workspace-io', result: fixtureChanges }; }
     if (request.command.operation.action === 'info') return { kind: 'workspace-io', result: { path: '/fixture/repo', runCommand: '' } };
   }
   if (request.kind === 'models') return new Promise((resolve, reject) => modelRequests.push({ provider: request.provider,
@@ -941,20 +942,28 @@ try {
   assert.equal(await evaluate(`document.querySelector('.git-status-detail').textContent`), 'Unknown', 'older computers never imply zero outgoing commits');
   fixtureChanges = { ...fixtureChanges, branch: 'feature/long-branch-for-sidebar-layout', upstream: 'origin/main', ahead: 3, behind: 2 };
   const readsBeforeRefresh = gitReads;
-  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`!!document.querySelector('[aria-label="3 unpushed commits"]') && !!document.querySelector('[aria-label="2 incoming commits"]')`));
-  assert.ok(gitReads > readsBeforeRefresh, 'refresh rereads Git status');
+  assert.ok(gitReads > readsBeforeRefresh, 'returning to the app rereads Git status');
+  assert.equal(await evaluate(`document.querySelector('.git-status-footer button')`), null, 'status footer has no misleading sync action');
   for (const width of [230, 440]) {
     await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
     assert.equal(await evaluate(`(() => {const panel=document.querySelector('.explorer-sidebar');const footer=panel.querySelector('.git-status-footer');return panel.scrollWidth<=panel.clientWidth && footer.scrollWidth<=footer.clientWidth})()`), true, 'footer fits narrow and wide sidebars');
   }
   fixtureChanges = { branch: 'main', head: 'fixture', files: [], upstream: null };
-  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.git-status-detail')?.textContent==='No upstream'`));
   assert.equal(await evaluate(`!!document.querySelector('.git-status-counts')`), false);
   fixtureChanges = { ...fixtureChanges, upstream: 'origin/main', ahead: 3, behind: 2 };
-  await evaluate(`document.querySelector('[aria-label="Refresh Git status"]').click()`);
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`!!document.querySelector('.git-status-counts')`));
+  gitFailure = true;
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Changes')).click(); document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`!![...document.querySelectorAll('.sidebar-empty button')].find(b=>b.textContent==='Retry')`));
+  gitFailure = false;
+  await evaluate(`[...document.querySelectorAll('.sidebar-empty button')].find(b=>b.textContent==='Retry').click()`);
+  await until(() => evaluate(`!document.querySelector('.sidebar-empty button') && !!document.querySelector('.git-status-counts')`));
+  await evaluate(`[...document.querySelectorAll('.explorer-heading button')].find(b=>b.textContent.includes('Files')).click()`);
   await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'; document.activeElement.blur()`);
   const hoverBounds = await evaluate(`(() => {const r=document.querySelector('.explorer-filter').getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverBounds });
@@ -1037,7 +1046,7 @@ try {
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
   await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
   console.log('PASS: MCP popover loading globe, scoped discovery, counts, statuses, refresh, errors, stale replies and dismissal.');
-  console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, refresh and narrow footer layout.');
+  console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, automatic refresh, error retry and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));
   console.log('PASS: one search field, hover and keyboard creation actions, and nested empty folder creation without opening an editor.');
