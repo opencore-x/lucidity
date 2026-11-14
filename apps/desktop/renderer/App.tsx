@@ -815,6 +815,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
     </IconButton>
   </>;
+  const errorNotice = error && <div className="error-toast" role="alert">
+    <CircleAlert size={15} aria-hidden="true" />
+    <span>{error}</span>
+    <IconButton label="Dismiss message" onClick={() => setError('')}><X size={14} /></IconButton>
+  </div>;
 
   return (
     <div
@@ -840,14 +845,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>
-      {active && error && (
-        <div className="error-toast" role="alert">
-          <span>{error}</span>
-          <IconButton label="Dismiss message" onClick={() => setError('')}>
-            <X size={14} />
-          </IconButton>
-        </div>
-      )}
+      {active && error && (!ui.right || !ws) && <aside className="error-notice-fallback" aria-label="Notifications">{errorNotice}</aside>}
       {personalContent}
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
@@ -1555,6 +1553,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onChange={(explorerWidth) => updateUI({ explorerWidth })}
             />
             <aside className="explorer-sidebar" aria-label="Activity and file tools">
+              {errorNotice}
               <div className="explorer-heading">
                 <button className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}>
                   <MapIcon size={13} /> Activity

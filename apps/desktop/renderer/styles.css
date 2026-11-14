@@ -1378,28 +1378,36 @@ kbd {
   height: 100%;
 }
 .error-toast {
-  position: absolute;
-  bottom: 16px;
-  right: 16px;
-  max-width: min(480px, calc(100% - 32px));
+  flex-shrink: 0;
+  margin: 10px;
+  min-width: 0;
   display: flex;
-  gap: 12px;
+  gap: 8px;
   align-items: flex-start;
-  background: #292929;
-  border: 1px solid #b9a4ff55;
-  border-radius: 10px;
-  color: #e7e2ef;
+  background: var(--surface);
+  border: 1px solid var(--overlay-border);
+  border-radius: 4px;
+  color: var(--text);
   font-size: 12px;
-  padding: 10px 12px;
-  box-shadow: 0 8px 24px #0005;
-  z-index: 20;
+  padding: 10px;
 }
+.error-toast > svg { flex-shrink: 0; margin-top: 2px; color: var(--muted); }
+.error-toast > button { flex-shrink: 0; }
 .error-toast > span {
   flex: 1;
+  min-width: 0;
   line-height: 1.5;
   max-height: 160px;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+.error-notice-fallback {
+  position: absolute;
+  top: 52px;
+  right: 0;
+  width: var(--explorer-width);
+  max-width: calc(100% - 20px);
+  z-index: 20;
 }
 .conflict-banner {
   background: #342e23;
