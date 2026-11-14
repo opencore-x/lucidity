@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink, access } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { join, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
 import { create } from 'tar';
@@ -73,6 +75,30 @@ test('corrupt download never creates a runtime slot', () => fixture(async ({ sto
   await assert.rejects(prepareDaemonRuntime({ ...artifact.release, integrity: `sha512-${Buffer.alloc(64).toString('base64')}` }, store,
     { npmCli, fetch: artifact.fetch }), /integrity/);
   assert.deepEqual((await readdir(store)).filter(name => name !== '.maintenance'), []);
+}));
+
+for (const kind of ['managed', 'development'] as const) test(`${kind} publication cannot expose an incomplete slot after interruption`, () => fixture(async f => {
+  const artifact = await f.pack();
+  const root = kind === 'managed' ? f.store : join(f.directory, 'installations');
+  const packagePath = kind === 'managed' ? 'runtime' : 'node_modules/@opencorelabs/lucidity';
+  const archive = join(f.directory, 'package.tgz');
+  const name = kind === 'managed' ? artifact.release.version : `${artifact.release.version}-dev-${createHash('sha256').update(await readFile(archive)).digest('hex').slice(0, 16)}`;
+  const destination = join(root, name);
+  // Kill a real installer immediately if it creates a final empty reservation.
+  // Atomic publication never creates that reservation; interruption leaves staging only.
+  const script = `import fs from 'node:fs/promises'; import {syncBuiltinESMExports} from 'node:module';
+    const mkdir = fs.mkdir; fs.mkdir = async (path, options) => {
+      const result = await mkdir(path, options); if (path === ${JSON.stringify(destination)}) process.exit(75); return result;
+    }; syncBuiltinESMExports();
+    const {prepareDaemonRuntime, prepareDevelopmentRuntime} = await import(${JSON.stringify(new URL('./installer.ts', import.meta.url).href)});
+    const options = {npmCli: ${JSON.stringify(npmCli)}, fetch: async () => new Response(await fs.readFile(${JSON.stringify(archive)}))};
+    ${kind === 'managed'
+      ? `await prepareDaemonRuntime(${JSON.stringify(artifact.release)}, ${JSON.stringify(root)}, options);`
+      : `await prepareDevelopmentRuntime(${JSON.stringify(archive)}, ${JSON.stringify(artifact.release.version)}, ${JSON.stringify(root)}, options);`}`;
+  try { await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script]); }
+  catch (error) { if ((error as { code?: number }).code !== 75) throw error; }
+  if (existsSync(destination)) for (const file of ['dist/index.js', 'bin/lucidity.js', '.lucidity-release.json'])
+    assert.ok(existsSync(join(destination, packagePath, file)), 'A crash must leave either staging or a complete final slot');
 }));
 
 test('missing lock, unmanaged entry, wrong package and unsupported dependency origins fail before npm runs', async () => {

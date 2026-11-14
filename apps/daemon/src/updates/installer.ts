@@ -168,18 +168,20 @@ async function prepareRuntime(release: DaemonRelease, store: string, options: Pr
     await validateRuntimePackage(runtime, release, kind === 'managed');
     signal.throwIfAborted();
     await writeFile(join(runtime, '.lucidity-release.json'), JSON.stringify(release), { mode: 0o600, flag: 'wx' });
-    // Reclaim only an empty reservation left by a crash before rename. rmdir never
-    // removes an installed runtime, a symlink or any other non-empty directory.
-    try { await mkdir(destination, { mode: 0o700 }); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    // Build the entire slot in marked staging, then publish it with one rename.
+    // A crash cannot leave final node_modules parents without their runtime.
+    const publication = join(staging, 'slot');
+    const publishedPackage = join(publication, lease.packageRelative());
+    await mkdir(resolve(publishedPackage, '..'), { recursive: true, mode: 0o700 });
+    await rename(runtime, publishedPackage);
+    // Older installers could leave an empty reservation. Never remove a link or
+    // nonempty installation while reclaiming that reservation.
+    try {
+      await owned(destination, true);
       await rmdir(destination);
-      await mkdir(destination, { mode: 0o700 });
-    }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    await rename(publication, destination);
     const installed = join(destination, lease.packageRelative());
-    await mkdir(resolve(installed, '..'), { recursive: true, mode: 0o700 });
-    try { await rename(runtime, installed); }
-    catch (error) { await rmdir(destination).catch(() => {}); throw error; }
     await lease.recordPrepared(name, release.integrity);
     await lease.inspect(name);
     return { entry: join(installed, 'dist/index.js'), cwd: installed };
