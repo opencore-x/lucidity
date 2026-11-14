@@ -62,7 +62,7 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
           <Text style={[styles.topic, { color: colors.accent }]}>Try again</Text>
         </Pressable> : null}
       </View> : !overview && !busy ? <Text style={[styles.body, { color: colors.muted }]}>
-        An overview will appear after the first reply. It follows the conversation as its direction changes.
+        Your coding agent updates Activity as the conversation develops.
       </Text> : null}
       <View>
         {topics.map((topic, index) => {

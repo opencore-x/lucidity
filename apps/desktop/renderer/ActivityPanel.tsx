@@ -46,8 +46,8 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notification
   const noticeKey = JSON.stringify([error ? 'read' : 'update', state?.recovery?.id, state?.recovery?.updatedAt, notice]);
   return <section className="activity-panel" aria-label="Conversation activity">
     <div className="activity-content">
-    {!notice && busy && <div className="activity-status" role="status">{overview ? 'Updating…' : 'Creating…'}</div>}
-    {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}
+    {!notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : overview ? 'Updating…' : 'Creating…'}</div>}
+    {!overview && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
     {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
         <summary>{topic.title}{index === 0 && <small>Latest</small>}</summary>
