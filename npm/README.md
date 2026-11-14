@@ -148,6 +148,8 @@ Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downlo
 
 Before activating a coding runtime update, run `node scripts/check-agent-messaging-package.mjs /path/to/node_modules/@opencorelabs/lucidity`. This checks the installed MCP and daemon together using a disposable SQLite ledger, fake accounts and no provider inference: scoped await discovery, timeout, completion, failure/cancellation, reconnect and access checks. A passing package check still requires a subsequent real Code turn to verify live tool availability.
 
+For legacy idle checks, `python3 scripts/daemon_idle.py ~/.lucidity/turns/runtime.sqlite` reads one consistent ledger snapshot. Held follow-ups awaiting review remain saved and do not count as executing work; active/queued turns, automations, shells and unknown unfinished runs still block. Counts may include both a run and its queue record. This diagnostic is not an admission fence or restart authorization; retain the installer's activation guards. Check it with `python3 scripts/test_daemon_idle.py`.
+
 ```sh
 LUCIDITY_NPM_VERIFY_CACHE="$PWD/.context/npm-verify-cache" npm run verify:npm
 LUCIDITY_NPM_VERIFY_CACHE="$PWD/.context/npm-verify-cache" npm run verify:npm -- --local
