@@ -2088,12 +2088,13 @@ kbd {
 @media (hover: none) { .computer-devices .device-edit { opacity: 1; } }
 .device-rename { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
 .device-rename > div { display: flex; justify-content: flex-end; gap: 8px; }
-.computer-badge .popover-content { width: 380px; }
+.computer-badge .popover-content { width: max-content; }
 .computer-devices { display: flex; flex-direction: column; gap: 8px; padding: 2px; font-size: 12px; line-height: 1.5; }
 .coding-computer-card { display: flex; align-items: flex-start; gap: 10px; padding: 12px 10px; border: 1px solid var(--overlay-border); border-radius: 4px; background: var(--surface-raised); }
 .coding-computer-card > svg { flex: none; margin-top: 2px; color: var(--muted); }
 .coding-computer-card > div { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .device-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.device-title .device-edit { align-self: center; margin-left: auto; width: 20px; height: 20px; padding: 0; }
 .coding-computer-card span { font-size: 11px; color: var(--muted); }
 .device-title .device-connection.connected { color: #83dba5; font-weight: 600; }
 .sidebar-profile { width: 100%; height: 100%; min-width: 0; }

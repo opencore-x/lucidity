@@ -113,9 +113,10 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
       <div className="coding-computer-card"><Monitor size={18} aria-hidden="true" /><div>
         <div className="device-title"><strong>{hostDevice ? view.device?.name ?? hostDevice.name : computer}</strong>
           {hostDevice && <span>{view.connected && ownId === view.presence?.controllerId ? 'This device · In control' : 'This device'}</span>}
-          <span className={`device-connection${view.connected && view.presence?.daemonConnected ? ' connected' : ''}`}>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span></div>
+          <span className={`device-connection${view.connected && view.presence?.daemonConnected ? ' connected' : ''}`}>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span>
+          {hostDevice && <button className="icon-button device-edit" aria-label="Rename this device" onClick={editName}><Pencil size={13} /></button>}</div>
         <span className="computer-description">Runs your agents and holds your repositories.</span>
-      </div>{hostDevice && <button className="icon-button device-edit" aria-label="Rename this device" onClick={editName}><Pencil size={13} /></button>}</div>
+      </div></div>
       {!roster.length && <span role="status">{title}</span>}
       {message && <span className="connection-error" role="alert">{message}</span>}
       {!!otherDevices.length && <ul className="control-devices" aria-label="Your devices">{otherDevices.map(device => {

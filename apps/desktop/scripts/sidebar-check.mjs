@@ -170,7 +170,7 @@ try {
   assert.match(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
   assert.match(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), /Mac miniThis deviceConnected/);
   assert.equal(await evaluate(`(() => {const el=document.querySelector('.computer-description');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'host description fits one line');
-  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'device name, connection and local identity share a row');
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');const edit=el.querySelector('.device-edit');return el.getBoundingClientRect().height <= Math.max(parseFloat(getComputedStyle(el).lineHeight), edit?.getBoundingClientRect().height ?? 0) + 1})()`), true, 'device name, connection and local identity share a row');
   assert.match(await evaluate(`document.querySelector('.control-devices').textContent`), /iPad.*iPhone/s);
   await hover('.coding-computer-card');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '1');
