@@ -11,7 +11,7 @@
   "scripts": {
     "build": "tsc && node scripts/copy-resources.mjs",
     "build:speech": "node scripts/build-speech.mjs",
-    "reload": "pnpm build && launchctl kickstart -k gui/$(id -u)/my.lucidity.daemon",
+    "reload": "node ../../scripts/refresh-daemon.mjs",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "check-types": "tsc --noEmit",

@@ -120,11 +120,13 @@ function isLoaded(domain: string): boolean {
  * an immediate bootstrap races and fails with "5: Input/output error". Wait for
  * the old instance to disappear, then retry bootstrap a few times.
  */
-function reload(domain: string): void {
+export function reloadAgentService(domain: string, beforeStart?: () => void): void {
   if (isLoaded(domain)) {
     launchctl(['bootout', `${domain}/${LABEL}`]);
     for (let i = 0; i < 25 && isLoaded(domain); i++) sleepSync(0.2);
   }
+  if (isLoaded(domain)) throw new Error('Existing daemon service did not unload; no replacement started');
+  beforeStart?.();
   let last = { status: -1, stderr: '', stdout: '' };
   for (let attempt = 0; attempt < 10; attempt++) {
     last = launchctl(['bootstrap', domain, PLIST_PATH]);
@@ -170,7 +172,7 @@ export function installAgent(): void {
   writeFileSync(PLIST_PATH, renderPlist(nodeBin, entry, buildPath(nodeBin, claudeBin)), { mode: 0o644 });
 
   // Replace any prior instance, then load (race-tolerant).
-  reload(`gui/${uid()}`);
+  reloadAgentService(`gui/${uid()}`);
 
   // The service runs dist/index.js; the command keeps npm's help/version/MCP routing.
   linkCli(nodeBin, cliEntry());

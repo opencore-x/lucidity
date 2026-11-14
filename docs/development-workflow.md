@@ -190,3 +190,54 @@ Future optimization: compatible native-client caching, more focused unit scripts
 for other packages, redundant dependency installation and build setup, and API
 suite overlap between package CI and archive validation. Retain deployment
 verification and exact-source provenance when reducing work.
+
+## Daemon development refresh and installation retention
+
+Use `pnpm daemon:reload` (maintained `scripts/refresh-daemon.mjs`) for an installed
+macOS development daemon. It builds and packs the checkout, validates the archive
+and published dependency lock through the existing runtime installer, selects a
+content-addressed installation, drains work through the authenticated local
+admission gate, verifies process/local/relay readiness, and then cleans obsolete
+installations. Repeating an identical archive reuses its verified installation.
+Do not create new `.context` activation scripts or use build + `launchctl
+kickstart`: the service executes its installed package, not the checkout build.
+
+When running from an active coding turn, use `--prepare-only` to avoid waiting for
+your own turn to drain. Run `--activate` from an independent terminal after work
+finishes. A legacy loaded daemon without the admission contract is never stopped
+by this command: preparation is retained, and the first activation requires
+finishing work and stopping its standalone service before `--activate`. Subsequent
+refreshes use the drain contract. No user database or configuration is migrated.
+
+Other supported operations:
+
+- `pnpm daemon:reload --inventory`: dry-run eligible and retained installations.
+- `pnpm daemon:reload --cleanup`: the same guarded retention used after activation.
+- `pnpm daemon:reload --archive /absolute/package.tgz --prepare-only`: inspect and
+  prepare an existing locally built archive without rebuilding it.
+- `--reference-file FILE` adds a nonstandard CLI/MCP configuration to reference
+  discovery; `--protect SLOT` retains an extra installation during inventory or
+  cleanup. Standard Lucidity, Claude, Codex, Cursor, desktop Claude and PATH CLI
+  configuration, service definitions, loaded services and native child processes
+  are inspected automatically.
+- `--adopt-rollback-receipt FILE` with cleanup imports a completed historical
+  readiness receipt whose exact entry matches a validated legacy installation.
+  This records the receipt as historical evidence, not a fresh launch test.
+
+Both `~/.lucidity/installations` and managed updater `runtimes` use one SQLite
+store lease for installation, activation and cleanup. Keep active + one verified
+rollback, plus every configured/running/pending/pinned bootstrap reference.
+Additional references can therefore retain more than two installations. Cleanup
+fails closed if references or ownership cannot be inspected. It rejects escaping
+links and unknown directories; interrupted deletion is journaled and resumed.
+Only marked abandoned staging is eligible. Worktrees, credentials, configuration,
+Notes, conversations and runtime databases are outside the deletion boundary.
+
+Reports live in the store's `.maintenance/cleanup-report.json`; development state
+is in `.maintenance/development.json`. Cleanup errors are visible and do not undo
+a healthy activation. `reclaimedBytes` counts allocated blocks removed, not an
+APFS free-space guarantee. Managed updates retain their pinned supervisor as well
+as journal current/previous/pending runtimes. Production release signing, feeds
+and deployment approval remain unchanged. Automatic Windows deletion currently fails closed pending a native owner ACL
+verifier; preparation and activation remain available. Linux process discovery
+and service behavior require native acceptance checks before release.
