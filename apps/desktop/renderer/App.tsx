@@ -1,4 +1,5 @@
 import './agentHandoff.css';
+import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
@@ -1306,9 +1307,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       <article
                         key={`${ws.id}:${message.id}`}
                         className={`message ${message.role}${message.agentHandoff ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
-                        aria-label={message.agentHandoff ? `Agent handoff from ${message.agentHandoff.sender}` : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff.sender) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
-                        {message.agentHandoff && <div className="agent-handoff-label">Agent handoff · {message.agentHandoff.sender}</div>}
+                        {message.agentHandoff && <AgentMessageLabel sender={message.agentHandoff.sender} />}
                         {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
                           pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
                           <button onClick={() => void act(async () => {

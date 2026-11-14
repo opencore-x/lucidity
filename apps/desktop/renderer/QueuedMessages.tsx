@@ -4,6 +4,7 @@ import { ArrowUp, File, FileImage, FileText, LoaderCircle, Pencil, Trash2 } from
 import type { QueuedPrompt, Workspace } from '../src/protocol';
 import { IconButton } from './ui';
 import { BATCH_OFF } from './batchMode';
+import { AgentMessageLabel } from './AgentMessageLabel';
 
 type QueueAction = 'dropQueued' | 'steerQueued' | 'editQueued';
 
@@ -82,7 +83,7 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     </div>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <span>{prompt.agentHandoff && <strong className="agent-handoff-label">Agent handoff · {prompt.agentHandoff.sender}<br /></strong>}<QueueAttachments prompt={prompt} />{prompt.text}</span>
+      <span>{prompt.agentHandoff && <AgentMessageLabel sender={prompt.agentHandoff.sender} />}<QueueAttachments prompt={prompt} />{prompt.text}</span>
       <div className="queue-actions">
         <span className="queue-edit">
           <IconButton label="Edit queued message"

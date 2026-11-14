@@ -860,7 +860,7 @@ try {
     frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
   queuedRuns.push(handoffRun);
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent handoff')`));
+  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Message from another agent')`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
   await workbench.refresh();
@@ -875,8 +875,15 @@ try {
     return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-label').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
-  assert.equal(handoffStyle.label, 'Agent handoff · Desktop Distribution Implementation');
+  assert.equal(handoffStyle.label, 'Message from another agent · Desktop Distribution Implementation');
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
+  assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-message-square'))`), true);
+  handoffRun.agentHandoff.sender = 'Another agent';
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent === 'Message from another agent'`));
+  handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
   const beforeDoctor = sent.length;
