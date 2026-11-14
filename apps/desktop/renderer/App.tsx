@@ -263,7 +263,17 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
-  const [error, setError, updateErrorConnection, updateErrorSnapshot] = useWorkbenchError();
+  const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError] = useWorkbenchError();
+  const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!notificationTarget) return;
+    const host = notificationTarget.parentElement;
+    const measure = () => host?.style.setProperty('--notification-height', `${notificationTarget.getBoundingClientRect().height + 24}px`);
+    const observer = new ResizeObserver(measure);
+    observer.observe(notificationTarget);
+    measure();
+    return () => { observer.disconnect(); host?.style.removeProperty('--notification-height'); };
+  }, [notificationTarget]);
   useEffect(() => { if (snapshot) updateErrorSnapshot(snapshot); }, [snapshot, updateErrorSnapshot]);
   const [openError, setOpenError] = useState<{ key: string; message: string }>();
   const [editorView, setEditorView] = useState<'files' | 'changes'>('files');
@@ -684,7 +694,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (creatingWorktree.current) return;
     creatingWorktree.current = true;
     setCreatingRepository(repositoryId(item));
-    setError('');
     try {
       await act(async () => {
         const state = await api.request('newTask', { workspaceId: item.id });
@@ -741,7 +750,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         else prepared.push(await prepareComposerFile(file));
       }
       setImages(current => ({ ...current, [id]: [...(current[id] ?? []), ...prepared] }));
-      setError('');
       if (activeWorkspace.current === id) textarea.current?.focus();
     } catch (cause) { setError(errorText(cause)); }
     finally {
@@ -821,11 +829,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       {ui.right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
     </IconButton>
   </>;
-  const errorNotice = error && <div className="error-toast" role="alert">
-    <CircleAlert size={15} aria-hidden="true" />
-    <span>{error}</span>
-    <IconButton label="Dismiss message" onClick={() => setError('')}><X size={14} /></IconButton>
-  </div>;
 
   return (
     <div
@@ -851,7 +854,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>
-      {active && error && (!ui.right || !ws) && <aside className="error-notice-fallback" aria-label="Notifications">{errorNotice}</aside>}
       {personalContent}
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
@@ -1560,7 +1562,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onChange={(explorerWidth) => updateUI({ explorerWidth })}
             />
             <aside className="explorer-sidebar" aria-label="Activity and file tools">
-              {errorNotice}
               <div className="explorer-heading">
                 <button className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}>
                   <MapIcon size={13} /> Activity
@@ -1602,7 +1603,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
                 <div hidden={view !== 'activity'} className={`activity-viewport${view === 'activity' && automaticActivity ? ' activity-reveal' : ''}`}>
-                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} />
+                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notificationTarget={notificationTarget} />
                 </div>
                 {view === 'activity' ? null
                 : !ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
@@ -1685,34 +1686,19 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           </>
         )}
       </div>
-      {recovery && (
-        <div className="undo-toast">
-          <span>Deleted {recovery.path}</span>
-          <button
-            onClick={() =>
-              void act(async () => {
-                const restored = await api.request('restoreFile', {
-                  workspaceId: recovery.workspaceId,
-                  recoveryId: recovery.recoveryId,
-                });
-                setRecovery(undefined);
-                if (recovery.workspaceId === wsId) {
-                  setFiles((current) => [...current, restored.path].sort());
-                  openFile(restored.path);
-                }
-              })
+      {active && <aside ref={setNotificationTarget} className={`notification-stack${ui.right && ws ? ' notification-stack-in-sidebar' : ''}`} aria-label="Notifications">
+        {errors.map(notice => <InlineNotice key={notice.id} className="error-toast" text={notice.message} onDismiss={() => dismissError(notice.id)} />)}
+        {recovery && <InlineNotice className="undo-toast" text={`Deleted ${recovery.path}`}
+          onDismiss={() => setRecovery(undefined)} dismissLabel="Dismiss deletion notice"
+          actions={<button onClick={() => void act(async () => {
+            const restored = await api.request('restoreFile', { workspaceId: recovery.workspaceId, recoveryId: recovery.recoveryId });
+            setRecovery(undefined);
+            if (recovery.workspaceId === wsId) {
+              setFiles(current => [...current, restored.path].sort());
+              openFile(restored.path);
             }
-          >
-            Undo
-          </button>
-          <IconButton
-            label="Dismiss deletion notice"
-            onClick={() => setRecovery(undefined)}
-          >
-            <X size={13} />
-          </IconButton>
-        </div>
-      )}
+          })}>Undo</button>} />}
+      </aside>}
       <AnnouncementDialog open={announcing && active} workspaces={sidebarWorkspaces} onClose={() => setAnnouncing(false)} />
       {modal === 'repositories' && <RepositoryPicker workspaces={snapshot?.workspaces || []}
         onClose={() => setModal(null)} onSelect={item => void activateWorkspace(item).then(ok => { if (ok) setModal(null); })} />}

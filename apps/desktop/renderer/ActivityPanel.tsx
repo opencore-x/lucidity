@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { activityRecoveryView, type ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { api } from './api';
 import { InlineNotice } from './InlineNotice';
 
-export function ActivityPanel({ workspace, enabled = true, onReady }: { workspace: Workspace; enabled?: boolean; onReady?: () => void }) {
+export function ActivityPanel({ workspace, enabled = true, onReady, notificationTarget }: { workspace: Workspace; enabled?: boolean; onReady?: () => void; notificationTarget: HTMLElement | null }) {
   const [state, setState] = useState<ConversationOverviewState>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -41,21 +42,9 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
   const recovery = activityRecoveryView(state);
   const notice = error || recovery.notice;
   const busy = loading || state?.status === 'updating';
-  const panel = useRef<HTMLElement>(null);
-  const noticeOverlay = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = noticeOverlay.current;
-    if (!element) {
-      panel.current?.style.removeProperty('--activity-notice-height');
-      return;
-    }
-    const measure = () => panel.current?.style.setProperty('--activity-notice-height', `${element.getBoundingClientRect().height + 28}px`);
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    measure();
-    return () => observer.disconnect();
-  }, [notice]);
-  return <section ref={panel} className="activity-panel" aria-label="Conversation activity">
+  const [dismissedNotice, setDismissedNotice] = useState('');
+  const noticeKey = JSON.stringify([error ? 'read' : 'update', state?.recovery?.id, state?.recovery?.updatedAt, notice]);
+  return <section className="activity-panel" aria-label="Conversation activity">
     <div className="activity-content">
     {!notice && busy && <div className="activity-status" role="status">{overview ? 'Updating…' : 'Creating…'}</div>}
     {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}
@@ -73,8 +62,10 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
       </details>)}</div>
     </>}
     </div>
-    {notice && <div ref={noticeOverlay} className="activity-notice-overlay"><InlineNotice className="activity-notice" text={notice} actions={(error || recovery.canRetry) ? <button disabled={loading}
-      onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} /></div>}
+    {notificationTarget && notice && dismissedNotice !== noticeKey && createPortal(<InlineNotice className="activity-notice" text={notice}
+      onDismiss={() => setDismissedNotice(noticeKey)} dismissLabel="Dismiss summary notice"
+      actions={(error || recovery.canRetry) ? <button disabled={loading}
+        onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} />, notificationTarget)}
   </section>;
 }
 

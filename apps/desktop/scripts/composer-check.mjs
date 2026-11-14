@@ -959,7 +959,7 @@ try {
   const hoverBounds = await evaluate(`(() => {const r=document.querySelector('.explorer-filter').getBoundingClientRect();return {x:r.x+10,y:r.y+10}})()`);
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverBounds });
   await until(() => evaluate(`getComputedStyle(document.querySelector('.explorer-create-actions')).opacity === '1'`));
-  await evaluate(`document.querySelector('.error-toast button')?.click()`);
+  await evaluate(`document.querySelectorAll('.error-toast .notice-dismiss').forEach(button => button.click())`);
   await until(() => evaluate(`!document.querySelector('.error-toast')`));
   const clip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const panelShot = await call('Page.captureScreenshot', { format: 'png', clip });
@@ -980,20 +980,22 @@ try {
   }
   assert.equal(openedLinks.length, 1, 'file citations never reach the system browser');
   await clickLink('Other worktree');
-  await until(() => evaluate(`document.querySelector('.explorer-sidebar .error-toast')?.textContent.includes('outside the current worktree')`));
+  await until(() => evaluate(`document.querySelector('.notification-stack .error-toast')?.textContent.includes('outside the current worktree')`));
   for (const width of [230, 440]) {
-    await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
-    assert.equal(await evaluate(`(() => {const n=document.querySelector('.error-toast'), s=getComputedStyle(n), r=n.getBoundingClientRect(), p=n.parentElement.getBoundingClientRect(); return r.left>=p.left && r.right<=p.right && n.scrollWidth<=n.clientWidth && s.borderRadius==='4px' && s.boxShadow==='none';})()`), true);
+    await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'; document.querySelector('.workbench').style.setProperty('--explorer-width', '${width}px')`);
+    assert.equal(await evaluate(`(() => {const n=document.querySelector('.error-toast'), s=getComputedStyle(n), r=n.getBoundingClientRect(), p=n.parentElement.getBoundingClientRect(); return r.left>=p.left && r.right<=p.right && n.scrollWidth<=n.clientWidth && s.borderRadius==='2px' && s.boxShadow==='none';})()`), true);
+    assert.equal(await evaluate(`document.querySelector('.notification-stack').getBoundingClientRect().width`), width - 24);
   }
-  await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'`);
+  await evaluate(`document.querySelector('.explorer-sidebar').style.width='320px'; document.querySelector('.workbench').style.setProperty('--explorer-width', '320px')`);
   const noticeClip = await evaluate(`(() => {const r=document.querySelector('.explorer-sidebar').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const noticeShot = await call('Page.captureScreenshot', { format: 'png', clip: noticeClip });
   await writeFile(path.join(output, 'link-notice.png'), Buffer.from(noticeShot.data, 'base64'));
   await evaluate(`document.querySelector('[aria-label="Toggle files · ⌘⌥B"]').click()`);
-  await until(() => evaluate(`!!document.querySelector('.error-notice-fallback .error-toast')`));
+  await until(() => evaluate(`!!document.querySelector('.notification-stack .error-toast')`));
+  assert.equal(await evaluate(`document.querySelector('.notification-stack').getBoundingClientRect().width`), 360, 'closed sidebar uses the fixed fallback width');
   await evaluate(`document.querySelector('[aria-label="Dismiss message"]').click()`);
   await until(() => evaluate(`!document.querySelector('.error-toast')`));
-  console.log('PASS: web and file citations route separately; quiet notices fit the sidebar and remain dismissible when it is hidden.');
+  console.log('PASS: web and file citations route separately; boxy notices fit the shared stack and remain dismissible when the sidebar is hidden.');
   // Discovery is on demand and remains separate from model inference.
   assert.equal(mcpRequests.length, 0);
   await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
