@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 
-if (args.includes('--version') || args.includes('-v')) {
+if (args[0] === 'skills') {
+  try { (await import('../dist/skills/install.js')).runSkillsCli(args.slice(1)); }
+  catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; }
+} else if (args.includes('--version') || args.includes('-v')) {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   console.log(pkg.version);
 } else if (args.includes('--help') || args.includes('-h') || args[0] === 'help') {
@@ -14,6 +17,7 @@ Usage: lucidity [command] [options]
 Commands:
   setup                       Open guided computer setup in your browser
   setup-mcp [claude] [codex]   Connect Lucidity tools to your AI apps
+  skills install [client]     Install product, handoff and automation skills in this project
   mcp                         Run the MCP server over stdio
   install                     Install and start the macOS background agent
   uninstall                   Remove the macOS background agent
