@@ -1,8 +1,16 @@
 import type { DesktopBridge } from '../src/protocol';
+import { sharedSubscription } from '../src/sharedSubscription';
 declare global {
   interface Window {
     lucidityCode: DesktopBridge;
   }
 }
-export const api = window.lucidityCode;
+const bridge = window.lucidityCode;
+// contextBridge copies each callback's arguments. Keep one bridge subscription
+// so preloaded histories are copied once per event, not once per UI consumer.
+export const api: DesktopBridge = bridge && {
+  platform: bridge.platform,
+  request: bridge.request,
+  subscribe: sharedSubscription(bridge.subscribe, error => window.reportError(error)),
+};
 export { errorText } from '../src/errorText';

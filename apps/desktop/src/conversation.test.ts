@@ -1,11 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
-import { conversationView, mergeRun, type ConversationRun } from './conversation.js';
+import { conversationView, createConversationProjector, mergeRun, type ConversationRun } from './conversation.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('cached histories avoid frame replay and still reflect live updates, removal and provider changes', () => {
+  const project = createConversationProjector('workspace');
+  let reads = 0;
+  const frames = [{ seq: 1, type: 'done', text: 'Saved response' }];
+  const saved = { ...run([], true), get frames() { reads++; return frames; } };
+  const initial = project([saved], undefined, 'codex');
+  const initialReads = reads;
+  // Local delivery and shell overlays must not contaminate the cached history.
+  initial.messages.push({ id: 'local', role: 'notice', text: 'Sending…' });
+  const repeat = project([saved], undefined, 'codex');
+  assert.equal(reads, initialReads, 'unchanged background histories must not replay raw frames');
+  assert.equal(repeat.messages.length, initial.messages.length - 1);
+  assert.equal(repeat.messages[0], initial.messages[0]);
+  const changedProvider = project([saved], undefined, 'claude');
+  assert.equal(changedProvider.messages.at(-1)?.provider, 'claude');
+  const updated = mergeRun(saved, run([{ seq: 2, type: 'done', text: 'New response' }], true));
+  assert.equal(project([updated], undefined, 'claude').messages.at(-1)?.text, 'New response');
+  assert.deepEqual(project([], undefined, 'claude').messages, []);
+  const legacy = [{ id: 'legacy', role: 'user' as const, text: 'Imported prompt' }];
+  assert.equal(project([], legacy, 'claude').messages[0]?.text, 'Imported prompt');
+  assert.deepEqual(project([], [], 'claude').messages, []);
+});
 
 test('idle sends stay in chat through acceptance and startup without claiming to be running', () => {
   let current: ConversationRun = { ...run([]), submittedWhileIdle: true };

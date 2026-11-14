@@ -1512,7 +1512,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       />
                       <div className="composer-actions">
                         <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
-                        {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} />}
+                        {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton
