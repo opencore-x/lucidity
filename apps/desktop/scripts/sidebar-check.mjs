@@ -543,14 +543,20 @@ try {
   activityRecovery = { id: 'repair', problem: 'source_validation', phase: 'waiting', attempts: 1,
     updatedAt: new Date().toISOString(), nextAttemptAt: new Date(Date.now() + 15000).toISOString(), retryAfter: new Date(Date.now() + 60000).toISOString() };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
-  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Doctor')`));
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('summary will retry')`));
   assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice button'))`), false);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
-  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-notice').textContent`), /provider/);
+  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-notice').textContent`), /provider|Doctor/);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel').lastElementChild.classList.contains('activity-notice')`), true);
+  assert.ok(await evaluate(`document.querySelector('.activity-notice').getBoundingClientRect().top >= document.querySelector('.activity-topics').getBoundingClientRect().bottom`));
   const repairReads = commands.filter(command => command.action === 'overview').length;
   await new Promise(resolve => setTimeout(resolve, 3200));
   assert.ok(commands.filter(command => command.action === 'overview').length > repairReads);
   assert.ok(commands.filter(command => command.action === 'overview').every(command => !command.retry));
+  activityRecovery = { ...activityRecovery, phase: 'paused', problem: 'unknown', retryAfter: new Date(Date.now() - 1000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Couldn’t update the summary. Showing the last saved version.')`));
+  await writeFile(path.join(output, 'activity-recovery.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   activityRecovery = { ...activityRecovery, phase: 'needs_action', problem: 'provider_auth', retryAfter: new Date(Date.now() - 1000).toISOString() };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Sign in')`));
@@ -569,7 +575,7 @@ try {
   await click('.activity-notice button');
   await until(() => evaluate(`!document.querySelector('.activity-notice')`));
   assert.equal(commands.filter(command => command.action === 'overview' && command.retry).length, retries);
-  console.log('PASS: Doctor recovery retains Activity, polls without retry authorization, shows auth action and redacts transport failures.');
+  console.log('PASS: Recovery notice follows saved Activity, polls without retry authorization, shows auth action and redacts transport failures.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

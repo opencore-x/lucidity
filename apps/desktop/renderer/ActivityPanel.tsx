@@ -43,8 +43,6 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
   const busy = loading || state?.status === 'updating';
   return <section className="activity-panel" aria-label="Conversation activity">
     {!notice && busy && <div className="activity-status" role="status">{overview ? 'Updating…' : 'Creating…'}</div>}
-    {notice && <InlineNotice className="activity-notice" text={notice} actions={(error || recovery.canRetry) ? <button disabled={loading}
-      onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} />}
     {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}
     {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
@@ -59,6 +57,8 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
         })}</ul>}
       </details>)}</div>
     </>}
+    {notice && <InlineNotice className="activity-notice" text={notice} actions={(error || recovery.canRetry) ? <button disabled={loading}
+      onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} />}
   </section>;
 }
 

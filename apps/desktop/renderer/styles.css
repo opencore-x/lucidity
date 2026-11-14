@@ -366,7 +366,8 @@ kbd {
 .activity-read-more { margin-top: 4px; padding: 0; color: var(--muted); font-size: 12px; }
 .activity-read-more:hover { color: var(--text); text-decoration: underline; }
 .activity-empty { color: var(--muted); }
-.activity-notice { margin-bottom: 16px; }
+.activity-notice { margin-top: 16px; }
+.activity-notice:first-child { margin-top: 0; }
 .activity-notice .inline-notice-actions { justify-content: flex-end; }
 .activity-topics details { position: relative; padding: 0 0 24px 22px; }
 .activity-topics details:not(:last-child)::before { content: ''; position: absolute; left: 4px; top: 12px; bottom: -12px; width: 1px; background: var(--muted); opacity: .35; transform: scaleX(.5); }
