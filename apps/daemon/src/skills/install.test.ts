@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync, symlinkSync, existsSync, statSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test, type TestContext } from 'node:test';
@@ -44,6 +46,43 @@ test('repeating an interrupted partial install fills only missing files', t => {
   const before = statSync(existing!).mtimeMs;
   assert.equal(installSkills('both', root).length, 6);
   assert.equal(statSync(existing!).mtimeMs, before);
+});
+
+test('a failed write never publishes a truncated skill and retry succeeds', t => {
+  const root = fixture(t), original = fs.writeFileSync;
+  const failedWrite = t.mock.method(fs, 'writeFileSync', (...[path, data, options]: Parameters<typeof fs.writeFileSync>) => {
+    original(path, String(data).slice(0, 12), options);
+    throw Object.assign(new Error('simulated disk full'), { code: 'ENOSPC' });
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => installSkills('claude', root), /simulated disk full/);
+  } finally {
+    failedWrite.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const directory = join(root, '.claude/skills/lucidity');
+  assert.deepEqual(fs.readdirSync(directory), []);
+  assert.equal(installSkills('claude', root).length, 3);
+  assert.match(readFileSync(join(directory, 'SKILL.md'), 'utf8'), /name: lucidity/);
+});
+
+test('publishing preserves a destination created after preflight', t => {
+  const root = fixture(t), original = fs.linkSync;
+  const concurrentWrite = t.mock.method(fs, 'linkSync', (...[source, target]: Parameters<typeof fs.linkSync>) => {
+    writeFileSync(target, 'concurrent custom skill', { flag: 'wx' });
+    return original(source, target);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => installSkills('claude', root), { code: 'EEXIST' });
+  } finally {
+    concurrentWrite.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const directory = join(root, '.claude/skills/lucidity');
+  assert.deepEqual(fs.readdirSync(directory), ['SKILL.md']);
+  assert.equal(readFileSync(join(directory, 'SKILL.md'), 'utf8'), 'concurrent custom skill');
 });
 
 test('refuses new writes through a symlinked provider directory', t => {

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -41,9 +41,16 @@ export function installSkills(client = 'both', root = process.cwd(), names: read
   for (const { target, content, parents } of entries) {
     if (unchanged(target, content)) continue;
     for (const parent of parents) { checkParent(parent); mkdirSync(parent, { recursive: true }); }
-    // Exclusive creation rejects a new conflicting file. Interrupted installs
-    // can be rerun without replacements.
-    writeFileSync(target, content, { flag: 'wx' });
+    const staging = mkdtempSync(join(dirname(target), '.lucidity-skill-'));
+    try {
+      const staged = join(staging, 'content.tmp');
+      writeFileSync(staged, content, { flag: 'wx' });
+      parents.forEach(checkParent);
+      // Publish complete bytes without replacing a concurrently created file.
+      linkSync(staged, target);
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
   }
   return entries.map(({ target }) => target);
 }
