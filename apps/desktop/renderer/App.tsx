@@ -55,6 +55,7 @@ import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
 import { ComposerModel } from './ComposerModel';
+import { ComposerMcp } from './ComposerMcp';
 import { Problems, useProblems } from './Problems';
 import { IconButton, Modal } from './ui';
 import { SearchPanel } from './SearchPanel';
@@ -1483,6 +1484,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       />
                       <div className="composer-actions">
                         <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
+                        {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} />}
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton

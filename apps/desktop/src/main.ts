@@ -83,6 +83,7 @@ const rendererMethods = new Set([
   'push',
   'pullRequest',
   'providerModels',
+  'providerMcpStatus',
   'createFile',
   'createFolder',
   'renameFile',

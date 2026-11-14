@@ -19,6 +19,7 @@ let holdAcceptance = false, confirmSend;
 let holdStartup = false, startSend;
 const sent = [], attempted = [];
 const modelRequests = [], modelPreferences = new Map();
+const mcpRequests = [];
 let fileReads = 0;
 const openedLinks = [], citationReads = [];
 const fixtureFolders = [], createdFolders = [];
@@ -69,6 +70,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   };
   if (holdAcceptance) confirmSend = confirm; else confirm();
 }, async request(request) {
+  if (request.kind === 'mcp-status') return new Promise((resolve, reject) => mcpRequests.push({ request,
+    resolve: servers => resolve({ kind: 'mcp-status', provider: request.provider, servers }), reject }));
   if (request.kind === 'workspace-io') {
     if (request.command.operation.action === 'read') { citationReads.push(request.command.operation.path); return { kind: 'workspace-io', result: { path: request.command.operation.path, text: Array.from({ length: 20 }, (_, i) => `// Line ${i + 1}`).join('\n'), version: 'fixture' } }; }
     if (request.command.operation.action === 'files') { fileReads++; return { kind: 'workspace-io', result: { paths: fixtureFiles, directories: fixtureFolders, truncated: false } }; }
@@ -984,6 +987,47 @@ try {
   await evaluate(`document.querySelector('[aria-label="Dismiss message"]').click()`);
   await until(() => evaluate(`!document.querySelector('.error-toast')`));
   console.log('PASS: web and file citations route separately; quiet notices fit the sidebar and remain dismissible when it is hidden.');
+  // Discovery is on demand and remains separate from model inference.
+  assert.equal(mcpRequests.length, 0);
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent.includes('Update Lucidity')`));
+  assert.equal(mcpRequests.length, 0, 'older computers are not sent unsupported requests');
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
+  connection.view.presence.runtime.features.push('mcp-status'); workbench.reconcile();
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => mcpRequests.length === 1);
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-loading canvas').getBoundingClientRect().width`), 160);
+  assert.equal(mcpRequests[0].request.context.repoId, 'fixture/repo');
+  await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
+  assert.equal(mcpRequests.length, 1, 'refresh cannot duplicate pending discovery');
+  const mcpClip = await evaluate(`(() => {const r=document.querySelector('.composer-mcp-popover').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+  const loadingShot = await call('Page.captureScreenshot', { format: 'png', clip: mcpClip });
+  await writeFile(path.join(output, 'mcp-loading.png'), Buffer.from(loadingShot.data, 'base64'));
+  mcpRequests[0].resolve([{ name: 'Lucidity', status: 'connected', toolCount: 48 }, { name: 'Figma', status: 'needs-auth' }, { name: 'Offline server', status: 'failed' }]);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-content')?.textContent.includes('48 tools')`));
+  assert.equal(await evaluate(`document.querySelectorAll('.composer-mcp-status.connected').length`), 1);
+  const readyShot = await call('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(output, 'mcp-ready.png'), Buffer.from(readyShot.data, 'base64'));
+  await quickOpenKey('Escape', 'Escape', 27);
+  await until(() => evaluate(`!document.querySelector('.composer-mcp-popover') && document.activeElement===document.querySelector('[aria-label="MCP connections"]')`));
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => mcpRequests.length === 2);
+  await quickOpenKey('Escape', 'Escape', 27);
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => mcpRequests.length === 3);
+  mcpRequests[1].resolve([{ name: 'Stale server', status: 'connected', toolCount: 999 }]);
+  mcpRequests[2].resolve([]);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent==='No MCP servers found.'`));
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-popover').textContent.includes('Stale server')`), false);
+  await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
+  await until(() => mcpRequests.length === 4);
+  mcpRequests[3].reject(Error('Could not check MCP connections. Try again.'));
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent.includes('Could not check')`));
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
+  await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
+  console.log('PASS: MCP popover loading globe, scoped discovery, counts, statuses, refresh, errors, stale replies and dismissal.');
   console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, refresh and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));

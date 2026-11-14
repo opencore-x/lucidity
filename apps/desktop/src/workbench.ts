@@ -974,6 +974,14 @@ export class RemoteWorkbench {
         const id = this.workspaceId(worker.repoId, worker.workerId);
         if (this.activeId === id) await this.history(this.entry(id));
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
+    } else if (method === 'providerMcpStatus') {
+      if (!this.connection.view.presence?.runtime?.features.includes('mcp-status'))
+        throw new Error('Update Lucidity on your computer to view MCP connections.');
+      const provider = this.provider(entry);
+      const response = await this.request({ id: uuidv7(), kind: 'mcp-status', provider, context: this.scope(entry) });
+      if (response.kind !== 'mcp-status' || response.provider !== provider)
+        throw new Error('Could not check MCP connections for this agent. Try again.');
+      return response.servers;
     } else if (method === 'providerModels') {
       const response = await this.request({ id: uuidv7(), kind: 'models', provider: args.provider as Provider });
       if (response.kind !== 'models' || response.provider !== args.provider) throw new Error('The computer returned models for a different agent. Retry loading models.');
