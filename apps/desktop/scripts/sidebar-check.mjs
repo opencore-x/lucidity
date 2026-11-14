@@ -168,7 +168,7 @@ try {
   connection.view.localComputerId = 'fixture-computer'; publishConnection();
   await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 2`));
   assert.match(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
-  assert.match(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), /Mac miniConnectedThis device/);
+  assert.match(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), /Mac miniThis deviceConnected/);
   assert.equal(await evaluate(`(() => {const el=document.querySelector('.computer-description');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'host description fits one line');
   assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'device name, connection and local identity share a row');
   assert.match(await evaluate(`document.querySelector('.control-devices').textContent`), /iPad.*iPhone/s);

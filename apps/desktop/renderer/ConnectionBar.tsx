@@ -111,8 +111,9 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
       <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `Controlled from ${controller?.name ?? 'another device'}` : ''}</span></>}>
     <div className="computer-devices" aria-label={title} ref={deviceMenu}>
       <div className="coding-computer-card"><Monitor size={18} aria-hidden="true" /><div>
-        <div className="device-title"><strong>{hostDevice ? view.device?.name ?? hostDevice.name : computer}</strong><span>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span>
-          {hostDevice && <span>{view.connected && ownId === view.presence?.controllerId ? 'This device · In control' : 'This device'}</span>}</div>
+        <div className="device-title"><strong>{hostDevice ? view.device?.name ?? hostDevice.name : computer}</strong>
+          {hostDevice && <span>{view.connected && ownId === view.presence?.controllerId ? 'This device · In control' : 'This device'}</span>}
+          <span className={`device-connection${view.connected && view.presence?.daemonConnected ? ' connected' : ''}`}>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span></div>
         <span className="computer-description">Runs your agents and holds your repositories.</span>
       </div>{hostDevice && <button className="icon-button device-edit" aria-label="Rename this device" onClick={editName}><Pencil size={13} /></button>}</div>
       {!roster.length && <span role="status">{title}</span>}
