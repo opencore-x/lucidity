@@ -547,8 +547,10 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice button'))`), false);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
   assert.doesNotMatch(await evaluate(`document.querySelector('.activity-notice').textContent`), /provider|Doctor/);
-  assert.equal(await evaluate(`document.querySelector('.activity-panel').lastElementChild.classList.contains('activity-notice')`), true);
-  assert.ok(await evaluate(`document.querySelector('.activity-notice').getBoundingClientRect().top >= document.querySelector('.activity-topics').getBoundingClientRect().bottom`));
+  await until(() => evaluate(`Math.abs(document.querySelector('.activity-viewport').getBoundingClientRect().top - document.querySelector('.activity-file-list').getBoundingClientRect().top) < 1`));
+  const activityBounds = await evaluate(`Object.fromEntries(['.activity-notice-overlay', '.activity-panel', '.activity-viewport', '.activity-file-list'].map(selector => [selector, document.querySelector(selector).getBoundingClientRect().toJSON()]))`);
+  assert.ok(Math.abs(activityBounds['.activity-notice-overlay'].bottom - (activityBounds['.activity-file-list'].bottom - 14)) < 1,
+    `notice floats at the bottom of the Activity viewport: ${JSON.stringify(activityBounds)}`);
   const repairReads = commands.filter(command => command.action === 'overview').length;
   await new Promise(resolve => setTimeout(resolve, 3200));
   assert.ok(commands.filter(command => command.action === 'overview').length > repairReads);
@@ -557,6 +559,21 @@ try {
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Couldn’t update the summary. Showing the last saved version.')`));
   await writeFile(path.join(output, 'activity-recovery.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  const savedTopics = overview.topics;
+  overview.topics = Array.from({ length: 18 }, (_, index) => ({ ...savedTopics[0], id: `topic-${index}`, title: `Topic ${index}` }));
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelectorAll('.activity-topics details').length === 18`));
+  const overlayBottom = await evaluate(`document.querySelector('.activity-notice-overlay').getBoundingClientRect().bottom`);
+  await evaluate(`document.querySelector('.activity-content').scrollTop = document.querySelector('.activity-content').scrollHeight`);
+  assert.equal(await evaluate(`document.querySelector('.activity-notice-overlay').getBoundingClientRect().bottom`), overlayBottom, 'overlay stays fixed while topics scroll');
+  assert.ok(await evaluate(`document.querySelector('.activity-topics details:last-child').getBoundingClientRect().bottom <= document.querySelector('.activity-notice-overlay').getBoundingClientRect().top`), 'last topic can scroll clear of the overlay');
+  overview.topics = savedTopics;
+  const pausedRecovery = activityRecovery;
+  activityRecovery = undefined;
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title, 'a successful summary update clears the error even with identical saved content');
+  activityRecovery = pausedRecovery;
   activityRecovery = { ...activityRecovery, phase: 'needs_action', problem: 'provider_auth', retryAfter: new Date(Date.now() - 1000).toISOString() };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Sign in')`));

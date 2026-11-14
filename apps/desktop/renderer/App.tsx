@@ -1598,10 +1598,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                   </div>}
                 </div>
               )}
-              <div className="file-list">
+              <div className={`file-list${view === 'activity' ? ' activity-file-list' : ''}`}>
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''}</p>}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''}</p>}
-                <div hidden={view !== 'activity'} className={view === 'activity' && automaticActivity ? 'activity-reveal' : undefined}>
+                <div hidden={view !== 'activity'} className={`activity-viewport${view === 'activity' && automaticActivity ? ' activity-reveal' : ''}`}>
                   <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} />
                 </div>
                 {view === 'activity' ? null

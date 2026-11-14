@@ -41,7 +41,22 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
   const recovery = activityRecoveryView(state);
   const notice = error || recovery.notice;
   const busy = loading || state?.status === 'updating';
-  return <section className="activity-panel" aria-label="Conversation activity">
+  const panel = useRef<HTMLElement>(null);
+  const noticeOverlay = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = noticeOverlay.current;
+    if (!element) {
+      panel.current?.style.removeProperty('--activity-notice-height');
+      return;
+    }
+    const measure = () => panel.current?.style.setProperty('--activity-notice-height', `${element.getBoundingClientRect().height + 28}px`);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, [notice]);
+  return <section ref={panel} className="activity-panel" aria-label="Conversation activity">
+    <div className="activity-content">
     {!notice && busy && <div className="activity-status" role="status">{overview ? 'Updating…' : 'Creating…'}</div>}
     {!overview && !busy && !notice && <p className="activity-empty">Your conversation summary will appear after the first reply.</p>}
     {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
@@ -57,8 +72,9 @@ export function ActivityPanel({ workspace, enabled = true, onReady }: { workspac
         })}</ul>}
       </details>)}</div>
     </>}
-    {notice && <InlineNotice className="activity-notice" text={notice} actions={(error || recovery.canRetry) ? <button disabled={loading}
-      onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} />}
+    </div>
+    {notice && <div ref={noticeOverlay} className="activity-notice-overlay"><InlineNotice className="activity-notice" text={notice} actions={(error || recovery.canRetry) ? <button disabled={loading}
+      onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} /></div>}
   </section>;
 }
 
