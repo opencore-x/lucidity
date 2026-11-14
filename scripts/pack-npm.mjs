@@ -162,7 +162,7 @@ try {
   for (const name of Object.keys(versions)) {
     if (!paths.includes(`${vendorPath(name)}/dist/index.js`)) throw new Error(`Archive is missing ${name}`);
   }
-  for (const required of ['npm-shrinkwrap.json', 'bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/updateService.js', 'dist/assets/lucid-icon.png', 'dist/skills/lucidity-automations/SKILL.md', 'vendor/runtime/dist/persona/lucid.md']) {
+  for (const required of ['npm-shrinkwrap.json', 'bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/updateService.js', 'dist/assets/lucid-icon.png', 'dist/skills/install.js', 'dist/skills/lucidity/SKILL.md', 'dist/skills/lucidity-task-handoff/SKILL.md', 'dist/skills/lucidity-automations/SKILL.md', 'vendor/runtime/dist/persona/lucid.md']) {
     if (!paths.includes(required)) throw new Error(`Archive is missing ${required}`);
   }
   if (hasSpeechHelper) {
