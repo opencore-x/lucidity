@@ -42,7 +42,8 @@ test('extraction rejects invented evidence, unknown projects, filler titles and 
 });
 
 test('an explicit planning retry uses Codex even when Claude is the configured default', async () => {
-  const never: AgentExecutor = { name: 'signed-out-claude', async run() { throw new Error('Claude needs sign-in'); } };
+  let claudeCalls = 0;
+  const never: AgentExecutor = { name: 'signed-out-claude', async run() { claudeCalls++; throw new Error('Claude needs sign-in'); } };
   const calls: ExecutorRunInput[] = [];
   const codex: AgentExecutor = { name: 'codex', async run(input) {
     calls.push(input);
@@ -57,7 +58,33 @@ test('an explicit planning retry uses Codex even when Claude is the configured d
   assert.equal(calls[0]?.model, undefined);
   assert.equal(calls[0]?.resume, undefined);
   assert.equal(result.sessionId, undefined);
-  await assert.rejects(harness.ask({ user: { name: 'User' }, prompt: transcript, dayPlan: context }), /Claude needs sign-in/);
+  assert.equal(claudeCalls, 0);
+});
+
+test('tool-free planning falls back after the default provider requires sign-in', async () => {
+  const attempts: { provider: string; input: ExecutorRunInput }[] = [];
+  const planning = new ProviderRouter({
+    claude: { name: 'claude', async run(input) {
+      attempts.push({ provider: 'claude', input });
+      throw new Error('Claude needs sign-in');
+    } },
+    codex: { name: 'codex', async run(input) {
+      attempts.push({ provider: 'codex', input });
+      return { text: JSON.stringify(extraction), sessionId: 'isolated' };
+    } },
+  }, () => ({ provider: 'claude', model: 'opus' }));
+  const harness = createLucidHarness({ executor: planning, planningExecutor: planning, persona: 'Planner' });
+  const result = await harness.ask({ user: { name: 'User' }, prompt: transcript, dayPlan: context });
+  assert.deepEqual(JSON.parse(result.text), extraction);
+  assert.deepEqual(attempts.map(({ provider }) => provider), ['claude', 'codex']);
+  const [primary, fallback] = attempts;
+  assert.ok(primary && fallback);
+  assert.equal(fallback.input.noTools, true);
+  assert.equal(fallback.input.model, undefined);
+  assert.equal(fallback.input.resume, undefined);
+  assert.deepEqual(fallback.input.outputSchema, primary.input.outputSchema);
+  assert.equal(fallback.input.userPrompt, primary.input.userPrompt);
+  assert.equal(result.sessionId, undefined);
 });
 test('task matching requires complete per-action candidate references and project-scoped numbers', () => {
   const candidate = { id: '01900000-0000-7000-8000-000000000037', title: 'Test modules', projectId: project.id, projectName: project.name, taskNumber: 37 };
