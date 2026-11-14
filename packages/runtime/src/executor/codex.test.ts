@@ -484,6 +484,41 @@ test('cancel interrupts the owning turn, closes its process, and rejects late st
   );
 });
 
+test('MCP discovery uses scoped ephemeral config, paginates and never starts a turn', async () => {
+  const connection = new FakeCodex();
+  const original = connection.request.bind(connection);
+  const cursors: unknown[] = [];
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    if (method !== 'mcpServerStatus/list') return original<T>(method, params);
+    assert.equal(params.threadId, 'thread');
+    cursors.push(params.cursor);
+    return { data: params.cursor
+      ? [{ name: 'failed', runtimeStatus: 'failed', toolsError: 'secret diagnostic', tools: {} }]
+      : [{ name: 'personal', runtimeStatus: 'connected', tools: { one: {}, two: {} }, config: { secret: 'never forward' } }],
+      nextCursor: params.cursor ? null : 'next' } as T;
+  };
+  const servers = await new CodexExecutor({ connect: () => connection }).mcpStatus({ cwd: '/repo', permissionMode: 'auto' });
+  assert.deepEqual(servers, [{ name: 'personal', status: 'connected', toolCount: 2 }, { name: 'failed', status: 'failed' }]);
+  assert.deepEqual(cursors, [null, 'next']);
+  const start = connection.calls.find(call => call.method === 'thread/start')!.params;
+  assert.equal(start.ephemeral, true);
+  assert.equal(start.cwd, '/repo');
+  assert.notEqual(start.config.mcp_servers.personal.enabled, false);
+  assert.equal(connection.calls.some(call => call.method === 'turn/start'), false);
+  assert.ok(connection.closed);
+});
+
+test('MCP discovery closes the Codex transport on failure', async () => {
+  const connection = new FakeCodex();
+  const original = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    if (method === 'mcpServerStatus/list') throw new Error('Discovery failed');
+    return original<T>(method, params);
+  };
+  await assert.rejects(new CodexExecutor({ connect: () => connection }).mcpStatus(), /Discovery failed/);
+  assert.ok(connection.closed);
+});
+
 test('Codex discovery preserves recommendations across all catalog pages without starting a turn', async () => {
   const connection = new FakeCodex();
   const original = connection.request.bind(connection);

@@ -7,6 +7,7 @@ function requestContext(input: HarnessRequestInput): { operation: string; readOn
   if (input.kind === 'repos') return { operation: 'repository list', readOnly: true };
   if (input.kind === 'getConfig') return { operation: 'computer settings', readOnly: true };
   if (input.kind === 'models') return { operation: 'provider model list', readOnly: true };
+  if (input.kind === 'mcp-status') return { operation: 'MCP status', readOnly: true };
   if (input.kind === 'workspace-io') {
     const action = input.command.operation.action;
     const labels: Record<string, string> = { info: 'workspace details', files: 'file list', read: 'file preview', search: 'file search',

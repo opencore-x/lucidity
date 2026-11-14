@@ -72,6 +72,7 @@ export type ComputerFeature =
   | 'models'
   | 'usage'
   | 'commands'
+  | 'mcp-status'
   | 'steer'
   | 'permission'
   | 'progress-check'
@@ -163,6 +164,7 @@ export function computerAvailability(
       'models',
       'usage',
       'commands',
+      'mcp-status',
       'repos',
       'prs',
       'journal',
