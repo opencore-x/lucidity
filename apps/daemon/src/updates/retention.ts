@@ -57,6 +57,7 @@ export async function retainInstallations(store: InstallationStore,
   };
   const retained = (name: string, why: string[]) => report.retained.push({ name, reasons: [...new Set(why)] });
   try {
+    if (!process.getuid) throw new Error('Automatic installation cleanup requires a verified owner ACL implementation on this platform');
     await snapshot();
     if (await exists(journalPath)) journal = await readMetadata<Journal>(journalPath);
     if (journal.schema !== 1 || !Array.isArray(journal.entries) || journal.entries.length > 1000)

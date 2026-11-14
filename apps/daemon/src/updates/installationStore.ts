@@ -1,7 +1,8 @@
 import { lstat, mkdir, open, readFile, readdir, readlink, realpath, rename, rm } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DaemonLease } from '../daemonLease.js';
 
 export type InstallationKind = 'development' | 'managed';
@@ -86,6 +87,7 @@ export async function inspectTree(root: string, quarantineOriginal?: string): Pr
 export class InstallationStore {
   private lease?: DaemonLease;
   private identity?: Stats;
+  private metadataIdentity?: Stats;
   readonly metadata: string;
   constructor(readonly root: string, readonly kind: InstallationKind) {
     if (!isAbsolute(root) || resolve(root) !== root || root.includes('\0') ||
@@ -102,7 +104,7 @@ export class InstallationStore {
     this.identity = await owned(this.root, true);
     if (await realpath(this.root) !== this.root) throw new Error('Installation store must not be a link');
     await mkdir(this.metadata, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
-    await owned(this.metadata, true);
+    this.metadataIdentity = await owned(this.metadata, true);
     for (const name of ['daemon-owner.sqlite', 'daemon-owner.sqlite-journal', 'daemon-owner.sqlite-wal', 'daemon-owner.sqlite-shm']) {
       try { await owned(join(this.metadata, name), false); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
@@ -117,7 +119,9 @@ export class InstallationStore {
     const current = await owned(this.root, true);
     if (current.dev !== this.identity.dev || current.ino !== this.identity.ino || await realpath(this.root) !== this.root)
       throw new Error('Installation store changed during operation');
-    await owned(this.metadata, true);
+    const metadata = await owned(this.metadata, true);
+    if (metadata.dev !== this.metadataIdentity?.dev || metadata.ino !== this.metadataIdentity?.ino)
+      throw new Error('Installation lock directory changed during operation');
   }
 
   slot(name: string): string {
@@ -130,9 +134,27 @@ export class InstallationStore {
   async inspect(name: string): Promise<Installation> {
     await this.assertLocked();
     const path = this.slot(name), identity = await owned(path, true);
-    const allowed = this.kind === 'managed' ? ['runtime', RECEIPT] : ['node_modules', 'package.json', 'package-lock.json', RECEIPT];
-    if ((await readdir(path)).some(item => !allowed.includes(item))) throw new Error(`Unrecognized files in installation: ${name}`);
+    const names = await readdir(path);
+    const allowed = this.kind === 'managed' ? ['runtime', RECEIPT] : ['node_modules', 'package.json', 'package-lock.json', RECEIPT,
+      'installation.json', 'lucidity.tgz', 'SOURCE_REVISION'];
+    if (names.some(item => !allowed.includes(item))) throw new Error(`Unrecognized files in installation: ${name}`);
     const size = await inspectTree(path);
+    // Earlier local refreshes retained their source marker and original tarball.
+    // Adopt these exact formats only after binding them to this slot and archive.
+    if (names.includes('SOURCE_REVISION')) {
+      await owned(join(path, 'SOURCE_REVISION'), false);
+      const revision = (await readFile(join(path, 'SOURCE_REVISION'), 'utf8')).trim();
+      if (!/^[a-f0-9]{40}$/.test(revision) || !name.endsWith(`-${revision.slice(0, 8)}`)) throw new Error('Invalid legacy source marker');
+    }
+    if (names.includes('installation.json') || names.includes('lucidity.tgz')) {
+      const legacy = await readMetadata<Record<string, unknown>>(join(path, 'installation.json'));
+      const revision = legacy.commit ?? legacy.sourceCommit ?? legacy.source, digest = legacy.archiveSha256 ?? legacy.sha256;
+      if (typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision) || !name.endsWith(`-${revision.slice(0, 8)}`) ||
+          typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid legacy installation provenance');
+      const archive = join(path, 'lucidity.tgz'); await owned(archive, false);
+      const hash = createHash('sha256'); for await (const chunk of createReadStream(archive)) hash.update(chunk);
+      if (hash.digest('hex') !== digest) throw new Error('Legacy archive differs from recorded artifact');
+    }
     const packagePath = join(path, this.packageRelative());
     await owned(packagePath, true);
     const manifest = await readMetadata<{ name: string; version: string }>(join(packagePath, 'package.json'));

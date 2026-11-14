@@ -85,3 +85,20 @@ test('unrelated or tampered package identities are not cleanup candidates', () =
   await store.recordPrepared('0.9.6-dev-abc', 'not-an-artifact');
   await assert.rejects(store.inspect('0.9.6-dev-abc'), /receipt/);
 }));
+
+test('historical source markers and retained archives require matching provenance', () => fixture(async (_, store) => {
+  const { createHash } = await import('node:crypto');
+  const name = '0.9.6-dev-abcdef01'; await slot(store, name);
+  const path = store.slot(name), revision = 'abcdef01' + '0'.repeat(32);
+  await writeFile(join(path, 'SOURCE_REVISION'), revision);
+  await writeFile(join(path, 'lucidity.tgz'), 'archive');
+  await writeMetadata(join(path, 'installation.json'), { commit: revision, archiveSha256: createHash('sha256').update('archive').digest('hex') });
+  await store.inspect(name);
+  await writeFile(join(path, 'lucidity.tgz'), 'changed');
+  await assert.rejects(store.inspect(name), /differs from recorded/);
+}));
+
+test('replacing the lock directory cannot create a second maintenance owner', () => fixture(async (_, store) => {
+  await rename(store.metadata, `${store.metadata}-old`); await mkdir(store.metadata);
+  await assert.rejects(store.assertLocked(), /lock directory changed/);
+}));
