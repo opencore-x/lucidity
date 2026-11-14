@@ -319,8 +319,7 @@ async function main(): Promise<void> {
   const roomController = new AbortController();
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
-    new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
-      chatExecutor.run({ ...input, signal: roomController.signal })), { signal: roomController.signal }));
+    new WorkspaceOverviews(turnLogs.runtime));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });

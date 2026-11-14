@@ -187,13 +187,7 @@ test('manual rename preserves the worktree identity and rejects invalid or unava
 
 test('overviews use completed history, accepted corrections and the current Main revision', async () => {
   const f = fixture();
-  const prompts: string[] = [];
-  const overviews = new WorkspaceOverviews(f.store, async input => {
-    prompts.push(input.userPrompt);
-    return { text: JSON.stringify({ title: 'Main work', summary: 'Discussing the toast.', topics: [
-      { id: null, mergedFrom: [], title: 'Toast', summary: 'Keep its height.', sources: ['s0', 's1', 's2'],
-        decisions: [{ text: 'Keep the height.', sources: ['s1'] }] }] }) };
-  });
+  const overviews = new WorkspaceOverviews(f.store);
   const registry = new WorkspaceRegistry(f.store, f.repos, f.base, overviews);
   try {
     const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
@@ -205,13 +199,18 @@ test('overviews use completed history, accepted corrections and the current Main
     assert.deepEqual(history.runs?.find(run => run.requestId === request.id)?.steering,
       [{ id: 'correction', prompt: 'Keep the height', afterSeq: f.store.status(request.id).maxSeq }]);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
+    const context = registry.summaryMetadata({ action: 'summary-context', requestId: request.id }) as { revision: string; entries: Array<{ text: string }> };
+    assert.deepEqual(context.entries.map(e => e.text), ['Improve the toast', 'Keep the height']);
+    registry.summaryMetadata({ action: 'update-summary', requestId: request.id, revision: context.revision,
+      update: { title: 'Main work', summary: 'You are discussing the toast.', topics: [
+        { id: null, mergedFrom: [], title: 'Toast', summary: 'Keep its height.', sources: ['s0', 's1'],
+          decisions: [{ text: 'Keep the height.', sources: ['s1'], completionSources: [] }] }] } });
     f.store.append(request.id, { type: 'done', text: 'Spacing changed.' });
+    assert.throws(() => registry.summaryMetadata({ action: 'summary-context', requestId: request.id }), /current coding turn/);
     f.store.accept({ ...request, id: uuidv7(), workerId: uuidv7(), prompt: 'Other worktree' });
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base, new WorkspaceOverviews(f.store));
+    assert.equal(restored.overview({ repoId: 'repo' }).overviewState?.status, 'ready', 'a completed suggestion publishes after restart');
     registry.refreshOverview(request);
-    await overviews.drain();
-    assert.equal(prompts.length, 1);
-    assert.deepEqual(JSON.parse(prompts[0]!).conversation.map((e: { text: string }) => e.text),
-      ['Improve the toast', 'Keep the height', 'Spacing changed.']);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'ready');
     const summary = registry.overview({ repoId: 'repo' }).overviewState!.overview!;
     const source = summary.topics[0]!.decisionSources![0]![0]!;
@@ -234,7 +233,7 @@ test('overviews use completed history, accepted corrections and the current Main
     await registry.command({ action: 'clear-history', checkout: true, repoId: 'repo' }, 'clear');
     assert.equal((await registry.command({ action: 'overview-source', repoId: 'repo', source })).sourceResult?.status, 'unavailable');
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
-  } finally { await overviews.drain(); f.close(); }
+  } finally { f.close(); }
 });
 
 test('legacy source references resolve only while the exact imported message remains', async () => {

@@ -997,6 +997,8 @@ test('title suggestions use the current coding turn without appearing in chat or
     const events: ExecutorStreamEvent[] = [
       { type: 'tool_call', name: 'mcp__lucidity__suggest_worktree_title', phase: 'start', itemId: 'title' },
       { type: 'tool_call', name: 'mcp__lucidity__suggest_worktree_title', phase: 'end', itemId: 'title' },
+      { type: 'tool_call', name: 'mcp__lucidity__get_summary_context', phase: 'start', itemId: 'context' },
+      { type: 'tool_call', name: 'mcp__lucidity__update_summary', phase: 'end', itemId: 'summary' },
       { type: 'tool_call', name: 'Read', phase: 'start', itemId: 'read' },
       { type: 'tool_call', name: 'Read', phase: 'end', itemId: 'read' },
       { type: 'delta', text: 'Fixed.' }, { type: 'done', text: 'Fixed.', sessionId: 'session' },
@@ -1019,7 +1021,11 @@ test('title suggestions use the current coding turn without appearing in chat or
     assert.equal(frames.find(frame => frame.type === 'code_result')?.summary, 'Fixed.');
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'Main work', mode: 'in-place' }, { ...deps, allowInPlace: true });
     assert.doesNotMatch(executor.calls[1]!.userPrompt, /quietly call suggest_worktree_title/);
-    assert.equal(executor.calls[1]!.mcp!.configPath, configPath, 'Main reuses the unscoped config');
+    assert.match(executor.calls[1]!.userPrompt, /quietly call get_summary_context/);
+    const mainEnv = JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+    assert.equal(mainEnv.LUCIDITY_SUMMARY_REQUEST_ID, UUID);
+    assert.equal(mainEnv.LUCIDITY_TITLE_REQUEST_ID, '');
+    assert.equal(frames.some(frame => /get_summary_context|update_summary/.test(frame.name ?? '')), false);
     assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, undefined, 'the worker scope never mutates the base config');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });

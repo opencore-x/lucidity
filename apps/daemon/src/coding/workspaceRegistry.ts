@@ -11,7 +11,7 @@ import { archiveWorktree, archivedHead, deleteArchivedWorktree, ensureWorkspace,
 import type { CodeTurnRequest } from './runCodeTurn.js';
 import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup.js';
 import { inspectRun, continuationRequest } from './runReview.js';
-import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
+import { WorkspaceOverviews, overviewMetadataRequestSchema, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
 import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
@@ -83,10 +83,10 @@ export class WorkspaceRegistry {
         { ...creation, state: 'failed', message: 'The computer restarted during creation. Inspect the worktree before retrying setup.' });
     }
     for (const worker of workers) this.nameWorktree(worker.workerId);
-    this.overviews?.restore(scope => {
-      if (scope.workerId && this.store.get<SavedWorker>('workers', scope.workerId)?.state !== 'ready') return undefined;
-      return this.overviewHistory(scope);
-    });
+    for (const id of this.overviews?.pendingRequests() ?? []) {
+      const request = this.store.command(id);
+      if (request?.kind === 'code' && this.store.status(id).terminated) this.refreshOverview(request);
+    }
   }
 
   subscribe(listener: () => void): () => void {
@@ -333,8 +333,7 @@ export class WorkspaceRegistry {
 
   overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
     const { key, entries } = this.overviewHistory(command);
-    return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry,
-      { repoId: command.repoId!, workerId: command.workerId }) ?? { status: 'error' } };
+    return { workers: [], overviewState: this.overviews?.read(key, entries) ?? { status: 'error' } };
   }
 
   private overviewSource(command: WorkspaceCommand): WorkspaceSnapshot {
@@ -355,8 +354,38 @@ export class WorkspaceRegistry {
   refreshOverview(request: CodeTurnRequest): void {
     // Legacy single-session worktrees have no durable worker record to attach an overview to.
     if (!request.workerId && request.mode !== 'in-place') return;
-    try { this.overview(request); } catch { /* Overview failures cannot change the coding result. */ }
+    try {
+      const { key, entries } = this.overviewHistory(request);
+      const succeeded = this.store.completedText(conversationKey({ ...request, kind: 'code' }))
+        .some(run => run.id === request.id && run.outcome === 'done' && !run.queueAction);
+      this.overviews?.finish(request.id, key, entries, succeeded);
+    } catch { /* Metadata failures cannot change the coding result. */ }
     if (request.workerId) this.nameWorktree(request.workerId);
+  }
+
+  summaryMetadata(input: unknown): unknown {
+    const command = overviewMetadataRequestSchema.parse(input);
+    const request = this.store.command(command.requestId);
+    if (!this.overviews || request?.kind !== 'code' || this.store.status(request.id).terminated ||
+        (!request.workerId && request.mode !== 'in-place')) throw new Error('Summary updates require a current coding turn.');
+    if (request.workerId) {
+      const worker = this.store.get<SavedWorker>('workers', request.workerId);
+      if (!worker || worker.state !== 'ready' || worker.repoId !== request.repoId ||
+          this.pending(request.workerId) || this.archiving.has(request.workerId)) throw new Error('This worktree is unavailable.');
+    } else {
+      const checkout = this.store.get<SavedCheckout>('checkout-conversations', conversationKey(request));
+      if (checkout?.clearedThrough && request.id <= checkout.clearedThrough) throw new Error('This conversation was cleared.');
+    }
+    const { key, entries } = this.overviewHistory(request);
+    entries.push(overviewEntry({ conversationId: key, requestId: request.id, kind: 'prompt', messageId: request.id },
+      request.senderKind === 'agent' ? 'assistant' : 'user', request.prompt));
+    const corrections = this.store.get<Record<string, string>>('overview-steering', request.id) ?? {};
+    const times = this.store.get<Record<string, string>>('overview-steering-times', request.id) ?? {};
+    for (const [id, text] of Object.entries(corrections)) entries.push(overviewEntry({ conversationId: key,
+      requestId: request.id, kind: 'steering', messageId: id, ...(times[id] ? { recordedAt: times[id] } : {}) }, 'user', text));
+    return command.action === 'summary-context'
+      ? this.overviews.context(key, entries, command.offset)
+      : this.overviews.suggest(request.id, key, entries, command.revision, command.update);
   }
 
   suggestTitle(requestId: string, title: string): { saved: true } {
