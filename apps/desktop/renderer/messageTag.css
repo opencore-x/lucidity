@@ -1,7 +1,10 @@
 .message { position: relative; }
-.message-tag-action { position: absolute; right: 4px; bottom: -22px; z-index: 1; display: flex; }
-.message-tag-action > button { display: inline-flex; gap: 5px; align-items: center; padding: 3px 6px; font-size: 12px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 4px; opacity: 0; }
-.message:hover .message-tag-action > button, .message:focus-within .message-tag-action > button { opacity: 1; }
+.message-tag-action { display: flex; margin-top: 4px; }
+.message.user:has(> .message-tag-action) { padding-right: 66px; }
+.message.user > .message-tag-action { position: absolute; right: 8px; bottom: 8px; margin: 0; }
+.message > :has(+ .message-tag-action) { margin-bottom: 0; }
+.message-tag-action > button { display: inline-flex; gap: 4px; align-items: center; padding: 2px 4px; font-size: 11px; line-height: 16px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 4px; opacity: 0; pointer-events: none; }
+.message:hover .message-tag-action > button, .message:focus-within .message-tag-action > button { opacity: 1; pointer-events: auto; }
 .message-tag-action > button:hover { color: var(--text); border-color: var(--line); }
 .message-reference { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); background: transparent; border: 0; padding: 0; margin-bottom: 8px; font-size: 12px; }
 /* Match file/image attachment chips without placing source text in the draft. */
@@ -11,6 +14,6 @@
 .message-tag-error { margin-top: 5px; font-size: 12px; color: var(--muted); }
 .message-tag-error button { margin-left: 5px; }
 .message-image-thumbnail { width: 44px; height: 36px; object-fit: cover; border-radius: 3px; }
-@media (hover: none) { .message-tag-action > button { opacity: 1; } }
+@media (hover: none) { .message-tag-action > button { opacity: 1; pointer-events: auto; } }
 
 .message-reference-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; }

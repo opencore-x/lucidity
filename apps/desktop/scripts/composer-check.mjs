@@ -896,6 +896,35 @@ try {
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
+  // Hover actions stay inside their message, close to assistant text, and below the composer.
+  for (const role of ['user', 'assistant']) {
+    const selector = `.message.${role} [aria-label="Tag this message"]`;
+    await evaluate(`document.querySelector('${selector}').scrollIntoView({ block: 'center' })`);
+    const bounds = await evaluate(`(() => {
+      const button = document.querySelector('${selector}'), b = button.getBoundingClientRect(), m = button.closest('.message').getBoundingClientRect();
+      return { x: b.x, y: b.y, width: b.width, height: b.height, left: m.left, right: m.right, top: m.top, bottom: m.bottom };
+    })()`);
+    assert.ok(bounds.x >= bounds.left && bounds.x + bounds.width <= bounds.right && bounds.y >= bounds.top && bounds.y + bounds.height <= bounds.bottom, 'Tag fits inside its message');
+    assert.ok(bounds.height <= 24, 'Tag is compact');
+    if (role === 'assistant') assert.ok(bounds.x - bounds.left <= 4, 'assistant Tag stays beside the response text');
+    for (const point of [{ x: bounds.x + 3, y: bounds.y - 2 }, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }]) {
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('${selector}')).opacity`), '1', 'Tag stays visible while moving onto it');
+    }
+  }
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.message [aria-label="Tag this message"]')].at(-1);
+    const viewport = document.querySelector('.messages'), composer = document.querySelector('.composer-input').getBoundingClientRect();
+    const tag = button.getBoundingClientRect();
+    viewport.scrollTop += tag.y + tag.height / 2 - (composer.y + composer.height / 2);
+    button.focus({ preventScroll: true }); window.occludedTag = button;
+  })()`);
+  assert.equal(await evaluate(`(() => {
+    const tag = window.occludedTag.getBoundingClientRect(), x = tag.x + tag.width / 2, y = tag.y + tag.height / 2;
+    return !!document.elementFromPoint(x, y)?.closest('.composer');
+  })()`), true, 'the composer intercepts hits over an underlying visible Tag');
+  await evaluate(`window.occludedTag.blur()`);
+  console.log('PASS: compact Tag buttons remain reachable inside message hover areas; assistant tags align with text and the composer covers underlying tags.');
   // Tags are attachment chips in the existing editor, never a second composer or pasted source text.
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await mentionDraft('Explain this older message');
@@ -1005,6 +1034,16 @@ try {
   await evaluate(`document.querySelector('dialog[open] [aria-label="Close dialog"]').click()`);
   await evaluate(`document.querySelectorAll('.error-toast .notice-dismiss').forEach(button => button.click())`);
   await until(() => evaluate(`!document.querySelector('.error-toast')`));
+  await evaluate(`(() => {
+    const users = [...document.querySelectorAll('.message.user [aria-label="Tag this message"]')];
+    users.at(-1)?.focus({ preventScroll: true });
+  })()`);
+  const replyTagPoint = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.message.assistant [aria-label="Tag this message"]')].at(-1);
+    button.scrollIntoView({ block: 'center' });
+    const b = button.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  })()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...replyTagPoint });
   const tagShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'message-tag.png'), Buffer.from(tagShot.data, 'base64'));
   console.log('PASS: message tags use attachment chips in the main editor, preserve drafts/images, recover failed sends, reject commands and missing sources, and preview original images.');

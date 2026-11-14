@@ -816,6 +816,8 @@ kbd {
   background: var(--canvas);
 }
 .messages {
+  position: relative;
+  z-index: 0;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1053,6 +1055,7 @@ kbd {
 }
 .chat-dock {
   position: absolute;
+  z-index: 2;
   inset: auto 0 0;
   max-height: 100%;
   display: flex;
