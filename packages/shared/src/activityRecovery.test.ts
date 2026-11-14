@@ -18,8 +18,9 @@ test('older states remain valid and unknown causes do not become provider outage
 test('validation recovery is described accurately and requires no user retry', () => {
   for (const problem of ['response_format', 'source_validation'] as const) {
     const view = activityRecoveryView({ status: 'error', overview: {}, recovery: { ...recovery, problem } }, now);
-    assert.match(view.notice!, /Doctor/);
-    assert.match(view.notice!, /saved activity is unchanged/);
+    assert.match(view.notice!, /retry/);
+    assert.doesNotMatch(view.notice!, /Doctor/);
+    assert.match(view.notice!, /Showing the last saved version/);
     assert.doesNotMatch(view.notice!, /provider|Sign in/);
     assert.equal(view.canRetry, false);
     assert.equal(view.refreshAfter, 3000);
@@ -51,10 +52,20 @@ test('auth and allowance messages request only the appropriate action', () => {
   const limit = activityRecoveryView({ status: 'error', recovery: { ...recovery, problem: 'provider_limit', phase: 'paused' } });
   assert.match(limit.notice!, /usage limit/);
   assert.doesNotMatch(limit.notice!, /Sign in/);
-  assert.doesNotMatch(auth.notice!, /saved activity/, 'no nonexistent summary claim');
+  assert.doesNotMatch(auth.notice!, /last saved version/, 'no nonexistent summary claim');
 });
 
 test('diagnostic protocol strips arbitrary provider details', () => {
   const parsed = ActivityRecoverySchema.parse({ ...recovery, error: 'SECRET', prompt: 'SECRET', response: 'SECRET' });
   assert.doesNotMatch(JSON.stringify(parsed), /SECRET/);
+});
+
+
+test('unknown failures distinguish saved summaries from first generation without claiming a diagnosis', () => {
+  for (const detail of [undefined, { ...recovery, problem: 'unknown' as const, phase: 'paused' as const }]) {
+    const saved = activityRecoveryView({ status: 'error', overview: {}, recovery: detail }, now);
+    assert.equal(saved.notice, 'Couldn’t update the summary. Showing the last saved version.');
+    const empty = activityRecoveryView({ status: 'error', recovery: detail }, now);
+    assert.equal(empty.notice, 'Couldn’t create the summary.');
+  }
 });

@@ -119,11 +119,12 @@ const recovery = { id: 'repair', problem: 'source_validation' as const, phase: '
 const overview = { title: 'Saved Activity', summary: 'You chose a design.', updatedAt: '2026-11-13T00:00:00Z',
   topics: [{ title: 'Design', summary: 'Your choice.', decisions: [] }] };
 
-test('Doctor progress preserves the summary, hides manual retry and never authorizes inference from reads', async t => {
+test('Automatic recovery progress preserves the summary, hides manual retry and never authorizes inference from reads', async t => {
   const sheet = await setup(t);
   await sheet.finish({ status: 'error', overview, recovery });
   assert.deepEqual(sheet.result().data?.overview, overview);
-  assert.match(sheet.result().notice!, /Doctor/);
+  assert.match(sheet.result().notice!, /retry/);
+  assert.doesNotMatch(sheet.result().notice!, /Doctor/);
   assert.doesNotMatch(sheet.result().notice!, /provider/);
   assert.equal(sheet.result().retry, undefined);
   assert.equal(sheet.interval(), 3000);
@@ -139,7 +140,7 @@ test('Doctor progress preserves the summary, hides manual retry and never author
   assert.equal(sheet.requests.filter(request => request.retry).length, 0);
 });
 
-test('Doctor auth pause exposes the real next action and a single explicit retry', async t => {
+test('Recovery auth pause exposes the real next action and a single explicit retry', async t => {
   const sheet = await setup(t);
   await sheet.finish({ status: 'error', overview, recovery: { ...recovery, problem: 'provider_auth', phase: 'needs_action' } });
   assert.match(sheet.result().notice!, /Sign in/);

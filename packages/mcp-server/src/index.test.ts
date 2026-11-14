@@ -29,6 +29,7 @@ async function connect(
     recallRepoId?: string;
     worktrees?: boolean;
     titleRequestId?: string;
+    summaryRequestId?: string;
     agentSourceId?: string;
     clientName?: string;
   } = {},
@@ -63,6 +64,7 @@ async function connect(
       LUCIDITY_RECALL_REPO_ID: options.recallRepoId ?? '',
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
       LUCIDITY_TITLE_REQUEST_ID: options.titleRequestId ?? '',
+      LUCIDITY_SUMMARY_REQUEST_ID: options.summaryRequestId ?? '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
     },
     stderr: 'pipe',
@@ -106,7 +108,9 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
     assert.equal(body.sourceId, sourceId, 'source is supplied by Code wiring, never a tool argument');
     res.setHeader('Content-Type', 'application/json');
     if (body.offset === 42) { pairedKey = 'changed'; saveConfig(); }
-    res.end(JSON.stringify(body.action === 'list'
+    res.end(JSON.stringify(body.action === 'models'
+      ? { provider: body.provider, models: [{ id: 'fixture-model', label: 'Fixture', efforts: ['high'], isDefault: true }], notice: 'No agent started.' }
+      : body.action === 'list'
       ? { currentAgentId: sourceId, nextRequestId: requestId, agents: [{ id: targetId, repoId: 'repo', title: 'Main checkout', provider: 'claude' }], coverage: 'Existing Code conversations', nextOffset: 10 }
       : { requestId: body.requestId, sourceId, targetId, status: body.action === 'send' ? 'queued' : 'done',
           ...(['read', 'await'].includes(body.action) ? { reply: 'Review result', nextOffset: 12000 } : {}), notice: 'Agent statement, not verified truth.' }));
@@ -143,6 +147,32 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   }
   assert.deepEqual(bodies[1], bodies[2], 'retry keeps the same request ID and sender');
   assert.deepEqual(bodies[1].context, input.context);
+  assert.equal(Object.hasOwn(bodies[1], 'initialSettings'), false, 'old callers preserve defaults');
+  const models = tools.find(tool => tool.name === 'list_agent_models')!;
+  assert.equal(models.annotations?.readOnlyHint, true);
+  assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'list_agent_models'), false);
+  const discovered = await client.callTool({ name: 'list_agent_models', arguments: { provider: 'claude' } });
+  assert.equal(discovered.structuredContent, undefined);
+  assert.equal((discovered.content as any[]).length, 1);
+  assert.equal(JSON.parse((discovered.content as any)[0].text).models[0].id, 'fixture-model');
+  assert.deepEqual(bodies.at(-1), { action: 'models', provider: 'claude', sourceId });
+  const initialSettings = { provider: 'claude', model: 'fixture-model', effort: 'high' };
+  const explicit = { ...input, request_id: '0190bd5e-6c3f-7abc-8def-000000000002', initial_settings: initialSettings };
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await client.callTool({ name: 'send_agent_message', arguments: explicit })).isError, undefined);
+  }
+  assert.deepEqual(bodies.at(-1), bodies.at(-2));
+  assert.deepEqual(bodies.at(-1).initialSettings, initialSettings);
+  const beforeInvalid = bodies.length;
+  for (const initial_settings of [{}, { model: 'fixture-model' }, { provider: 'other' },
+    { provider: 'claude', model: '' }, { provider: 'codex', effort: '' }, { provider: 'claude', unexpected: true }]) {
+    assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...explicit, initial_settings } })).isError, true);
+  }
+  assert.equal((await client.callTool({ name: 'list_agent_models', arguments: { provider: 'other' } })).isError, true);
+  assert.equal(bodies.length, beforeInvalid, 'invalid selection never reaches the daemon');
+  assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...explicit,
+    initial_settings: { provider: 'codex' } } })).isError, undefined);
+  assert.deepEqual(bodies.at(-1).initialSettings, { provider: 'codex' }, 'omitted model and effort stay omitted');
   const read = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId } });
   const reply = JSON.parse((read.content as any)[0].text);
   assert.equal(reply.reply, 'Review result'); assert.equal(reply.requestId, requestId); assert.equal(reply.nextOffset, 12000);
@@ -946,6 +976,16 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   assert.ok(!(await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Repair billing checks' } })).isError);
   assert.deepEqual(bodies.at(-1), { action: 'suggest-title', requestId: args.request_id, title: 'Repair billing checks' });
   assert.ok((await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Two\nlines' } })).isError);
+  assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'update_summary'));
+  const summary = await connect(t, { daemonConfig: config, worktrees: true, summaryRequestId: args.request_id });
+  assert.ok(!(await summary.client.callTool({ name: 'get_summary_context', arguments: { offset: 20 } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'summary-context', offset: 20, requestId: args.request_id });
+  const update = { title: 'Delivery', summary: 'You are fixing delivery.', topics: [{ id: null, mergedFrom: [],
+    title: 'Delivery', summary: 'You chose receipts.', sources: ['s0'], decisions: [] }] };
+  assert.ok(!(await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'a'.repeat(64), update } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'update-summary', revision: 'a'.repeat(64), update, requestId: args.request_id });
+  assert.ok((await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'invalid', update } })).isError);
+
 
 });
 

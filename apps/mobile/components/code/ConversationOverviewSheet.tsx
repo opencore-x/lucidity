@@ -51,7 +51,7 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
                 <Text modifiers={[font({ size: 15 }), foregroundStyle(muted), wrap]}>{notice}</Text>
                 {onRetry ? <Button label="Try again" onPress={onRetry} modifiers={[frame({ minHeight: 44 })]} /> : null}
               </VStack> : !overview && !busy ? <Text modifiers={[font({ size: 17 }), foregroundStyle(muted), wrap]}>
-                An overview will appear after the first reply. It follows the conversation as its direction changes.
+                Your coding agent updates Activity as the conversation develops.
               </Text> : null}
               {topics.length ? <VStack alignment="leading" spacing={0}>
                 {topics.map((topic, index) => {

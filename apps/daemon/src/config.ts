@@ -150,9 +150,9 @@ const EXAMPLE = `{
   "apiKey": "luc_xxx",            // from Lucidity → Settings → API Key
   "apiUrl": "http://localhost:3001",
   "briefingTime": "08:00",
-  "chatModel": "haiku",           // optional; model for Ask Lucid + voice (default haiku, tuned for speed)
+  "chatModel": "default",         // optional; provider default for Ask Lucid + voice
   "chatEffort": "low",            // optional; low | medium | high | xhigh | max (default low)
-  "codeModel": "opus",            // optional; model for repo coding + briefings (default opus)
+  "codeModel": "default",         // optional; provider default for coding + briefings; Activity follows the coding conversation
   "codeEffort": "high",           // optional; low | medium | high | xhigh | max (default high)
   "timezone": "Asia/Kolkata",     // optional; IANA name
   "delivery": "macos",            // optional; "macos" | "stdout"

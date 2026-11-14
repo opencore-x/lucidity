@@ -324,8 +324,7 @@ async function main(): Promise<void> {
   const roomController = new AbortController();
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
-    new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
-      chatExecutor.run({ ...input, signal: roomController.signal })), { signal: roomController.signal }));
+    new WorkspaceOverviews(turnLogs.runtime));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
   const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
     store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
@@ -494,10 +493,17 @@ async function main(): Promise<void> {
     account: () => recall.binding(),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
-    executionSettings: target => {
-      const request = { ...target, id: '', prompt: '' };
+    models: async provider => {
+      const models = await providers[provider].models();
+      const health = providers[provider].health();
+      if (health.auth === 'login_required' || health.allowance === 'exhausted')
+        throw new Error(`The ${provider} provider is unavailable. Check its sign-in and usage allowance.`);
+      return models;
+    },
+    executionSettings: (target, initial) => {
+      const request = { ...target, id: '', prompt: '', provider: initial?.provider };
       const resume = workspaces.resume(request);
-      return executor.executionSettings({ userPrompt: '', resume,
+      return executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
         modelPreferences: workspaces.modelPreferences({ ...request, resume }, config.codeProvider ?? 'claude') });
     },
   });
@@ -560,7 +566,8 @@ async function main(): Promise<void> {
     recallService: recall,
     recall: query => recallContext(recall, query),
     admission,
-    updateReadiness: { version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+    updateReadiness: { managed: !!managed,
+      version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
       changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
     videos,
     files,
@@ -606,8 +613,9 @@ async function main(): Promise<void> {
     progressChecks,
     codeHandler:
       config.repos.length || config.repoRoots.length
-        ? (request, ctx) => {
-            agents.validate({ ...request, kind: 'code' });
+        ? async (request, ctx) => {
+            const initial = await agents.prepareExecution({ ...request, kind: 'code' });
+            if (initial) workspaces.initializeAgentSettings(request, initial);
             return runCodeTurn(request, {
               agentSourceId: () => agents.sourceFor(request),
               onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
@@ -617,6 +625,7 @@ async function main(): Promise<void> {
               uploadedFileContext: ids => files.context(ids),
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
+              replyContext: request => workspaces.replyContext(request),
               recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
               repos: listAllowlist(config),
               executor,

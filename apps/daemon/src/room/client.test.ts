@@ -1482,3 +1482,12 @@ test('file chunks return correlated receipts without executing a chat turn', asy
   assert.equal(commands.length, 1);
   assert.deepEqual(sent[0], { kind: 'file-upload', requestId: rid(1601), receipt: { fileId: rid(1600), offset: 3, ready: false } });
 });
+
+test('reply metadata survives wire validation and dispatch to the coding handler', async () => {
+  const { deps } = harness();
+  const replyTo = { version: 1, conversationId: 'conversation', messageId: rid(1), requestId: rid(1), kind: 'reply', revision: 'a'.repeat(64) };
+  const seen: unknown[] = [];
+  deps.codeHandler = async req => { seen.push(req.replyTo); };
+  await dispatchRequest(JSON.stringify({ id: rid(901), kind: 'code', repoId: 'r', mode: 'in-place', prompt: 'Explain that', replyTo }), deps);
+  assert.deepEqual(seen, [replyTo]);
+});

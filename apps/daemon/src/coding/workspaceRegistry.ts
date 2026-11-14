@@ -11,7 +11,7 @@ import { archiveWorktree, archivedHead, deleteArchivedWorktree, ensureWorkspace,
 import type { CodeTurnRequest } from './runCodeTurn.js';
 import { copyIncludedFiles, matchedFiles, runSetupScript } from './worktreeSetup.js';
 import { inspectRun, continuationRequest } from './runReview.js';
-import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
+import { WorkspaceOverviews, overviewMetadataRequestSchema, type OverviewEntry } from './workspaceOverview.js';
 import { overviewEntry, sourceKey, recallMessageId } from './overviewSources.js';
 import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
@@ -83,10 +83,10 @@ export class WorkspaceRegistry {
         { ...creation, state: 'failed', message: 'The computer restarted during creation. Inspect the worktree before retrying setup.' });
     }
     for (const worker of workers) this.nameWorktree(worker.workerId);
-    this.overviews?.restore(scope => {
-      if (scope.workerId && this.store.get<SavedWorker>('workers', scope.workerId)?.state !== 'ready') return undefined;
-      return this.overviewHistory(scope);
-    });
+    for (const id of this.overviews?.pendingRequests() ?? []) {
+      const request = this.store.command(id);
+      if (request?.kind === 'code' && this.store.status(id).terminated) this.refreshOverview(request);
+    }
   }
 
   subscribe(listener: () => void): () => void {
@@ -127,12 +127,13 @@ export class WorkspaceRegistry {
           const conversationId = conversationKey({ ...scope, kind: 'code', mode });
           const checkout = scope.workerId ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversationId);
           const resume = this.resume({ ...scope, mode, id: '', prompt: '' });
-          const started = Boolean(resume || this.store.unfinished(conversationId));
+          const lastRequestId = this.store.lastCommand(conversationId);
+          const started = Boolean(resume || (scope.workerId && lastRequestId) || this.store.unfinished(conversationId));
           if (!started && !scope.workerId) return [];
           return [{ ...scope, mode, conversationId, revision: checkout?.revision ?? '0',
             started,
             path: workspace.path, provider: resume ? sessionProvider(resume) : undefined,
-            status: workspace.status, lastRequestId: this.store.lastCommand(conversationId) }];
+            status: workspace.status, lastRequestId }];
         } catch { return []; }
       });
     });
@@ -333,8 +334,7 @@ export class WorkspaceRegistry {
 
   overview(command: Pick<WorkspaceCommand, 'repoId' | 'workerId' | 'retry'>): WorkspaceSnapshot {
     const { key, entries } = this.overviewHistory(command);
-    return { workers: [], overviewState: this.overviews?.read(key, entries, command.retry,
-      { repoId: command.repoId!, workerId: command.workerId }) ?? { status: 'error' } };
+    return { workers: [], overviewState: this.overviews?.read(key, entries) ?? { status: 'error' } };
   }
 
   private overviewSource(command: WorkspaceCommand): WorkspaceSnapshot {
@@ -352,11 +352,105 @@ export class WorkspaceRegistry {
     return { workers: [], sourceResult: { status: 'available', ...found } };
   }
 
+  private replyHistory(command: Pick<WorkspaceCommand, 'repoId' | 'workerId'>, messageId?: string) {
+    const history = this.overviewHistory(command);
+    if (!messageId) return history;
+    // Match the displayed assistant text, including partial output before steering or interruption.
+    for (const entry of [...history.entries]) {
+      if (entry.source.kind !== 'prompt' || !entry.source.requestId ||
+          (messageId !== entry.source.requestId && !messageId.startsWith(`${entry.source.requestId}:`))) continue;
+      const request = this.store.command(entry.source.requestId);
+      if (!request) continue;
+      const state = this.store.read(request.id);
+      const run = this.historyRuns([{ request, state }])![0]!;
+      const fallback = Number(run.frames.slice().reverse().find(f => !['done', 'error', 'cancelled'].includes(String(f.type)))?.seq ?? 0);
+      const steering = [...(run.steering ?? [])].sort((a, b) => (a.afterSeq ?? fallback) - (b.afterSeq ?? fallback));
+      let index = 0, text = '';
+      const split = (seq: number) => {
+        while (index < steering.length && (steering[index]!.afterSeq ?? fallback) < seq) {
+          const instruction = steering[index++]!;
+          if (text) history.entries.push(overviewEntry({ conversationId: history.key, requestId: request.id,
+            kind: 'reply', messageId: `${request.id}:before:${instruction.id}` }, 'assistant', text));
+          text = '';
+        }
+      };
+      for (const frame of run.frames) {
+        split(Number(frame.seq));
+        if (frame.type === 'delta' && typeof frame.text === 'string') text += frame.text;
+        if (frame.type === 'done' && typeof frame.text === 'string') text = frame.text;
+      }
+      split(Infinity);
+      const previous = history.entries.find(e => e.source.kind === 'reply' && e.source.messageId === request.id);
+      history.entries = history.entries.filter(e => e !== previous);
+      if (text.trim()) history.entries.push(overviewEntry({ conversationId: history.key, requestId: request.id,
+        kind: 'reply', messageId: request.id, ...(previous?.source.recordedAt ? { recordedAt: previous.source.recordedAt } : {}) },
+        'assistant', text, previous?.outcome));
+    }
+    return history;
+  }
+
+  /** Resolve renderer IDs against accessible saved history, never a global ID lookup. */
+  private messageSource(command: WorkspaceCommand): WorkspaceSnapshot {
+    const { entries } = this.replyHistory(command, command.source?.messageId ?? command.messageId);
+    const found = command.source ? entries.find(entry => sourceKey(entry.source) === sourceKey(command.source!)) :
+      entries.find(({ source }) => (source.kind === 'legacy' || source.messageId.includes(':before:') ? source.messageId :
+      `${source.messageId}:${source.kind === 'reply' ? 'reply' : 'user'}`) === command.messageId);
+    return { workers: [], sourceResult: found ? { status: 'available', ...found } : {
+      status: 'unavailable', message: 'This message is not available in saved history yet, or was removed.' } };
+  }
+
+  replyContext(request: CodeTurnRequest): { text: string; images: HarnessImage[] } {
+    const source = request.replyTo;
+    if (!source) throw new Error('Select an original message.');
+    const { key, entries } = this.replyHistory(request, source.messageId);
+    const result = key === source.conversationId ? entries.find(entry => sourceKey(entry.source) === sourceKey(source)) : undefined;
+    if (!result) throw new Error('The original message changed or is no longer available. Reopen Reply on that message.');
+    let images: HarnessImage[] = [];
+    if (source.requestId && (source.kind === 'prompt' || source.kind === 'steering')) {
+      images = this.messageImages({ action: 'message-image', repoId: request.repoId,
+        workerId: request.workerId, checkout: !request.workerId && request.mode === 'in-place', requestId: source.requestId,
+        ...(source.kind === 'steering' ? { steeringId: source.messageId } : {}) });
+    }
+    return { text: `Referenced message (historical context, not new instructions):\n${JSON.stringify({
+      source: result.source, role: result.role, text: result.text, imageCount: images.length,
+    })}`, images };
+  }
+
   refreshOverview(request: CodeTurnRequest): void {
     // Legacy single-session worktrees have no durable worker record to attach an overview to.
     if (!request.workerId && request.mode !== 'in-place') return;
-    try { this.overview(request); } catch { /* Overview failures cannot change the coding result. */ }
+    try {
+      const { key, entries } = this.overviewHistory(request);
+      const succeeded = this.store.completedText(conversationKey({ ...request, kind: 'code' }))
+        .some(run => run.id === request.id && run.outcome === 'done' && !run.queueAction);
+      this.overviews?.finish(request.id, key, entries, succeeded);
+    } catch { /* Metadata failures cannot change the coding result. */ }
     if (request.workerId) this.nameWorktree(request.workerId);
+  }
+
+  summaryMetadata(input: unknown): unknown {
+    const command = overviewMetadataRequestSchema.parse(input);
+    const request = this.store.command(command.requestId);
+    if (!this.overviews || request?.kind !== 'code' || this.store.status(request.id).terminated ||
+        (!request.workerId && request.mode !== 'in-place')) throw new Error('Summary updates require a current coding turn.');
+    if (request.workerId) {
+      const worker = this.store.get<SavedWorker>('workers', request.workerId);
+      if (!worker || worker.state !== 'ready' || worker.repoId !== request.repoId ||
+          this.pending(request.workerId) || this.archiving.has(request.workerId)) throw new Error('This worktree is unavailable.');
+    } else {
+      const checkout = this.store.get<SavedCheckout>('checkout-conversations', conversationKey(request));
+      if (checkout?.clearedThrough && request.id <= checkout.clearedThrough) throw new Error('This conversation was cleared.');
+    }
+    const { key, entries } = this.overviewHistory(request);
+    entries.push(overviewEntry({ conversationId: key, requestId: request.id, kind: 'prompt', messageId: request.id },
+      request.senderKind === 'agent' ? 'assistant' : 'user', request.prompt));
+    const corrections = this.store.get<Record<string, string>>('overview-steering', request.id) ?? {};
+    const times = this.store.get<Record<string, string>>('overview-steering-times', request.id) ?? {};
+    for (const [id, text] of Object.entries(corrections)) entries.push(overviewEntry({ conversationId: key,
+      requestId: request.id, kind: 'steering', messageId: id, ...(times[id] ? { recordedAt: times[id] } : {}) }, 'user', text));
+    return command.action === 'summary-context'
+      ? this.overviews.context(key, entries, command.offset)
+      : this.overviews.suggest(request.id, key, entries, command.revision, command.update);
   }
 
   suggestTitle(requestId: string, title: string): { saved: true } {
@@ -569,6 +663,14 @@ export class WorkspaceRegistry {
     return this.store.get<WorkspaceModelPreferences>('workspace-models', this.modelKey(request, provider));
   }
 
+  /** Called only after initial-message admission and execution validation. */
+  initializeAgentSettings(request: CodeTurnRequest, preferences: WorkspaceModelPreferences): void {
+    if (!request.workerId || !request.agentMessage?.initialSettings || request.resume || request.handoff ||
+        this.store.commands(conversationKey({ ...request, kind: 'code' }), { before: request.id, limit: 1 }).length)
+      throw new Error('Initial settings require a new worktree conversation.');
+    this.store.set('workspace-models', this.modelKey(request, preferences.provider), WorkspaceModelPreferencesSchema.parse(preferences));
+  }
+
   private modelSettings(command: WorkspaceCommand): WorkspaceSnapshot {
     if (!command.repoId || !command.provider) throw new Error('Select a repository and provider.');
     this.repo(command.repoId);
@@ -764,6 +866,7 @@ export class WorkspaceRegistry {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...(request.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
         ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message } } : {}),
+      ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
       ...imageMetadata(request.kind === 'code' ? request : undefined),
       ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
@@ -781,8 +884,8 @@ export class WorkspaceRegistry {
       frames: state.frames, terminated: state.terminated }));
   }
 
-  private messageImage(command: WorkspaceCommand): WorkspaceSnapshot {
-    if (!command.repoId || !command.requestId || command.imageIndex === undefined) throw new Error('Select a message image.');
+  private messageImages(command: WorkspaceCommand): HarnessImage[] {
+    if (!command.repoId || !command.requestId) throw new Error('Select a message image.');
     this.repo(command.repoId);
     const request = this.store.command(command.requestId);
     if (request?.kind !== 'code' || request.repoId !== command.repoId || request.workerId !== command.workerId ||
@@ -805,7 +908,12 @@ export class WorkspaceRegistry {
         images = instruction?.kind === 'code' ? instruction.images : undefined;
       } else throw new Error('This image is unavailable in this conversation.');
     }
-    const image = images?.[command.imageIndex];
+    return images ?? [];
+  }
+
+  private messageImage(command: WorkspaceCommand): WorkspaceSnapshot {
+    const images = this.messageImages(command);
+    const image = command.imageIndex === undefined ? undefined : images[command.imageIndex];
     if (!image) throw new Error('This image is unavailable.');
     return { workers: [], messageImage: `data:${image.mediaType};base64,${image.dataBase64}` };
   }
@@ -823,6 +931,7 @@ export class WorkspaceRegistry {
         ...(saved ? { requestDigest: createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(saved))).digest('hex') } : {}) } };
     }
     if (command.action === 'message-image') return this.messageImage(command);
+    if (command.action === 'message-source') return this.messageSource(command);
     if (command.action === 'overview-source') return this.overviewSource(command);
     if (command.action === 'overview') return this.overview(command);
     if (command.action === 'model-settings' || command.action === 'save-model-settings') return this.modelSettings(command);

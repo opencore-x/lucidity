@@ -39,16 +39,23 @@ function fixture(t: TestContext) {
   let account = 'owner', allowInPlace = true;
   let settings = { provider: 'claude' as const, model: 'opus', effort: 'high',
     provenance: { provider: 'role-default', model: 'role-default', effort: 'role-default' } };
+  let catalog = [{ id: 'opus', label: 'Opus', efforts: ['high', 'max'], isDefault: true },
+    { id: 'gpt-fixture', label: 'Codex fixture', efforts: ['high', 'low'], isDefault: false }];
+  let discover = async () => catalog;
   const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
   let queue: DurableTurnQueue;
   const service = new AgentMessages({ store: logs.runtime, workspaces: registry, account: () => recall.binding(),
-    executionSettings: () => settings,
+    executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
+      model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
+    models: () => discover(),
     allowInPlace: () => allowInPlace, enqueue: request => queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>) });
   const start = () => {
     queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission,
       sendRaw: () => {}, execute: async request => {
         assert.equal(request.kind, 'code');
-        service.validate(request as CodeRequest); calls.push(request as CodeRequest);
+        const initial = await service.prepareExecution(request as CodeRequest);
+        if (initial) registry.initializeAgentSettings(request as CodeRequest, initial);
+        calls.push(request as CodeRequest);
         logs.append(request.id, { type: 'done', text: 'review '.repeat(2500), sessionId: 'claude-session' });
       } });
     queues.push(queue); return queue;
@@ -58,6 +65,8 @@ function fixture(t: TestContext) {
   const ids = repos.map(repo => service.sourceFor({ repoId: repo.id, mode: 'in-place' })!);
   const send = { action: 'send', sourceId: ids[0]!, targetId: ids[1]!, requestId: uuidv7(), message: 'Review the committed change.' };
   return { service, registry, logs, ids, send, calls, requests, repos, admission, start, root,
+    setCatalog: (value: typeof catalog) => { catalog = value; },
+    setDiscovery: (value: typeof discover) => { discover = value; },
     setModel: (model: string) => { settings = { ...settings, model }; },
     stop: () => queue.stop(), setAccount: (value: string) => { account = value; },
     disableInPlace: () => { allowInPlace = false; } };
@@ -67,6 +76,98 @@ async function until(check: () => boolean) {
   for (let i = 0; i < 100 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(check());
 }
+
+function freshTarget(f: ReturnType<typeof fixture>) {
+  const workerId = uuidv7(), conversationId = JSON.stringify(['code', 'one/app', workerId]);
+  f.logs.runtime.set('workers', workerId, { workerId, workspaceId: workerId, repoId: 'one/app', conversationId,
+    title: 'New agent', state: 'ready', path: f.repos[0]!.path, branch: 'dev',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  return { workerId, conversationId, targetId: f.service.sourceFor({ repoId: 'one/app', workerId })! };
+}
+
+test('explicit first-turn settings persist across queue restart and exact retries without inventing runtime confirmation', async t => {
+  const f = fixture(t), target = freshTarget(f);
+  await f.admission.pause();
+  const initialSettings = { provider: 'claude', model: 'opus', effort: 'max' };
+  const send = { ...f.send, targetId: target.targetId, initialSettings };
+  const [first, retry] = await Promise.all([f.service.command(send), f.service.command(send)]) as any[];
+  assert.deepEqual(first, retry);
+  assert.deepEqual(first.execution.requested, { policy: 'explicit-new-conversation', overrides: initialSettings });
+  assert.equal(first.dispatch.resolved.effort, 'max');
+  assert.deepEqual(first.execution.attempts, []);
+  f.setModel('changed-default');
+  assert.deepEqual(await f.service.command(send), first);
+  await assert.rejects(f.service.command({ ...send, initialSettings: { ...initialSettings, effort: 'high' } }), /already belongs/);
+  await assert.rejects(f.service.command({ ...send, initialSettings: undefined }), /already belongs/);
+  f.stop(); f.start(); f.admission.resume();
+  await until(() => f.logs.read(send.requestId).terminated);
+  assert.equal(f.calls.length, 1);
+  const request = f.calls[0]!;
+  assert.equal(request.provider, 'claude'); assert.equal(request.resume, undefined);
+  assert.deepEqual(f.registry.modelPreferences(request, 'codex'), initialSettings);
+  const restarted = new WorkspaceRegistry(f.logs.runtime, () => f.repos);
+  assert.deepEqual(restarted.modelPreferences({ ...request, agentMessage: undefined }, 'codex'), initialSettings);
+  assert.equal((await f.service.command(send) as any).status, 'done');
+  await assert.rejects(f.service.command({ ...send, requestId: uuidv7() }), /new worktree/);
+});
+
+test('catalog reads start no work and unsupported settings never enter the queue', async t => {
+  const f = fixture(t), { targetId } = freshTarget(f);
+  const result = await f.service.command({ action: 'models', sourceId: f.ids[0], provider: 'codex' }) as any;
+  assert.equal(result.models[1].id, 'gpt-fixture'); assert.equal(f.calls.length, 0);
+  for (const initialSettings of [{ provider: 'other' }, { provider: 'claude', model: 'unknown' },
+    { provider: 'codex', model: 'gpt-fixture', effort: 'max' }, { model: 'opus' },
+    { provider: 'claude', surprise: true }, { provider: 'claude', effort: '' }]) {
+    const send = { ...f.send, targetId, requestId: uuidv7(), initialSettings };
+    await assert.rejects(f.service.command(send));
+    assert.equal(f.logs.runtime.command(send.requestId), undefined);
+  }
+  f.setDiscovery(async () => { throw new Error('Provider sign-in unavailable'); });
+  await assert.rejects(f.service.command({ ...f.send, targetId, initialSettings: { provider: 'claude' } }), /unavailable/);
+  assert.equal(f.calls.length, 0);
+});
+
+test('provider-only selection resolves defaults and a changed catalog fails execution without switching provider', async t => {
+  const f = fixture(t), { targetId } = freshTarget(f);
+  await f.admission.pause();
+  const send = { ...f.send, targetId, initialSettings: { provider: 'codex' } };
+  const receipt = await f.service.command(send) as any;
+  assert.equal(receipt.dispatch.resolved.provider, 'codex');
+  assert.equal(receipt.dispatch.resolved.model, 'gpt-fixture');
+  f.setCatalog([]); f.admission.resume();
+  await until(() => f.logs.read(send.requestId).terminated);
+  assert.equal(f.calls.length, 0);
+  const failed = await f.service.command(send) as any;
+  assert.equal(failed.status, 'error'); assert.match(failed.error, /unavailable/);
+  // A failed turn without a provider session is still an existing conversation.
+  const list = await f.service.command({ action: 'list', sourceId: f.ids[0] }) as any;
+  assert.equal(list.agents.find((a: any) => a.id === targetId).started, true);
+  await assert.rejects(f.service.command({ ...send, requestId: uuidv7() }), /new worktree/);
+});
+
+test('concurrent first-message settings cannot silently change another admitted conversation', async t => {
+  const f = fixture(t), { targetId } = freshTarget(f);
+  await f.admission.pause();
+  const send = { ...f.send, targetId, initialSettings: { provider: 'claude', model: 'opus' } };
+  const results = await Promise.allSettled([f.service.command(send), f.service.command({ ...send,
+    requestId: uuidv7(), initialSettings: { provider: 'codex', model: 'gpt-fixture' } })]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+  assert.equal(f.calls.length, 0);
+});
+
+test('a human starting during discovery prevents an initial override, while existing messages keep defaults', async t => {
+  const f = fixture(t), target = freshTarget(f);
+  await f.admission.pause();
+  f.setDiscovery(async () => {
+    f.logs.runtime.accept(HarnessRequestSchema.parse({ ...f.requests[0], id: uuidv7(), workerId: target.workerId, mode: 'worktree' }));
+    return [{ id: 'opus', label: 'Opus', efforts: ['high'], isDefault: true }];
+  });
+  await assert.rejects(f.service.command({ ...f.send, targetId: target.targetId, initialSettings: { provider: 'claude' } }), /new worktree/);
+  await assert.rejects(f.service.command({ ...f.send, initialSettings: { provider: 'claude' } }), /new worktree/);
+  const normal = await f.service.command(f.send) as any;
+  assert.deepEqual(normal.execution.requested, { policy: 'conversation-and-coding-defaults', overrides: null });
+});
 
 test('discovery uses existing conversations, exact IDs and bounded pages', async t => {
   const f = fixture(t);

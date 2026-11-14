@@ -19,23 +19,24 @@ export function activityRecoveryView(state?: { status: string; overview?: unknow
 } {
   const recovery = state?.recovery;
   if (state?.status === 'ready' || state?.status === 'empty' || !state) return { canRetry: false, refreshAfter: false };
+  const failed = state.overview ? 'Couldn’t update the summary.' : 'Couldn’t create the summary.';
+  const kept = state.overview ? ' Showing the last saved version.' : '';
   if (!recovery) return state.status === 'error'
-    ? { notice: 'The summary could not be updated. Its cause is unavailable.', canRetry: true, refreshAfter: false }
+    ? { notice: failed + kept, canRetry: true, refreshAfter: false }
     : { canRetry: false, refreshAfter: 3000 };
-  const kept = state.overview ? ' Your saved activity is unchanged.' : '';
   if (recovery.phase === 'waiting' || recovery.phase === 'retrying') {
-    const notice = recovery.phase === 'retrying' ? 'Doctor is retrying the summary.'
-      : recovery.problem === 'provider_unavailable' ? 'Doctor will retry after a provider connection problem.'
-      : 'Doctor will retry the summary shortly.';
+    const notice = recovery.phase === 'retrying' ? 'Automatically retrying the summary.'
+      : recovery.problem === 'provider_unavailable' ? 'The summary will retry after a provider connection problem.'
+      : 'The summary will retry shortly.';
     return { notice: notice + kept, canRetry: false, refreshAfter: 3000 };
   }
   const notice = recovery.problem === 'provider_auth' ? 'Sign in to your AI provider on your computer, then try again.'
     : recovery.problem === 'provider_limit' ? 'Summary updates are paused because the AI provider’s usage limit was reached.'
-    : recovery.problem === 'response_format' || recovery.problem === 'source_validation' ? 'Doctor could not validate the updated summary. Updates are paused.'
-    : recovery.problem === 'provider_unavailable' ? 'The AI provider is still unavailable. Doctor has paused retries.'
-    : recovery.problem === 'history_changed' ? 'The conversation changed during recovery. Doctor has paused the summary update.'
-    : recovery.problem === 'interrupted' ? 'Summary recovery was interrupted. Doctor has paused retries.'
-    : 'Doctor could not identify the summary problem. Updates are paused.';
+    : recovery.problem === 'response_format' || recovery.problem === 'source_validation' ? 'The new summary could not be validated. Updates are paused.'
+    : recovery.problem === 'provider_unavailable' ? 'The AI provider is still unavailable. Summary retries are paused.'
+    : recovery.problem === 'history_changed' ? 'The conversation changed during recovery. Summary updates are paused.'
+    : recovery.problem === 'interrupted' ? 'Summary recovery was interrupted. Retries are paused.'
+    : failed;
   const wait = Math.max(0, Date.parse(recovery.retryAfter) - now);
   return { notice: notice + kept, canRetry: wait === 0, refreshAfter: wait || false };
 }

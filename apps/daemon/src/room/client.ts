@@ -105,6 +105,7 @@ export type CodeHandler = (
   req: {
     senderKind?: 'human' | 'agent';
     agentMessage?: import('@lucidity/shared').AgentMessage;
+    replyTo?: import('@lucidity/shared').ConversationSource;
     recoveryOf?: string;
     id: string;
     repoId: string;
@@ -918,6 +919,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
+            ...(req.replyTo ? { replyTo: req.replyTo } : {}),
             ...(deps.turnQueue?.pendingAfter(req.id) !== undefined ? { queuedFollowUps: deps.turnQueue.pendingAfter(req.id) } : {}),
             images: req.images,
             ...(req.files?.length ? { files: req.files } : {}),
@@ -966,7 +968,12 @@ export interface RoomClientOptions {
   memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
-  updateReadiness?: { version: string; changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }) => void };
+  updateReadiness?: {
+    /** Development refreshes probe readiness without managed client admission. */
+    managed: boolean;
+    version: string;
+    changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }) => void;
+  };
   admission?: WorkAdmission;
   videos?: VideoStore;
   files?: FileStore;

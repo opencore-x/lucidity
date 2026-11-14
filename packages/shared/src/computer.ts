@@ -2,6 +2,16 @@ import { z } from 'zod';
 
 /** Additive v1 contract. Feature names, not app release numbers, gate operations. */
 export const COMPUTER_PROTOCOL = 1;
+export const ControlDeviceProfileSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  kind: z.enum(['phone', 'tablet', 'desktop']),
+});
+export type ControlDeviceProfile = z.infer<typeof ControlDeviceProfileSchema>;
+export const ControlDeviceSchema = ControlDeviceProfileSchema.extend({
+  id: z.string().min(1).max(128),
+  connected: z.boolean(),
+});
+export type ControlDevice = z.infer<typeof ControlDeviceSchema>;
 export const ComputerSchema = z.object({
   id: z.string().min(1).max(128),
   name: z.string().min(1).max(120),
@@ -47,6 +57,9 @@ export const ComputerPresenceSchema = z.object({
   // Undefined means an older relay or failed lookup; null means verified never paired.
   computer: ComputerSchema.nullable().optional(),
   runtime: ComputerRuntimeSchema.nullable().optional(),
+  deviceId: z.string().max(128).optional(),
+  controllerId: z.string().max(128).nullable().optional(),
+  devices: z.array(ControlDeviceSchema).max(32).optional(),
 });
 export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =

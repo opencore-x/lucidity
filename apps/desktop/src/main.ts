@@ -265,6 +265,7 @@ app.whenReady().then(async () => {
       if (method === 'signIn') return connection.signIn();
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
+      if (method === 'renameDevice') return connection.renameDevice((input as { name: string })?.name);
       if (method === 'chooseRepository') return openRepository();
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);

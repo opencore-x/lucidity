@@ -23,6 +23,28 @@ const delta = (rid: string, text: string, seq: number) => JSON.stringify({ type:
 const done = (rid: string, text: string, seq: number) => JSON.stringify({ type: 'done', requestId: rid, text, seq });
 const parse = (d: string | ArrayBuffer | Uint8Array) => JSON.parse(d as string) as Record<string, unknown>;
 
+test('control device names follow verified ownership, reconnects and account isolation', () => {
+  const reg = new RoomRegistry();
+  const mac = fakeSocket(), phone = fakeSocket(), reconnected = fakeSocket(), other = fakeSocket();
+  reg.join('user', 'daemon', fakeSocket());
+  reg.join('user', 'phone', mac, { deviceId: 'mac', profile: { name: 'Mac mini', kind: 'desktop' } });
+  reg.join('user', 'phone', phone, { deviceId: 'phone', observe: true, profile: { name: 'iPhone', kind: 'phone' } });
+  assert.equal(reg.controlPresence('user', phone).controllerId, 'mac');
+  reg.identify('user', other, { name: 'Forged', kind: 'tablet' });
+  assert.equal(reg.controlPresence('user', phone).devices.length, 2);
+  reg.identify('user', phone, { name: 'Work iPhone', kind: 'phone' });
+  reg.leave('user', 'phone', phone);
+  assert.equal(reg.controlPresence('user', mac).devices.find(d => d.id === 'phone')?.connected, false);
+  reg.join('user', 'phone', reconnected, { deviceId: 'phone', observe: true, takeover: true });
+  const state = reg.controlPresence('user', reconnected);
+  assert.equal(state.controllerId, 'phone');
+  assert.equal(state.deviceId, 'phone');
+  assert.deepEqual(state.devices.find(d => d.id === 'phone'), { id: 'phone', name: 'Work iPhone', kind: 'phone', connected: true });
+  assert.deepEqual(reg.controlPresence('other', other).devices, []);
+  reg.forgetAccount('user');
+  assert.deepEqual(reg.controlPresence('user', reconnected).devices, []);
+});
+
 test('account deletion closes all peers and drops buffered replies without affecting another account', () => {
   const reg = new RoomRegistry();
   const phone = fakeSocket(), daemon = fakeSocket(), observer = fakeSocket(), other = fakeSocket();

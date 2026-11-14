@@ -53,10 +53,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdModelPreferences: ((release: () => void) => void) | undefined;
   let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
+  let repliesAvailable = true;
+  let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -68,7 +70,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   const accept = (request: RoomFrame, state = request.afterRequestId ? 'queued' : 'running') => {
     const id = String(request.id);
     if (request.kind === 'code') requestDigests.set(id, createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(request))).digest('hex'));
-    runs.set(id, { requestId: id, prompt: String(request.prompt), frames: [], terminated: false,
+    runs.set(id, { requestId: id, prompt: String(request.prompt), replyTo: request.replyTo as WorkspaceRun['replyTo'], frames: [], terminated: false,
       ...(Array.isArray(request.files) ? { fileNames: request.files.map(file => file.name) } : {}),
       ...(request.handoff ? { handoff: { from: (request.handoff as { from: 'claude' | 'codex' }).from, to: request.provider as 'claude' | 'codex' } } : {}) });
     if (request.recoveryOf) {
@@ -108,6 +110,13 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
               ...(state === 'accepted' ? { requestDigest: requestDigests.get(command.requestId) } : {}) } } });
           };
           if (deliveryCheck) deliveryCheck(finish); else finish();
+        }
+        else if (command.action === 'message-source') {
+          reply({ kind: 'workspaces', snapshot: { workers: [], sourceResult: replySourceAvailable ? {
+            status: 'available', role: 'user', text: 'Started on my phone', source: command.source ?? {
+              version: 1, conversationId: 'saved', messageId: initial, requestId: initial, kind: 'prompt', revision: 'a'.repeat(64),
+            },
+          } : { status: 'unavailable', message: 'Original message removed' } } });
         }
         else if (command.action === 'inspect-run') {
           const release = () => {
@@ -218,6 +227,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
+    setReplySourceAvailable(value: boolean) { replySourceAvailable = value; },
     onShell: (callback: typeof shellHandler) => { shellHandler = callback; },
     onDoctor: (callback: WorkbenchConnection['ensureCapability']) => { ensureCapability = callback; },
     setShellSupport: (value: boolean) => { shellSupport = value; broadcast(presence(false)); },
@@ -1983,5 +1994,31 @@ test('announcements save one durable delivery while receipt is pending', async (
     assert.equal(d.current().messages.find(m => m.delivery?.id === result.requestId)?.delivery?.retryable, false);
     await assert.rejects(d.workbench.call('sendAnnouncement', input), /still being sent/);
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 1);
+  } finally { await f.close(); }
+});
+
+
+test('replies persist their source through sending and history and reject unsupported or unavailable references', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const result = await d.workbench.call('messageSource', { workspaceId, messageId: `${f.initial}:user` }) as import('@lucidity/shared').ConversationSourceResult;
+    assert.equal(result.status, 'available');
+    if (result.status !== 'available') throw new Error('Missing source');
+    const input = { workspaceId, text: 'Explain that message', replyTo: result.source };
+    f.setReplySourceAvailable(false);
+    await assert.rejects(d.workbench.call('send', input), /original message/);
+    f.setReplySourceAvailable(true); f.setRepliesAvailable(false);
+    await until(() => !d.current().messageRepliesAvailable);
+    await assert.rejects(d.workbench.call('send', input), /Update Lucidity/);
+    f.setRepliesAvailable(true); await until(() => !!d.current().messageRepliesAvailable);
+    await d.workbench.call('send', input);
+    const sent = f.requests.find(request => request.kind === 'code' && request.prompt === input.text)!;
+    assert.deepEqual(sent.replyTo, result.source);
+    f.append(String(sent.id), { type: 'done', text: 'Explained' });
+    await d.workbench.refresh();
+    assert.deepEqual(d.current().messages.find(message => message.text === input.text)?.replyTo, result.source);
   } finally { await f.close(); }
 });

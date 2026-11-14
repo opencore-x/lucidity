@@ -228,3 +228,17 @@ test('handoff attribution survives queue, execution and history reload without r
   const human = conversationView('worker', [{ ...run, agentHandoff: undefined, prompt: 'Agent message from Main', terminated: true }]);
   assert.equal(human.messages[0]?.agentHandoff, undefined);
 });
+
+
+test('saved message reply actions and references survive projection without treating notices or live text as replyable', () => {
+  const replyTo = { version: 1 as const, conversationId: 'saved', messageId: 'old', kind: 'legacy' as const, revision: 'a'.repeat(64) };
+  const saved = { ...run([{ seq: 1, type: 'done', text: 'Saved reply' }], true), replyTo };
+  const view = conversationView('workspace', [saved], [{ id: 'old', role: 'user', text: 'Old prompt' }, { id: 'notice', role: 'notice', text: 'System notice' }]);
+  assert.equal(view.messages.find(m => m.id === 'old')?.canReply, true);
+  assert.equal(view.messages.find(m => m.id === 'notice')?.canReply, false);
+  assert.equal(view.messages.find(m => m.id === `${first}:reply`)?.canReply, true);
+  assert.deepEqual(view.messages.find(m => m.id === `${first}:user`)?.replyTo, replyTo);
+  const live = conversationView('workspace', [run([{ seq: 1, type: 'delta', text: 'In progress' }])]);
+  assert.ok(live.messages.every(message => !message.canReply));
+  assert.deepEqual(conversationView('workspace', [{ ...run([]), replyTo }]).queue[0]?.replyTo, replyTo);
+});

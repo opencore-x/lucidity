@@ -134,15 +134,16 @@ export function buildInvocationMcpConfig(config: DaemonConfig, directory: string
 }
 
 /** Keep concurrent repository sessions separate, including retained provider sessions. */
-export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string, agentSourceId?: string, titleRequestId?: string): T {
+export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string, agentSourceId?: string, titleRequestId?: string, summaryRequestId?: string): T {
   const config = JSON.parse(readFileSync(wiring.configPath, 'utf8'));
   const lucidity = config.mcpServers?.lucidity;
-  if (!lucidity?.env || (!lucidity.env.LUCIDITY_RECALL_CONFIG_PATH && !titleRequestId && !lucidity.env.LUCIDITY_TITLE_REQUEST_ID)) return wiring;
+  if (!lucidity?.env || (!lucidity.env.LUCIDITY_RECALL_CONFIG_PATH && !titleRequestId && !lucidity.env.LUCIDITY_TITLE_REQUEST_ID && !summaryRequestId && !lucidity.env.LUCIDITY_SUMMARY_REQUEST_ID)) return wiring;
   if (lucidity.env.LUCIDITY_RECALL_CONFIG_PATH) {
     lucidity.env.LUCIDITY_RECALL_REPO_ID = repoId;
     lucidity.env.LUCIDITY_AGENT_SOURCE_ID = agentSourceId ?? '';
   }
   lucidity.env.LUCIDITY_TITLE_REQUEST_ID = titleRequestId ?? '';
+  lucidity.env.LUCIDITY_SUMMARY_REQUEST_ID = summaryRequestId ?? '';
   const content = JSON.stringify(config);
   const key = createHash('sha256').update(content).digest('hex');
   const configPath = join(dirname(wiring.configPath), `coding-recall-${key}.json`);

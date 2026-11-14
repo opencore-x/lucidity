@@ -937,9 +937,10 @@ test('room update drain preserves queued turns and refuses new execution over th
 });
 
 
-test('managed readiness requires a matching relay probe and is lost on disconnect', { timeout: 10000 }, async () => {
+for (const managed of [false, true]) test(`${managed ? 'managed' : 'development'} readiness requires a matching relay probe and is lost on disconnect`, { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();
   const states: boolean[] = [], probes: Record<string, unknown>[] = [];
+  const advertisedModes: unknown[] = [];
   let first!: WebSocket, second!: WebSocket;
   const until = async (check: () => boolean) => {
     for (let i = 0; i < 500 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -950,15 +951,18 @@ test('managed readiness requires a matching relay probe and is lost on disconnec
     ws.on('message', (data) => {
       const frame = JSON.parse(data.toString());
       if (frame.type === 'daemon_update_probe') probes.push(frame);
+      if (frame.type === 'computer_hello') advertisedModes.push(frame.runtime?.managedUpdates);
     });
   });
   const client = startRoomClient({
     computerId: 'readiness-fixture', config: baseConfig(port), harness: fakeHarness,
     vault: fakeVault, turnLogs: tmpTurnStore(), logger: () => {},
-    updateReadiness: { version: '0.10.0', changed: (ready) => states.push(ready) },
+    updateReadiness: { managed, version: '0.10.0', changed: (ready) => states.push(ready) },
   });
   try {
     await until(() => probes.length === 1);
+    assert.ok(advertisedModes.length > 0);
+    assert.equal(advertisedModes[0], managed ? 1 : undefined, 'readiness must not make a development daemon advertise managed updates');
     assert.equal(states.includes(true), false, 'open is not authenticated readiness');
     first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', version: '0.9.0' }));
     first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', nonce: randomUUID() }));
@@ -975,6 +979,7 @@ test('managed readiness requires a matching relay probe and is lost on disconnec
     assert.equal(states.at(-1), false, 'old connection cannot acknowledge the new one');
     second.send(JSON.stringify({ ...probes[1], type: 'daemon_update_ready' }));
     await until(() => states.at(-1) === true);
+    assert.ok(advertisedModes.every(value => value === (managed ? 1 : undefined)), 'reconnect and presence refresh preserve the launch mode');
     client.stop();
     assert.equal(states.at(-1), false);
   } finally {

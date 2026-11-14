@@ -1,4 +1,4 @@
-import { ComputerPresenceSchema, type ComputerPresence } from './computer.js';
+import { ComputerPresenceSchema, ControlDeviceProfileSchema, type ComputerPresence, type ControlDeviceProfile } from './computer.js';
 import { HarnessRequestSchema, HarnessResponseSchema } from './schemas/harness.js';
 import type { HarnessRequestInput, HarnessResponse } from './types.js';
 import { WORKSPACE_IO_READ_ACTIONS } from './workspaceIO.js';
@@ -17,10 +17,10 @@ function requestContext(input: HarnessRequestInput): { operation: string; readOn
   if (input.kind === 'workspaces') {
     const action = input.command.action;
     const labels: Record<string, string> = { list: 'workspace list', history: 'conversation history', settings: 'workspace settings',
-      'model-settings': 'model settings', 'message-image': 'image preview', 'save-model-settings': 'model settings change',
+      'model-settings': 'model settings', 'message-source': 'original message', 'message-image': 'image preview', 'save-model-settings': 'model settings change',
       create: 'worktree creation', archive: 'worktree archive', delete: 'worktree deletion', 'clear-history': 'history deletion' };
     return { operation: labels[action] ?? action.replaceAll('-', ' '),
-      readOnly: ['list', 'settings', 'model-settings', 'message-image', 'delivery-status'].includes(action) || (action === 'history' && !input.command.open) };
+      readOnly: ['list', 'settings', 'model-settings', 'message-source', 'message-image', 'delivery-status'].includes(action) || (action === 'history' && !input.command.open) };
   }
   return { operation: input.kind.replaceAll('-', ' '), readOnly: false };
 }
@@ -70,6 +70,7 @@ interface WatchedTurn {
 export interface RoomClientOptions {
   url: string;
   deviceId: string;
+  deviceProfile?: ControlDeviceProfile;
   explicitControl?: boolean;
   release?: string;
   socket(url: string): ClientSocket;
@@ -114,6 +115,13 @@ export class RoomClient {
     this.disconnect('Switching control. Check saved history before retrying an operation.');
     this.stopped = false;
     this.connect(true);
+  }
+
+  renameDevice(name: string): void {
+    const profile = ControlDeviceProfileSchema.parse({ ...this.options.deviceProfile, name });
+    this.options.deviceProfile = profile;
+    try { if (this.connected && this.presence?.devices) this.socket!.send(JSON.stringify({ type: 'client_hello', ...profile })); }
+    catch { /* The next handshake carries the saved name after a socket closes. */ }
   }
 
   close(): void {
@@ -206,6 +214,10 @@ export class RoomClient {
     url.protocol = url.protocol === 'http:' || url.protocol === 'ws:' ? 'ws:' : 'wss:';
     url.searchParams.set('role', 'phone'); // Existing relay name for any UI client.
     url.searchParams.set('device', this.options.deviceId);
+    if (this.options.deviceProfile) {
+      url.searchParams.set('deviceName', this.options.deviceProfile.name);
+      url.searchParams.set('deviceKind', this.options.deviceProfile.kind);
+    }
     url.searchParams.set('observe', '1');
     if (this.options.explicitControl) url.searchParams.set('control', 'explicit');
     url.searchParams.delete('takeover');

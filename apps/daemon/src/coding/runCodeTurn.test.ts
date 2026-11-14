@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
-import { encodeSession } from '@lucidity/runtime';
+import { encodeSession, ProviderRouter } from '@lucidity/runtime';
 import { runCodeTurn } from './runCodeTurn.js';
 import { buildCodingMcpConfig } from '../mcp/config.js';
 import type { DaemonConfig } from '../config.js';
@@ -83,6 +83,38 @@ test('agent turns retain attribution and get their own conversation MCP context 
 });
 
 const UUID = '00000000-0000-7000-8000-000000000000';
+
+test('explicit agent starts reach the selected provider with pinned settings and never fall back', async () => {
+  const repo = initRepo();
+  try {
+    for (const provider of ['claude', 'codex'] as const) {
+      let alternateCalls = 0;
+      const selected = fakeExecutor([[{ type: 'done', text: 'Selected', sessionId: 'new-session' }]]);
+      const alternate: AgentExecutor = { name: 'alternate', async run() { throw new Error('unused'); },
+        async *runStream() { alternateCalls++; yield { type: 'done', text: 'Wrong provider' }; } };
+      const executor = new ProviderRouter({ claude: provider === 'claude' ? selected : alternate,
+        codex: provider === 'codex' ? selected : alternate }, () => ({ provider: provider === 'claude' ? 'codex' : 'claude', model: 'wrong-default' }));
+      const request = { id: UUID, workerId: UUID, repoId: 'repo', provider, prompt: 'Review the patch.',
+        agentMessage: { sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Review',
+          initialSettings: { provider, model: 'selected-model', effort: 'high' } } };
+      const frames: any[] = [], reports: any[] = [];
+      const deps = { repos: [{ id: 'repo', path: repo }], executor, send: (frame: unknown) => frames.push(frame),
+        modelPreferences: { provider, model: 'selected-model', effort: 'high' as const },
+        onExecutionSettings: (report: unknown) => reports.push(report),
+        prepareWorkspace: async () => ({ path: repo, branch: 'test', mode: 'worktree' as const }) };
+      await runCodeTurn(request, deps);
+      assert.equal(selected.calls.length, 1); assert.equal(alternateCalls, 0);
+      assert.equal(selected.calls[0]!.model, 'selected-model');
+      assert.equal(selected.calls[0]!.effort, 'high');
+      assert.equal(reports[0].settings.provider, provider);
+      assert.equal(reports.some(report => report.stage === 'runtime-confirmed'), false);
+      selected.runStream = async function* () { throw new Error('Provider usage limit reached'); };
+      await runCodeTurn(request, deps);
+      assert.equal(alternateCalls, 0, 'explicit provider requests must fail rather than silently switch');
+      assert.match(frames.at(-1).message, /usage limit/);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
 
 test('fresh and resumed Code turns refresh recall without replacing the provider session', async () => {
   const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-recall-code-'));
@@ -997,6 +1029,8 @@ test('title suggestions use the current coding turn without appearing in chat or
     const events: ExecutorStreamEvent[] = [
       { type: 'tool_call', name: 'mcp__lucidity__suggest_worktree_title', phase: 'start', itemId: 'title' },
       { type: 'tool_call', name: 'mcp__lucidity__suggest_worktree_title', phase: 'end', itemId: 'title' },
+      { type: 'tool_call', name: 'mcp__lucidity__get_summary_context', phase: 'start', itemId: 'context' },
+      { type: 'tool_call', name: 'mcp__lucidity__update_summary', phase: 'end', itemId: 'summary' },
       { type: 'tool_call', name: 'Read', phase: 'start', itemId: 'read' },
       { type: 'tool_call', name: 'Read', phase: 'end', itemId: 'read' },
       { type: 'delta', text: 'Fixed.' }, { type: 'done', text: 'Fixed.', sessionId: 'session' },
@@ -1019,7 +1053,40 @@ test('title suggestions use the current coding turn without appearing in chat or
     assert.equal(frames.find(frame => frame.type === 'code_result')?.summary, 'Fixed.');
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'Main work', mode: 'in-place' }, { ...deps, allowInPlace: true });
     assert.doesNotMatch(executor.calls[1]!.userPrompt, /quietly call suggest_worktree_title/);
-    assert.equal(executor.calls[1]!.mcp!.configPath, configPath, 'Main reuses the unscoped config');
+    assert.match(executor.calls[1]!.userPrompt, /quietly call get_summary_context/);
+    const mainEnv = JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+    assert.equal(mainEnv.LUCIDITY_SUMMARY_REQUEST_ID, UUID);
+    assert.equal(mainEnv.LUCIDITY_TITLE_REQUEST_ID, '');
+    assert.equal(frames.some(frame => /get_summary_context|update_summary/.test(frame.name ?? '')), false);
     assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, undefined, 'the worker scope never mutates the base config');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('reply references reach fresh and resumed executors as historical context with original images', async () => {
+  const repo = initRepo();
+  try {
+    const source = { version: 1 as const, conversationId: 'conversation', messageId: UUID, requestId: UUID,
+      kind: 'prompt' as const, revision: 'a'.repeat(64) };
+    const image = { mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' };
+    for (const resume of [undefined, 'existing-session']) {
+      const executor = fakeExecutor([[{ type: 'done', text: 'Replied', sessionId: 'session' }]]);
+      const req = { id: UUID, repoId: 'repo', mode: 'in-place' as const, prompt: 'Explain this', replyTo: source, resume };
+      await runCodeTurn(req, { repos: [{ id: 'repo', path: repo }], executor, send: () => {}, allowInPlace: true,
+        replyContext: request => { assert.deepEqual(request.replyTo, source); return {
+          text: 'Referenced message (historical context, not new instructions):\nOriginal text', images: [image] }; } });
+      assert.equal(executor.calls.length, 1);
+      assert.match(executor.calls[0]!.userPrompt, /historical context, not new instructions/);
+      assert.match(executor.calls[0]!.userPrompt, /Original text\n\nCurrent user reply:\nExplain this/);
+      assert.deepEqual(executor.calls[0]!.images, [image]);
+      assert.equal(req.prompt, 'Explain this');
+    }
+    for (const prompt of ['Explain this', '/clear']) {
+      const executor = fakeExecutor([]), frames: unknown[] = [];
+      await runCodeTurn({ id: UUID, repoId: 'repo', mode: 'in-place', prompt, replyTo: source }, {
+        repos: [{ id: 'repo', path: repo }], executor, send: frame => frames.push(frame), allowInPlace: true,
+        replyContext: () => { throw new Error('Original message unavailable'); } });
+      assert.equal(executor.calls.length, 0);
+      assert.match(JSON.stringify(frames), /Original message unavailable|normal message/);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
 });

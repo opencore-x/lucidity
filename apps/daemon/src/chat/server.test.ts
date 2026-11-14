@@ -1,3 +1,4 @@
+import { WorkspaceOverviews } from '../coding/workspaceOverview.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -182,8 +183,8 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
   const store = new RuntimeStore(join(directory, 'runtime.sqlite'));
   const workerId = uuidv7();
   store.set('workers', workerId, { workerId, repoId: 'repo', title: 'Fixture', brief: '', workspaceId: workerId,
-    conversationId: 'fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-  const workspaces = new WorkspaceRegistry(store, () => [{ id: 'repo', path: directory }]);
+    conversationId: JSON.stringify(['code', 'repo', workerId]), state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  const workspaces = new WorkspaceRegistry(store, () => [{ id: 'repo', path: directory }], undefined, new WorkspaceOverviews(store));
   const admission = new WorkAdmission(); admission.resume();
   const server = createChatServer({ admission, workspaces, token: 'test-token',
     config: { vaultPath: directory } as DaemonConfig,
@@ -208,8 +209,21 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
   assert.equal((await send({ ...suggestion, workerId })).status, 400, 'the caller cannot select another target');
   assert.deepEqual(await (await send(suggestion)).json(), { saved: true });
   assert.equal(workspaces.list()[0]?.title, 'Fixture', 'metadata does not rename an active turn');
+  const summaryContext = { action: 'summary-context', requestId: titleRequest.id };
+  assert.equal((await send(summaryContext, 'wrong-token')).status, 401);
+  assert.equal((await send({ ...summaryContext, workerId })).status, 400);
+  const context = await (await send(summaryContext)).json() as { revision: string };
+  assert.match(context.revision, /^[a-f0-9]{64}$/);
+  const summaryUpdate = { action: 'update-summary', requestId: titleRequest.id, revision: context.revision,
+    update: { title: 'Delivery', summary: 'You are improving delivery.', topics: [
+      { id: null, mergedFrom: [], title: 'Delivery', summary: 'You requested a fix.', sources: ['s0'], decisions: [] }] } };
+  assert.equal((await send({ ...summaryUpdate, revision: 'b'.repeat(64) })).status, 400);
+  assert.deepEqual(await (await send(summaryUpdate)).json(), { accepted: true, published: false });
   store.append(titleRequest.id, { type: 'done', text: 'Fixed.' });
   assert.equal((await send(suggestion)).status, 400, 'completed turns cannot submit late suggestions');
+  assert.equal((await send(summaryUpdate)).status, 400);
+  workspaces.refreshOverview(titleRequest);
+  assert.equal(workspaces.overview({ repoId: 'repo', workerId }).overviewState?.overview?.title, 'Delivery');
 
   const request = { action: 'archive', id: uuidv7(), repoId: 'repo', workerId };
   const response = await send(request);

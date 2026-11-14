@@ -187,13 +187,7 @@ test('manual rename preserves the worktree identity and rejects invalid or unava
 
 test('overviews use completed history, accepted corrections and the current Main revision', async () => {
   const f = fixture();
-  const prompts: string[] = [];
-  const overviews = new WorkspaceOverviews(f.store, async input => {
-    prompts.push(input.userPrompt);
-    return { text: JSON.stringify({ title: 'Main work', summary: 'Discussing the toast.', topics: [
-      { id: null, mergedFrom: [], title: 'Toast', summary: 'Keep its height.', sources: ['s0', 's1', 's2'],
-        decisions: [{ text: 'Keep the height.', sources: ['s1'] }] }] }) };
-  });
+  const overviews = new WorkspaceOverviews(f.store);
   const registry = new WorkspaceRegistry(f.store, f.repos, f.base, overviews);
   try {
     const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
@@ -205,13 +199,18 @@ test('overviews use completed history, accepted corrections and the current Main
     assert.deepEqual(history.runs?.find(run => run.requestId === request.id)?.steering,
       [{ id: 'correction', prompt: 'Keep the height', afterSeq: f.store.status(request.id).maxSeq }]);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
+    const context = registry.summaryMetadata({ action: 'summary-context', requestId: request.id }) as { revision: string; entries: Array<{ text: string }> };
+    assert.deepEqual(context.entries.map(e => e.text), ['Improve the toast', 'Keep the height']);
+    registry.summaryMetadata({ action: 'update-summary', requestId: request.id, revision: context.revision,
+      update: { title: 'Main work', summary: 'You are discussing the toast.', topics: [
+        { id: null, mergedFrom: [], title: 'Toast', summary: 'Keep its height.', sources: ['s0', 's1'],
+          decisions: [{ text: 'Keep the height.', sources: ['s1'], completionSources: [] }] }] } });
     f.store.append(request.id, { type: 'done', text: 'Spacing changed.' });
+    assert.throws(() => registry.summaryMetadata({ action: 'summary-context', requestId: request.id }), /current coding turn/);
     f.store.accept({ ...request, id: uuidv7(), workerId: uuidv7(), prompt: 'Other worktree' });
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base, new WorkspaceOverviews(f.store));
+    assert.equal(restored.overview({ repoId: 'repo' }).overviewState?.status, 'ready', 'a completed suggestion publishes after restart');
     registry.refreshOverview(request);
-    await overviews.drain();
-    assert.equal(prompts.length, 1);
-    assert.deepEqual(JSON.parse(prompts[0]!).conversation.map((e: { text: string }) => e.text),
-      ['Improve the toast', 'Keep the height', 'Spacing changed.']);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'ready');
     const summary = registry.overview({ repoId: 'repo' }).overviewState!.overview!;
     const source = summary.topics[0]!.decisionSources![0]![0]!;
@@ -234,7 +233,7 @@ test('overviews use completed history, accepted corrections and the current Main
     await registry.command({ action: 'clear-history', checkout: true, repoId: 'repo' }, 'clear');
     assert.equal((await registry.command({ action: 'overview-source', repoId: 'repo', source })).sourceResult?.status, 'unavailable');
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
-  } finally { await overviews.drain(); f.close(); }
+  } finally { f.close(); }
 });
 
 test('legacy source references resolve only while the exact imported message remains', async () => {
@@ -845,4 +844,60 @@ test('agent creation receipts reuse one worktree and publish normal workspace ch
     assert.equal(recovered.requestCreation(interrupted).state, 'failed');
     assert.equal(f.registry.list().length, 1, 'restart never repeats uncertain setup');
   } finally { unsubscribe(); f.close(); }
+});
+
+test('replies resolve exact saved text and images, preserve IDs, and reject changed or cleared scope', async () => {
+  const f = fixture();
+  try {
+    const image = { name: 'Original.png', mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' };
+    const original = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const,
+      repoId: 'repo', mode: 'in-place' as const, prompt: 'Explain the screenshot', images: [image], stream: true };
+    f.store.accept(original);
+    f.store.append(original.id, { type: 'delta', text: 'Before the correction.' });
+    const steeringId = uuidv7();
+    f.registry.recordOverviewSteering(original.id, steeringId, 'The correction', [image]);
+    f.store.append(original.id, { type: 'done', text: 'Final answer.' });
+    const scope = { repoId: 'repo', checkout: true };
+    for (const [messageId, expected, imageCount] of [
+      [`${original.id}:user`, original.prompt, 1], [`${steeringId}:user`, 'The correction', 1],
+      [`${original.id}:reply`, 'Final answer.', 0], [`${original.id}:before:${steeringId}`, 'Before the correction.', 0],
+    ] as const) {
+      const result = (await f.registry.command({ action: 'message-source', ...scope, messageId })).sourceResult!;
+      assert.equal(result.status, 'available');
+      if (result.status !== 'available') throw new Error('Missing source');
+      const reply = CodeRequestSchema.parse({ ...original, id: uuidv7(), images: undefined, prompt: 'Explain this', replyTo: result.source });
+      const context = f.registry.replyContext(reply);
+      assert.ok(context.text.includes(expected));
+      assert.deepEqual(context.images, imageCount ? [image] : []);
+      assert.throws(() => f.registry.replyContext({ ...reply, replyTo: { ...result.source, revision: 'f'.repeat(64) } }), /changed/);
+      assert.throws(() => f.registry.replyContext({ ...reply, replyTo: { ...result.source, conversationId: 'another' } }), /no longer available/);
+      assert.throws(() => f.registry.replyContext({ ...reply, workerId: uuidv7() }), /not registered/);
+      f.store.accept(reply);
+      f.store.append(reply.id, { type: 'done', text: 'Explained.' });
+      const runs = (await f.registry.command({ action: 'history', ...scope })).runs!;
+      assert.deepEqual(runs.find(run => run.requestId === reply.id)?.replyTo, result.source);
+    }
+    const source = (await f.registry.command({ action: 'message-source', ...scope, messageId: `${original.id}:user` })).sourceResult!;
+    assert.equal(source.status, 'available');
+    await f.registry.command({ action: 'clear-history', ...scope });
+    if (source.status === 'available') assert.throws(() => f.registry.replyContext({ ...original, replyTo: source.source }), /no longer available/);
+    assert.equal((await f.registry.command({ action: 'message-source', ...scope, messageId: `${original.id}:user` })).sourceResult?.status, 'unavailable');
+  } finally { f.close(); }
+});
+
+
+test('replying to interrupted assistant output references the displayed text rather than the terminal error', async () => {
+  const f = fixture();
+  try {
+    const original = titleTurn(f);
+    f.store.append(original.id, { type: 'delta', text: 'The investigation found an invalid path.' });
+    f.store.append(original.id, { type: 'error', message: 'Provider disconnected' });
+    const result = (await f.registry.command({ action: 'message-source', repoId: 'repo', checkout: true,
+      messageId: `${original.id}:reply` })).sourceResult!;
+    assert.equal(result.status, 'available');
+    if (result.status !== 'available') throw new Error('Missing source');
+    assert.equal(result.text, 'The investigation found an invalid path.');
+    assert.ok(f.registry.replyContext({ ...original, replyTo: result.source }).text.includes(result.text));
+    assert.ok(!f.registry.replyContext({ ...original, replyTo: result.source }).text.includes('Provider disconnected'));
+  } finally { f.close(); }
 });
