@@ -1,0 +1,16 @@
+.message { position: relative; }
+.message-tag-action { position: absolute; right: 4px; bottom: -22px; z-index: 1; display: flex; }
+.message-tag-action > button { display: inline-flex; gap: 5px; align-items: center; padding: 3px 6px; font-size: 12px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 4px; opacity: 0; }
+.message:hover .message-tag-action > button, .message:focus-within .message-tag-action > button { opacity: 1; }
+.message-tag-action > button:hover { color: var(--text); border-color: var(--line); }
+.message-reference { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); background: transparent; border: 0; padding: 0; margin-bottom: 8px; font-size: 12px; }
+/* Match file/image attachment chips without placing source text in the draft. */
+.composer-message-tag { display: inline; }
+.composer-message-tag .message-reference, .message-tag-label { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 4px 6px; color: var(--text); font-size: 13px; }
+.composer-message-tag .message-reference svg, .message-tag-label svg { color: var(--accent); flex-shrink: 0; }
+.message-tag-error { margin-top: 5px; font-size: 12px; color: var(--muted); }
+.message-tag-error button { margin-left: 5px; }
+.message-image-thumbnail { width: 44px; height: 36px; object-fit: cover; border-radius: 3px; }
+@media (hover: none) { .message-tag-action > button { opacity: 1; } }
+
+.message-reference-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; }

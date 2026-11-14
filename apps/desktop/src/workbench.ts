@@ -377,7 +377,7 @@ export class RemoteWorkbench {
       this.failDelivery(item, 'Update Lucidity on your computer to finish sending this saved message.'); return;
     }
     if (item.request.replyTo && !this.connection.view.presence?.runtime?.features.includes('message-replies')) {
-      this.failDelivery(item, 'Update Lucidity on your computer to send this reply with its original message.'); return;
+      this.failDelivery(item, 'Update Lucidity on your computer to send this message with its tagged reference.'); return;
     }
     this.deliveryBusy.add(id);
     const current = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === item && this.entries.get(item.workspaceId) === entry;
@@ -760,10 +760,10 @@ export class RemoteWorkbench {
     const replyTo = CodeRequestSchema.shape.replyTo.parse(replyInput);
     if (replyTo) {
       if (!this.connection.view.presence?.runtime?.features.includes('message-replies'))
-        throw new Error('Update Lucidity on your computer to reply to earlier messages.');
-      if (text.trim().startsWith('/')) throw new Error('Use a normal message when replying to an earlier message.');
+        throw new Error('Update Lucidity on your computer to tag earlier messages.');
+      if (text.trim().startsWith('/')) throw new Error('Remove the tagged message before running a command.');
       const result = await this.command({ action: 'message-source', ...this.scope(entry), source: replyTo });
-      if (result.sourceResult?.status !== 'available') throw new Error('The original message changed or is no longer available. Reopen Reply on that message.');
+      if (result.sourceResult?.status !== 'available') throw new Error('The original message changed or is no longer available. Tag that message again.');
     }
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
     if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
@@ -923,7 +923,7 @@ export class RemoteWorkbench {
     }
     else if (method === 'messageSource') {
       if (!this.connection.view.presence?.runtime?.features.includes('message-replies'))
-        throw new Error('Update Lucidity on your computer to reply to earlier messages.');
+        throw new Error('Update Lucidity on your computer to tag earlier messages.');
       const result = await this.command({ action: 'message-source', ...this.scope(entry),
         messageId: typeof args.messageId === 'string' ? args.messageId : undefined,
         source: args.source as Requests['messageSource']['input']['source'] });

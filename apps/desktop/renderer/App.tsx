@@ -10,8 +10,7 @@ import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
-import { MessageReply, MessageReference } from './MessageReply';
-import type { ConversationSource } from '@lucidity/shared';
+import { MessageReference, type MessageTag } from './MessageTag';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
 import { clearFileResources, imageKey, imagePreviews } from './fileResources';
@@ -27,7 +26,7 @@ import { toolLineLabel, formatElapsed } from '@lucidity/shared/chat-activity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp,
-  Reply,
+  Tag,
   Check,
   ChevronDown,
   ChevronRight,
@@ -96,7 +95,7 @@ interface UIState {
   tabs: Record<string, string[]>;
   selected: Record<string, string>;
   drafts: Record<string, string>;
-  replyDrafts: Record<string, string>;
+  messageTags: Record<string, MessageTag | undefined>;
   batchModes: Record<string, boolean>;
   terminal: boolean;
   left: boolean;
@@ -117,7 +116,7 @@ const defaultUI: UIState = {
   tabs: {},
   selected: {},
   drafts: {},
-  replyDrafts: {},
+  messageTags: {},
   batchModes: {},
   terminal: false,
   left: true,
@@ -268,7 +267,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
-  const [replyTarget, setReplyTarget] = useState<{ workspaceId: string; messageId: string }>();
   const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError] = useWorkbenchError();
   const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -359,8 +357,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   }, [snapshot, ui.closedRepositories, ui.opened]);
   const ws = sidebarWorkspaces.find(w => w.id === snapshot?.activeId) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
-  const currentWorkspaceId = useRef(wsId);
-  currentWorkspaceId.current = wsId;
   const activityKey = `${wsId ?? ''}:${ws?.conversationRevision ?? '0'}`;
   const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
@@ -769,6 +765,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     if (!wsId || busy || sending.current || editingQueue.current === wsId || preparing.current.has(wsId) || !ws?.canSend) return;
     const id = wsId;
     const draft = ui.drafts[id] || '';
+    const tag = ui.messageTags[id];
+    if (tag && (!tag.source || !ws.messageRepliesAvailable)) {
+      setError(tag.error || 'Wait for the tagged message to load, or remove it.'); return;
+    }
+    if (tag && /^[!/]/.test(draft.trimStart())) {
+      setError('Remove the tagged message before running a command.'); return;
+    }
     const attached = attachments[id];
     const attachedItems = images[id] ?? [];
     const attachedImages = attachedItems.filter((item): item is ComposerImage => !isComposerDocument(item));
@@ -786,23 +789,24 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     followChat.current = true;
     sending.current = true;
     setBusy(true);
-    const input = { workspaceId: id, text,
+    const input = { workspaceId: id, text, replyTo: tag?.source,
       files: attachedFiles.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
       images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
     // The workbench publishes the pending turn before the computer acknowledges it.
     // Move this draft out of the editor now; keep the captured payload for rollback.
-    setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: '' } }));
+    setUI(current => ({ ...current, drafts: { ...current.drafts, [id]: '' },
+      messageTags: { ...current.messageTags, [id]: undefined } }));
     setAttachments(current => ({ ...current, [id]: undefined }));
     setImages(current => ({ ...current, [id]: [] }));
     const state = await act(() => shellCommand !== undefined
       ? api.request('shellStart', { workspaceId: id, command: shellCommand })
-      : steer ? api.request('steer', input) : api.request('send', input));
+      : steer && !tag ? api.request('steer', input) : api.request('send', input));
     if (state) {
       setSnapshot(state);
     } else {
       setUI(current => {
         const newerDraft = current.drafts[id] || '';
-        return { ...current, drafts: { ...current.drafts,
+        return { ...current, messageTags: { ...current.messageTags, [id]: tag ?? current.messageTags[id] }, drafts: { ...current.drafts,
           [id]: text + (text && newerDraft ? '\n\n' : '') + newerDraft } };
       });
       // Restore selection context as text so a newly attached selection is not lost.
@@ -814,23 +818,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     }
     sending.current = false;
     setBusy(false);
-  }
-  async function sendReply(messageId: string, text: string, source: ConversationSource) {
-    if (!wsId || !ws?.canSend || busy || sending.current || editingQueue.current === wsId)
-      throw new Error('Wait for the current message to finish sending. Your reply draft is kept.');
-    const id = wsId, key = JSON.stringify([id, messageId]);
-    sending.current = true; setBusy(true);
-    try {
-      const state = await api.request('send', { workspaceId: id, text, replyTo: source });
-      if (currentWorkspaceId.current === id) followChat.current = true;
-      setSnapshot(state);
-      setUI(current => {
-        if (current.replyDrafts[key] !== text) return current;
-        const replyDrafts = { ...current.replyDrafts }; delete replyDrafts[key];
-        return { ...current, replyDrafts };
-      });
-      setReplyTarget(current => current?.workspaceId === id && current.messageId === messageId ? undefined : current);
-    } finally { sending.current = false; setBusy(false); }
   }
   const approval = snapshot?.approvals.find((a) => a.workspaceId === wsId);
   const recovered = buffers.filter(
@@ -1359,17 +1346,16 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
                         {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                         {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
-                        {message.canReply && !message.delivery && <div className="message-reply-action">
-                          <button type="button" aria-label="Reply to this message" onClick={() => { followChat.current = false; setReplyTarget({ workspaceId: ws.id, messageId: message.id }); }}>
-                            <Reply size={13} aria-hidden="true" />Reply
-                          </button>
+                        {message.canReply && !message.delivery && <div className="message-tag-action">
+                          <button type="button" aria-label="Tag this message" disabled={busy || editingQueueWorkspace === ws.id} onClick={() => {
+                            setUI(current => ({ ...current, messageTags: { ...current.messageTags, [ws.id]: {
+                              id: crypto.randomUUID(), messageId: message.id,
+                              label: message.role === 'user' ? 'Your message' : 'Agent message',
+                              images: message.images?.map(({ dataUrl, ...image }) => image),
+                            } } }));
+                            requestAnimationFrame(() => { if (activeWorkspace.current === ws.id) textarea.current?.focus(); });
+                          }}><Tag size={13} aria-hidden="true" />Tag</button>
                         </div>}
-                        {replyTarget?.workspaceId === ws.id && replyTarget.messageId === message.id && <MessageReply
-                          key={`${ws.id}:${message.id}:reply`} workspaceId={ws.id} message={message}
-                          text={ui.replyDrafts[JSON.stringify([ws.id, message.id])] ?? ''} disabled={busy || !ws.canSend}
-                          available={!!ws.messageRepliesAvailable}
-                          onChange={text => setUI(current => ({ ...current, replyDrafts: { ...current.replyDrafts, [JSON.stringify([ws.id, message.id])]: text } }))}
-                          onClose={() => setReplyTarget(undefined)} onSend={(text, source) => sendReply(message.id, text, source)} />}
                       </article>
                     ))}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
@@ -1442,11 +1428,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           }
                         } finally { sending.current = false; setBusy(false); }
                       }}
-                      editBlocked={busy || !!editingQueueWorkspace || !!ui.drafts[ws.id] || !!images[ws.id]?.length || !!attachments[ws.id] || preparingImages[ws.id]}
+                      editBlocked={busy || !!editingQueueWorkspace || !!ui.drafts[ws.id] || !!images[ws.id]?.length || !!attachments[ws.id] || !!ui.messageTags[ws.id] || preparingImages[ws.id]}
                       onAction={async (action, promptId) => {
                         if (action === 'editQueued') {
                           const id = ws.id;
-                          if (editingQueue.current || sending.current || latestUI.current.drafts[id] || images[id]?.length || attachments[id] || preparing.current.has(id)) return;
+                          if (editingQueue.current || sending.current || latestUI.current.drafts[id] || images[id]?.length || attachments[id] || latestUI.current.messageTags[id] || preparing.current.has(id)) return;
                           editingQueue.current = id;
                           setEditingQueueWorkspace(id);
                           try {
@@ -1512,13 +1498,14 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       )}
                       <ComposerEditor key={ws.id} ref={textarea}
                         workspaceId={ws.id} filesAvailable={ws.toolsAvailable}
+                        tag={ui.messageTags[ws.id]} tagAvailable={ws.messageRepliesAvailable}
                         value={ui.drafts[ws.id] || ''} images={images[ws.id] ?? []}
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
-                        onChange={(text, nextImages) => {
-                          setUI(current => current.drafts[ws.id] === text ? current : {
-                            ...current, drafts: { ...current.drafts, [ws.id]: text },
-                          });
+                        onChange={(text, nextImages, tag) => {
+                          setUI(current => ({ ...current, drafts: { ...current.drafts, [ws.id]: text },
+                            messageTags: { ...current.messageTags, [ws.id]: tag },
+                          }));
                           setImages(current => ({ ...current, [ws.id]: nextImages }));
                         }}
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
@@ -1546,11 +1533,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         )}
                         <button
                           className="send-button"
-                          title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                          title={shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
                           aria-label={
                             shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                           }
-                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !ws.canSend || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
+                          disabled={busy || editingQueueWorkspace === ws.id || preparingImages[ws.id] || !ws.canSend || (!!ui.messageTags[ws.id] && (!ui.messageTags[ws.id]?.source || !ws.messageRepliesAvailable)) || (!(ui.drafts[ws.id] || '').trim() && !images[ws.id]?.length)}
                           onClick={() => void send()}
                         >
                           <ArrowUp size={17} />
