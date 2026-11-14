@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, readlink, realpath, rename, rm } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -54,7 +54,7 @@ export async function writeMetadata(path: string, value: unknown): Promise<void>
 }
 
 /** npm's internal bin/vendor links are allowed, but no link may escape the slot. */
-export async function inspectTree(root: string): Promise<{ bytes: number; allocatedBytes: number }> {
+export async function inspectTree(root: string, quarantineOriginal?: string): Promise<{ bytes: number; allocatedBytes: number }> {
   let bytes = 0, allocatedBytes = 0;
   const inodes = new Set<string>();
   async function visit(path: string): Promise<void> {
@@ -62,7 +62,15 @@ export async function inspectTree(root: string): Promise<{ bytes: number; alloca
     if (process.getuid && (info.uid !== process.getuid() || (!info.isSymbolicLink() && (info.mode & 0o022) !== 0)))
       throw new Error(`Unsafe installation ownership: ${path}`);
     if (info.isSymbolicLink()) {
-      if (!inside(root, await realpath(path))) throw new Error(`Installation link escapes slot: ${path}`);
+      let target = resolve(dirname(path), await readlink(path));
+      if (quarantineOriginal && inside(quarantineOriginal, target)) target = join(root, relative(quarantineOriginal, target));
+      if (!inside(root, target)) throw new Error(`Installation link escapes slot: ${path}`);
+      try {
+        if (!inside(root, await realpath(target))) throw new Error(`Installation link escapes slot: ${path}`);
+      } catch (error) {
+        // Interrupted removal can leave internal links whose targets were removed.
+        if (!quarantineOriginal || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
     } else if (info.isDirectory()) {
       for (const name of await readdir(path)) await visit(join(path, name));
     } else if (!info.isFile()) throw new Error(`Unsupported installation file: ${path}`);
