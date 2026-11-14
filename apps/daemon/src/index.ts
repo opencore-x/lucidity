@@ -53,6 +53,7 @@ import { SavedWorkflow } from './automations/workflow.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
 import { runAutomationsCli } from './automations/cli.js';
+import { runSkillsCli } from './skills/install.js';
 import { importJobHistory } from './automations/history.js';
 import { setupDesign } from './automations/setup.js';
 import { runJob } from './jobs/runner.js';
@@ -151,6 +152,10 @@ async function main(): Promise<void> {
     await runClientSetup(process.argv.slice(3));
     return;
   }
+  if (args.command === 'skills') {
+    runSkillsCli(process.argv.slice(3));
+    return;
+  }
   if (args.command === 'setup') {
     if (!(await runSetup())) return;
     args.command = undefined;
@@ -183,7 +188,7 @@ async function main(): Promise<void> {
   }
   if (args.command !== undefined) {
     console.error(
-      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, decisions. ` +
+      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, decisions, skills. ` +
         `(Use --run-now <job> to run a job once.)`,
     );
     process.exit(1);
