@@ -39,6 +39,7 @@ import { LARGE_TITLE_CONTENT_GAP, LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/heade
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { HeaderGlassButton } from './HeaderGlassButton';
+import { DeviceNameSettings } from './DeviceNameSettings';
 import { useComputerSpeech } from './ComputerSpeechSettings';
 import {
   FALLBACK_FOOTER,
@@ -435,6 +436,8 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
               </Picker>
             </Section>
           ) : null}
+
+          <DeviceNameSettings />
 
           {presence?.readOnly ? (
             <Section footer={<Text>{READ_ONLY_DETAIL}</Text>}>

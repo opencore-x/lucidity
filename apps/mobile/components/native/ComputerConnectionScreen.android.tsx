@@ -26,6 +26,7 @@ import { getSharedRoomClient } from '@/lib/roomClient';
 import { READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { SURFACES } from '@/lib/androidTheme';
 import { ComputerSpeechSettings } from './ComputerSpeechSettings';
+import { DeviceNameSettings } from './DeviceNameSettings';
 import {
   FALLBACK_FOOTER,
   MODELS_FOOTER,
@@ -438,6 +439,8 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
           {settings ? <ComputerSpeechSettings /> : null}
         </View>
       ) : null}
+
+      <DeviceNameSettings />
 
       {presence?.readOnly ? (
         <View style={card}>
