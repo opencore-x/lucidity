@@ -39,6 +39,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
     }}>{children}</a>,
     img: () => null,
   }), [onError, onOpenFile, workspacePath]);
-  return <Markdown remarkPlugins={plugins} components={components}
-    urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{visible}</Markdown>;
+  // A new transport chunk can arrive before the reveal advances. Preserve the
+  // parsed tree until visible text changes instead of parsing the old text twice.
+  return useMemo(() => <Markdown remarkPlugins={plugins} components={components}
+    urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{visible}</Markdown>, [visible, components]);
 });

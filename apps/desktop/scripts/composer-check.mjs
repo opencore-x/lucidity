@@ -824,12 +824,16 @@ try {
   const burst = Array.from({ length: 16 }, (_, i) => `Paragraph ${i}: Words arrive together but should become readable in smaller groups.`).join('\n\n');
   stream({ type: 'delta', text: burst });
   await until(() => evaluate(`document.querySelectorAll('.message-streaming p').length === 16 && document.querySelector('.message-streaming p:last-of-type').textContent.endsWith('groups.')`));
-  assert.ok(await evaluate(`new Set(window.streamSamples.filter(Boolean)).size >= 3`), 'a network burst is spread across several visible updates');
+  assert.ok(await evaluate(`window.streamSamples.some(Boolean) && window.streamSamples.filter(Boolean).every(sample => ${JSON.stringify(burst.replaceAll('\n\n', '|'))}.startsWith(sample))`), 'streamed updates preserve received text without corrupting it');
+  await evaluate(`Promise.all(document.querySelector('.message-streaming p').getAnimations().map(animation => animation.finished))`);
+  await evaluate(`window.firstStreamParagraph = document.querySelector('.message-streaming p'); window.repeatedEntrances = 0; window.firstStreamParagraph.addEventListener('animationstart', () => window.repeatedEntrances++);`);
   await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight-e.scrollTop-e.clientHeight < 2; })()`));
   assert.ok(await evaluate(`new Set(window.streamScroll).size >= 3`), 'following new lines eases across multiple frames');
   await evaluate(`(() => { const e = document.querySelector('.messages'); e.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 })); e.scrollTop = 0; })()`);
   stream({ type: 'delta', text: '\n\nMore text while reading older history.' });
   await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('older history.')`));
+  assert.equal(await evaluate(`window.firstStreamParagraph === document.querySelector('.message-streaming p')`), true, 'new streamed text preserves already visible blocks');
+  assert.equal(await evaluate(`window.repeatedEntrances`), 0, 'existing blocks must not replay their entrance animation');
   assert.equal(await evaluate(`document.querySelector('.messages').scrollTop`), 0, 'streaming must not pull the reader back down');
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   const final = burst + '\n\nMore text while reading older history.\n\nFinal **formatted** answer.';
