@@ -28,6 +28,8 @@ runs:
     - shell: bash
       run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs
     - shell: bash
+      run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+    - shell: bash
       env:
         CI_FEATURE: ${{ inputs.feature }}
         CI_PACKAGES: ${{ inputs.packages }}
