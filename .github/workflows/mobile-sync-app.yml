@@ -44,6 +44,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
     runs-on: [self-hosted, macOS, ARM64, lucidity-mac-mini]
     timeout-minutes: 90
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
