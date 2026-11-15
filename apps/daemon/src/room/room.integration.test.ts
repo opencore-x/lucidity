@@ -190,7 +190,8 @@ test('two UI clients share daemon history and resume its session after both disc
     desktop.send({ id: second, kind: 'code', repoId: 'repo', mode: 'in-place', prompt: 'Continue on desktop', stream: true });
     await until(() => logs.read(second).terminated);
     assert.deepEqual(calls, [{ id: first, resume: undefined }, { id: second, resume: 'same-provider-session' }]);
-    assert.ok(received.some((frame) => frame.requestId === second && frame.type === 'done'));
+    // Durable completion precedes delivery through the relay and client socket.
+    await until(() => received.some((frame) => frame.requestId === second && frame.type === 'done'));
   } finally {
     release(); mobile.close(); desktop.close(); daemon.stop();
     await daemon.drain();
