@@ -106,13 +106,15 @@ for appearance in ['first', 'second']:
             wait(tip)
             field = next(n for n in tree().iter('node') if n.get('class') == 'android.widget.EditText')
             touch(field)
+            # Wait for keyboard focus to settle before sending native key events.
+            wait(tip, present=False)
             text = f'{state} {appearance} {length}'
             if length == 'long':
                 text += ' Keep Send visible above the keyboard while writing a long draft.' * 6
-            # Give the controlled native input time between words; injecting a whole long
-            # string at once can drop keystrokes on a cold emulator. Verify it before blur.
-            for index, word in enumerate(text.split(' ')):
-                run('shell', 'input', 'text', ('%s' if index else '') + word)
+            # adb injects each word's key events in a burst. Pace individual characters
+            # so the controlled input can acknowledge each edit on a cold emulator.
+            for character in text:
+                run('shell', 'input', 'text', '%s' if character == ' ' else character)
                 time.sleep(0.1)
             wait(text)
             wait(tip, present=False)

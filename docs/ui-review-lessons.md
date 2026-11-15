@@ -48,6 +48,12 @@ After tapping Send, require the transcript message outside the editor and the
 draft's removal in the same accessibility snapshot; finding the draft text alone
 can pass before submission. Preserve the failing accessibility tree for diagnosis.
 
+The next Android diagnostic stopped before Send: its saved editor contained
+`MMain first short` after word-at-a-time ADB injection requested `Main first short`.
+Wait for the keyboard transition and pace individual native key events in this
+fixture. Keep the exact draft assertion before dismissal and submission; do not
+repair the field or relax the assertion to make an input failure pass.
+
 An idle iOS recall preview accumulated enough Metro connections to exhaust the host's ephemeral TCP ports. Unrelated MCP stdio tests then failed with `EADDRNOTAVAIL` even though their authentication and routing were correct. Terminating the test app let the transport suite pass. Check the failing socket's cause and local `TIME_WAIT` destinations before changing production networking, and stop isolated preview apps after collecting evidence.
 
 ## Let Liquid Glass provide the composer surface
