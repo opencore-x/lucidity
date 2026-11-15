@@ -1265,7 +1265,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   });
 
   function scheduleReconnect(): void {
-    if (stopped || reconnectTimer) return;
+    if (!needsRedial({ stopped, readyState: socket?.readyState, reconnectPending: !!reconnectTimer })) return;
     const delay =
       Math.min(1000 * 2 ** attempt, MAX_BACKOFF_MS) +
       Math.floor(Math.random() * 500);
@@ -1273,6 +1273,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     attempt++;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
+      if (!needsRedial({ stopped, readyState: socket?.readyState, reconnectPending: false })) return;
       // connect() can throw synchronously while the network is mid-switch (DNS/interface in
       // flux). Unguarded, that escapes the timer with no timer left to fire and nothing
       // rearms — the daemon is out of the room for good. Catch it and back off instead.
@@ -1450,6 +1451,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
     ws.on('open', () => {
+      if (stopped || socket !== ws) { ws.terminate(); return; }
       attempt = 0;
       telemetry.record('open', url);
       log(`connected to ${url}`);
@@ -1471,6 +1473,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     });
     ws.on('pong', () => heartbeat.markAlive());
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
+      if (stopped || socket !== ws) return;
       heartbeat.markAlive();
       const raw = Array.isArray(data)
         ? Buffer.concat(data).toString()
@@ -1495,21 +1498,27 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
       }
-      if (socket === ws) { socket = null; opts.updateReadiness?.changed(false); }
+      if (stopped || socket !== ws) return;
+      socket = null;
+      opts.updateReadiness?.changed(false);
       const why = reason?.length
         ? `${code} ${reason.toString()}`
         : String(code);
       telemetry.record('close', why);
+      log(`socket closed: ${why}`);
       scheduleReconnect();
     });
     ws.on('error', (err: Error) => {
+      if (stopped || socket !== ws) return;
       telemetry.record('error', err.message);
       log(`socket error: ${err.message}`);
       // 'close' USUALLY follows and drives reconnection — but a Wi-Fi switch produced an
       // error with an empty message and no close at all, and the daemon never re-dialed.
       // Arm it here too; scheduleReconnect is a no-op when an attempt is already pending,
       // so the ordinary error-then-close path still dials exactly once.
-      if (socket === ws) { socket = null; opts.updateReadiness?.changed(false); }
+      socket = null;
+      opts.updateReadiness?.changed(false);
+      ws.terminate();
       scheduleReconnect();
     });
   }
