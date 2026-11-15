@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@electron/get": "5.0.0",
+    "@lucidity/daemon": "workspace:*",
     "@types/node": "^26.0.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
