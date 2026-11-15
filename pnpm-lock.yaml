@@ -147,6 +147,9 @@ importers:
       '@electron/get':
         specifier: 5.0.0
         version: 5.0.0
+      '@lucidity/daemon':
+        specifier: workspace:*
+        version: link:../daemon
       '@types/node':
         specifier: ^26.0.1
         version: 26.0.1
