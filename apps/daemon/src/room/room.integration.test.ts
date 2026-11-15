@@ -989,6 +989,41 @@ for (const managed of [false, true]) test(`${managed ? 'managed' : 'development'
   }
 });
 
+for (const lateEvent of ['close', 'error'] as const) test(`a retired socket's late ${lateEvent} cannot replace the healthy relay connection`, { timeout: 10000 }, async t => {
+  const { server, wss, port } = await startTestServer();
+  const sockets: WebSocket[] = [];
+  const originalEmit = WebSocket.prototype.emit;
+  t.mock.method(WebSocket.prototype, 'emit', function (this: WebSocket, event: string | symbol, ...args: unknown[]) {
+    if (event === 'open' && this.url?.startsWith(`ws://127.0.0.1:${port}/`)) sockets.push(this);
+    return originalEmit.call(this, event, ...args);
+  });
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 600 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(check());
+  };
+  const client = startRoomClient({ computerId: 'reconnect-fixture', config: baseConfig(port),
+    harness: fakeHarness, vault: fakeVault, turnLogs: tmpTurnStore(), logger: () => {} });
+  try {
+    await until(() => sockets.length === 1);
+    const retired = sockets[0]!;
+    retired.emit('error', new Error('Fixture transport interruption'));
+    await until(() => sockets.length === 2);
+    if (lateEvent === 'close') retired.emit('close', 4409, Buffer.from('replaced by a newer connection'));
+    else retired.emit('error', new Error('Fixture late transport error'));
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    assert.equal(sockets.length, 2, 'a late event must not schedule another connection over the healthy replacement');
+    assert.equal(sockets[1]!.readyState, WebSocket.OPEN);
+    assert.equal(retired.readyState, WebSocket.CLOSED, 'the failed socket must be retired rather than left connected');
+    assert.equal(wss.clients.size, 1, 'only the replacement may remain connected to the relay');
+  } finally {
+    client.stop(); await client.drain();
+    for (const socket of sockets) socket.terminate();
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise<void>(resolve => wss.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test('agent lifecycle requests push authoritative worktree state without a phone request', { timeout: 10000 }, async () => {
   const { WorkspaceRegistry } = await import('../coding/workspaceRegistry.js');
   const { server, wss, port } = await startTestServer();
