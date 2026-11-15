@@ -9,9 +9,10 @@ export async function developmentStartupNonce(directory: string, env = process.e
   if (!env.LUCIDITY_DEVELOPMENT_NONCE) return undefined;
   const nonce = z.string().uuid().parse(env.LUCIDITY_DEVELOPMENT_NONCE);
   const slot = z.string().regex(/^\d+\.\d+\.\d+-dev-[a-f0-9]{16}$/).parse(env.LUCIDITY_DEVELOPMENT_SLOT);
-  const state = await readMetadata<{ schema: number; active?: string; pending?: unknown }>(join(directory, 'installations/.maintenance/development.json'));
+  const state = await readMetadata<{ schema: number; active?: string; pending?: { phase?: unknown } }>(join(directory, 'installations/.maintenance/development.json'));
   if (state.schema !== 1) throw new Error('Invalid development activation state');
-  return state.active === slot && !state.pending ? undefined : nonce;
+  // Preparation has not closed admission on the already committed runtime.
+  return state.active === slot && (!state.pending || state.pending.phase === 'prepared') ? undefined : nonce;
 }
 
 /** Standalone development only. The local authenticated gateway owns this lease;
