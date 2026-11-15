@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { assembleDesktopRelease, verifyInstaller } from './release-assets.mjs';
+import { updateMetadataName } from './installer-config.mjs';
+
+const hash = value => createHash('sha512').update(value).digest('base64');
+async function fixture(t) {
+  const root = await mkdtemp(path.join(tmpdir(), 'lucidity-release-assets-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const inputs = [];
+  for (const [platform, arch] of [['macos', 'arm64'], ['macos', 'x64'], ['windows', 'x64']]) {
+    const dir = path.join(root, `${platform}-${arch}`);
+    await mkdir(dir);
+    inputs.push(dir);
+    const os = platform === 'macos' ? 'darwin' : 'win32';
+    const binaries = (platform === 'macos' ? ['zip', 'dmg'] : ['exe']).map(ext => `Lucidity-Code-1.2.3-${os}-${arch}.${ext}`);
+    const files = [];
+    const updateFiles = [];
+    for (const name of binaries) {
+      const contents = Buffer.from(`synthetic ${name}`);
+      await writeFile(path.join(dir, name), contents);
+      files.push({ path: name, sha512: hash(contents) });
+      updateFiles.push({ url: name, sha512: hash(contents), size: contents.length });
+      await writeFile(path.join(dir, name + '.blockmap'), 'blockmap');
+      files.push({ path: name + '.blockmap', sha512: hash('blockmap') });
+    }
+    const metadata = JSON.stringify({ version: '1.2.3', files: updateFiles, path: binaries[0], sha512: updateFiles[0].sha512 });
+    const metadataName = updateMetadataName(os, arch);
+    await writeFile(path.join(dir, metadataName), metadata);
+    files.push({ path: metadataName, sha512: hash(metadata) });
+    const artifact = { releaseId: `${platform}-${arch}-1.2.3-${'a'.repeat(20)}`, platform, arch, version: '1.2.3',
+      electronVersion: '42.5.0', commit: 'b'.repeat(40), tree: 'a'.repeat(40), protocols: [1], signing: 'distribution', files };
+    await writeFile(path.join(dir, 'artifact.json'), JSON.stringify(artifact));
+    // Build directories/secrets must never be recursively copied to public assets.
+    await writeFile(path.join(dir, '.env'), 'PRIVATE_TEST_VALUE');
+  }
+  return { root, inputs, output: path.join(root, 'public') };
+}
+async function changeReceipt(dir, edit) {
+  const file = path.join(dir, 'artifact.json');
+  const receipt = JSON.parse(await readFile(file, 'utf8'));
+  edit(receipt);
+  await writeFile(file, JSON.stringify(receipt));
+}
+async function changeMetadata(dir, edit) {
+  const file = (await readdir(dir)).find(name => name.endsWith('.yml'));
+  const metadata = JSON.parse(await readFile(path.join(dir, file), 'utf8'));
+  edit(metadata);
+  const text = JSON.stringify(metadata);
+  await writeFile(path.join(dir, file), text);
+  await changeReceipt(dir, receipt => { receipt.files.find(entry => entry.path === file).sha512 = hash(text); });
+}
+
+test('assembles all native targets, immutable download links and verified checksums without private files', async t => {
+  const f = await fixture(t);
+  const manifest = await assembleDesktopRelease(f.inputs, f.output);
+  assert.equal(manifest.tag, 'desktop-v1.2.3');
+  assert.equal(manifest.assets.length, 13);
+  assert.equal(manifest.downloads.length, 3);
+  assert.ok(manifest.downloads.every(item => item.url.includes('/releases/download/desktop-v1.2.3/')));
+  assert.deepEqual(JSON.parse(await readFile(path.join(f.output, 'downloads.json'), 'utf8')), manifest);
+  assert.equal((await readFile(path.join(f.output, 'SHA512SUMS'), 'utf8')).trim().split('\n').length, 13);
+  assert.deepEqual((await readdir(f.output)).sort(), [...manifest.assets.map(file => file.name), 'downloads.json', 'SHA512SUMS'].sort());
+  await assert.rejects(assembleDesktopRelease(f.inputs, f.output), { code: 'EEXIST' });
+  assert.equal((await readdir(f.output)).length, 15);
+});
+
+test('rejects missing/duplicate platforms, unsigned packages and mixed source candidates', async t => {
+  const f = await fixture(t);
+  await assert.rejects(assembleDesktopRelease(f.inputs.slice(0, 2), f.output), /requires exactly/);
+  await assert.rejects(assembleDesktopRelease([f.inputs[0], f.inputs[0], f.inputs[2]], f.output), /requires exactly/);
+  await changeReceipt(f.inputs[2], receipt => { receipt.signing = 'test-only'; });
+  await assert.rejects(assembleDesktopRelease(f.inputs, f.output), /Unsigned test/);
+  await verifyInstaller(f.inputs[2], { allowUnsignedTest: true });
+  await changeReceipt(f.inputs[2], receipt => { receipt.signing = 'distribution'; receipt.commit = 'c'.repeat(40); });
+  await assert.rejects(assembleDesktopRelease(f.inputs, f.output), /disagree on commit/);
+  await assert.rejects(readFile(path.join(f.output, 'downloads.json')), { code: 'ENOENT' });
+});
+
+test('rejects damaged binaries, links, missing blockmaps and unexpected files even with matching receipts', async t => {
+  const f = await fixture(t);
+  const dir = f.inputs[0];
+  const name = (await readdir(dir)).find(file => file.endsWith('.zip'));
+  const original = await readFile(path.join(dir, name));
+  await writeFile(path.join(dir, name), 'corrupted');
+  await assert.rejects(verifyInstaller(dir), /checksum mismatch/);
+  await rm(path.join(dir, name));
+  await symlink(path.join(dir, '.env'), path.join(dir, name));
+  await assert.rejects(verifyInstaller(dir), /Invalid or oversized/);
+  await rm(path.join(dir, name));
+  await writeFile(path.join(dir, name), original);
+  await changeReceipt(dir, receipt => { receipt.files[0].path = '../private-source.zip'; });
+  await assert.rejects(verifyInstaller(dir), /exactly its binaries/);
+  await changeReceipt(dir, receipt => { receipt.files[0].path = name; receipt.files.pop(); });
+  await assert.rejects(verifyInstaller(dir), /exactly its binaries/);
+});
+
+test('validates updater metadata independently of the artifact receipt', async t => {
+  const f = await fixture(t);
+  for (const edit of [
+    value => { value.version = '9.9.9'; },
+    value => { value.files[0].url = 'https://another.example/installer.zip'; },
+    value => { value.files[0].sha512 = hash('wrong'); },
+    value => { value.files[0].size++; },
+    value => { value.path = '../installer.zip'; },
+    value => { value.sha512 = hash('wrong'); },
+    value => { value.packages = { x64: { path: 'unexpected.7z' } }; },
+  ]) {
+    const metadataName = (await readdir(f.inputs[0])).find(name => name.endsWith('.yml'));
+    const original = await readFile(path.join(f.inputs[0], metadataName), 'utf8');
+    await changeMetadata(f.inputs[0], edit);
+    await assert.rejects(verifyInstaller(f.inputs[0]), /Updater/);
+    await writeFile(path.join(f.inputs[0], metadataName), original);
+    await changeReceipt(f.inputs[0], receipt => { receipt.files.find(file => file.path === metadataName).sha512 = hash(original); });
+  }
+});

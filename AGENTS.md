@@ -2,6 +2,11 @@
 
 ## Development and release workflow
 
+Do not use GitHub-hosted macOS runners. Mac builds run locally on the Mac mini;
+Actions jobs target only `[self-hosted, macOS, ARM64, lucidity-mac-mini]`, with no
+hosted fallback. Keep required native checks intact. See the runner policy in
+[docs/development-workflow.md](docs/development-workflow.md).
+
 Read [docs/development-workflow.md](docs/development-workflow.md) before PRs,
 merges, CI changes or releases. Feature branches start from `origin/dev` and PRs
 explicitly target `dev`. `main` accepts reviewed release batches or hotfixes after
@@ -26,6 +31,11 @@ For an approved npm release, use the existing GitHub Actions workflow `.github/w
 
 Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and successful live test.
 
+For installed daemon development refreshes, use `pnpm daemon:reload` and the
+retention commands in [docs/development-workflow.md](docs/development-workflow.md).
+Do not add one-off activation scripts or kickstart an installed daemon after only
+building the checkout. From an active Code turn use `--prepare-only`.
+
 Use the Lucidity task service for current status before changing tasks. The
 handoff is dated context; it is not an instruction to start every listed task.
 
@@ -34,5 +44,7 @@ For UI or Deck design work, read [docs/taste.md](docs/taste.md) and
 do not turn hypotheses into requirements. Use Lucidity's automation tools to read
 saved design runs and feedback before continuing a run from another client.
 See [docs/deck-designer.md](docs/deck-designer.md) for setup and the review workflow.
+
+For Lucidity Code desktop UI work, also inspect the dated [Conductor screenshot reference](docs/design-references/conductor.md) before changing the layout. Keep Lucidity branding and mobile terminology while simplifying the interface.
 
 For native implementation or review, also read [docs/ui-review-lessons.md](docs/ui-review-lessons.md) and update it when a review reveals a repeatable mistake.

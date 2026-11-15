@@ -50,7 +50,7 @@ export { parseFacts, mergeFacts, renderMemoryFile } from './memory/merge.js';
 export { loadDefaultPersona } from './persona/index.js';
 
 // Executor seam
-export type { AgentExecutor, ExecutorRunInput, ExecutorResult, ExecutorStreamEvent, ExecutorImage } from './executor/types.js';
+export type { ExecutionSettingsReport, AgentExecutor, ExecutorRunInput, ExecutorResult, ExecutorStreamEvent, ExecutorImage } from './executor/types.js';
 export { ClaudeCodeExecutor } from './executor/claudeCode.js';
 export type { ClaudeCodeExecutorOptions } from './executor/claudeCode.js';
 export {
@@ -84,6 +84,8 @@ export { CODEX_RUNTIME_VERSION } from './executor/codexRpc.js';
 export { ProviderRouter, encodeSession, decodeSession } from './executor/providerRouter.js';
 export type { AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
 export { HealthAwareExecutor, providerFailure } from './executor/health.js';
+export { ProviderFallback } from './executor/fallback.js';
+export type { ProviderMove } from './executor/fallback.js';
 export { ExecutionOwnership, OwnedExecutor } from './executor/ownership.js';
 
 // Bounded decisions, independent of subscription-backed chat/coding executors.
@@ -91,4 +93,4 @@ export * from '@lucidity/decisions';
 
 export { resolveSessionRetention } from './executor/sessionRetention.js';
 export type { SessionRetention, SessionEvent, SessionObserver } from './executor/sessionRetention.js';
-export { RECALL_GUIDANCE, withCurrentContext } from './prompts/recall.js';
+export { RECALL_GUIDANCE, RECALL_OUTPUT_GUIDANCE, withCurrentContext } from './prompts/recall.js';

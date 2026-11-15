@@ -1,0 +1,14 @@
+.personal-mode { display:flex; flex:1; min-height:0; overflow:hidden; }
+.personal-mode[hidden] { display:none; }
+.titlebar-sidebar:has(.mode-switcher) { width:auto; flex:0 0 auto; min-width:0; gap:0; padding-right:12px; border-right:0; }
+.mode-navigation { display:flex; align-items:center; gap:4px; -webkit-app-region:no-drag; }
+.mode-switcher { display:flex; align-items:stretch; border:1px solid var(--overlay-border); border-radius:5px; background:var(--surface); overflow:hidden; }
+.mode-switcher button { display:flex; align-items:center; gap:6px; min-height:26px; border:0; background:transparent; color:var(--muted); border-radius:0; padding:4px 10px; font:500 12px var(--font-interface); cursor:pointer; }
+.mode-switcher button + button { border-left:1px solid var(--overlay-border); }
+.mode-switcher button:hover { color:var(--text); background:var(--surface-raised); }
+.mode-switcher button[aria-pressed=true],
+.mode-switcher button[aria-pressed=true]:hover { background:#ffffff0d; color:var(--text); }
+.mode-switcher button:focus-visible { outline:1px solid var(--text); outline-offset:-3px; }
+.mode-more .popover-trigger { justify-content:center; width:26px; min-height:28px; padding:4px; border-radius:5px; }
+.mode-more .popover-content { left:0; right:auto; width:180px; padding:5px; }
+.mode-menu-item { display:flex; align-items:center; gap:8px; width:100%; padding:9px 10px; border-radius:6px; color:var(--text); font-size:13px; text-align:left; }

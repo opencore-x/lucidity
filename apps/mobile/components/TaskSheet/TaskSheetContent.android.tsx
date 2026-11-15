@@ -32,6 +32,8 @@ import {
   Flag,
   Folder,
   MilestoneIcon,
+  MessageCircle,
+  Trash2,
   Plus,
   Repeat2,
   Share2,
@@ -170,21 +172,27 @@ function IconAction({
   onClick,
   enabled = true,
   iconSize = 20,
+  floating = false,
+  destructive = false,
 }: {
   icon: ImageSourcePropType;
   label: string;
   onClick: () => void;
   enabled?: boolean;
   iconSize?: number;
+  floating?: boolean;
+  destructive?: boolean;
 }) {
   const colors = useMaterialColors();
   return (
-    <IconButton onClick={onClick} enabled={enabled} modifiers={[size(48, 48), testID(label)]}>
+    <IconButton onClick={onClick} enabled={enabled}
+      colors={floating ? { containerColor: colors.surfaceContainerHigh } : undefined}
+      modifiers={[size(48, 48), testID(label)]}>
       <TaskIcon
         icon={icon}
         label={label}
         size={iconSize}
-        color={enabled ? colors.onSurface : colors.onSurfaceVariant}
+        color={enabled ? destructive ? colors.error : colors.onSurface : colors.onSurfaceVariant}
       />
     </IconButton>
   );
@@ -881,18 +889,12 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
             label="Task actions"
             enabled={!busy}
             actions={[
-              { label: 'Report task', enabled: !busy, run: () => openContentReport('task', task.id) },
               ...(canEdit
                 ? [
                     {
                       label: 'Edit description',
                       enabled: !busy,
                       run: () => setEditor('description'),
-                    },
-                    {
-                      label: 'Delete task',
-                      enabled: !busy,
-                      run: props.onDelete,
                     },
                   ]
                 : []),
@@ -1281,12 +1283,19 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
               : <TaskActivityRow event={entry.event} />}
           </TaskTimelineRow>)}
           </Column>
+          <Row horizontalArrangement="end" modifiers={[fillMaxWidth(), padding(0, 8, 0, 8)]}>
+            <Row horizontalArrangement={{ spacedBy: 12 }}>
+              <IconAction icon={Flag} label="Report task" floating enabled={!busy}
+                onClick={() => openContentReport('task', task.id)} />
+              {canEdit ? <IconAction icon={Trash2} label="Delete task" floating destructive enabled={!busy} onClick={props.onDelete} /> : null}
+            </Row>
+          </Row>
         </LazyColumn>
       )}
-      {!editor && !props.focusCommentId && canEdit ? <TextButton enabled={!busy} onClick={() => setEditor('comment')}
+      {!editor && !props.focusCommentId && canEdit ? <Row horizontalArrangement="end"
         modifiers={[fillMaxWidth(), padding(16, 4, 16, 8)]}>
-        <Text>Write a comment…</Text>
-      </TextButton> : null}
+        <IconAction icon={MessageCircle} label="Write a comment…" floating enabled={!busy} onClick={() => setEditor('comment')} />
+      </Row> : null}
       {props.undoMessage ? (
         <Row
           verticalAlignment="center"

@@ -1,0 +1,34 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { commandForKey } from './commands.js';
+import { applicationMenu } from './menu.js';
+
+const key = (key: string, patch = {}) => ({ key, code: '', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...patch });
+
+test('shortcuts use the platform modifier and leave modified typing and composition alone', () => {
+  assert.equal(commandForKey(key('w', { metaKey: true }), 'darwin'), 'closeTab');
+  assert.equal(commandForKey(key('w', { ctrlKey: true }), 'darwin'), undefined);
+  for (const platform of ['win32', 'linux']) {
+    assert.equal(commandForKey(key('w', { ctrlKey: true }), platform), 'closeTab');
+    assert.equal(commandForKey(key('w', { metaKey: true }), platform), undefined);
+  }
+  assert.equal(commandForKey(key('p', { metaKey: true, shiftKey: true }), 'darwin'), undefined);
+  assert.equal(commandForKey(key('s', { metaKey: true, isComposing: true }), 'darwin'), undefined);
+  assert.equal(commandForKey(key('∫', { code: 'KeyB', metaKey: true, altKey: true }), 'darwin'), 'toggleInspector');
+  assert.equal(commandForKey(key('T', { metaKey: true, shiftKey: true }), 'darwin'), 'reopenTab');
+  assert.equal(commandForKey(key('Tab', { ctrlKey: true }), 'darwin'), 'nextTab');
+  assert.equal(commandForKey(key('Tab', { ctrlKey: true, shiftKey: true }), 'darwin'), 'previousTab');
+});
+
+test('native Close Tab dispatches a command rather than the window-close role', () => {
+  const received: string[] = [];
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const menus = applicationMenu(platform, command => received.push(command));
+    const items = menus.flatMap(menu => Array.isArray(menu.submenu) ? menu.submenu : []);
+    assert.equal(items.some(item => item.role === 'close'), false);
+    const close = items.find(item => item.id === 'closeTab')!;
+    assert.equal(close.accelerator, 'CmdOrCtrl+W');
+    close.click?.(undefined!, undefined!, undefined!);
+  }
+  assert.deepEqual(received, ['closeTab', 'closeTab', 'closeTab']);
+});

@@ -1,3 +1,4 @@
+import { applyTurnTiming } from '@lucidity/shared';
 import { compactDiff } from './diffChanges';
 import { withArtifact, type HarnessStreamEvent } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
@@ -10,6 +11,8 @@ export function observeTurn(
 ): AskMessage[] {
   if (
     ![
+      'queue_state',
+      'compaction',
       'delta',
       'session',
       'tool_call',
@@ -39,6 +42,10 @@ export function observeTurn(
     lastSeq: seq ?? previous?.lastSeq,
     note: 'Work started on another device. This view does not resend it.',
   };
+  message = applyTurnTiming(message, event);
+  if (event.type === 'queue_state') message.state = event.state === 'running' ? 'streaming' : 'queued';
+  if (event.type === 'compaction') message.compacting = event.phase === 'start';
+  if (['done', 'error', 'cancelled'].includes(event.type)) message.compacting = false;
   if (event.type === 'delta') message.text += event.text;
   if (event.type === 'artifact') message.artifacts = withArtifact(message.artifacts, event.artifact);
   if (event.type === 'done')

@@ -9,6 +9,22 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyClientMcp } from './client-mcp-npm.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const workerDirectory = process.env.LUCIDITY_NPM_VERIFY_WORKER_DIRECTORY;
+// Loaded native modules stay locked on Windows until their process exits.
+if (process.platform === 'win32' && !workerDirectory) {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'lucidity-npm-smoke-')));
+  try {
+    const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+      stdio: 'inherit',
+      env: { ...process.env, LUCIDITY_NPM_VERIFY_WORKER_DIRECTORY: directory },
+    });
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+  process.exit(process.exitCode ?? 0);
+}
 const manifest = JSON.parse(readFileSync(join(root, 'npm/package.json'), 'utf8'));
 const args = process.argv.slice(2);
 const local = args.includes('--local');
@@ -16,7 +32,7 @@ const published = args.includes('--published');
 const spec = published
   ? `${manifest.name}@${manifest.version}`
   : resolve(args.find((arg) => !arg.startsWith('--')) ?? join(root, `dist/npm/opencorelabs-lucidity-${manifest.version}.tgz`));
-const consumer = realpathSync(mkdtempSync(join(tmpdir(), 'lucidity-npm-smoke-')));
+const consumer = workerDirectory ?? realpathSync(mkdtempSync(join(tmpdir(), 'lucidity-npm-smoke-')));
 let cache = join(consumer, '.npm-cache');
 const npm = process.env.npm_execpath;
 if (!npm?.endsWith('npm-cli.js')) throw new Error('Run this script with npm run verify:npm.');
@@ -78,7 +94,7 @@ try {
     cwd: consumer, encoding: 'utf8', timeout: 10_000,
   });
   assert.equal(updateHelp.status, 1);
-  assert.match(updateHelp.stderr, /Usage: lucidity updates prepare\|install\|run\|status/);
+  assert.match(updateHelp.stderr, /Usage: lucidity updates prepare\|setup\|install\|migrate\|run\|status/);
   const { RuntimeStore } = await import(pathToFileURL(join(installed, 'dist/runtimeStore.js')).href);
   const ledgerPath = join(consumer, 'run-ledger.sqlite');
   const ledger = new RuntimeStore(ledgerPath);
@@ -87,6 +103,20 @@ try {
   const reopened = new RuntimeStore(ledgerPath);
   assert.equal(reopened.read('package-check').frames.at(-1).text, 'Stored');
   reopened.close();
+  // The remote editor loads node-pty lazily. Importing the daemon alone cannot
+  // prove its native binary/helper survived a clean --ignore-scripts install.
+  const { WorkspaceTerminals } = await import(pathToFileURL(join(installed, 'dist/editor/terminals.js')).href);
+  const terminals = new WorkspaceTerminals({ shell: process.platform === 'win32' ? undefined : '/bin/sh' });
+  try {
+    await terminals.run('package-terminal', consumer, process.platform === 'win32'
+      ? "Write-Output 'lucidity-package-terminal'" : "printf 'lucidity-package-terminal\\n'");
+    for (let attempt = 0; attempt < 100 && terminals.read('package-terminal', 'run').running; attempt++) await delay(50);
+    const terminal = terminals.read('package-terminal', 'run');
+    assert.equal(terminal.running, false, 'Packaged native terminal must exit');
+    assert.equal(terminal.exitCode, 0);
+    assert.match(terminal.output, /lucidity-package-terminal/);
+    console.log(`Packaged native terminal verified on ${process.platform}/${process.arch}.`);
+  } finally { terminals.close(); }
   const { createSetupServer } = await import(pathToFileURL(join(installed, 'dist/setup/server.js')).href);
   const setup = await createSetupServer({ directory: join(consumer, 'setup-check') });
   try {
@@ -231,5 +261,8 @@ try {
   }
   console.log(`Verified ${manifest.name}@${manifest.version} from ${published ? 'the public npm registry' : 'the local archive'}: clean ${local ? 'local' : 'global'} install, CLI, daemon imports, bundled libraries, assets, and both MCP entry points.`);
 } finally {
-  rmSync(consumer, { recursive: true, force: true });
+  if (!workerDirectory) rmSync(consumer, { recursive: true, force: true });
 }
+// The Windows native terminal can retain a handle after its shell exits.
+// All awaited checks have completed; let the parent reclaim native files.
+if (workerDirectory) process.exit(0);

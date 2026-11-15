@@ -31,6 +31,7 @@ export class HealthAwareExecutor implements AgentExecutor {
   private state: ProviderHealth = { auth: 'unknown', allowance: 'unknown' };
   private listeners = new Set<() => void>();
   private check: Promise<import('./types.js').ExecutorModel[]> | undefined;
+  private mcpChecks = new Map<string, Promise<import('@lucidity/shared').AgentMcpServer[]>>();
   constructor(private readonly executor: AgentExecutor) {}
   get name() {
     return this.executor.name;
@@ -93,6 +94,15 @@ export class HealthAwareExecutor implements AgentExecutor {
     if (!this.executor.usage) throw new Error('Usage is unavailable.');
     return this.executor.usage();
   }
+  async mcpStatus(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
+    if (!this.executor.mcpStatus) throw new Error('MCP status is unavailable for this provider.');
+    const key = JSON.stringify(input ?? {});
+    const pending = this.mcpChecks.get(key);
+    if (pending) return pending;
+    const check = this.executor.mcpStatus(input).finally(() => this.mcpChecks.delete(key));
+    this.mcpChecks.set(key, check);
+    return check;
+  }
   withOwnership<T>(input: ExecutorRunInput, action: () => Promise<T>): Promise<T> {
     return this.executor.withOwnership ? this.executor.withOwnership(input, action) : action();
   }
@@ -120,10 +130,10 @@ export class HealthAwareExecutor implements AgentExecutor {
       throw error;
     }
   }
-  steer(requestId: string, text: string) {
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
     if (!this.executor.steer)
       return Promise.reject(new Error('Steering is unavailable.'));
-    return this.executor.steer(requestId, text);
+    return this.executor.steer(requestId, text, images);
   }
   async interrupt(requestId: string) {
     return (await this.executor.interrupt?.(requestId)) ?? false;

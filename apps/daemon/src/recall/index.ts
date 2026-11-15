@@ -11,10 +11,10 @@ export class RecallIndex {
       CREATE VIRTUAL TABLE IF NOT EXISTS recall_fts USING fts5(id UNINDEXED, text, tokenize='unicode61');
       CREATE TABLE IF NOT EXISTS recall_index_version (version INTEGER NOT NULL);
     `);
-    if (db.prepare('SELECT version FROM recall_index_version').get()?.version !== 2) {
+    if (db.prepare('SELECT version FROM recall_index_version').get()?.version !== 4) {
       db.exec(`BEGIN IMMEDIATE;
         DELETE FROM recall_documents; DELETE FROM recall_fts;
-        DELETE FROM recall_index_version; INSERT INTO recall_index_version VALUES (2);
+        DELETE FROM recall_index_version; INSERT INTO recall_index_version VALUES (4);
         UPDATE recall_generation SET indexed=-1; COMMIT;`);
     }
     for (const table of ['runs', 'records']) for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -66,12 +66,16 @@ export class RecallIndex {
     const terms = recallTerms(query.query);
     if (!terms.length) return { hits: [] };
     const match = terms.map(t => `"${t.replaceAll('"', '""')}"`).join(' OR ');
+    const order = query.order === 'newest'
+      ? "julianday(COALESCE(json_extract(d.document,'$.recordedAt'),json_extract(d.document,'$.savedAt'))) DESC, d.rowid DESC"
+      : 'bm25(recall_fts), d.id';
     const rows = this.db.prepare(`SELECT document, snippet(recall_fts,1,'','',' … ',64) AS excerpt
       FROM recall_fts JOIN recall_documents d ON d.id=recall_fts.id
       WHERE recall_fts MATCH ? AND (? IS NULL OR repo=?) AND (? IS NULL OR project=?) AND (? IS NULL OR conversation=?)
-      ORDER BY bm25(recall_fts), d.id LIMIT ? OFFSET ?`)
+      AND (?=0 OR json_extract(d.document,'$.kind')='message')
+      ORDER BY ${order} LIMIT ? OFFSET ?`)
       .all(match, query.repoId ?? null, query.repoId ?? null, query.projectId ?? null, query.projectId ?? null,
-        query.conversationId ?? null, query.conversationId ?? null, query.limit + 1, query.offset);
+        query.conversationId ?? null, query.conversationId ?? null, Number(!!query.messagesOnly), query.limit + 1, query.offset);
     return {
       hits: rows.slice(0, query.limit).map((r: { document: string; excerpt: string }) => {
         const { text: _, ...document } = JSON.parse(r.document) as RecallDocument;

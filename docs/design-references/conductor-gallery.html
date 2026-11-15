@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conductor UI reference · Lucidity Code</title>
+<style>
+:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#f7f7f9,#141416); color: light-dark(#242428,#e9e9ed); }
+body { max-width: 1600px; margin: auto; padding: 28px; }
+h1 { font-size: clamp(1.8rem,4vw,2.8rem); line-height: 1.15; margin: 0 0 16px; }
+h2 { font-size: 1.4rem; margin-top: 40px; }
+h3 { font-size: 1rem; margin: 12px 0 4px; }
+p { max-width: 90ch; }
+a { color: light-dark(#6044b0,#baa2ff); text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
+nav { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 24px 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,440px),1fr)); gap: 26px; }
+figure { margin: 0; min-width: 0; }
+figure > a { display: block; }
+img { width: 100%; height: auto; display: block; border: 1px solid #8885; border-radius: 8px; box-sizing: border-box; }
+figcaption p { margin: 0 0 8px; }
+summary { cursor: pointer; width: fit-content; }
+details p { font-size: .9rem; margin-top: 8px; }
+footer { margin: 40px 0; padding-top: 16px; border-top: 1px solid #8885; }
+</style>
+</head>
+<body>
+<header>
+<h1>Conductor UI reference</h1>
+<p>25 original Mac app captures for simplifying Lucidity Code. Open any image at full size.</p>
+<p>8 November 2026 · Conductor 0.93.0 · macOS 26.5.2 · 1871 × 1050 · Dark · <strong>130% app zoom</strong>. These are existing settings, not product defaults.</p>
+<p><a href="conductor.md">Design notes and confirmed preferences</a> · <a href="../assets/conductor/2026-11-08/manifest.json">Capture metadata and checksums</a></p>
+</header>
+<nav aria-label="Screen categories"><a href="#workspace">Workspace</a><a href="#navigation">Navigation</a><a href="#creation">Creation</a><a href="#settings">Settings</a><a href="#composer">Composer</a><a href="#files">Files</a><a href="#review">Review</a></nav>
+<section aria-labelledby="workspace"><h2 id="workspace">Workspace</h2><div class="grid">
+<figure>
+<a href="../assets/conductor/2026-11-08/01-workspace-conversation.png"><img src="../assets/conductor/2026-11-08/01-workspace-conversation.png" width="1871" height="1050" loading="lazy" alt="Conductor: Conversation, Changes and terminal"></a>
+<figcaption><h3>01. Conversation, Changes and terminal</h3><p>Repository groups stay left, conversation stays central, and changes plus terminal share the right column.</p>
+<details><summary>How to reach this screen</summary><p>Select the Lucidity workspace and existing conversation.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/25-focused-conversation.png"><img src="../assets/conductor/2026-11-08/25-focused-conversation.png" width="1871" height="1050" loading="lazy" alt="Conductor: Conversation with both sidebars hidden"></a>
+<figcaption><h3>25. Conversation with both sidebars hidden</h3><p>Sidebars can disappear independently while the conversation and composer retain a readable centered width. Both were restored.</p>
+<details><summary>How to reach this screen</summary><p>Close the file filter; press Cmd+B and Cmd+Option+B.</p></details></figcaption>
+</figure>
+</div></section>
+<section aria-labelledby="navigation"><h2 id="navigation">Navigation</h2><div class="grid">
+<figure>
+<a href="../assets/conductor/2026-11-08/02-home.png"><img src="../assets/conductor/2026-11-08/02-home.png" width="1871" height="1050" loading="lazy" alt="Conductor: Home with an existing filter"></a>
+<figcaption><h3>02. Home with an existing filter</h3><p>Search and filters share one toolbar; the empty result has one recovery action. The existing repository filter was preserved.</p>
+<details><summary>How to reach this screen</summary><p>Choose Home.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/03-home-display-menu.png"><img src="../assets/conductor/2026-11-08/03-home-display-menu.png" width="1871" height="1050" loading="lazy" alt="Conductor: Home display menu"></a>
+<figcaption><h3>03. Home display menu</h3><p>Optional row details live in a small checkbox menu rather than another permanent toolbar.</p>
+<details><summary>How to reach this screen</summary><p>Home &gt; Display.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/06-global-search.png"><img src="../assets/conductor/2026-11-08/06-global-search.png" width="1871" height="1050" loading="lazy" alt="Conductor: Global search palette"></a>
+<figcaption><h3>06. Global search palette</h3><p>One palette covers workspaces, projects, actions and settings, with recent items before typing.</p>
+<details><summary>How to reach this screen</summary><p>Choose Search in the left sidebar.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/07-command-actions.png"><img src="../assets/conductor/2026-11-08/07-command-actions.png" width="1871" height="1050" loading="lazy" alt="Conductor: Command palette actions"></a>
+<figcaption><h3>07. Command palette actions</h3><p>Action names and keyboard shortcuts share a row, avoiding a permanent button for each command.</p>
+<details><summary>How to reach this screen</summary><p>Search &gt; Actions.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/12-repository-menu.png"><img src="../assets/conductor/2026-11-08/12-repository-menu.png" width="1871" height="1050" loading="lazy" alt="Conductor: Repository context menu"></a>
+<figcaption><h3>12. Repository context menu</h3><p>Creation, configuration and repository maintenance stay in a contextual menu.</p>
+<details><summary>How to reach this screen</summary><p>Return to the existing workspace; right-click the Lucidity repository heading.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/14-workspace-menu.png"><img src="../assets/conductor/2026-11-08/14-workspace-menu.png" width="1871" height="1050" loading="lazy" alt="Conductor: Worktree context menu"></a>
+<figcaption><h3>14. Worktree context menu</h3><p>Unread, pin, status, section, rename and archive actions are hidden until needed; archive is visually separated.</p>
+<details><summary>How to reach this screen</summary><p>Return to the workspace; right-click the selected worktree row.</p></details></figcaption>
+</figure>
+</div></section>
+<section aria-labelledby="creation"><h2 id="creation">Creation</h2><div class="grid">
+<figure>
+<a href="../assets/conductor/2026-11-08/04-create-workspace.png"><img src="../assets/conductor/2026-11-08/04-create-workspace.png" width="1871" height="1050" loading="lazy" alt="Conductor: Create workspace form"></a>
+<figcaption><h3>04. Create workspace form</h3><p>A focused prompt-first modal exposes repository and model beside the prompt; no long setup wizard. Opened and cancelled without submission.</p>
+<details><summary>How to reach this screen</summary><p>Choose Create in the left sidebar.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/05-create-options.png"><img src="../assets/conductor/2026-11-08/05-create-options.png" width="1871" height="1050" loading="lazy" alt="Conductor: Create branch options"></a>
+<figcaption><h3>05. Create branch options</h3><p>Target branch is disclosed on demand in a compact popover. No branch choice was changed.</p>
+<details><summary>How to reach this screen</summary><p>Create &gt; repository ellipsis.</p></details></figcaption>
+</figure>
+</div></section>
+<section aria-labelledby="settings"><h2 id="settings">Settings</h2><div class="grid">
+<figure>
+<a href="../assets/conductor/2026-11-08/08-settings-general.png"><img src="../assets/conductor/2026-11-08/08-settings-general.png" width="1871" height="1050" loading="lazy" alt="Conductor: General settings"></a>
+<figcaption><h3>08. General settings</h3><p>Settings use a categorized sidebar and simple label/description/control rows with separators.</p>
+<details><summary>How to reach this screen</summary><p>Close the palette and choose the bottom-left settings gear.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/09-settings-appearance.png"><img src="../assets/conductor/2026-11-08/09-settings-appearance.png" width="1871" height="1050" loading="lazy" alt="Conductor: Appearance settings"></a>
+<figcaption><h3>09. Appearance settings</h3><p>App zoom is 130%, dark theme is selected, low-contrast mode is off, and code theme is Dracula. Those values were left unchanged.</p>
+<details><summary>How to reach this screen</summary><p>Settings &gt; Appearance.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/10-keyboard-shortcuts.png"><img src="../assets/conductor/2026-11-08/10-keyboard-shortcuts.png" width="1871" height="1050" loading="lazy" alt="Conductor: Keyboard shortcuts"></a>
+<figcaption><h3>10. Keyboard shortcuts</h3><p>A searchable list makes shortcuts discoverable with aligned shortcut badges and edit affordances.</p>
+<details><summary>How to reach this screen</summary><p>Settings &gt; Keyboard shortcuts.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/11-settings-models.png"><img src="../assets/conductor/2026-11-08/11-settings-models.png" width="1871" height="1050" loading="lazy" alt="Conductor: Default models"></a>
+<figcaption><h3>11. Default models</h3><p>A small chosen-model loadout sits above the provider catalog. This configuration surface is separate from daily chat.</p>
+<details><summary>How to reach this screen</summary><p>Settings &gt; Default models.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/13-repository-configuration.png"><img src="../assets/conductor/2026-11-08/13-repository-configuration.png" width="1871" height="1050" loading="lazy" alt="Conductor: Repository configuration"></a>
+<figcaption><h3>13. Repository configuration</h3><p>Repository settings reuse the settings layout and reveal repository-specific subnavigation. Local filesystem paths are visible.</p>
+<details><summary>How to reach this screen</summary><p>Repository context menu &gt; Configuration.</p></details></figcaption>
+</figure>
+</div></section>
+<section aria-labelledby="composer"><h2 id="composer">Composer</h2><div class="grid">
+<figure>
+<a href="../assets/conductor/2026-11-08/15-composer-model-menu.png"><img src="../assets/conductor/2026-11-08/15-composer-model-menu.png" width="1871" height="1050" loading="lazy" alt="Conductor: Composer model menu"></a>
+<figcaption><h3>15. Composer model menu</h3><p>The composer shows one short model label; a popover contains the selected loadout and secondary controls.</p>
+<details><summary>How to reach this screen</summary><p>Dismiss the context menu; open the model control below the prompt.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/16-composer-effort-menu.png"><img src="../assets/conductor/2026-11-08/16-composer-effort-menu.png" width="1871" height="1050" loading="lazy" alt="Conductor: Composer effort submenu"></a>
+<figcaption><h3>16. Composer effort submenu</h3><p>Effort options are a nested submenu, keeping the composer quiet. The checked value remained Extra high.</p>
+<details><summary>How to reach this screen</summary><p>Hover the Effort row inside the model menu.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/17-composer-attachments.png"><img src="../assets/conductor/2026-11-08/17-composer-attachments.png" width="1871" height="1050" loading="lazy" alt="Conductor: Composer actions menu"></a>
+<figcaption><h3>17. Composer actions menu</h3><p>Issue/worktree links, plan mode and attachment access share one small contextual menu. No action was selected.</p>
+<details><summary>How to reach this screen</summary><p>Dismiss model menus; open the composer plus button.</p></details></figcaption>
+</figure>
+</div></section>
+<section aria-labelledby="files"><h2 id="files">Files</h2><div class="grid">
+<figure>
+<a href="../assets/conductor/2026-11-08/18-file-tree.png"><img src="../assets/conductor/2026-11-08/18-file-tree.png" width="1871" height="1050" loading="lazy" alt="Conductor: Expanded file tree, terminal collapsed"></a>
+<figcaption><h3>18. Expanded file tree, terminal collapsed</h3><p>Folders and type icons communicate hierarchy; a collapsed terminal leaves only its tab strip below the tree.</p>
+<details><summary>How to reach this screen</summary><p>All files &gt; expand docs; collapse the right terminal with its chevron.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/19-markdown-preview.png"><img src="../assets/conductor/2026-11-08/19-markdown-preview.png" width="1871" height="1050" loading="lazy" alt="Conductor: Markdown preview with chat composer"></a>
+<figcaption><h3>19. Markdown preview with chat composer</h3><p>A readable document preview replaces the center content while a compact composer remains available at the bottom.</p>
+<details><summary>How to reach this screen</summary><p>Open docs/account-deletion.md from the right tree.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/20-markdown-source.png"><img src="../assets/conductor/2026-11-08/20-markdown-source.png" width="1871" height="1050" loading="lazy" alt="Conductor: Markdown source with chat composer"></a>
+<figcaption><h3>20. Markdown source with chat composer</h3><p>Source view, line numbers and a small file toolbar occupy the same central surface; the composer remains visible.</p>
+<details><summary>How to reach this screen</summary><p>Choose the document/source icon in the preview toolbar.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/21-file-context-menu.png"><img src="../assets/conductor/2026-11-08/21-file-context-menu.png" width="1871" height="1050" loading="lazy" alt="Conductor: File context menu"></a>
+<figcaption><h3>21. File context menu</h3><p>View, Attach in chat, Open in and path-copy actions appear only on demand.</p>
+<details><summary>How to reach this screen</summary><p>Right-click docs/account-deletion.md in the tree.</p></details></figcaption>
+</figure>
+</div></section>
+<section aria-labelledby="review"><h2 id="review">Review</h2><div class="grid">
+<figure>
+<a href="../assets/conductor/2026-11-08/22-changes-list.png"><img src="../assets/conductor/2026-11-08/22-changes-list.png" width="1871" height="1050" loading="lazy" alt="Conductor: Changes with terminal collapsed"></a>
+<figcaption><h3>22. Changes with terminal collapsed</h3><p>A count and compact per-file additions/deletions summarize the work. The collapsed terminal keeps attention on the files.</p>
+<details><summary>How to reach this screen</summary><p>Close the preview tab and choose Changes.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/23-diff-viewer.png"><img src="../assets/conductor/2026-11-08/23-diff-viewer.png" width="1871" height="1050" loading="lazy" alt="Conductor: Diff viewer with chat composer"></a>
+<figcaption><h3>23. Diff viewer with chat composer</h3><p>The central diff combines a short path toolbar, mode controls and Viewed checkbox, with the compact composer retained.</p>
+<details><summary>How to reach this screen</summary><p>Select .github/workflows/desktop-package.yml from Changes.</p></details></figcaption>
+</figure>
+<figure>
+<a href="../assets/conductor/2026-11-08/24-file-search.png"><img src="../assets/conductor/2026-11-08/24-file-search.png" width="1871" height="1050" loading="lazy" alt="Conductor: Changes file filter"></a>
+<figcaption><h3>24. Changes file filter</h3><p>The file filter appears inline only when invoked. This is filename filtering, not a demonstrated full-text search.</p>
+<details><summary>How to reach this screen</summary><p>Close the diff tab and choose the search icon beside Changes.</p></details></figcaption>
+</figure>
+</div></section>
+<footer><p>Live account navigation and local paths are visible. Keep these as internal references in the private repository. Conductor owns the depicted UI. This collection records appearance and safe navigation, not acceptance of every operation.</p><p>Home shows a pre-existing filtered empty state. Light/default-zoom/narrow layouts, account/environment screens, cloud flows and full-text search results are outside this capture set. Creation forms and menus were dismissed without submitting changes.</p></footer>
+</body>
+</html>

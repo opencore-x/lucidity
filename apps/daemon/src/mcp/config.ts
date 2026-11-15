@@ -1,6 +1,7 @@
-import { chmodSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { CONFIG_DIR, CONFIG_PATH, type DaemonConfig } from '../config.js';
 
@@ -41,6 +42,7 @@ export function buildLucidityMcpConfig(
     LUCIDITY_API_URL: config.apiUrl,
     ...(automations ? { LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH } : {}),
     LUCIDITY_RECALL_CONFIG_PATH: memory ? CONFIG_PATH : '',
+    LUCIDITY_AGENT_SOURCE_ID: '',
   };
   // Only expose memory tools (and the vault dir) when the memory capability is on.
   if (memory) env['LUCIDITY_VAULT_PATH'] = config.vaultPath;
@@ -105,6 +107,7 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
             LUCIDITY_API_URL: config.apiUrl,
             LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
             LUCIDITY_RECALL_CONFIG_PATH: privateRecall ? CONFIG_PATH : '',
+            LUCIDITY_AGENT_SOURCE_ID: '',
             LUCIDITY_WORKTREE_TOOLS: '1',
             LUCIDITY_ARTIFACT_SOURCE_ROOTS: JSON.stringify([
               ...config.repos.map((repo) => repo.path), ...config.repoRoots,
@@ -128,4 +131,23 @@ export function buildCodingMcpConfig(config: DaemonConfig, directory = CONFIG_DI
 /** Explicit shared requests have the complete configured Lucidity catalog, independent of the companion dial. */
 export function buildInvocationMcpConfig(config: DaemonConfig, directory: string): McpWiring {
   return buildCodingMcpConfig({ ...config, capabilities: { ...config.capabilities, memory: true } }, directory, false);
+}
+
+/** Keep concurrent repository sessions separate, including retained provider sessions. */
+export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T, repoId: string, agentSourceId?: string, titleRequestId?: string, summaryRequestId?: string): T {
+  const config = JSON.parse(readFileSync(wiring.configPath, 'utf8'));
+  const lucidity = config.mcpServers?.lucidity;
+  if (!lucidity?.env || (!lucidity.env.LUCIDITY_RECALL_CONFIG_PATH && !titleRequestId && !lucidity.env.LUCIDITY_TITLE_REQUEST_ID && !summaryRequestId && !lucidity.env.LUCIDITY_SUMMARY_REQUEST_ID)) return wiring;
+  if (lucidity.env.LUCIDITY_RECALL_CONFIG_PATH) {
+    lucidity.env.LUCIDITY_RECALL_REPO_ID = repoId;
+    lucidity.env.LUCIDITY_AGENT_SOURCE_ID = agentSourceId ?? '';
+  }
+  lucidity.env.LUCIDITY_TITLE_REQUEST_ID = titleRequestId ?? '';
+  lucidity.env.LUCIDITY_SUMMARY_REQUEST_ID = summaryRequestId ?? '';
+  const content = JSON.stringify(config);
+  const key = createHash('sha256').update(content).digest('hex');
+  const configPath = join(dirname(wiring.configPath), `coding-recall-${key}.json`);
+  try { writeFileSync(configPath, content, { mode: 0o600, flag: 'wx' }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  return { ...wiring, configPath };
 }

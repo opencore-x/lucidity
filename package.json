@@ -11,7 +11,7 @@
     "dev:web": "turbo run dev --filter=@lucidity/web",
     "dev:desktop": "pnpm --filter @lucidity/desktop dev",
     "dev:daemon": "turbo run dev --filter=@lucidity/daemon...",
-    "daemon:reload": "pnpm --filter @lucidity/daemon reload",
+    "daemon:reload": "node scripts/refresh-daemon.mjs",
     "ios:local": "pnpm --filter @lucidity/mobile ios:local",
     "ios:prod": "pnpm --filter @lucidity/mobile ios:prod",
     "lint": "turbo run lint",
@@ -21,6 +21,8 @@
     "pack:npm": "node scripts/pack-npm.mjs",
     "verify:npm": "node scripts/verify-npm.mjs",
     "verify:managed": "node scripts/verify-managed-runtime.mjs",
+    "pack:windows-test": "node scripts/windows-test/package.mjs",
+    "test:windows-test": "node --test scripts/windows-test/kit.test.mjs",
     "sign:updates": "node scripts/sign-update-catalog.mjs",
     "test:npm-release": "node --test scripts/check-npm-release.test.mjs scripts/lock-npm.test.mjs",
     "fastmode:log": "pnpm --silent --filter @lucidity/mcp-server exec tsx scripts/fastmode-log.ts"
@@ -38,6 +40,7 @@
     "onlyBuiltDependencies": [
       "electron",
       "esbuild",
+      "node-pty",
       "@shopify/react-native-skia"
     ]
   },

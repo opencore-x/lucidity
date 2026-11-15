@@ -15,7 +15,6 @@ import {
   useChromeMode,
 } from '@/components/tabbar/chrome';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
-import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { ComputerUpdateBanner } from '@/components/native/ComputerUpdateBanner';
 import { useActStore } from '@/stores/actStore';
 import { useChatStopStore } from '@/stores/chatStopStore';
@@ -239,7 +238,6 @@ function TabShell() {
         </SafeAreaInsetsContext.Provider>
       </RealBottomInsetProvider>
       <ComputerUpdateBanner topInset={realInsets.top + 44} />
-      <TranscriptSheet />
     </View>
   );
 }

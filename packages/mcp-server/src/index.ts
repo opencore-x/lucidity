@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { registerArtifactTools } from './tools/artifacts.js';
+import { registerAgentTools } from './tools/agents.js';
 
 import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -57,6 +58,7 @@ registerJournalTools(server);
 registerCommandEventTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH && process.env.LUCIDITY_WORKTREE_TOOLS === '1') registerWorktreeTools(server);
+if (process.env.LUCIDITY_DAEMON_CONFIG_PATH && process.env.LUCIDITY_AGENT_SOURCE_ID) registerAgentTools(server);
 // Lucid's own long-term memory — only when the daemon runs us with a vault
 // (`LUCIDITY_VAULT_PATH`). Standalone clients can opt in with the same variable.
 if (process.env['LUCIDITY_VAULT_PATH']?.trim() || process.env.LUCIDITY_RECALL_CONFIG_PATH?.trim()) registerMemoryTools(server);

@@ -11,6 +11,20 @@ import {
 const ID = '019ea7c7-8446-75fa-b6fc-41c7e7cb7204';
 const ID2 = '019ea7c7-8446-75fa-b6fc-41c7e7cb7205';
 
+test('MCP status carries worktree scope and strips provider configuration', () => {
+  const context = { repoId: 'fixture/repo', workerId: ID2 };
+  const request = HarnessRequestSchema.parse({ id: ID, kind: 'mcp-status', provider: 'codex', context });
+  assert.equal(request.kind, 'mcp-status');
+  if (request.kind === 'mcp-status') assert.deepEqual(request.context, context);
+  const response = { requestId: ID, kind: 'mcp-status', provider: 'codex', servers: [
+    { name: 'Lucidity', status: 'connected', toolCount: 48, config: { secret: 'private' } },
+  ] };
+  const parsed = HarnessResponseSchema.parse(response);
+  assert.equal(parsed.kind, 'mcp-status');
+  if (parsed.kind === 'mcp-status') assert.deepEqual(parsed.servers, [{ name: 'Lucidity', status: 'connected', toolCount: 48 }]);
+  assert.equal(HarnessResponseSchema.safeParse({ ...response, servers: [{ name: 'bad', status: 'connected', toolCount: -1 }] }).success, false);
+});
+
 test('ask request parses and defaults senderKind to human', () => {
   const parsed = HarnessRequestSchema.parse({
     id: ID,
@@ -212,4 +226,19 @@ test('model discovery metadata survives the shared wire parser', () => {
   });
   assert.equal(parsed.kind, 'models');
   if (parsed.kind === 'models') assert.deepEqual(parsed.models, [model]);
+});
+
+
+test('steering carries bounded image inputs without dropping them during parsing', () => {
+  const image = { name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' };
+  const request = { id: ID, kind: 'steer', targetId: ID2, prompt: 'Look here', images: [image] };
+  const parsed = HarnessRequestSchema.parse(request);
+  assert.equal(parsed.kind, 'steer');
+  assert.deepEqual(parsed.kind === 'steer' && parsed.images, [image]);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, name: undefined }] }).success, true);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, name: 'x'.repeat(256) }] }).success, false);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, images: Array(7).fill(image) }).success, false);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, mediaType: 'text/plain' }] }).success, false);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, dataBase64: '' }] }).success, false);
+  assert.equal(HarnessRequestSchema.safeParse({ ...request, images: [{ ...image, dataBase64: 'a'.repeat(5_000_001) }] }).success, false);
 });

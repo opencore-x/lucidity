@@ -36,6 +36,14 @@ Codex maps `permissionMode: 'auto'` to `on-request` approvals with the `auto_rev
 reviewer and a `workspace-write` sandbox, including when resuming an existing thread.
 Requests forwarded to Lucidity still require an explicit approval response.
 
+Writable coding sessions inherit the user's configured provider MCP servers,
+apps and plugins alongside Lucidity's explicit MCP server. Disabled connectors,
+tool filters and approval settings remain in force; Lucidity does not rewrite
+the user's provider configuration. Companion sessions, scoped automations,
+read-only planning and tool-free/shared requests keep explicit-only integrations.
+Connector login or interactive forms still depend on the provider and supported
+Lucidity approval UI; enabling inheritance does not complete authentication.
+
 See [integration and validation](../../docs/agent-provider-integration-plan.md). The opt-in
 `node --import tsx scripts/smoke-codex.ts` and `node --import tsx scripts/smoke-claude.ts` checks
 use subscription allowance and temporary workspaces. The Claude script accepts case names to rerun

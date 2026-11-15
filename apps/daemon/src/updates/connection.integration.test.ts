@@ -78,3 +78,33 @@ test('missing local credentials retry without opening a socket and stop cancels 
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(attempts, stoppedAt); assert.equal(f.connections.length, 0);
 });
+
+test('Doctor reconnect binds authenticated identity and never republishes another account repair', async t => {
+  const f = await fixture(t), bindings: unknown[] = [], repairs: unknown[] = [];
+  const request = { type: 'doctor_ensure', protocol: 1, id: '01900000-0000-7000-8000-000000000001',
+    computerId: 'computer', accountId: 'first', deviceId: 'desktop', releaseId: 'desktop-v1', capability: 'shell-commands' } as const;
+  const connection = connectUpdateControl({ computerId: 'computer', credentials: () => ({ apiUrl: f.apiUrl, apiKey: 'luc_fixture' }),
+    onClient() {}, onBinding: value => bindings.push(value), onDoctor: value => repairs.push(value), retryMs: 10 });
+  t.after(() => connection.stop());
+  connection.publish({ ...status, doctor: [{ ...request, phase: 'preparing' }] });
+  await until(() => f.connections.length === 1);
+  const first = f.connections[0]!;
+  assert.equal(new URL(first.url, f.apiUrl).searchParams.get('doctor'), '1');
+  first.socket.send(JSON.stringify(request));
+  first.socket.send(JSON.stringify({ type: 'update_connected', protocol: 1, accountId: 'first', computerId: 'computer' }));
+  await until(() => first.inbox.length === 1);
+  assert.equal(repairs.length, 0);
+  first.socket.send(JSON.stringify(request));
+  await until(() => repairs.length === 1);
+  assert.deepEqual(bindings.at(-1), { accountId: 'first', computerId: 'computer' });
+  assert.equal(first.inbox[0].doctor.length, 1);
+  first.socket.terminate();
+  await until(() => f.connections.length === 2);
+  assert.equal(bindings.at(-1), undefined);
+  const second = f.connections[1]!;
+  second.socket.send(JSON.stringify({ type: 'update_connected', protocol: 1, accountId: 'second', computerId: 'computer' }));
+  await until(() => second.inbox.length === 1);
+  assert.deepEqual(second.inbox[0].doctor, []);
+  connection.stop();
+  assert.equal(bindings.at(-1), undefined);
+});

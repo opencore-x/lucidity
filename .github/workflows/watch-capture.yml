@@ -13,12 +13,14 @@ concurrency:
 
 jobs:
   native:
-    runs-on: macos-latest
+    # Never execute fork PR code on the local build machine.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, lucidity-mac-mini]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: swift test --package-path apps/mobile/watch
-      - run: swift test --package-path apps/mobile/modules/quick-capture
+      - run: python3 .github/scripts/with-test-keychain.py swift test --package-path apps/mobile/modules/quick-capture
       # The SDK check does not need a simulator runtime or a signing identity.
       # Packaging and real Watch background behavior still require a device build.
       - name: Typecheck the watchOS application

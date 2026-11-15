@@ -19,6 +19,8 @@ import { AutomationService } from '../automations/service.js';
 import { AutomationStore } from '../automations/store.js';
 import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
+import { DurableTurnQueue } from './turnQueue.js';
+import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -36,6 +38,57 @@ function tmpStore() {
 // Valid uuidv7 ids (version nibble 7, variant nibble 8) so HarnessRequestSchema accepts them.
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+test('durable delivery rejects a cleared conversation but replays an already accepted request', async () => {
+  const logs = tmpStore();
+  const { deps, sent } = harness({}, logs);
+  const queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), sendRaw: frame => sent.push(frame),
+    execute: async () => assert.fail('Receipt recovery must not execute a message') });
+  queue.stop(); deps.turnQueue = queue;
+  let revision = '1';
+  deps.workspaces = { editorWorkspace: () => ({ revision }) } as unknown as WorkspaceRegistry;
+  const request = { id: rid(1410), kind: 'code', repoId: 'repo', mode: 'in-place', prompt: 'Keep one message',
+    queue: true, stream: true, expectedConversationRevision: '0' };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.match((sent.at(-1) as any).message, /conversation changed/);
+  assert.equal(logs.runtime.command(request.id), undefined, 'a stale message is never accepted');
+  revision = '0'; await dispatchRequest(JSON.stringify(request), deps);
+  assert.ok(logs.runtime.command(request.id));
+  const before = logs.read(request.id).frames.length;
+  revision = '1'; sent.length = 0;
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.equal((sent[0] as any).type, 'accepted');
+  assert.equal(logs.read(request.id).frames.length, before, 'duplicate recovery only replays its receipt');
+});
+
+test('queued draft requests return original attachments without cancelling or running a turn', async () => {
+  const { deps, sent } = harness({});
+  const logs = tmpStore();
+  const queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), sendRaw() {},
+    execute: async () => assert.fail('Reading a draft cannot run a turn') });
+  queue.stop();
+  deps.turnQueue = queue;
+  const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+  queue.enqueue({ id: rid(1400), kind: 'code', senderKind: 'human', repoId: 'repo', prompt: 'Keep the screenshot', queue: true, stream: true, images });
+  const request = { id: rid(1401), kind: 'queue-control', action: 'draft', targetId: rid(1400) };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.deepEqual(sent[0], { kind: 'control', requestId: request.id, accepted: true, queuedDraft: { text: 'Keep the screenshot', images } });
+  assert.equal(logs.read(rid(1400)).terminated, false);
+  await dispatchRequest(JSON.stringify({ ...request, id: rid(1402), senderKind: 'agent' }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  assert.match((sent.at(-1) as any).message, /human client/);
+});
+
+test('editor controls return correlated results and require a human client', async () => {
+  const { deps, sent } = harness({}); let calls = 0;
+  deps.workspaceIO = async () => { calls++; return { paths: ['file.txt'], truncated: false }; };
+  const request = { id: rid(1301), kind: 'workspace-io', command: { repoId: 'repo', checkout: true, operation: { action: 'files' } } };
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.deepEqual(sent, [{ requestId: request.id, kind: 'workspace-io', result: { paths: ['file.txt'], truncated: false } }]);
+  await dispatchRequest(JSON.stringify({ ...request, id: rid(1302), senderKind: 'agent' }), deps);
+  assert.equal(calls, 1);
+  assert.match((sent.at(-1) as unknown as { message: string }).message, /human client/);
+});
 
 test('recall source requests use the private backend without starting inference', async () => {
   const { deps, sent } = harness({ ask: async () => assert.fail('Recall must not start a model') });
@@ -470,7 +523,9 @@ test('cancel with an unknown targetId is a no-op', async () => {
   assert.equal(sent.length, 0);
 });
 
-test('pull replays a completed turn from seq 0', async () => {
+test('pull replays a completed turn from seq 0', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(30);
   store.append(target, { type: 'delta', requestId: target, text: 'he' });
@@ -482,6 +537,7 @@ test('pull replays a completed turn from seq 0', async () => {
     sessionId: 's',
   });
   const { deps, sent } = harness({}, store);
+  now = 2_000; // Replaying must retain the original daemon timestamp.
   await dispatchRequest(
     JSON.stringify({
       id: rid(31),
@@ -492,19 +548,22 @@ test('pull replays a completed turn from seq 0', async () => {
     deps,
   );
   assert.deepEqual(sent, [
-    { type: 'delta', requestId: target, text: 'he', seq: 1 },
-    { type: 'delta', requestId: target, text: 'llo', seq: 2 },
-    { type: 'done', requestId: target, text: 'hello', sessionId: 's', seq: 3 },
+    { type: 'delta', requestId: target, text: 'he', seq: 1, at: 1_000 },
+    { type: 'delta', requestId: target, text: 'llo', seq: 2, at: 1_000 },
+    { type: 'done', requestId: target, text: 'hello', sessionId: 's', seq: 3, at: 1_000 },
   ]);
 });
 
-test('pull replays only frames after sinceSeq', async () => {
+test('pull replays only frames after sinceSeq', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(32);
   store.append(target, { type: 'delta', requestId: target, text: 'he' });
   store.append(target, { type: 'delta', requestId: target, text: 'llo' });
   store.append(target, { type: 'done', requestId: target, text: 'hello' });
   const { deps, sent } = harness({}, store);
+  now = 2_000; // Replaying must retain the original daemon timestamp.
   await dispatchRequest(
     JSON.stringify({
       id: rid(33),
@@ -515,7 +574,7 @@ test('pull replays only frames after sinceSeq', async () => {
     deps,
   );
   assert.deepEqual(sent, [
-    { type: 'done', requestId: target, text: 'hello', seq: 3 },
+    { type: 'done', requestId: target, text: 'hello', seq: 3, at: 1_000 },
   ]);
 });
 
@@ -541,25 +600,31 @@ test('pull for a turn with no log → a "no longer available" error', async () =
   ]);
 });
 
-test('pull only observes an open log; startup recovery owns uncertain outcomes', async () => {
+test('pull only observes an open log; startup recovery owns uncertain outcomes', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(42);
   store.append(target, { type: 'delta', requestId: target, text: 'partial' });
   const { deps, sent } = harness({}, store);
+  now = 2_000; // Replaying must retain the original daemon timestamp.
   await dispatchRequest(JSON.stringify({ id: rid(43), kind: 'pull', targetId: target, sinceSeq: 0 }), deps);
-  assert.deepEqual(sent, [{ type: 'delta', requestId: target, text: 'partial', seq: 1 }]);
+  assert.deepEqual(sent, [{ type: 'delta', requestId: target, text: 'partial', seq: 1, at: 1_000 }]);
   assert.equal(store.read(target).terminated, false);
   store.reconcile(() => false);
   assert.equal(store.read(target).terminated, true);
   assert.equal(store.read(target).frames.at(-1)?.code, 'interrupted_unknown');
 });
 
-test('pull for an open turn that is still in-flight replays without a terminal', async () => {
+test('pull for an open turn that is still in-flight replays without a terminal', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(44);
   store.append(target, { type: 'delta', requestId: target, text: 'partial' });
   const { deps, sent } = harness({}, store);
   deps.inFlight?.set(target, new AbortController()); // the run is alive
+  now = 2_000; // Replaying must retain the original daemon timestamp.
   await dispatchRequest(
     JSON.stringify({
       id: rid(45),
@@ -570,7 +635,7 @@ test('pull for an open turn that is still in-flight replays without a terminal',
     deps,
   );
   assert.deepEqual(sent, [
-    { type: 'delta', requestId: target, text: 'partial', seq: 1 },
+    { type: 'delta', requestId: target, text: 'partial', seq: 1, at: 1_000 },
   ]);
   assert.equal(
     store.read(target).terminated,
@@ -579,7 +644,9 @@ test('pull for an open turn that is still in-flight replays without a terminal',
   );
 });
 
-test('pull beyond the last frame republishes only live approvals without rerunning work', async () => {
+test('pull beyond the last frame republishes only live approvals without rerunning work', async t => {
+  let now = 1_000;
+  t.mock.method(Date, 'now', () => now);
   const store = tmpStore();
   const target = rid(144);
   const { deps, sent } = harness({}, store);
@@ -608,9 +675,10 @@ test('pull beyond the last frame republishes only live approvals without rerunni
         }),
         deps,
       );
+    now = 2_000;
     await pull();
     assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
-      { ...first, seq: first.seq + 1 },
+      { ...first, at: 2_000, seq: first.seq + 1 },
     ]);
     controls.approve(target, first.id as string, true);
     assert.equal(await pending, true);
@@ -780,7 +848,7 @@ test('code → a handoff to the other provider reaches the handler with its conv
 
 test('code → attached photos and documents reach the handler separately', async () => {
   const { deps } = harness();
-  const seen: { images?: unknown[]; files?: unknown[] }[] = [];
+  const seen: { images?: unknown[]; files?: unknown[]; uploadedFiles?: string[] }[] = [];
   deps.codeHandler = async (req) => void seen.push(req);
   const images = [{ mediaType: 'image/png', dataBase64: 'AAAA' }];
   const files = [{ name: 'report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' }];
@@ -792,11 +860,13 @@ test('code → attached photos and documents reach the handler separately', asyn
       prompt: 'fix this',
       images,
       files,
+      uploadedFiles: [rid(777)],
     }),
     deps,
   );
   assert.deepEqual(seen[0]?.images, images);
   assert.deepEqual(seen[0]?.files, files);
+  assert.deepEqual(seen[0]?.uploadedFiles, [rid(777)]);
 });
 
 // A redacted config view the daemon's getConfig/setConfig deps would return.
@@ -1192,6 +1262,19 @@ test('an accepted coding request is never executed twice across a reconnect', as
   }
 });
 
+test('the daemon admits a request for fallback when its selected provider is signed out', async () => {
+  const { deps } = harness();
+  let runs = 0;
+  deps.codeHandler = async () => { runs++; };
+  deps.runtime = () => ({ protocol: 1, features: ['code', 'provider-fallback'], permissions: ['coding'],
+    defaults: { chat: 'claude', code: 'claude' }, providers: {
+      claude: { auth: 'login_required', allowance: 'unknown', problem: 'login' },
+      codex: { auth: 'authenticated', allowance: 'available' },
+    } });
+  await dispatchRequest(JSON.stringify({ id: rid(1400), kind: 'code', repoId: 'repo', prompt: 'Review the change.' }), deps);
+  assert.equal(runs, 1);
+});
+
 test('the daemon refuses unready provider work even if a client bypasses its UI gate', async () => {
   const { deps, sent } = harness();
   let runs = 0;
@@ -1267,6 +1350,20 @@ test('an ask handed over from the other provider starts there with the conversat
   assert.match(received!.prompt, /started with Codex/);
   assert.match(received!.prompt, /plan the trip/);
   assert.doesNotMatch(received!.prompt, /git status/, 'a chat handoff has no repository to check');
+});
+
+test('MCP status forwards workspace scope and keeps diagnostics off the wire', async () => {
+  const { deps, sent } = harness();
+  deps.mcpStatus = async (provider, context) => {
+    assert.equal(provider, 'codex');
+    assert.deepEqual(context, { repoId: 'project', workerId: 'worker', mode: 'worktree' });
+    return [{ name: 'lucidity', status: 'connected', toolCount: 48 }];
+  };
+  await dispatchRequest(JSON.stringify({ id: rid(900), kind: 'mcp-status', provider: 'codex', context: { repoId: 'project', workerId: 'worker', mode: 'worktree' } }), deps);
+  assert.deepEqual(sent.at(-1), { kind: 'mcp-status', requestId: rid(900), provider: 'codex', servers: [{ name: 'lucidity', status: 'connected', toolCount: 48 }] });
+  deps.mcpStatus = async () => { throw new Error('secret provider config'); };
+  await dispatchRequest(JSON.stringify({ id: rid(901), kind: 'mcp-status', provider: 'claude' }), deps);
+  assert.deepEqual(sent.at(-1), { type: 'error', requestId: rid(901), message: 'Could not check MCP connections. Try again.' });
 });
 
 test('command discovery returns the selected provider catalog and surfaces failures', async () => {
@@ -1356,4 +1453,41 @@ test('room cancellation remains available while an update waits for turn teardow
   await drain;
   assert.equal(sent.some((frame: any) => frame.type === 'cancelled' && frame.requestId === id), true);
   assert.equal(admission.activeCount, 0);
+});
+
+
+test('image steering survives wire parsing and delivery retries without duplicate input', async () => {
+  const { deps, sent } = harness({});
+  const calls: unknown[] = [];
+  deps.controls = new AgentControls([{ name: 'fixture', run: async () => assert.fail('Must steer the active turn'),
+    steer: async (...args) => { calls.push(args); },
+  }]);
+  const images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+  const request = { id: rid(1500), kind: 'steer', targetId: rid(1499), prompt: 'Look here', images };
+  await dispatchRequest(JSON.stringify(request), deps);
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.deepEqual(calls, [[request.targetId, request.prompt, images]]);
+  assert.equal((sent.at(-1) as any).accepted, true);
+  await dispatchRequest(JSON.stringify({ ...request, images: [{ ...images[0], dataBase64: 'changed' }] }), deps);
+  assert.equal((sent.at(-1) as any).accepted, false);
+  assert.equal(calls.length, 1);
+});
+
+test('file chunks return correlated receipts without executing a chat turn', async () => {
+  const { deps, sent } = harness();
+  const commands: unknown[] = [];
+  deps.files = { command: async (command: unknown) => { commands.push(command); return { fileId: rid(1600), offset: 3, ready: false }; } } as any;
+  deps.codeHandler = async () => assert.fail('Uploads must not start a coding turn');
+  await dispatchRequest(JSON.stringify({ id: rid(1601), kind: 'file-upload', command: { action: 'chunk', fileId: rid(1600), offset: 0, base64: 'YWJj' } }), deps);
+  assert.equal(commands.length, 1);
+  assert.deepEqual(sent[0], { kind: 'file-upload', requestId: rid(1601), receipt: { fileId: rid(1600), offset: 3, ready: false } });
+});
+
+test('reply metadata survives wire validation and dispatch to the coding handler', async () => {
+  const { deps } = harness();
+  const replyTo = { version: 1, conversationId: 'conversation', messageId: rid(1), requestId: rid(1), kind: 'reply', revision: 'a'.repeat(64) };
+  const seen: unknown[] = [];
+  deps.codeHandler = async req => { seen.push(req.replyTo); };
+  await dispatchRequest(JSON.stringify({ id: rid(901), kind: 'code', repoId: 'r', mode: 'in-place', prompt: 'Explain that', replyTo }), deps);
+  assert.deepEqual(seen, [replyTo]);
 });

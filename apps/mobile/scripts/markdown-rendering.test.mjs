@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import React from 'react';
+import { act, create } from 'react-test-renderer';
+import { areas, content, details, table } from './markdown-preview/fixture.ts';
+
+const require = createRequire(import.meta.url);
+const { build } = createRequire(require.resolve('tsx/package.json'))('esbuild');
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// Keep the real Markdown parser and both production renderers; replace only native
+// view/module boundaries so these regressions can run without a simulator.
+const stubs = {
+  'react-native': `export const Text='Text', View='View', ScrollView='ScrollView';
+    export const StyleSheet={create:s=>s,hairlineWidth:1}, Linking={openURL:async()=>{}};`,
+  '@expo/ui/swift-ui': `export const Text='Text', VStack='VStack', HStack='HStack', Divider='Divider', ScrollView='ScrollView';`,
+  '@/lib/ui/modifiers': ['font', 'foregroundStyle', 'background', 'cornerRadius', 'padding', 'frame', 'fixedSize', 'multilineTextAlignment']
+    .map(name => `export const ${name}=value=>({name:'${name}',value});`).join('\n'),
+  'expo-constants': `export default {expoConfig:{scheme:'lucidity'}};`,
+  '@/lib/recallSources': `export const recallMarkdown=content=>content;`,
+  '@/lib/theme': `export const COLORS={dark:{foreground:'#eee',mutedForeground:'#aaa'},light:{foreground:'#111',mutedForeground:'#666'}};`,
+  '@/lib/androidTheme': `export const ANDROID_ACCENT={dark:'#fff',light:'#000'};`,
+};
+async function renderer(platform) {
+  const file = `../components/native/MarkdownView${platform === 'android' ? '.android' : ''}.tsx`;
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL(file, import.meta.url))], bundle: true, write: false,
+    platform: 'node', format: 'cjs', external: ['react', 'react/jsx-runtime'],
+    plugins: [{ name: 'native-test-boundaries', setup(plugin) {
+      plugin.onResolve({ filter: /.*/ }, ({ path }) => path in stubs ? { path, namespace: 'stub' } : undefined);
+      plugin.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => ({ contents: stubs[path], loader: 'js' }));
+    } }],
+  });
+  const module = { exports: {} };
+  runInNewContext(result.outputFiles[0].text, { module, exports: module.exports, require, console, URL });
+  return module.exports.MarkdownView;
+}
+function text(node) {
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(text).join(' ');
+  return node?.children?.map(text).join(' ') ?? '';
+}
+for (const platform of ['ios', 'android']) {
+  const MarkdownView = await renderer(platform);
+  async function mount(t, value, dark = false) {
+    let root;
+    await act(() => { root = create(React.createElement(MarkdownView, { content: value, dark })); });
+    t.after(() => act(() => root.unmount()));
+    return root;
+  }
+  for (const dark of [false, true]) test(`${platform}: all eight table rows survive in ${dark ? 'dark' : 'light'} mode`, async t => {
+    const root = await mount(t, content, dark);
+    const visible = text(root.toJSON());
+    for (const area of areas) assert.ok(visible.includes(area), `${area} disappeared`);
+    assert.match(visible, /What to bring to desktop/);
+    assert.match(visible, /creation, schedules, run controls, results and history/i);
+    assert.match(visible, /Table rendering preview/);
+    assert.match(visible, /End of table/);
+    const scroll = root.root.findByType('ScrollView');
+    assert.equal(platform === 'ios' ? scroll.props.axes : scroll.props.horizontal, platform === 'ios' ? 'horizontal' : true);
+  });
+  test(`${platform}: alignment, inline content and empty cells survive`, async t => {
+    const root = await mount(t, details);
+    const visible = text(root.toJSON());
+    for (const value of ['Bold', 'Link', '123', platform === 'ios' ? 'left\\|right' : 'left|right', 'code']) {
+      assert.ok(visible.includes(value), `${value} missing from ${visible}`);
+    }
+    const cells = root.root.findAll(node => node.type === 'InlineText' || (typeof node.type === 'function' && node.type.name === 'InlineText'));
+    assert.equal(cells.length, 9, 'empty cells keep their place');
+    assert.deepEqual(cells.slice(3, 6).map(cell => cell.props.alignment), ['left', 'center', 'right']);
+    if (platform === 'ios') {
+      // A leading frame overrides multiline alignment for single-line cells.
+      for (const [index, alignment] of ['leading', 'center', 'trailing'].entries()) {
+        const modifiers = cells[index].findByType('Text').props.modifiers;
+        assert.equal(modifiers.find(modifier => modifier.name === 'frame').value.alignment, alignment);
+      }
+    }
+  });
+  test(`${platform}: nested tables render but fenced pipes stay code`, async t => {
+    const root = await mount(t, `> ${table.replaceAll('\n', '\n> ')}\n\n\`\`\`\n${table}\n\`\`\``);
+    assert.equal(root.root.findAllByType('ScrollView').length, 1);
+    assert.match(text(root.toJSON()), /\|---\|---\|/);
+    assert.match(text(root.toJSON()), /Automations/);
+  });
+  test(`${platform}: a streamed table retains the completed last row and following prose`, async t => {
+    const root = await mount(t, content.slice(0, content.indexOf('| **Automations**')));
+    await act(() => root.update(React.createElement(MarkdownView, { content, dark: false })));
+    const visible = text(root.toJSON());
+    assert.equal(visible.match(/Automations/g)?.length, 1);
+    assert.match(visible, /End of table/);
+  });
+}

@@ -300,6 +300,38 @@ describe(
         null,
       );
     });
+    for (const method of ['GET', 'POST']) {
+      test(`${method} deletion accepts a receipt committed during user lookup`, async (t) => {
+        const select = db.select;
+        let deletedDuringLookup = false;
+        t.mock.method(db, 'select', (...args: unknown[]) => {
+          const query = Reflect.apply(select, db, args);
+          const from = query.from;
+          t.mock.method(query, 'from', (table: unknown) => {
+            const result = Reflect.apply(from, query, [table]) as {
+              where: (...conditions: unknown[]) => Promise<unknown>;
+            };
+            if (table === s.users && !deletedDuringLookup) {
+              const where = result.where;
+              t.mock.method(result, 'where', async (...conditions: unknown[]) => {
+                deletedDuringLookup = true;
+                await db.execute(s.sql`SELECT delete_lucidity_account(${ALICE.id}::uuid, ${ALICE.email}::text)`);
+                return Reflect.apply(where, result, conditions);
+              });
+            }
+            return result;
+          });
+          return query;
+        });
+        const response = method === 'POST' ? await request() : await app.request('/api/account/deletion', {
+          headers: { Authorization: 'Bearer alice-session' },
+        });
+        assert.ok(deletedDuringLookup);
+        assert.equal(response.status, 202, await response.text());
+        assert.equal(await remaining(), 0);
+        assert.equal(clerkReads, 0);
+      });
+    }
     test('retries both Clerk instances, erases identity IDs after completion and refuses stale-token recreation', async () => {
       await db
         .update(s.users)

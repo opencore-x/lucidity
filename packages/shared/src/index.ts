@@ -295,7 +295,7 @@ export {
   VoiceDiagAckResponseSchema,
   ProviderHandoffSchema,
 } from './schemas/harness.js';
-export type { ProviderHandoff } from './schemas/harness.js';
+export type { ProviderHandoff, ProviderRole } from './schemas/harness.js';
 
 // Types
 export type {
@@ -431,6 +431,8 @@ export type {
 
 export { AgentModelOptionSchema } from './schemas/harness.js';
 export type { AgentModelOption } from './schemas/harness.js';
+export { AgentMcpServerSchema } from './schemas/harness.js';
+export type { AgentMcpServer } from './schemas/harness.js';
 
 export * from './computer.js';
 export * from './daemonUpdates.js';
@@ -470,3 +472,9 @@ export * from './videos.js';
 export * from './updateControl.js';
 export * from './codingActivity.js';
 export * from './taskSharing.js';
+export * from './workspaceIO.js';
+export * from './fileUploads.js';
+export * from './turnTiming.js';
+export * from './agentMessages.js';
+export * from './doctor.js';
+export * from './activityRecovery.js';

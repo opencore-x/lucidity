@@ -27,6 +27,28 @@ test('usage reaches the provider through the production executor wrappers withou
   assert.deepEqual(await executor.usage(), usage);
 });
 
+test('MCP discovery traverses the production wrappers and shares only in-flight work', async () => {
+  const servers = [{ name: 'Lucidity', status: 'connected' as const, toolCount: 48 }];
+  const inputs: unknown[] = [];
+  let resolve!: () => void;
+  const pending = new Promise<void>(done => { resolve = done; });
+  const executor = new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor({ ...neverRun,
+    mcpStatus: async input => { inputs.push(input); await pending; return servers; },
+  }, 'codex'), 'codex', new ExecutionOwnership()));
+  const input = { cwd: '/worktree', permissionMode: 'auto' as const };
+  const first = executor.mcpStatus(input);
+  const duplicate = executor.mcpStatus(input);
+  const other = executor.mcpStatus({ ...input, cwd: '/other' });
+  assert.equal(inputs.length, 2);
+  resolve();
+  assert.deepEqual(await first, servers);
+  assert.deepEqual(await duplicate, servers);
+  await other;
+  await executor.mcpStatus(input);
+  assert.equal(inputs.length, 3);
+  assert.deepEqual(executor.health(), { auth: 'unknown', allowance: 'unknown' });
+});
+
 for (const provider of ['claude', 'codex'] as const) for (const boundary of ['native-complete', 'receipt-committed'])
   test(`${provider} SIGKILL at ${boundary} recovers only retained evidence`, async (t) => {
     const f = fixture(t);
@@ -119,4 +141,15 @@ test('failed initial evidence write prevents provider execution', async (t) => {
   const executor = new RecoveryExecutor({ ...neverRun, async *runStream() { assert.fail('must not execute'); } }, 'claude', f.logs.runtime);
   f.logs.runtime.set = () => { throw new Error('disk full'); };
   await assert.rejects(async () => { for await (const _ of executor.runStream({ requestId: f.request.id, userPrompt: 'edit' })) {} }, /disk full/);
+});
+
+
+test('image steering reaches the provider through every production wrapper', async () => {
+  const calls: unknown[] = [];
+  const executor = new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor({
+    ...neverRun, steer: async (...args) => { calls.push(args); },
+  }, 'codex'), 'codex', new ExecutionOwnership()));
+  const images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+  await executor.steer('active', 'Look here', images);
+  assert.deepEqual(calls, [['active', 'Look here', images]]);
 });

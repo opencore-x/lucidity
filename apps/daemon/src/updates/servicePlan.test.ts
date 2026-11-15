@@ -22,5 +22,5 @@ test('invalid paths and unsupported OS service managers cannot produce install c
   assert.throws(() => updateServicePlan({ ...options, configPath: '/tmp/config\nExecStart=/bin/evil' }), /single-line/);
   assert.throws(() => updateServicePlan({ ...options, node: 'node' }), /absolute/);
   assert.throws(() => updateServicePlan({ ...options, uid: 0 }), /signed-in/);
-  assert.throws(() => updateServicePlan({ ...options, platform: 'win32' }), /updates run/);
+  assert.throws(() => updateServicePlan({ ...options, platform: 'freebsd' }), /updates run/);
 });

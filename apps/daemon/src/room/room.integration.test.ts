@@ -1,18 +1,25 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocketServer, WebSocket } from 'ws';
+import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
+import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
+import { uuidv7 } from 'uuidv7';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
+import { encodeSession } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { startRoomClient } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { SpeechService } from '../speech/service.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { AgentMessages } from '../coding/agentMessages.js';
+import { createChatServer } from '../chat/server.js';
 import type { VoiceCaptureReceipt } from '@lucidity/shared';
 
 /** A turn-log store on a throwaway dir, cleaned up after the test file. */
@@ -31,6 +38,170 @@ function tmpTurnStore(): TurnLogStore {
 
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+test('local agent messages use the room queue and canonical provider session without a controller client', { timeout: 15000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const root = mkdtempSync(join(tmpdir(), 'agent-room-'));
+  const repos = ['source', 'target'].map(id => {
+    const path = join(root, id); mkdirSync(path);
+    execFileSync('git', ['init', '-q', '-b', 'dev'], { cwd: path }); return { id, path };
+  });
+  const config = { ...baseConfig(port), repos, vaultPath: root };
+  const logs = new TurnLogStore({ dir: join(root, 'turns') });
+  const workspaces = new WorkspaceRegistry(logs.runtime, () => repos);
+  for (const repo of repos) {
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const,
+      repoId: repo.id, mode: 'in-place' as const, prompt: 'Existing session', stream: true };
+    logs.runtime.accept(request);
+    logs.append(request.id, { type: 'done', text: 'Ready', sessionId: repo.id === 'source' ? encodeSession({ provider: 'codex', id: 'source' }) : 'claude-target' });
+  }
+  const roles: Array<string | null> = [];
+  wss.on('connection', (_socket, request) => { roles.push(new URL(request.url!, 'http://fixture').searchParams.get('role')); });
+  const owner = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+  const agents = new AgentMessages({ store: logs.runtime, workspaces, account: () => owner,
+    allowInPlace: () => true, enqueue: request => daemon.enqueueCode(request) });
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const daemon = startRoomClient({ config, computerId: 'agent-fixture', harness: fakeHarness, vault: fakeVault,
+    turnLogs: logs, workspaces, logger: () => {}, codeHandler: async (request, { send }) => {
+      agents.validate({ ...request, kind: 'code' }); calls++;
+      assert.equal(request.senderKind, 'agent'); assert.equal(request.resume, 'claude-target');
+      assert.equal(request.agentMessage?.message, 'Please review.');
+      await gate;
+      send({ type: 'done', requestId: request.id, text: 'Review completed.', sessionId: request.resume });
+    } });
+  const http = createChatServer({ config, token: 'local-token', agents,
+    executor: { name: 'unused', run: async () => { throw new Error('No Ask turn'); } } });
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  try {
+    const sourceId = agents.sourceFor({ repoId: 'source', mode: 'in-place' })!;
+    const targetId = agents.sourceFor({ repoId: 'target', mode: 'in-place' })!;
+    let commands = 0;
+    const command = async (body: object) => {
+      commands++;
+      const response = await fetch(`http://127.0.0.1:${(http.address() as any).port}/agents`, {
+        method: 'POST', headers: { Authorization: 'Bearer local-token', 'X-Lucidity-Account': owner },
+        body: JSON.stringify({ ...body, sourceId }),
+      });
+      assert.equal(response.status, 200); return response.json() as Promise<any>;
+    };
+    const directory = await command({ action: 'list' });
+    const request = { action: 'send', targetId, requestId: directory.nextRequestId, message: 'Please review.' };
+    await command(request);
+    const pending = command({ action: 'await', requestId: request.requestId, timeoutMs: 1000 });
+    setTimeout(release, 25);
+    const reply = await pending;
+    assert.equal(commands, 3, 'one discovery, one send and one wait; no status polling');
+    assert.deepEqual(await command({ action: 'await', requestId: request.requestId }), reply, 'a later connection catches up from the durable receipt');
+    assert.equal(reply.status, 'done', JSON.stringify(reply)); assert.equal(reply.reply, 'Review completed.');
+    assert.equal((await command(request)).requestId, request.requestId); assert.equal(calls, 1);
+    assert.ok(roles.every(role => role === 'daemon'), 'delivery never opens a phone/controller connection');
+    daemon.stop(); assert.throws(() => daemon.enqueueCode(logs.runtime.command(request.requestId) as any), /stopping/);
+  } finally {
+    release();
+    daemon.stop(); await daemon.drain();
+    http.closeAllConnections(); await new Promise<void>(r => http.close(() => r()));
+    for (const client of wss.clients) client.terminate();
+    await new Promise<void>(r => wss.close(() => r())); await new Promise<void>(r => server.close(() => r()));
+    logs.runtime.close(); rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('two UI clients share daemon history and resume its session after both disconnect', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const root = mkdtempSync(join(tmpdir(), 'lucid-desktop-continuity-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.com');
+  writeFileSync(join(repo, 'README'), 'fixture\n');
+  git('add', '.'); git('commit', '-qm', 'fixture');
+  const logs = new TurnLogStore({ dir: join(root, 'turns') });
+  const workspaces = new WorkspaceRegistry(logs.runtime, () => [{ id: 'repo', path: repo }], join(root, 'workers'));
+  const calls: { id: string; resume?: string }[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let host: WebSocket | undefined;
+  const views = new Set<WebSocket>();
+  // This fixture isolates the daemon's queue/history. Controller authorization
+  // is separately exercised against the actual API relay in its socket suite.
+  wss.on('connection', (socket, req) => {
+    if (new URL(req.url!, 'http://fixture').searchParams.get('role') === 'daemon') {
+      host = socket;
+      socket.on('message', (raw) => { for (const view of views) if (view.readyState === WebSocket.OPEN) view.send(raw.toString()); });
+    } else {
+      views.add(socket);
+      socket.on('close', () => views.delete(socket));
+      socket.on('message', (raw) => host?.send(raw.toString()));
+      socket.send(JSON.stringify({ type: 'presence', daemonConnected: true, readOnly: false }));
+    }
+  });
+  const daemon = startRoomClient({
+    computerId: 'continuity-fixture', config: { ...baseConfig(port), repos: [{ id: 'repo', path: repo }] },
+    harness: fakeHarness, vault: fakeVault, turnLogs: logs, workspaces, logger: () => {},
+    async codeHandler(req, { send }) {
+      calls.push({ id: req.id, resume: req.resume });
+      send({ type: 'delta', requestId: req.id, text: 'Working on the paired computer' });
+      if (calls.length === 1) await gate;
+      send({ type: 'done', requestId: req.id, text: 'Finished', sessionId: 'same-provider-session' });
+    },
+  });
+  const view = (deviceId: string) => new RoomClient({
+    url: `ws://127.0.0.1:${port}/api/room`, deviceId, requestId: uuidv7, retryMs: 10,
+    socket: (url) => new WebSocket(url),
+  });
+  const mobile = view('mobile'), desktop = view('desktop');
+  const received: RoomFrame[] = [];
+  desktop.subscribe((event) => { if (event.type === 'frame') received.push(event.frame); });
+  const until = async (condition: () => boolean) => {
+    for (let i = 0; i < 300; i++) {
+      if (condition()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail('Timed out waiting for continuity');
+  };
+  try {
+    await until(() => Boolean(host));
+    mobile.start(); desktop.start();
+    await until(() => Boolean(mobile.presence && desktop.presence));
+    const first = uuidv7();
+    mobile.send({ id: first, kind: 'code', repoId: 'repo', mode: 'in-place', prompt: 'Start on mobile', stream: true });
+    await until(() => calls.length === 1);
+    const history = await desktop.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } });
+    assert.equal(history.kind, 'workspaces');
+    if (history.kind !== 'workspaces') assert.fail('Expected workspace history');
+    assert.equal(history.snapshot.runs?.[0]?.prompt, 'Start on mobile');
+    assert.equal(history.snapshot.runs?.[0]?.terminated, false);
+    desktop.watchTurn(first, logs.read(first).maxSeq);
+    mobile.close(); desktop.close();
+    release();
+    await until(() => logs.read(first).terminated);
+    assert.equal(calls.length, 1, 'closing both UI clients does not cancel or restart inference');
+    desktop.start();
+    await until(() => Boolean(desktop.presence));
+    const recovered = await desktop.request({ id: uuidv7(), kind: 'workspaces', command: { action: 'history', repoId: 'repo', checkout: true } });
+    assert.equal(recovered.kind, 'workspaces');
+    if (recovered.kind !== 'workspaces') assert.fail('Expected recovered history');
+    assert.equal(recovered.snapshot.runs?.[0]?.frames.at(-1)?.text, 'Finished');
+    assert.equal(recovered.snapshot.checkout?.resume, 'same-provider-session');
+    const second = uuidv7();
+    desktop.send({ id: second, kind: 'code', repoId: 'repo', mode: 'in-place', prompt: 'Continue on desktop', stream: true });
+    await until(() => logs.read(second).terminated);
+    assert.deepEqual(calls, [{ id: first, resume: undefined }, { id: second, resume: 'same-provider-session' }]);
+    // Durable completion precedes delivery through the relay and client socket.
+    await until(() => received.some((frame) => frame.requestId === second && frame.type === 'done'));
+  } finally {
+    release(); mobile.close(); desktop.close(); daemon.stop();
+    await daemon.drain();
+    for (const socket of wss.clients) socket.terminate();
+    wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    logs.runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('coding attachments are saved before delivery and replay after reconnect', { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();
@@ -767,9 +938,10 @@ test('room update drain preserves queued turns and refuses new execution over th
 });
 
 
-test('managed readiness requires a matching relay probe and is lost on disconnect', { timeout: 10000 }, async () => {
+for (const managed of [false, true]) test(`${managed ? 'managed' : 'development'} readiness requires a matching relay probe and is lost on disconnect`, { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();
   const states: boolean[] = [], probes: Record<string, unknown>[] = [];
+  const advertisedModes: unknown[] = [];
   let first!: WebSocket, second!: WebSocket;
   const until = async (check: () => boolean) => {
     for (let i = 0; i < 500 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -780,15 +952,18 @@ test('managed readiness requires a matching relay probe and is lost on disconnec
     ws.on('message', (data) => {
       const frame = JSON.parse(data.toString());
       if (frame.type === 'daemon_update_probe') probes.push(frame);
+      if (frame.type === 'computer_hello') advertisedModes.push(frame.runtime?.managedUpdates);
     });
   });
   const client = startRoomClient({
     computerId: 'readiness-fixture', config: baseConfig(port), harness: fakeHarness,
     vault: fakeVault, turnLogs: tmpTurnStore(), logger: () => {},
-    updateReadiness: { version: '0.10.0', changed: (ready) => states.push(ready) },
+    updateReadiness: { managed, version: '0.10.0', changed: (ready) => states.push(ready) },
   });
   try {
     await until(() => probes.length === 1);
+    assert.ok(advertisedModes.length > 0);
+    assert.equal(advertisedModes[0], managed ? 1 : undefined, 'readiness must not make a development daemon advertise managed updates');
     assert.equal(states.includes(true), false, 'open is not authenticated readiness');
     first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', version: '0.9.0' }));
     first.send(JSON.stringify({ ...probes[0], type: 'daemon_update_ready', nonce: randomUUID() }));
@@ -805,11 +980,47 @@ test('managed readiness requires a matching relay probe and is lost on disconnec
     assert.equal(states.at(-1), false, 'old connection cannot acknowledge the new one');
     second.send(JSON.stringify({ ...probes[1], type: 'daemon_update_ready' }));
     await until(() => states.at(-1) === true);
+    assert.ok(advertisedModes.every(value => value === (managed ? 1 : undefined)), 'reconnect and presence refresh preserve the launch mode');
     client.stop();
     assert.equal(states.at(-1), false);
   } finally {
     client.stop(); await client.drain(); wss.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+for (const lateEvent of ['close', 'error'] as const) test(`a retired socket's late ${lateEvent} cannot replace the healthy relay connection`, { timeout: 10000 }, async t => {
+  const { server, wss, port } = await startTestServer();
+  const sockets: WebSocket[] = [];
+  const originalEmit = WebSocket.prototype.emit;
+  t.mock.method(WebSocket.prototype, 'emit', function (this: WebSocket, event: string | symbol, ...args: unknown[]) {
+    if (event === 'open' && this.url?.startsWith(`ws://127.0.0.1:${port}/`)) sockets.push(this);
+    return originalEmit.call(this, event, ...args);
+  });
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 600 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(check());
+  };
+  const client = startRoomClient({ computerId: 'reconnect-fixture', config: baseConfig(port),
+    harness: fakeHarness, vault: fakeVault, turnLogs: tmpTurnStore(), logger: () => {} });
+  try {
+    await until(() => sockets.length === 1);
+    const retired = sockets[0]!;
+    retired.emit('error', new Error('Fixture transport interruption'));
+    await until(() => sockets.length === 2);
+    if (lateEvent === 'close') retired.emit('close', 4409, Buffer.from('replaced by a newer connection'));
+    else retired.emit('error', new Error('Fixture late transport error'));
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    assert.equal(sockets.length, 2, 'a late event must not schedule another connection over the healthy replacement');
+    assert.equal(sockets[1]!.readyState, WebSocket.OPEN);
+    assert.equal(retired.readyState, WebSocket.CLOSED, 'the failed socket must be retired rather than left connected');
+    assert.equal(wss.clients.size, 1, 'only the replacement may remain connected to the relay');
+  } finally {
+    client.stop(); await client.drain();
+    for (const socket of sockets) socket.terminate();
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise<void>(resolve => wss.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
 

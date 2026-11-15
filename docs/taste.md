@@ -151,3 +151,90 @@ Show visible feedback while AI refreshes the summary. The owner saw the previous
 Replace the empty chat's workspace explanation and prompt buttons with one subtle, translucent Lucid head centered in the chat area. Keep a single glass tip pill centered horizontally near the bottom, with generous space below the head. Main introduces worktrees; a worktree shows a different useful tip. Setup failures and other actionable errors still need their explanation and recovery control.
 
 Keep tip copy to one line where space allows, with a small leading icon like the previous suggestions. Let larger accessibility text wrap when needed.
+
+## Desktop branding, 8 November 2026
+
+Use Lucidity's original head-and-star mark in the desktop app and its violet palette in place of the tan accent. Give the desktop app icon rounded corners. This is explicit feedback for Lucidity Code, separate from the earlier Deck concept review.
+
+
+## Desktop layout, 8 November 2026
+
+Use Conductor’s file tree on the right as the layout reference, with worktree
+navigation on the left and the main work in the center. The owner explicitly
+prefers that arrangement and its tidy appearance. Desktop labels follow mobile:
+Repositories, Main, Worktrees and New worktree.
+
+The owner also explicitly prefers Conductor's minimal UI and requested a screenshot library for future agents to simplify Lucidity Code. Read the [Conductor reference](design-references/conductor.md) before desktop layout work. Reduce repeated headings and always-visible secondary controls while keeping the conversation prominent. Keep Lucidity's head mark, violet accents, mobile terminology and mandatory sign-in.
+
+The follow-up discussion approved neutral charcoal surfaces: the conversation/editor is darkest, with lighter sidebars and a distinct composer. Purple belongs in accents rather than the large background surfaces. Keep two persistent rows above the conversation, including the header. Larger text should come from removing repeated structure, not squeezing the controls. Conductor's 130% zoom was explicitly noticed; compare both apps at equivalent zoom.
+
+Group opened coding work into repository accordions. Use short repository names once, then Main and human-readable worktree titles underneath. Full repository identifiers and branches belong in details or tooltips, with an organization label when names collide. Avoid listing every configured repository as a Main conversation. The transcript should omit repeated You/provider labels and visible timestamps, while keeping provider changes and important notices understandable. Give the composer a clear boundary and a compact model/effort row. A native frosted left sidebar is welcome where supported, with a solid accessible fallback. Keeping a composer in file views and changing terminal placement remain proposals.
+
+After trying the app, the owner requested a floating composer with conversation text scrolling behind it, preferably frosted. Loading and follow-up hints must not move the input. Reduce the header mark and let more of the native material show through the left sidebar by lightening its dark tint. Preserve the solid Reduce Transparency/high contrast fallback.
+
+The 10 November refinement asks for a visibly frosted composer like the sidebar. Use a more translucent charcoal fill with soft surface highlights, keeping the text readable over scrolling content and retaining the solid accessibility fallback.
+
+Desktop worktree creation should match mobile: one click on the repository's plus creates and opens the next automatically numbered Worktree, with no naming dialog. Use the paired computer's shared sequence. Main stays first within each opened repository and cannot be archived; collapsing a repository only hides its rows.
+
+The 11 November sidebar refinement places Close immediately before plus inside the repository row, sharing its hover background. Show worktree Archive and repository Close on hover or keyboard focus. Main offers Close only when no worktrees are open in that repository. Closing a repository hides it locally and preserves its conversations, running work and drafts; Open repository brings it back.
+
+Show the GitHub organization or owner's avatar beside each repository name, following the 11 November Conductor sidebar reference. Use the repository's actual GitHub remote, since configured repository labels can differ from the owner. Keep a folder fallback when no avatar is available.
+
+Use mobile's thinking-orb animations and activity wording in desktop chat too. The owner explicitly asked to preserve the mobile performance fix: animation frames must not trigger React renders.
+
+## Desktop typography, 10 November 2026
+
+**13 November update:** use a neutral, boxy Code / Tasks switcher with a hairline border and segment divider, matching the computer control on the right. This supersedes the rounded violet switcher below. Hide Notes until it is ready; a saved Notes selection opens Code.
+
+**11 November update:** replace the top-left header mark with an Affinity-inspired
+rounded Code / Tasks / Notes switcher. This supersedes the header-mark preference
+below, while retaining the application icon. Do not add Teams to desktop. Removing
+Teams from mobile is a proposal, not approved implementation.
+
+Use a distinctly darker inset background behind the mode buttons, following the Affinity reference. Keep an even inset and rounded outer and button corners. Add vertical three dots just outside the group for a dropdown that can grow with future options.
+
+In macOS fullscreen, keep the Code / Tasks / Notes switcher at the left edge with the normal toolbar inset. Reserve space for the window controls only outside fullscreen.
+
+Use Geist for the interface and Geist Mono for code, diffs, chat code and terminals. The owner approved this pair after comparing Conductor's live Geist Mono setting and its bundled Geist font. Brighten file-tree and tab labels and enlarge small supporting text while retaining charcoal surfaces, violet accents and the frosted sidebar. Compare both apps at 130% zoom before increasing overall sizes; keep the editor's 14px size and the compact header hierarchy. Bundle fonts locally, including real italics, so the appearance does not depend on installed fonts or an external font service.
+
+**11 November settings:** offer DM Sans as another desktop interface font alongside Geist, with the choice beside themes in Appearance. Use Conductor's category sidebar and aligned settings rows for the full settings page, and expose the shared iPhone Computer settings through the same daemon configuration.
+
+**11 November popup correction:** the owner rejected the old desktop import dialog's design and requested Conductor's popup treatment across Lucidity Code. Use the captured Conductor dialogs and menus as the reference for these secondary surfaces too. The shared implementation uses solid charcoal, quiet borders, compact headings and neutral actions, while keeping violet for focus and selection.
+
+**11 November desktop aurora:** bring the mobile coding aurora to desktop for active work, archiving, and new-worktree creation/setup. Keep the mobile green/teal/indigo, red, and gold variants, scoped to the selected conversation and its actual operation state.
+
+**11 November user messages:** use the supplied iOS chat screenshot as the desktop user-bubble reference. Remove the light left accent edge. Use left-aligned, rounded translucent bubbles with a quiet surrounding rim; short messages fit their text and longer messages wrap within the conversation width. Keep assistant replies unboxed and retain a solid accessibility fallback.
+
+Queued follow-ups should retain normal conversation-sized text and contrast. The owner rejected the tiny, dim queue text and supplied Conductor's neutral bordered queue and subtle hover highlight as the reference. Keep the heading quiet. The first queued message retains the hover background, including when it is the only message. The later 11 November correction hides actions on every row until hover or keyboard focus, without moving the text or composer. Add a thin, subtle separator between messages, with no extra separator for a single message. Limit each message preview to two lines.
+
+**11 November header simplification:** move both sidebar toggles to the right edge of the middle section's toolbar. The owner flagged the repository/worktree breadcrumb as clutter and asked whether it is needed. The implementation removes it from the top bar. The conversation tab now shows the repository and Main/worktree name whether the sidebar is open or hidden, with branch details in its tooltip. This replaces the unhelpful “Conversation” label and supersedes the earlier breadcrumb and header-toggle placement.
+
+Use brighter, semibold conversation names to signal work or attention in the left sidebar, following Conductor's quieter treatment. Replace status dots and the inline attention badge with that text emphasis, including collapsed repository groups. Keep the exact run state available in tooltips and accessible labels.
+
+Reserve header and tab highlights for actionable states. Routine execution should not show a “Working” label or yellow status dots in either header row; its progress already belongs in the conversation. Approval and failure indicators can remain, with a conversation-tab marker when that conversation is hidden behind a file.
+
+User prompts should be easy to distinguish from assistant replies. The owner highlighted Conductor's tinted user-message surface as effective, but requested Lucidity's own treatment instead of the brown palette. Keep the conversation minimal and use a distinct prompt surface within Lucidity's charcoal and violet palette, without restoring repeated author labels.
+
+## Task sheet footer, 10 November 2026
+
+Use round glass icon buttons for Report and Delete at the end of the task bottom sheet's scrolling content, aligned right on a transparent row. These occasional actions should scroll out of view, not stay pinned in front of the user. This supersedes the earlier floating and fixed footer layouts. Keep the comment shortcut available, icon actions accessible by name, and existing read-only and editing restrictions.
+
+## Desktop composer, 11 November 2026
+
+Give queued follow-ups a pencil action so they can return to the composer for editing. Preserve existing drafts and the message's image attachments. Strengthen the floating composer's Liquid Glass feel with translucency, rounded edges and a subtle rim, keeping readable text and the solid accessibility fallback. Always use a send arrow, including for follow-ups. Show Stop only while an agent turn is active, not merely because messages are waiting in the queue.
+
+While a turn is active, Enter queues a follow-up and Cmd+Enter steers the current turn, matching the iPad and Conductor behavior. Keep Shift+Enter for newlines and retain the draft when steering is rejected.
+
+The first glass preview was still too opaque. Reduce the dark tint and heavy blur so conversation shapes and colors remain visible behind the input, and carry that translucency into the queued-message panel above it.
+
+Use medium (500) Geist for composer input and queued-message text, one step heavier than regular, without increasing their sizes.
+
+Keep the composer's quiet rim unchanged when the input is active. The 11 November correction removes the surrounding focus outline; individual toolbar controls retain their keyboard focus indicators.
+
+Show attached screenshots as boxy chips inline at the cursor in the message text, following the 11 November Conductor screenshot. Use a file-image icon and the full filename, without thumbnails or filename truncation. Text can appear before and after each chip. Keep the model controls below; let chips wrap with the text inside the bounded input instead of adding a separate attachment row. Keep removal and keyboard editing accessible.
+
+Messages sent while the conversation is idle go straight into chat, without briefly appearing in Up next during delivery or startup. Keep the queue for follow-ups behind unfinished work and messages explicitly held by the computer.
+
+## Desktop interruption recovery, 11 November 2026
+
+Do not require a review popup or a special recovery instruction after a coding run is interrupted. Let the user send normally; attach the saved interruption context to the next turn and instruct the agent to check what already completed before acting. Keep one quiet history notice. Do not automatically replay the original request or release held follow-ups.

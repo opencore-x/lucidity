@@ -8,13 +8,15 @@ import { FONTS } from '@/lib/fonts';
 import { SURFACES } from '@/lib/androidTheme';
 import { overviewTimestamp, type ConversationOverviewSheetProps } from './overviewTypes';
 
-export function ConversationOverviewSheet({ visible, label, repoLabel, overview, status, loading, notice, onRetry, onOpenSources, onClose }: ConversationOverviewSheetProps) {
+export function ConversationOverviewSheet({ visible, label, repoLabel, overview, status, loading, notice, onRetry, onClose }: ConversationOverviewSheetProps) {
   const { colorScheme } = useColorScheme();
   const colors = SURFACES[colorScheme];
   const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const modal = React.useRef<{ present: () => void; dismiss: () => void } | null>(null);
   const [expanded, setExpanded] = React.useState<string[]>([]);
+  const [summaryExpanded, setSummaryExpanded] = React.useState(false);
+  React.useEffect(() => { setSummaryExpanded(false); }, [visible, label, repoLabel]);
   React.useEffect(() => {
     // Dismissing an unpresented modal leaves it in the library's closing state.
     // Pair each presentation with one cleanup, including screen unmounts.
@@ -26,8 +28,8 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
   const topics = overview ? [...overview.topics].reverse() : [];
   const updating = !notice && status === 'updating';
   const busy = !notice && (loading || updating);
-  const feedback = updating ? (overview ? 'Updating summary…' : 'Creating summary…')
-    : busy ? 'Loading summary…' : overview ? overviewTimestamp(overview.updatedAt) : 'AI summary';
+  const feedback = updating ? (overview ? 'Updating activity…' : 'Creating activity…')
+    : busy ? 'Loading activity…' : overview ? overviewTimestamp(overview.updatedAt) : 'Activity';
   return <BottomSheetModal ref={ref => { modal.current = ref; }} onDismiss={onClose}
     snapPoints={fontScale > 1.3 ? ['92%'] : ['55%', '92%']} enableDynamicSizing={false}
     backgroundStyle={{ backgroundColor: colors.card }} handleIndicatorStyle={{ backgroundColor: colors.muted }}
@@ -37,7 +39,7 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
         <Text style={[styles.topic, { color: colors.foreground }]}>{label}</Text>
         <Text style={[styles.meta, { color: colors.muted }]}>{repoLabel}</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close overview" onPress={onClose} style={styles.action}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close activity" onPress={onClose} style={styles.action}>
         <SfIcon name="xmark" size={20} color={colors.muted} />
       </Pressable>
     </View>
@@ -48,8 +50,11 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
     <BottomSheetScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
       {overview ? <View style={{ gap: 12 }}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.foreground }]}>{overview.title}</Text>
-        <Text style={[styles.body, { color: colors.foreground }]}>{overview.summary}</Text>
-        {!overview.sourceVersion ? <Text style={[styles.meta, { color: colors.muted }]}>Source links will appear when this overview is updated from saved messages.</Text> : null}
+        <Text numberOfLines={summaryExpanded ? undefined : 2} style={[styles.body, { color: colors.foreground }]}>{overview.summary}</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: summaryExpanded }} style={styles.retry}
+          onPress={() => setSummaryExpanded(value => !value)}>
+          <Text style={[styles.meta, { color: colors.muted }]}>{summaryExpanded ? 'Read less' : 'Read more'}</Text>
+        </Pressable>
       </View> : null}
       {notice ? <View style={{ gap: 8 }}>
         <Text style={[styles.detail, { color: colors.muted }]}>{notice}</Text>
@@ -57,7 +62,7 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
           <Text style={[styles.topic, { color: colors.accent }]}>Try again</Text>
         </Pressable> : null}
       </View> : !overview && !busy ? <Text style={[styles.body, { color: colors.muted }]}>
-        An overview will appear after the first reply. It follows the conversation as its direction changes.
+        Your coding agent updates Activity as the conversation develops.
       </Text> : null}
       <View>
         {topics.map((topic, index) => {
@@ -82,22 +87,11 @@ export function ConversationOverviewSheet({ visible, label, repoLabel, overview,
               </Pressable>}
               {open ? <View style={{ gap: 10 }}>
                 <Text style={[styles.detail, { color: colors.muted }]}>{topic.summary}</Text>
-                {topic.sources?.length && onOpenSources ? <Pressable accessibilityRole="button" style={styles.retry}
-                  onPress={() => onOpenSources(topic.sources!)}>
-                  <Text style={[styles.detail, { color: colors.accent }]}>Read original messages</Text>
-                </Pressable> : null}
-                {topic.decisions.map((decision, i) => {
-                  const sources = topic.decisionSources?.[i];
-                  const body = <>
-                    <Text style={[styles.detail, { color: colors.muted }]}>·</Text>
-                    <Text style={[styles.detail, { color: colors.foreground, flex: 1 }]}>{decision}</Text>
-                    {sources?.length && onOpenSources ? <SfIcon name="arrow.up.right" size={14} color={colors.muted} /> : null}
-                  </>;
-                  return sources?.length && onOpenSources ? <Pressable key={i} accessibilityRole="button"
-                    accessibilityLabel={`Read original decision: ${decision}`} onPress={() => onOpenSources(sources)}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48 }}>{body}</Pressable>
-                    : <View key={i} style={{ flexDirection: 'row', gap: 8 }}>{body}</View>;
-                })}
+                {topic.decisions.map((decision, i) => <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
+                  <Text accessibilityLabel={topic.decisionCompletionSources?.[i]?.length ? 'Reported complete' : undefined}
+                    style={[styles.detail, { color: colors.muted, width: 16 * fontScale, textAlign: 'center' }]}>{topic.decisionCompletionSources?.[i]?.length ? '✓' : '·'}</Text>
+                  <Text style={[styles.detail, { color: colors.foreground, flex: 1 }]}>{decision}</Text>
+                </View>)}
               </View> : null}
             </View>
           </View>;

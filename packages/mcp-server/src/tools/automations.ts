@@ -8,10 +8,11 @@ export function automationRequest(body: unknown, configPath = process.env.LUCIDI
 
 const schedule = z.object({
   frequency: z
-    .enum(['manual', 'daily', 'weekdays', 'weekly', 'interval'])
+    .enum(['manual', 'daily', 'weekdays', 'weekly', 'monthly', 'interval'])
     .default('weekly'),
   time: z.string().default('10:00'),
   dayOfWeek: z.number().int().min(0).max(6).default(0),
+  dayOfMonth: z.number().int().min(1).max(28).optional(),
   everyHours: z
     .number()
     .int()
@@ -44,7 +45,7 @@ const agent = z.object({
   name: z.string(),
   brief: z.string(),
   sources: z
-    .array(z.enum(['tasks', 'journal', 'notes', 'repository', 'web']))
+    .array(z.enum(['tasks', 'journal', 'notes', 'repository', 'github', 'web']))
     .max(5)
     .default([]),
   repoId: z.string().optional(),
@@ -145,7 +146,7 @@ export function registerAutomationTools(server: McpServer) {
   );
   server.tool(
     'manage_automation',
-    'Create or edit an automation shared with the app: workflow=agent reads selected sources and saves a report, workflow=ui-designer creates proposals in a chosen Figma file. Agent templates: custom, daily-briefing, weekly-plan, notes-review. Sources: tasks, journal, notes (requires Notes connection), repository (requires repoId), web. No external writes in the general agent workflow. Use a plain-language brief for the goal and output. Change schedules, pause/resume, run, cancel, review, revise or acknowledge a result. Acknowledge clears attention without changing success/failure status. Run returns immediately with a durable runId; inspect get_automation_run for progress. Read existing jobs first to avoid duplicates. Save drafts paused (enabled=false), trial with run, then enable when the user requests recurring runs. A manual schedule never runs automatically; all schedules require an IANA timezone. Runs execute on the paired computer; missed runs skip by default or catchUp=once. For UI designer, Pinterest and repository are optional: collect the product brief and Figma file; study taste when useful, then save-guidance when the user accepts the draft. Guidance stays with the automation unless a repository is selected. Approval of a design requires its directionId; implement creates a dedicated coding branch and requests a draft PR. Never merge or deploy from an automation. User approval to enable a schedule authorizes its future runs. A pausedUntil with enabled=true pauses until that date. Do not retry an uncertain mutation blindly; inspect saved jobs/runs first.',
+    'Create or edit an automation shared with the app: workflow=agent reads selected sources and saves a report, workflow=ui-designer creates proposals in a chosen Figma file. Agent templates: custom, daily-briefing, weekly-plan, notes-review. Sources: tasks, journal, notes (requires Notes connection), repository (requires repoId), github (open issues of repoId, requires repoId), web. No external writes in the general agent workflow. Use a plain-language brief for the goal and output. Change schedules, pause/resume, run, cancel, review, revise or acknowledge a result. Acknowledge clears attention without changing success/failure status. Run returns immediately with a durable runId; inspect get_automation_run for progress. Read existing jobs first to avoid duplicates. Save drafts paused (enabled=false), trial with run, then enable when the user requests recurring runs. Monthly schedules take dayOfMonth 1-28. A manual schedule never runs automatically; all schedules require an IANA timezone. Runs execute on the paired computer; missed runs skip by default or catchUp=once. For UI designer, Pinterest and repository are optional: collect the product brief and Figma file; study taste when useful, then save-guidance when the user accepts the draft. Guidance stays with the automation unless a repository is selected. Approval of a design requires its directionId; implement creates a dedicated coding branch and requests a draft PR. Never merge or deploy from an automation. User approval to enable a schedule authorizes its future runs. A pausedUntil with enabled=true pauses until that date. Do not retry an uncertain mutation blindly; inspect saved jobs/runs first.',
     { command },
     {
       readOnlyHint: false,

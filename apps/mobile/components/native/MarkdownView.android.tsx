@@ -1,7 +1,8 @@
 import * as React from 'react';
 import Constants from 'expo-constants';
 import { recallMarkdown } from '@/lib/recallSources';
-import { Linking, StyleSheet, Text, View, type TextStyle } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, View, type TextStyle } from 'react-native';
+import { markdownTableRows, TABLE_COLUMN_WIDTH, type TableAlignment } from './markdownTable';
 import MarkdownIt, { type MarkdownItToken } from 'markdown-it';
 import { COLORS } from '@/lib/theme';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
@@ -18,7 +19,7 @@ import { ANDROID_ACCENT } from '@/lib/androidTheme';
  * That is why there is no markdown library added. `markdown-it` is the same parser the iOS
  * file runs; SwiftUI's share of the work is the only part being reimplemented. The block set
  * is deliberately identical: headings, paragraphs, fenced / indented code, bullet and ordered
- * lists, blockquotes, and rules. Inline: bold, italic, inline code, links, strikethrough.
+ * lists, tables, blockquotes, and rules. Inline: bold, italic, inline code, links, strikethrough.
  *
  * Colour syntax highlighting inside code blocks is the same planned fast-follow it is on iOS.
  */
@@ -188,6 +189,7 @@ function InlineText({
   weight,
   keyBase,
   breaks,
+  alignment,
 }: {
   token: MarkdownItToken | undefined;
   theme: Theme;
@@ -195,6 +197,7 @@ function InlineText({
   weight?: 'regular' | 'semibold';
   keyBase: string;
   breaks?: boolean;
+  alignment?: TableAlignment;
 }) {
   const runs = React.useMemo(
     () => inlineRuns(token?.children ?? null, theme, keyBase, breaks),
@@ -204,7 +207,7 @@ function InlineText({
     <Text
       style={[
         styles.block,
-        { color: theme.text, fontSize: size, lineHeight: leading(size), fontFamily: theme.fontFamily },
+        { color: theme.text, fontSize: size, lineHeight: leading(size), fontFamily: theme.fontFamily, textAlign: alignment },
         weight === 'semibold' ? styles.semibold : null,
       ]}>
       {runs.length ? runs : (token?.content ?? '')}
@@ -271,6 +274,33 @@ function Blockquote({ children, theme }: { children: React.ReactNode; theme: The
   );
 }
 
+function TableBlock({ tokens, theme, keyBase, breaks }: {
+  tokens: MarkdownItToken[]; theme: Theme; keyBase: string; breaks?: boolean;
+}) {
+  const rows = markdownTableRows(tokens);
+  return (
+    <ScrollView horizontal style={styles.table}>
+      <View>
+        {rows.map((row, index) => (
+          <View key={index} style={[
+            styles.tableRow, { borderBottomColor: theme.rule },
+            index === rows.length - 1 && { borderBottomWidth: 0 },
+            row.header && { backgroundColor: theme.codeBg },
+          ]}>
+            {row.cells.map((cell, column) => (
+              <View key={column} style={styles.tableCell}>
+                <InlineText token={cell.inline} theme={theme} size={theme.bodySize ?? 16}
+                  weight={row.header ? 'semibold' : 'regular'} alignment={cell.alignment}
+                  keyBase={`${keyBase}-${index}-${column}`} breaks={breaks} />
+              </View>
+            ))}
+          </View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
 function renderBlocks(
   tokens: MarkdownItToken[],
   theme: Theme,
@@ -283,6 +313,12 @@ function renderBlocks(
     const tok = tokens[i];
     const key = `${keyBase}-${i}`;
     switch (tok.type) {
+      case 'table_open': {
+        const close = findClose(tokens, i);
+        out.push(<TableBlock key={key} tokens={tokens.slice(i + 1, close)} theme={theme} keyBase={key} breaks={breaks} />);
+        i = close + 1;
+        break;
+      }
       case 'heading_open': {
         const level = Number(tok.tag.slice(1)) || 1;
         out.push(
@@ -434,6 +470,9 @@ export function MarkdownView({
 const styles = StyleSheet.create({
   root: { alignSelf: 'stretch', gap: 10 },
   block: { alignSelf: 'stretch' },
+  table: { alignSelf: 'stretch', flexGrow: 0, borderRadius: 8 },
+  tableRow: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth },
+  tableCell: { width: TABLE_COLUMN_WIDTH, paddingHorizontal: 12, paddingVertical: 10 },
   semibold: { fontWeight: '600' },
   // No size of its own: a nested RN `Text` inherits `fontSize` from its parent, so inline code
   // stays the size of whatever block it sits in rather than shrinking inside a heading.

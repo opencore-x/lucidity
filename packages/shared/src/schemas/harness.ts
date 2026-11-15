@@ -1,3 +1,5 @@
+import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema } from '../fileUploads.js';
+import { AgentMessageSchema } from '../agentMessages.js';
 import { HarnessFileSchema, FILE_MAX_COUNT } from '../files.js';
 import {
   VIDEO_MAX_CLIPS,
@@ -8,7 +10,8 @@ import {
 import { ArtifactSchema } from '../artifacts.js';
 import { z } from 'zod';
 import { AiUsageSchema } from '../aiUsage.js';
-import { WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
+import { ConversationSourceSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
+import { WorkspaceIOCommandSchema } from '../workspaceIO.js';
 import { RecallCommandSchema, RecallResponseSchema } from '../recall.js';
 import {
   VoiceCaptureAudioSchema,
@@ -56,13 +59,15 @@ const HarnessRequestBase = z.object({
   stream: z.boolean().optional(),
 });
 
-// A photo attached to an ask/code turn — a base64 vision input sent inline through
+// A photo attached to an ask/code message or steering input, sent inline through
 // the (opaque) room, then handed to the model as a content block. Capped hard: the
 // room buffers each frame in memory for replay, so an unbounded payload is a memory
 // risk. The phone downscales well under these ceilings (≈1568px long edge, JPEG)
 // before sending; these are the safety ceiling, not the target. Media types are the
 // four Anthropic vision accepts.
 export const HarnessImageSchema = z.object({
+  /** Display only; never interpreted as a computer path. */
+  name: z.string().min(1).max(255).optional(),
   mediaType: z.enum(['image/jpeg', 'image/png', 'image/gif', 'image/webp']),
   /** Raw base64 (no `data:` prefix). ~5M chars ≈ 3.7MB decoded, above any downscaled photo. */
   dataBase64: z.string().min(1).max(5_000_000),
@@ -122,15 +127,20 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // server-side through the daemon's allowlist to an absolute path — the phone
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
+  agentMessage: AgentMessageSchema.optional(),
+  /** Original message resolved by the daemon within this conversation. */
+  replyTo: ConversationSourceSchema.optional(),
   recoveryOf: z.uuidv7().optional(),
   recoveryReviewId: z.uuidv7().optional(),
   kind: z.literal('code'),
   files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
+  uploadedFiles: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
   videos: z.array(VideoIdSchema).max(VIDEO_MAX_CLIPS).optional(),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
   /** Photos attached to the request (e.g. a screenshot of the bug). Optional. */
   images: harnessImagesField,
+  imageOnly: z.boolean().optional(),
   /** Claude Code session id to continue — threads both the conversation (--resume)
    *  and the files (re-attach the session's lucid/<repoId> branch) across turns. */
   resume: z.string().optional(),
@@ -151,7 +161,8 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
    *  and this turn — so the daemon rejects the turn when reality disagrees, rather than
    *  committing onto a branch nobody was shown. Absent → no check. */
   expectedBranch: z.string().optional(),
-}).refine(request => (request.images?.length ?? 0) + (request.files?.length ?? 0) <= FILE_MAX_COUNT, {
+  expectedConversationRevision: z.string().optional(),
+}).refine(request => (request.images?.length ?? 0) + (request.files?.length ?? 0) + (request.uploadedFiles?.length ?? 0) <= FILE_MAX_COUNT, {
   message: 'Attach up to six files, photos, or video previews in one message.',
 });
 
@@ -327,6 +338,22 @@ export const DaemonCapabilitiesPatchSchema = z
   .object({ tasks: z.boolean(), memory: z.boolean(), automations: z.boolean() })
   .partial();
 
+// One thing the computer uses AI for. `provider` is null where each automation picks its own.
+export const ProviderRoleSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  provider: z.enum(['claude', 'codex']).nullable(),
+  // Set when the last run left its usual provider, which is `from`.
+  fallback: z
+    .object({
+      from: z.enum(['claude', 'codex']),
+      reason: z.enum(['login', 'allowance']),
+      at: z.string(),
+    })
+    .optional(),
+});
+export type ProviderRole = z.infer<typeof ProviderRoleSchema>;
+
 // The daemon's config as shown to the phone — every displayable field, with secrets
 // (`apiKey`, `oauthToken`) redacted to a presence boolean. Read-only fields (paths,
 // repo allowlist, apiUrl) are included so the screen can surface the whole config.
@@ -339,6 +366,9 @@ export const DaemonConfigViewSchema = z.object({
   // for depth. See the daemon's config for how each pair is routed.
   chatProvider: z.enum(['claude', 'codex']).optional(),
   codeProvider: z.enum(['claude', 'codex']).optional(),
+  // Both absent on a daemon that predates them, which also hides the phone's controls.
+  backgroundFallback: z.boolean().optional(),
+  providerRoles: z.array(ProviderRoleSchema).optional(),
   chatModel: z.string(),
   chatEffort: z.enum(EFFORT_LEVELS),
   codeModel: z.string(),
@@ -382,6 +412,7 @@ export const DaemonConfigPatchSchema = z
     sttModel: SpeechModelIdSchema,
     chatProvider: z.enum(['claude', 'codex']),
     codeProvider: z.enum(['claude', 'codex']),
+    backgroundFallback: z.boolean(),
     chatModel: z.string().min(1),
     chatEffort: z.enum(EFFORT_LEVELS),
     codeModel: z.string().min(1),
@@ -405,11 +436,15 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('steer'),
   targetId: z.uuidv7(),
   prompt: z.string().trim().min(1).max(8000),
+  images: harnessImagesField,
+  imageOnly: z.boolean().optional(),
 });
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
   targetId: z.uuidv7(),
-  action: z.enum(['cancel', 'steer']),
+  action: z.enum(['cancel', 'steer', 'draft']),
+  /** Only return document bytes to clients that explicitly support restoring them. */
+  includeFiles: z.boolean().optional(),
   activeId: z.uuidv7().optional(),
 });
 export const PermissionRequestSchema = HarnessRequestBase.extend({
@@ -459,6 +494,14 @@ export const CommandsRequestSchema = HarnessRequestBase.extend({
   }).optional(),
 });
 
+export const McpStatusRequestSchema = CommandsRequestSchema.extend({ kind: z.literal('mcp-status') });
+export const AgentMcpServerSchema = z.object({
+  name: z.string().min(1).max(200),
+  status: z.enum(['connected', 'pending', 'failed', 'needs-auth', 'disabled', 'unknown']),
+  toolCount: z.number().int().nonnegative().optional(),
+});
+export type AgentMcpServer = z.infer<typeof AgentMcpServerSchema>;
+
 // Read the daemon's current config for the Daemon Settings screen.
 export const GetConfigRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('getConfig'),
@@ -482,8 +525,10 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({ kind: z.literal('file-upload'), command: FileUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('video-upload'), command: VideoUploadCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('workspaces'), command: WorkspaceCommandSchema }),
+  HarnessRequestBase.extend({ kind: z.literal('workspace-io'), command: WorkspaceIOCommandSchema }),
   HarnessRequestBase.extend({ kind: z.literal('recall'), command: RecallCommandSchema }),
   HarnessRequestBase.extend({
     kind: z.literal('voice-capture'),
@@ -518,6 +563,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   ModelsRequestSchema,
   UsageRequestSchema,
   CommandsRequestSchema,
+  McpStatusRequestSchema,
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -740,6 +786,7 @@ export const ControlResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('control'),
   accepted: z.boolean(),
   message: z.string().optional(),
+  queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional(), files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional() }).optional(),
 });
 /** Provider catalog metadata. Optional fields keep older daemon replies readable. */
 export const AgentModelOptionSchema = z.object({
@@ -781,9 +828,17 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
   ),
 });
 
+export const McpStatusResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('mcp-status'),
+  provider: AgentProviderSchema,
+  servers: z.array(AgentMcpServerSchema).max(1000),
+});
+
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('file-upload'), receipt: FileUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('video-upload'), receipt: VideoUploadReceiptSchema }),
   HarnessResponseBase.extend({ kind: z.literal('workspaces'), snapshot: WorkspaceSnapshotSchema }),
+  HarnessResponseBase.extend({ kind: z.literal('workspace-io'), result: z.unknown() }),
   HarnessResponseBase.extend({ kind: z.literal('recall'), result: RecallResponseSchema }),
   HarnessResponseBase.extend({
     kind: z.literal('voice-capture'),
@@ -801,6 +856,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   ModelsResponseSchema,
   UsageResponseSchema,
   CommandsResponseSchema,
+  McpStatusResponseSchema,
   AskResponseSchema,
   BriefingResponseSchema,
   JournalResponseSchema,
@@ -825,6 +881,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // kept OUT of this schema (the relay forwards frames verbatim and never validates them
 // through here), so it isn't a member below.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('compaction'), requestId: z.uuidv7(), phase: z.enum(['start', 'end']) }),
   CodingProgressEventSchema,
   z.object({ type: z.literal('artifact'), requestId: z.uuidv7(), artifact: ArtifactSchema }),
   z.object({

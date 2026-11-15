@@ -1,7 +1,8 @@
+import { WorkspaceOverviews } from '../coding/workspaceOverview.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -13,12 +14,73 @@ import { createChatServer } from './server.js';
 import { createHash } from 'node:crypto';
 import { RuntimeStore } from '../runtimeStore.js';
 import { ConversationRecall } from '../recall/conversations.js';
+import { publishLocalEditor } from '../editor/localEndpoint.js';
+
+test('local editor discovery and reads require the token, paired identity and read-only operations', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-local-editor-'));
+  let calls = 0;
+  const server = createChatServer({ token: 'private-token', config: { vaultPath: directory } as DaemonConfig,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    editor: { computerId: 'paired', read: async command => { calls++; return { action: command.operation.action }; } },
+  });
+  publishLocalEditor(server, directory, 'paired');
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(directory, { recursive: true, force: true }); });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const file = join(directory, 'editor-endpoint.json');
+  const endpoint = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(endpoint.computerId, 'paired');
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  const url = `http://127.0.0.1:${endpoint.port}/editor/read`;
+  const send = (operation: unknown, headers: Record<string, string> = {}) => fetch(url, { method: 'POST',
+    headers: { Authorization: 'Bearer private-token', 'X-Lucidity-Computer': 'paired', ...headers },
+    body: JSON.stringify({ repoId: 'repo', checkout: true, operation }),
+  });
+  const read = { action: 'read', path: 'file.txt' };
+  assert.equal((await send(read, { Authorization: 'Bearer wrong' })).status, 401);
+  assert.equal((await send(read, { 'X-Lucidity-Computer': 'other' })).status, 403);
+  assert.equal((await send(read, { Origin: 'https://untrusted.invalid' })).status, 403);
+  assert.equal((await send({ action: 'push' })).status, 403);
+  assert.equal((await send({ action: 'read' })).status, 400);
+  assert.equal(calls, 0);
+  assert.deepEqual(await (await send(read)).json(), { computerId: 'paired', result: { action: 'read' } });
+  assert.equal(calls, 1);
+  server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
+  assert.equal(existsSync(file), false, 'stopped servers remove discovery');
+});
 
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+test('agent HTTP requires local token and current account, preserves admission and suppresses stale responses', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agents-http-'));
+  const config = { vaultPath: root, apiUrl: 'https://fixture.invalid', apiKey: 'key' } as DaemonConfig;
+  const admission = new WorkAdmission(); admission.resume();
+  let calls = 0, changeAccount = false;
+  const server = createChatServer({ config, token: 'token', admission,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    agents: { command: async input => { calls++; if (changeAccount) config.apiKey = 'new'; return { input, status: 'queued' }; } },
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(root, { recursive: true, force: true }); });
+  const owner = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+  const send = (headers = {}) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/agents`, {
+    method: 'POST', headers: { Authorization: 'Bearer token', 'X-Lucidity-Account': owner, ...headers },
+    body: JSON.stringify({ action: 'send', message: 'Review' }),
+  });
+  assert.equal((await send({ Authorization: 'Bearer bad' })).status, 401);
+  assert.equal((await send({ 'X-Lucidity-Account': 'other' })).status, 403);
+  assert.equal((await send({ Origin: 'https://other.invalid' })).status, 403);
+  assert.equal(calls, 0);
+  const response = await send(); assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal((await response.json() as any).status, 'queued'); assert.equal(calls, 1);
+  await admission.pause(); assert.equal((await send()).status, 400); assert.equal(calls, 1);
+  admission.resume(); changeAccount = true;
+  const changed = await send(); assert.equal(changed.status, 400);
+  assert.match(await changed.text(), /account changed/);
+});
 
 test('recall HTTP authenticates account and token and bounds exact source reads', async t => {
   const root = mkdtempSync(join(tmpdir(), 'recall-http-'));
@@ -121,8 +183,8 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
   const store = new RuntimeStore(join(directory, 'runtime.sqlite'));
   const workerId = uuidv7();
   store.set('workers', workerId, { workerId, repoId: 'repo', title: 'Fixture', brief: '', workspaceId: workerId,
-    conversationId: 'fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-  const workspaces = new WorkspaceRegistry(store, () => [{ id: 'repo', path: directory }]);
+    conversationId: JSON.stringify(['code', 'repo', workerId]), state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  const workspaces = new WorkspaceRegistry(store, () => [{ id: 'repo', path: directory }], undefined, new WorkspaceOverviews(store));
   const admission = new WorkAdmission(); admission.resume();
   const server = createChatServer({ admission, workspaces, token: 'test-token',
     config: { vaultPath: directory } as DaemonConfig,
@@ -139,6 +201,30 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
     headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
   assert.equal((await send({ action: 'list' }, 'wrong-token')).status, 401);
   assert.equal((await send({ action: 'delete', workerId })).status, 400);
+  const titleRequest = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: 'repo', workerId, prompt: 'Fix delivery', stream: true };
+  store.accept(titleRequest);
+  const suggestion = { action: 'suggest-title', requestId: titleRequest.id, title: 'Fix message delivery' };
+  assert.equal((await send(suggestion, 'wrong-token')).status, 401);
+  assert.equal((await send({ ...suggestion, title: 'Worktree 1' })).status, 400);
+  assert.equal((await send({ ...suggestion, workerId })).status, 400, 'the caller cannot select another target');
+  assert.deepEqual(await (await send(suggestion)).json(), { saved: true });
+  assert.equal(workspaces.list()[0]?.title, 'Fixture', 'metadata does not rename an active turn');
+  const summaryContext = { action: 'summary-context', requestId: titleRequest.id };
+  assert.equal((await send(summaryContext, 'wrong-token')).status, 401);
+  assert.equal((await send({ ...summaryContext, workerId })).status, 400);
+  const context = await (await send(summaryContext)).json() as { revision: string };
+  assert.match(context.revision, /^[a-f0-9]{64}$/);
+  const summaryUpdate = { action: 'update-summary', requestId: titleRequest.id, revision: context.revision,
+    update: { title: 'Delivery', summary: 'You are improving delivery.', topics: [
+      { id: null, mergedFrom: [], title: 'Delivery', summary: 'You requested a fix.', sources: ['s0'], decisions: [] }] } };
+  assert.equal((await send({ ...summaryUpdate, revision: 'b'.repeat(64) })).status, 400);
+  assert.deepEqual(await (await send(summaryUpdate)).json(), { accepted: true, published: false });
+  store.append(titleRequest.id, { type: 'done', text: 'Fixed.' });
+  assert.equal((await send(suggestion)).status, 400, 'completed turns cannot submit late suggestions');
+  assert.equal((await send(summaryUpdate)).status, 400);
+  workspaces.refreshOverview(titleRequest);
+  assert.equal(workspaces.overview({ repoId: 'repo', workerId }).overviewState?.overview?.title, 'Delivery');
+
   const request = { action: 'archive', id: uuidv7(), repoId: 'repo', workerId };
   const response = await send(request);
   assert.equal(response.status, 200);
@@ -147,4 +233,88 @@ test('worktree gateway authenticates, validates, and durably acknowledges withou
   assert.equal((await (await send({ action: 'list' })).json()).operations[0].id, request.id);
   await admission.pause();
   assert.equal((await send({ ...request, id: uuidv7() })).status, 400);
+});
+
+test('worktree creation returns a receipt while admission tracks the outstanding creation', async t => {
+  const { WorkspaceRegistry } = await import('../coding/workspaceRegistry.js');
+  const { uuidv7 } = await import('uuidv7');
+  const directory = mkdtempSync(join(tmpdir(), 'worktree-create-http-'));
+  mkdirSync(join(directory, '.git'));
+  const store = new RuntimeStore(join(directory, 'runtime.sqlite'));
+  const workspaces = new WorkspaceRegistry(store, () => [{ id: 'repo', path: directory }]);
+  const admission = new WorkAdmission(); admission.resume();
+  let finish!: () => void, calls = 0;
+  workspaces.create = async () => { calls++; await new Promise<void>(resolve => { finish = resolve; }); return {} as any; };
+  const server = createChatServer({ workspaces, admission, config: { vaultPath: directory } as DaemonConfig, token: 'test-token',
+    executor: { name: 'fixture', run: async () => { throw new Error('Unexpected inference'); } } });
+  t.after(async () => {
+    finish?.(); server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    store.close(); rmSync(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/worktrees`;
+  const request = { action: 'create', repoId: 'repo', workerId: uuidv7() };
+  const send = () => fetch(url, { method: 'POST', headers: { Authorization: 'Bearer test-token' }, body: JSON.stringify(request) });
+  assert.equal((await (await send()).json()).creation.state, 'creating');
+  assert.equal((await (await send()).json()).creation.state, 'creating');
+  assert.equal(calls, 1);
+  assert.equal(admission.activeCount, 1);
+  let drained = false;
+  const drain = admission.pause().then(() => { drained = true; });
+  assert.equal(drained, false);
+  assert.equal((await send()).status, 400);
+  finish(); await drain;
+  assert.equal(workspaces.creations()[0]?.state, 'ready');
+});
+
+test('agent waits release disconnected clients and do not hold update admission open', { timeout: 5000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-await-http-'));
+  const config = { vaultPath: root, apiUrl: 'https://fixture.invalid', apiKey: 'fixture' } as DaemonConfig;
+  const admission = new WorkAdmission(); admission.resume();
+  let started!: () => void, abandoned!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const disconnected = new Promise<void>(resolve => { abandoned = resolve; });
+  const server = createChatServer({ config, token: 'token', admission,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    agents: { command: async (input, signal) => {
+      if ((input as any).action === 'await') {
+        started();
+        await new Promise<void>(resolve => signal!.addEventListener('abort', () => { abandoned(); resolve(); }, { once: true }));
+        signal!.throwIfAborted();
+      }
+      return { status: 'done', reply: 'Saved reply' };
+    } } });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(root, { recursive: true, force: true }); });
+  const owner = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+  const controller = new AbortController();
+  const request = (action: string, signal?: AbortSignal) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/agents`, {
+    method: 'POST', headers: { Authorization: 'Bearer token', 'X-Lucidity-Account': owner },
+    body: JSON.stringify({ action }), signal,
+  });
+  const waiting = request('await', controller.signal);
+  const cancelled = assert.rejects(waiting, /abort/i);
+  await entered;
+  await admission.pause();
+  controller.abort(); await cancelled; await disconnected;
+  const saved = await request('read');
+  assert.equal(saved.status, 200); assert.equal((await saved.json() as any).reply, 'Saved reply');
+});
+
+test('development maintenance authenticates, rejects browser origins and is absent on managed runtimes', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-local-maintenance-')); let calls = 0;
+  const deps = { token: 'private-token', config: { vaultPath: directory } as DaemonConfig,
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    developmentMaintenance: undefined as { command(input: unknown): unknown } | undefined };
+  const server = createChatServer(deps);
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(directory, { recursive: true, force: true }); });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const send = (headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/maintenance`,
+    { method: 'POST', headers: { Authorization: 'Bearer private-token', ...headers }, body: '{}' });
+  assert.equal((await send()).status, 404);
+  deps.developmentMaintenance = { command: () => { calls++; return { protocol: 1 }; } };
+  assert.equal((await send({ Authorization: 'Bearer wrong' })).status, 401);
+  assert.equal((await send({ Origin: 'https://untrusted.invalid' })).status, 403);
+  assert.equal(calls, 0); assert.equal((await send()).status, 200); assert.equal(calls, 1);
 });

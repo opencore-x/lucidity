@@ -49,8 +49,7 @@ async function setup(t: TestContext, initial: ThinkingOrbProps = {}, foreground 
       },
     },
     '@/lib/perfMeter': { perf: meter },
-    './engine/registry': { MODE_DRAWS: { orbits: draw } },
-    './presets': { resolvePreset: () => ({ mode: 'orbits', speed: 1, opts }) },
+    '@lucidity/shared/thinking-orb': { MODE_DRAWS: { orbits: draw }, resolvePreset: () => ({ mode: 'orbits', speed: 1, opts }) },
     './skiaCtx': { SkiaCtx2D: class {} },
   };
   const source = readFileSync(new URL('../components/native/thinking-orb/ThinkingOrb.tsx', import.meta.url), 'utf8');

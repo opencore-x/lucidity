@@ -26,7 +26,18 @@ export type ProviderInspection =
   | { status: 'completed'; result: ExecutorResult }
   | { status: 'unknown' | 'unsupported'; reason: string };
 
+export interface ExecutionSettingsReport {
+  stage: 'resolved' | 'runtime-confirmed';
+  settings: import('@lucidity/shared').AgentExecutionSettings;
+  sessionId?: string;
+  evidence?: string;
+}
+
 export interface ExecutorRunInput {
+  /** Durable execution receipt. Report only observed provider fields as runtime-confirmed. */
+  onExecutionSettings?: (report: ExecutionSettingsReport) => void;
+  /** A caller coordinating its own fallback disables the router's additional attempt. */
+  automaticFallback?: boolean;
   /** Lucidity request identity, used for live controls; unrelated to provider session IDs. */
   requestId?: string;
   /** Synchronous durable write. A failure must prevent further provider work. */
@@ -57,10 +68,9 @@ export interface ExecutorRunInput {
    * Cancellation and provider failures still apply to runs without a deadline. */
   timeoutMs?: number | null;
   /**
-   * Optional MCP tool wiring for *agentic* runs (later chunks). When set, the
-   * executor passes `--mcp-config` + `--strict-mcp-config` and auto-approves the
-   * listed tools. Chunk 0's briefing pre-fetches its data and leaves this unset,
-   * so the run makes no tool calls (no permission prompts, frugal, deterministic).
+   * Explicit MCP servers and auto-approved tool patterns. Writable coding runs
+   * also inherit the user's provider integrations and their permissions. Other
+   * runs expose only these explicit servers; noTools disables them as well.
    */
   mcp?: {
     /** Path to a hermetic MCP config JSON (see the daemon's generator, later). */
@@ -95,6 +105,7 @@ export interface ExecutorRunInput {
 
 /** Streaming event from {@link AgentExecutor.runStream}. */
 export type ExecutorStreamEvent =
+  | { type: 'compaction'; phase: 'start' | 'end' }
   | { type: 'artifact'; artifact: import('@lucidity/shared').Artifact }
   | { type: 'session'; sessionId: string }
   | { type: 'delta'; text: string }
@@ -112,6 +123,7 @@ export interface ExecutorResult {
 
 /** Shared model-engine boundary for local subscription adapters and other hosts. */
 export interface AgentExecutor {
+  health?(): import('@lucidity/shared').ProviderHealth;
   /** Stable id for logs, e.g. `"claude-code"`. */
   readonly name: string;
   /** Strict providers report resume failures instead of silently starting memoryless. */
@@ -119,10 +131,11 @@ export interface AgentExecutor {
   readonly recoveryCapability?: 'native-turn' | 'completion-receipt';
   inspect?(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection>;
   /** Resolves once input is accepted by the provider transport. */
-  steer?(requestId: string, text: string): Promise<void>;
+  steer?(requestId: string, text: string, images?: ExecutorImage[]): Promise<void>;
   /** Interrupt a turn owned by this adapter, including conductor workers. */
   interrupt?(requestId: string): Promise<boolean>;
   models?(): Promise<ExecutorModel[]>;
+  mcpStatus?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentMcpServer[]>;
   usage?(): Promise<import('@lucidity/shared').AiUsage>;
   /** Commands implemented by this adapter and available in the provider runtime. */
   commands?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentCommandOption[]>;

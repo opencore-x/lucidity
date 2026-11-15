@@ -1,0 +1,323 @@
+/** The renderer never receives filesystem or process handles. */
+import type { DesktopCommand } from './commands.js';
+import type { ConversationOverviewState, ConversationSource, ConversationSourceResult } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand } from '@lucidity/shared';
+import type { ToolMark } from '@lucidity/shared/chat-activity';
+import type { TaskRequests } from './taskService.js';
+import type { NotesRequests } from './notesService.js';
+import type { ComputerSettingsRequests } from './computerSettings.js';
+export interface ConnectionView {
+  auth: 'signed-out' | 'waiting' | 'signed-in';
+  account?: { id: string; name: string; email: string; avatarUrl?: string | null };
+  approvalCode?: string;
+  connected: boolean;
+  workReady?: boolean;
+  presence: ComputerPresence | null;
+  localComputerId?: string;
+  message?: string;
+  device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
+}
+export type Provider = 'claude' | 'codex';
+export type ApprovalMode = 'auto' | 'default';
+export type TurnStatus =
+  | 'idle'
+  | 'running'
+  | 'needs-approval'
+  | 'interrupted'
+  | 'failed';
+export interface MessageImage { requestId: string; steeringId?: string; index: number; name?: string; dataUrl?: string }
+export interface Message {
+  id: string;
+  role: 'user' | 'assistant' | 'notice';
+  text: string;
+  canReply?: boolean;
+  replyTo?: ConversationSource;
+  provider?: Provider;
+  at?: number;
+  live?: boolean;
+  compacting?: boolean;
+  startedAt?: number;
+  finishedAt?: number;
+  stopped?: boolean;
+  tools?: ToolMark[];
+  images?: MessageImage[];
+  shell?: ShellCommand;
+  fileNames?: string[];
+  agentHandoff?: import('@lucidity/shared').AgentHandoff;
+  delivery?: { id: string; label: string; retryable: boolean };
+}
+export interface QueuedPrompt {
+  replyTo?: ConversationSource;
+  agentHandoff?: import('@lucidity/shared').AgentHandoff;
+  fileNames?: string[];
+  imageCount?: number;
+  id: string;
+  text: string;
+  pending?: boolean;
+}
+export interface Workspace {
+  id: string;
+  mcpScope?: string;
+  mcp?: import('./mcpInventory.js').McpInventoryState;
+  conversationRevision?: string;
+  name: string;
+  shortName?: string;
+  path: string;
+  repoPath: string;
+  branch: string;
+  baseBranch: string;
+  baseSha: string;
+  isolated: boolean;
+  provider: Provider;
+  permissionMode: ApprovalMode;
+  model: string;
+  runCommand: string;
+  sessions: Partial<Record<Provider, string>>;
+  messages: Message[];
+  queue: QueuedPrompt[];
+  queuePaused: boolean;
+  status: TurnStatus;
+  activity?: string;
+  error?: string;
+  repoId?: string;
+  repoHtmlUrl?: string;
+  workerId?: string;
+  mode?: 'in-place' | 'worktree';
+  effort?: string;
+  writable?: boolean;
+  nextBefore?: string;
+  historyLoading?: boolean;
+  canSend?: boolean;
+  canArchive?: boolean;
+  hasActiveTurn?: boolean;
+  preparing?: boolean;
+  preparationError?: string;
+  lifecycle?: WorktreeOperation;
+  canSteerQueued?: boolean;
+  canEditQueued?: boolean;
+  composerNotice?: string;
+  toolsAvailable?: boolean;
+  messageRepliesAvailable?: boolean;
+  imagePreviewsAvailable?: boolean;
+  shellCommandsAvailable?: boolean;
+  canStopShell?: boolean;
+  queueStatusAvailable?: boolean;
+  /** Catalog entries stay available to Open, without filling the sidebar. */
+  opened?: boolean;
+  reviewRequestId?: string;
+}
+export interface Approval {
+  id: string;
+  workspaceId: string;
+  toolName: string;
+  input: string;
+}
+export interface Snapshot {
+  version: 1;
+  revision?: number;
+  workReady?: boolean;
+  workspaces: Workspace[];
+  activeId?: string;
+  approvals: Approval[];
+}
+export interface FileContent {
+  path: string;
+  text: string;
+  version: string;
+}
+export interface FileIndex {
+  paths: string[];
+  directories?: string[];
+  truncated: boolean;
+}
+export interface Change {
+  path: string;
+  status: string;
+  previousPath?: string;
+}
+export interface Changes {
+  branch: string;
+  head: string;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
+  files: Change[];
+}
+export interface FileDiff {
+  path: string;
+  before: string;
+  after: string;
+  base: string;
+}
+export type SaveResult =
+  | { ok: true; file: FileContent }
+  | { ok: false; disk: FileContent | null };
+export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
+  providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
+  conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
+  messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
+  overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };
+  discardDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
+  retryDelivery: { input: { workspaceId: string; id: string }; output: Snapshot };
+  shellStart: { input: { workspaceId: string; command: string }; output: Snapshot };
+  shellStop: { input: { workspaceId: string; id: string }; output: Snapshot };
+  windowState: { input: void; output: { fullscreen: boolean } };
+  connection: { input: void; output: ConnectionView };
+  signIn: { input: void; output: ConnectionView };
+  signOut: { input: void; output: ConnectionView };
+  takeControl: { input: void; output: ConnectionView };
+  renameDevice: { input: { name: string }; output: ConnectionView };
+  commit: {
+    input: { workspaceId: string; message: string; files: string[] };
+    output: { message: string; head: string };
+  };
+  push: { input: { workspaceId: string }; output: { branch: string } };
+  pullRequest: {
+    input: { workspaceId: string; title: string; body: string; base: string };
+    output: { url: string; state: string };
+  };
+  providerModels: {
+    input: { workspaceId: string; provider: Provider };
+    output: AgentModelOption[];
+  };
+  confirmClose: { input: { saved: boolean }; output: void };
+  createFile: {
+    input: { workspaceId: string; path: string };
+    output: FileContent;
+  };
+  createFolder: {
+    input: { workspaceId: string; path: string };
+    output: { path: string };
+  };
+  renameFile: {
+    input: { workspaceId: string; path: string; next: string };
+    output: FileContent;
+  };
+  deleteFile: {
+    input: { workspaceId: string; path: string; version: string };
+    output: { recoveryId: string };
+  };
+  restoreFile: {
+    input: { workspaceId: string; recoveryId: string };
+    output: FileContent;
+  };
+  search: {
+    input: { workspaceId: string; query: string };
+    output: {
+      matches: { path: string; line: number; column: number; text: string }[];
+      truncated: boolean;
+    };
+  };
+  announcementTargets: { input: { workspaceIds: string[] }; output: { workspaces: Workspace[]; errors: Record<string, string> } };
+  sendAnnouncement: { input: { workspaceId: string; text: string }; output: { requestId: string } };
+  snapshot: { input: void; output: Snapshot };
+  chooseRepository: { input: void; output: Snapshot | null };
+  activate: { input: { workspaceId: string }; output: Snapshot };
+  olderHistory: { input: { workspaceId: string }; output: Snapshot };
+  newTask: { input: { workspaceId: string }; output: Snapshot };
+  archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
+  renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };
+  refreshWorkspaceName: { input: { workspaceId: string }; output: Snapshot };
+  files: { input: { workspaceId: string }; output: FileIndex };
+  read: { input: { workspaceId: string; path: string }; output: FileContent };
+  imagePreview: { input: { workspaceId: string; path: string }; output: ImagePreview };
+  save: {
+    input: { workspaceId: string; path: string; text: string; version: string };
+    output: SaveResult;
+  };
+  changes: { input: { workspaceId: string }; output: Changes };
+  diff: { input: { workspaceId: string; path: string }; output: FileDiff };
+  settings: {
+    input: {
+      workspaceId: string;
+      provider: Provider;
+      permissionMode: ApprovalMode;
+      model: string;
+      runCommand: string;
+      effort?: string;
+    };
+    output: Snapshot;
+  };
+  messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
+  send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
+  steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
+  stop: { input: { workspaceId: string }; output: Snapshot };
+  approve: {
+    input: { workspaceId: string; approvalId: string; allow: boolean };
+    output: Snapshot;
+  };
+  dropQueued: {
+    input: { workspaceId: string; promptId: string };
+    output: Snapshot;
+  };
+  editQueued: {
+    input: { workspaceId: string; promptId: string };
+    output: { snapshot: Snapshot; text: string; images?: HarnessImage[]; files?: HarnessFile[] };
+  };
+  steerQueued: {
+    input: { workspaceId: string; promptId: string };
+    output: Snapshot;
+  };
+  terminalOpen: {
+    input: {
+      workspaceId: string;
+      cols: number;
+      rows: number;
+      kind?: 'shell' | 'run';
+    };
+    output: TerminalOutput;
+  };
+  terminalRead: { input: { workspaceId: string; kind: 'shell' | 'run'; generation?: string; cursor?: number }; output: TerminalOutput };
+  terminalWrite: {
+    input: { workspaceId: string; data: string; kind?: 'shell' | 'run'; generation: string };
+    output: void;
+  };
+  terminalResize: {
+    input: {
+      workspaceId: string;
+      cols: number;
+      rows: number;
+      kind?: 'shell' | 'run';
+      generation: string;
+    };
+    output: void;
+  };
+  terminalRestart: {
+    input: { workspaceId: string; cols: number; rows: number };
+    output: TerminalOutput;
+  };
+  stopRun: { input: { workspaceId: string }; output: void };
+  run: {
+    input: { workspaceId: string };
+    output: TerminalOutput;
+  };
+  openExternal: { input: { url: string }; output: void };
+}
+export type RequestMethod = keyof Requests;
+export type HostEvent =
+  | { type: 'windowState'; fullscreen: boolean }
+  | { type: 'command'; command: DesktopCommand }
+  | { type: 'connection'; connection: ConnectionView }
+  | { type: 'prepareClose' }
+  | { type: 'snapshot'; snapshot: Snapshot }
+  | {
+      type: 'terminal';
+      workspaceId: string;
+      kind: 'shell' | 'run';
+      data: string;
+    }
+  | {
+      type: 'terminalExit';
+      workspaceId: string;
+      kind: 'shell' | 'run';
+      exitCode: number;
+    }
+  | { type: 'hostError'; message: string; workspaceId?: string };
+export interface DesktopBridge {
+  platform: string;
+  request<K extends RequestMethod>(
+    method: K,
+    input: Requests[K]['input'],
+  ): Promise<Requests[K]['output']>;
+  subscribe(listener: (event: HostEvent) => void): () => void;
+}

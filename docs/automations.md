@@ -12,7 +12,7 @@ This is a general feature for users with a paired computer. It does not create a
 4. Review the saved result, request a revision, and refine the instructions. Enable the schedule from the automation page when ready. Manual jobs run only when requested.
 5. Return to **Needs attention** or **History**. Mark reviewed clears attention while preserving the original result or failure status. Running jobs can be cancelled. Built-in jobs remain inspectable; journal extraction and log cleanup are under System maintenance.
 
-Schedules support daily, weekdays, weekly and 1/2/3/4/6/8/12-hour intervals, with an IANA timezone. Missed runs skip by default; optional catch-up runs once. A job never overlaps itself. Provider/time/tool limits are saved per automation; these limits are not dollar budgets.
+Schedules support daily, weekdays, weekly, monthly (day 1 to 28) and 1/2/3/4/6/8/12-hour intervals, with an IANA timezone. Missed runs skip by default; optional catch-up runs once. A job never overlaps itself. Provider/time/tool limits are saved per automation; these limits are not dollar budgets.
 
 ## Chat, MCP and the optional skill
 

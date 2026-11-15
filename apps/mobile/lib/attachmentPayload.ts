@@ -3,22 +3,24 @@ import type { HarnessFile, HarnessImage } from '@lucidity/shared';
 
 /** Video thumbnails remain vision inputs; documents must never become empty image payloads. */
 export function attachmentPayload(
-  attachments?: (HarnessImage & { video?: { id: string }; file?: HarnessFile })[]
+  attachments?: (HarnessImage & { video?: { id: string }; file?: HarnessFile; upload?: { fileId: string } })[]
 ) {
   return {
     images: attachments
-      ?.filter((item) => !item.file)
+      ?.filter((item) => !item.file && !item.upload)
       .map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })),
     videos: attachments?.flatMap((item) => (item.video ? [item.video.id] : [])),
-    files: attachments?.flatMap((item) => (item.file ? [item.file] : [])),
+    files: attachments?.flatMap((item) => (item.file && !item.upload ? [item.file] : [])),
+    ...(attachments?.some(item => item.upload) ? { uploadedFiles: attachments.flatMap(item => item.upload ? [item.upload.fileId] : []) } : {}),
   };
 }
 
 /** Preserve only display metadata in history, not another copy of a document's base64 bytes. */
-export function attachmentEcho(item: { uri: string; video?: ComposerVideo; file?: HarnessFile }) {
+export function attachmentEcho(item: { uri: string; video?: ComposerVideo; file?: HarnessFile; upload?: import('./videoTypes').ComposerFile }) {
   return {
     uri: item.uri,
     video: item.video,
+    ...(item.upload ? { upload: item.upload } : {}),
     file: item.file ? { name: item.file.name, mediaType: item.file.mediaType } : undefined,
   };
 }

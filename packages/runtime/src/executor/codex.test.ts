@@ -65,7 +65,7 @@ test('a coding MCP wildcard exposes the full server catalog without inheriting i
     const mcp = { configPath, allowedTools: ['mcp__lucidity__*'] };
     const config = codexRunConfig({ userPrompt: 'Create a follow-up task', permissionMode: 'auto', mcp }, inherited);
     assert.deepEqual(config.mcp_servers, {
-      personal: { command: 'other-server', enabled: false },
+      personal: { command: 'other-server' },
       lucidity: {
         command: process.execPath, args: ['/fixture/mcp.js'], env: { LUCIDITY_API_KEY: 'test' },
         enabled: true, required: true, default_tools_approval_mode: 'approve',
@@ -75,6 +75,58 @@ test('a coding MCP wildcard exposes the full server catalog without inheriting i
     assert.equal((noTools.mcp_servers as Record<string, { enabled: boolean }>).lucidity!.enabled, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('coding retains inherited connector transport, tool policy and disabled entries without null TOML fields', () => {
+  const inherited = {
+    mcp_servers: {
+      'figma.remote': {
+        url: 'https://mcp.example.test/mcp', bearer_token_env_var: 'FIGMA_TOKEN',
+        http_headers: { 'X-Region': 'test' }, env_http_headers: { Authorization: 'AUTH_HEADER' },
+        enabled_tools: ['read', 'edit'], disabled_tools: ['edit'],
+        default_tools_approval_mode: 'prompt',
+        tools: { read: { approval_mode: 'approve', enabled: true, output_token_limit: null } },
+        tool_timeout_sec: null,
+      },
+      local: { command: 'fixture-server', args: ['--read'], cwd: '/fixture', env: { MODE: 'read' }, enabled: true },
+      disabled: { command: 'disabled-server', enabled: false },
+    },
+    features: { apps: true, plugins: true },
+    plugins: { personal: { enabled: true }, disabled: { enabled: false } },
+  };
+  const original = structuredClone(inherited);
+  for (const permissionMode of ['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const) {
+    const config = codexRunConfig({ userPrompt: 'Use my connector', permissionMode }, inherited);
+    const expected = structuredClone(inherited.mcp_servers);
+    const { tool_timeout_sec: _timeout, ...remote } = expected['figma.remote'];
+    assert.deepEqual(config.mcp_servers, {
+      ...expected,
+      'figma.remote': { ...remote, tools: { read: { approval_mode: 'approve', enabled: true } } },
+    });
+    assert.equal(Object.hasOwn(config, 'features.apps'), false);
+    assert.equal(Object.hasOwn(config, 'features.plugins'), false);
+    assert.equal(Object.hasOwn(config, 'plugins'), false);
+  }
+  assert.deepEqual(inherited, original);
+});
+
+test('read-only, scoped and tool-free runs do not inherit coding connectors', () => {
+  for (const policy of [
+    {},
+    { permissionMode: 'plan' as const },
+    { permissionMode: 'auto' as const, readTools: [] },
+    { permissionMode: 'auto' as const, noTools: true },
+    { isolateContext: true, noTools: true },
+  ]) {
+    const config = codexRunConfig({ userPrompt: 'Scoped request', ...policy }, {
+      mcp_servers: { personal: { url: 'https://mcp.example.test/mcp', enabled: true } },
+      plugins: { personal: { enabled: true } },
+    });
+    assert.deepEqual(config.mcp_servers, { personal: { url: 'https://mcp.example.test/mcp', enabled: false } });
+    assert.equal(config['features.apps'], false);
+    assert.equal(config['features.plugins'], false);
+    assert.deepEqual(config.plugins, { personal: { enabled: false } });
   }
 });
 
@@ -215,7 +267,7 @@ test('Codex resumes the requested thread, steers the expected turn, and uses the
     model: 'gpt-6-astra',
   })) {
     events.push(event);
-    if (event.type === 'delta') await executor.steer('request', 'correct it');
+    if (event.type === 'delta') await executor.steer('request', 'correct it', [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }]);
   }
   assert.equal(
     connection.calls.find((c) => c.method === 'thread/resume')?.params.threadId,
@@ -226,6 +278,10 @@ test('Codex resumes the requested thread, steers the expected turn, and uses the
       .expectedTurnId,
     'turn',
   );
+  assert.deepEqual(connection.calls.find(c => c.method === 'turn/steer')?.params.input, [
+    { type: 'image', url: 'data:image/png;base64,aGVsbG8=' },
+    { type: 'text', text: 'correct it', text_elements: [] },
+  ]);
   assert.equal(events.at(-1)?.type, 'done');
   assert.equal((events.at(-1) as { text: string }).text, 'corrected');
   assert.ok(connection.closed);
@@ -426,6 +482,41 @@ test('cancel interrupts the owning turn, closes its process, and rejects late st
     executor.steer('cancel', 'too late'),
     /no longer running/,
   );
+});
+
+test('MCP discovery uses scoped ephemeral config, paginates and never starts a turn', async () => {
+  const connection = new FakeCodex();
+  const original = connection.request.bind(connection);
+  const cursors: unknown[] = [];
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    if (method !== 'mcpServerStatus/list') return original<T>(method, params);
+    assert.equal(params.threadId, 'thread');
+    cursors.push(params.cursor);
+    return { data: params.cursor
+      ? [{ name: 'failed', runtimeStatus: 'failed', toolsError: 'secret diagnostic', tools: {} }]
+      : [{ name: 'personal', runtimeStatus: 'connected', tools: { one: {}, two: {} }, config: { secret: 'never forward' } }],
+      nextCursor: params.cursor ? null : 'next' } as T;
+  };
+  const servers = await new CodexExecutor({ connect: () => connection }).mcpStatus({ cwd: '/repo', permissionMode: 'auto' });
+  assert.deepEqual(servers, [{ name: 'personal', status: 'connected', toolCount: 2 }, { name: 'failed', status: 'failed' }]);
+  assert.deepEqual(cursors, [null, 'next']);
+  const start = connection.calls.find(call => call.method === 'thread/start')!.params;
+  assert.equal(start.ephemeral, true);
+  assert.equal(start.cwd, '/repo');
+  assert.notEqual(start.config.mcp_servers.personal.enabled, false);
+  assert.equal(connection.calls.some(call => call.method === 'turn/start'), false);
+  assert.ok(connection.closed);
+});
+
+test('MCP discovery closes the Codex transport on failure', async () => {
+  const connection = new FakeCodex();
+  const original = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    if (method === 'mcpServerStatus/list') throw new Error('Discovery failed');
+    return original<T>(method, params);
+  };
+  await assert.rejects(new CodexExecutor({ connect: () => connection }).mcpStatus(), /Discovery failed/);
+  assert.ok(connection.closed);
 });
 
 test('Codex discovery preserves recommendations across all catalog pages without starting a turn', async () => {
@@ -1119,4 +1210,64 @@ test('isolated shared requests retain the complete explicit MCP catalog without 
       assert.ok(connections[1]!.calls.some((c) => c.method === 'thread/resume'));
     } finally { await executor.dispose(); }
   }
+});
+
+test('automatic compaction reports its lifecycle only for the current Codex turn', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const events = [];
+  let sent = false;
+  for await (const event of executor.runStream({ requestId: 'compaction-status', userPrompt: 'Continue' })) {
+    events.push(event);
+    if (event.type !== 'delta' || sent) continue;
+    sent = true;
+    for (const turnId of ['other', 'turn']) for (const method of ['item/started', 'item/completed'])
+      connection.events.push({ method, params: { threadId: 'thread', turnId, item: { type: 'contextCompaction', id: 'compact' } } });
+    await executor.steer('compaction-status', 'finish');
+  }
+  assert.deepEqual(events.filter(e => e.type === 'compaction'), [
+    { type: 'compaction', phase: 'start' }, { type: 'compaction', phase: 'end' },
+  ]);
+});
+
+test('Codex receipts confirm thread metadata without treating turn effort overrides as observed', async () => {
+  for (const effort of [undefined, 'high']) {
+    const connection = new FakeCodex();
+    const original = connection.request.bind(connection);
+    connection.request = async <T>(method: string, params: any): Promise<T> => {
+      const result = await original<T>(method, params);
+      if (method === 'thread/start') return { thread: { id: 'thread' }, model: 'reported-model', reasoningEffort: 'low' } as T;
+      if (method === 'turn/start') {
+        connection.events.push({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } });
+      }
+      return result;
+    };
+    const reports: any[] = [];
+    const executor = new CodexExecutor({ connect: () => connection });
+    for await (const _ of executor.runStream({ userPrompt: 'Do it', model: 'alias', effort, onExecutionSettings: r => reports.push(r) })) {}
+    assert.equal(reports[0].settings.model, 'reported-model');
+    assert.equal(reports[0].settings.effort, effort ? null : 'low');
+    assert.equal(reports[0].settings.provenance.effort, effort ? 'turn-override-not-echoed' : 'provider-response');
+    await executor.dispose();
+  }
+});
+
+test('retained Codex connections do not promote an earlier thread snapshot to current confirmation', async () => {
+  const connection = new RetainedCodex();
+  const original = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await original<T>(method, params);
+    return method === 'thread/start'
+      ? { thread: { id: 'thread' }, model: 'previously-reported-model', reasoningEffort: 'low' } as T : result;
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  const reports: any[] = [];
+  try {
+    const first = await executor.run({ userPrompt: 'first', onExecutionSettings: r => reports.push(r) });
+    await executor.run({ userPrompt: 'next', resume: first.sessionId, onExecutionSettings: r => reports.push(r) });
+    assert.equal(reports[0].settings.model, 'previously-reported-model');
+    assert.equal(reports[1].settings.model, null);
+    assert.equal(reports[1].settings.effort, null);
+    assert.equal(reports[1].evidence, 'retained-connection-no-new-settings-response');
+  } finally { await executor.dispose(); }
 });

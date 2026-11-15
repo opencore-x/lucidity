@@ -1,15 +1,20 @@
 #!/usr/bin/env node
+import { FileStore } from './files/store.js';
+import { AgentMessages } from './coding/agentMessages.js';
 import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
 import { createHash as videoAccountHash } from 'node:crypto';
-import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
+import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor, ProviderFallback, type AgentExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
+import { WorkspaceEditor } from './editor/service.js';
+import { publishLocalEditor } from './editor/localEndpoint.js';
 import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
+import { providerFallbackContext } from './providerFallbackContext.js';
 import { join } from 'node:path';
 import {
   ClaudeAgentExecutor,
@@ -35,6 +40,7 @@ import {
 } from './config.js';
 import { LaneQueue } from './queue.js';
 import { WorkAdmission } from './updates/admission.js';
+import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
 import { ManagedDaemonLifecycle } from './updates/managedLifecycle.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -47,6 +53,7 @@ import { SavedWorkflow } from './automations/workflow.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
 import { runAutomationsCli } from './automations/cli.js';
+import { runSkillsCli } from './skills/install.js';
 import { importJobHistory } from './automations/history.js';
 import { setupDesign } from './automations/setup.js';
 import { runJob } from './jobs/runner.js';
@@ -55,6 +62,7 @@ import { runGoalTracking } from './jobs/goals.js';
 import { createGoalNotes } from './goals/notes.js';
 import { runWeeklyReview } from './jobs/weeklyReview.js';
 import { runExtraction } from './jobs/extraction.js';
+import { providerRoles, type MovedJobs } from './providerRoles.js';
 import { fileState, runVoiceReview } from './jobs/voiceReview.js';
 import { fileState as fastModeReviewState, runFastModeReview } from './jobs/fastModeReview.js';
 import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
@@ -144,6 +152,10 @@ async function main(): Promise<void> {
     await runClientSetup(process.argv.slice(3));
     return;
   }
+  if (args.command === 'skills') {
+    runSkillsCli(process.argv.slice(3));
+    return;
+  }
   if (args.command === 'setup') {
     if (!(await runSetup())) return;
     args.command = undefined;
@@ -176,7 +188,7 @@ async function main(): Promise<void> {
   }
   if (args.command !== undefined) {
     console.error(
-      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, decisions. ` +
+      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, decisions, skills. ` +
         `(Use --run-now <job> to run a job once.)`,
     );
     process.exit(1);
@@ -204,21 +216,40 @@ async function main(): Promise<void> {
     codex: new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(new CodexExecutor(sessionOptions('codex')), 'codex', turnLogs?.runtime), 'codex', ownership)),
   };
   const controls = new AgentControls(Object.values(providers));
+  const fallbackOptions = { fallbackContext: (input: import('@lucidity/runtime').ExecutorRunInput) =>
+    turnLogs ? providerFallbackContext(turnLogs.runtime, input) : undefined };
   const executor = new ProviderRouter(providers, () => ({
     provider: config.codeProvider ?? 'claude',
     model: config.codeModel,
     effort: config.codeEffort,
-  }));
+  }), fallbackOptions);
   const chatExecutor = new ProviderRouter(providers, () => ({
     provider: config.chatProvider ?? 'claude',
     model: config.chatModel,
     effort: config.chatEffort,
-  }));
+  }), fallbackOptions);
   const planningExecutor = new ProviderRouter(providers, () => ({
     provider: config.codeProvider ?? 'claude',
     model: /haiku/i.test(config.codeModel ?? '') ? 'default' : config.codeModel,
     effort: 'high',
   }));
+  const movedJobs: MovedJobs = new Map();
+  const fallback = new ProviderFallback({
+    executor,
+    enabled: () => true,
+    provider: () => config.codeProvider ?? 'claude',
+    health: (provider) => providers[provider].health(),
+    onRun: (job, move) => {
+      if (move) movedJobs.set(job, { ...move, at: new Date().toISOString() });
+      else movedJobs.delete(job);
+    },
+  });
+  /** The default executor for one background job, which may change provider if allowed. */
+  const jobExecutor = (job: string, signal?: AbortSignal): AgentExecutor => {
+    const bounded: AgentExecutor = Object.create(executor);
+    bounded.run = (input) => fallback.run(job, { ...input, ...(signal ? { signal } : {}) });
+    return bounded;
+  };
   const queue = new LaneQueue();
 
   // Chat/ask tool dial (GitHub #98): when the user opts a capability in, wire the
@@ -281,19 +312,22 @@ async function main(): Promise<void> {
   // once; idempotent, so it writes at most once per upgrade.
   if (persistNormalizedConfig(config)) {
     console.error(
-      '[config] migrated to the two-model schema (chatModel/codeModel).',
+      '[config] normalized model settings and automatic provider fallback.',
     );
   }
 
   if (!turnLogs) throw new Error('Daemon storage is unavailable.');
   const admission = managed?.admission ?? new WorkAdmission();
+  const development = managed ? undefined : new DevelopmentAdmission(admission, await developmentStartupNonce(CONFIG_DIR));
   await recoverProviderRuns(turnLogs, providers);
   turnLogs.runtime.set('supervisor', 'current', lease!.owner);
+  const roomController = new AbortController();
   const progressChecks = new CodingProgressChecks((input) => admission.run(() => chatExecutor.run(input)));
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config), undefined,
-    new WorkspaceOverviews(turnLogs.runtime, (input) => admission.run(() =>
-      chatExecutor.run({ ...input, signal: roomController.signal }))));
+    new WorkspaceOverviews(turnLogs.runtime));
   const recall = createPrivateRecall(config, turnLogs.runtime, workspaces, computerId());
+  const editor = new WorkspaceEditor({ directory: join(CONFIG_DIR, 'editor'), registry: workspaces,
+    store: turnLogs.runtime, lanes: queue, admission, allowInPlace: () => config.allowInPlace });
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'), turnLogs.runtime);
   const designer = createDeckDesigner({
@@ -334,8 +368,7 @@ async function main(): Promise<void> {
       if (job.kind === 'deck-designer')
         return designer.execute(job, run, signal);
       // Built-ins retain their existing delivery and JSONL history alongside the reviewable run.
-      const bounded: typeof executor = Object.create(executor);
-      bounded.run = (input) => executor.run({ ...input, signal });
+      const bounded = jobExecutor(job.id.replace('builtin:', ''), signal);
       let result: import('./jobs/runner.js').JobResult | undefined;
       await runJob(job.id.replace('builtin:', ''), queue, async () => {
         if (job.id === 'builtin:briefing')
@@ -347,7 +380,7 @@ async function main(): Promise<void> {
           // Goals composes this run's signal with each draft's cancellation signal.
           result = await runGoalTracking({
             api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
-            executor,
+            executor: jobExecutor('goals'),
             notes: createGoalNotes(config.notesPath),
             signal,
           });
@@ -441,11 +474,10 @@ async function main(): Promise<void> {
     daily('09:30'),
   );
   importJobHistory(automationStore, join(CONFIG_DIR, 'runs'));
-  if (!managed) admission.resume();
+  if (!managed && !development?.startupPaused) admission.resume();
   automations.start();
 
   // Interactive chat server (lite local gateway): loopback + token auth.
-  const roomController = new AbortController();
   const lucidInvocations = startLucidInvocations({
     admission,
     account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
@@ -457,8 +489,28 @@ async function main(): Promise<void> {
       onApproval: (id, approval, signal, send) => controls.request(id, approval, signal, send),
     }),
   });
+  const agents = new AgentMessages({ store: turnLogs.runtime, workspaces,
+    account: () => recall.binding(),
+    allowInPlace: () => config.allowInPlace,
+    enqueue: request => roomClient.enqueueCode(request),
+    models: async provider => {
+      const models = await providers[provider].models();
+      const health = providers[provider].health();
+      if (health.auth === 'login_required' || health.allowance === 'exhausted')
+        throw new Error(`The ${provider} provider is unavailable. Check its sign-in and usage allowance.`);
+      return models;
+    },
+    executionSettings: (target, initial) => {
+      const request = { ...target, id: '', prompt: '', provider: initial?.provider };
+      const resume = workspaces.resume(request);
+      return executor.executionSettings({ userPrompt: '', resume, provider: initial?.provider,
+        modelPreferences: workspaces.modelPreferences({ ...request, resume }, config.codeProvider ?? 'claude') });
+    },
+  });
   const chatServer = createChatServer({
-    memoryContext: () => recall.memoryContext(),
+    developmentMaintenance: development,
+    agents,
+    memoryContext: query => recall.memoryContext(query),
     recall,
     recallContext: query => recallContext(recall, query),
     admission,
@@ -471,7 +523,9 @@ async function main(): Promise<void> {
     chatAgent,
     automations,
     workspaces,
+    editor: { computerId: computerId(), read: command => editor.command(command) },
   });
+  publishLocalEditor(chatServer, CONFIG_DIR, computerId());
   const chatListening = once(chatServer, 'listening');
   chatServer.listen(config.chatPort, '127.0.0.1');
 
@@ -501,16 +555,22 @@ async function main(): Promise<void> {
   );
   const speechConfigView = () => ({
     ...configView(config),
+    providerRoles: providerRoles(config, movedJobs),
     speech: speech.view(),
   });
+  const files = new FileStore(join(CONFIG_DIR, 'files', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const videos = new VideoStore(join(CONFIG_DIR, 'videos', videoAccountHash('sha256').update(config.apiUrl + '\n' + config.apiKey).digest('hex')));
   const roomClient = startRoomClient({
-    memoryContext: () => recall.memoryContext(),
+    workspaceIO: (command) => editor.command(command),
+    memoryContext: query => recall.memoryContext(query),
     recallService: recall,
     recall: query => recallContext(recall, query),
     admission,
-    updateReadiness: managed ? { version: managedVersion!, changed: (ready) => managed.relayChanged(ready) } : undefined,
+    updateReadiness: { managed: !!managed,
+      version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+      changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
     videos,
+    files,
     speech,
     config,
     automations,
@@ -518,6 +578,9 @@ async function main(): Promise<void> {
     controls,
     models: (provider) => providers[provider].models(),
     usage: (provider) => providers[provider].usage(),
+    mcpStatus: (provider, context) => providers[provider].mcpStatus({
+      ...commandContext(context, config), mcp: context ? codingMcp : mcp,
+    }),
     commands: async (provider, context) => {
       const commands = await providers[provider].commands({
         ...commandContext(context, config), mcp: context ? codingMcp : mcp,
@@ -550,23 +613,28 @@ async function main(): Promise<void> {
     progressChecks,
     codeHandler:
       config.repos.length || config.repoRoots.length
-        ? (req, ctx) => {
-            const request = { ...req, resume: workspaces.resume(req) };
+        ? async (request, ctx) => {
+            const initial = await agents.prepareExecution({ ...request, kind: 'code' });
+            if (initial) workspaces.initializeAgentSettings(request, initial);
             return runCodeTurn(request, {
+              agentSourceId: () => agents.sourceFor(request),
+              onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
               recall: (query, repoId) => recallContext(recall, query, repoId),
-              memoryContext: () => recall.memoryContext(),
+              memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
+              uploadedFileContext: ids => files.context(ids),
               videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
               prepareWorkspace: (request) => workspaces.prepare(request),
+              replyContext: request => workspaces.replyContext(request),
+              recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
               repos: listAllowlist(config),
               executor,
               mcp: codingMcp,
               onApproval: (approval) =>
-                controls.request(req.id, approval, ctx.signal, ctx.send, null),
+                controls.request(request.id, approval, ctx.signal, ctx.send, null),
               send: ctx.send,
               signal: ctx.signal,
-              model: config.codeModel,
-              effort: config.codeEffort,
+              // ProviderRouter resolves live coding defaults and records their provenance.
               modelPreferences: workspaces.modelPreferences(request, config.codeProvider ?? 'claude'),
               allowInPlace: config.allowInPlace,
             });
@@ -672,6 +740,7 @@ async function main(): Promise<void> {
   const cleanup = (): Promise<void> => {
     if (cleaningUp) return cleaningUp;
     console.error('[daemon] shutting down.');
+    development?.dispose();
     const drained = admission.pause();
     speech.dispose();
     const stoppedAutomations = automations.stop();
@@ -680,6 +749,7 @@ async function main(): Promise<void> {
     clearInterval(mergedSweep);
     clearInterval(lifecycleSweep);
     roomClient.stop();
+    editor.close();
     roomController.abort();
     cleaningUp = (async () => {
       await Promise.all([
@@ -705,6 +775,7 @@ async function main(): Promise<void> {
   process.on('SIGTERM', shutdown);
   await chatListening;
   managed?.initialize(cleanup);
+  development?.initialize();
 }
 
 main().catch((err) => {

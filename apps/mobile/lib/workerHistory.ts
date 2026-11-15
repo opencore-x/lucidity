@@ -1,3 +1,4 @@
+import { applyTurnTiming } from '@lucidity/shared';
 import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
@@ -14,9 +15,10 @@ export function workerRunMessages(
     (m) => m.role === 'lucid' && m.requestId === run.requestId,
   );
   const previous = cached[at];
-  const question = cached.find((m) => m.role === 'user' && m.requestId === run.requestId) ??
+  let question = cached.find((m) => m.role === 'user' && m.requestId === run.requestId) ??
     (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
     { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
+  if (run.agentHandoff) question = { ...question, text: run.agentHandoff.message, agentHandoff: run.agentHandoff };
   const terminal = run.frames.at(-1);
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
   if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') return [question];
@@ -26,12 +28,16 @@ export function workerRunMessages(
     requestId: run.requestId,
     text: '',
     state: 'queued',
+    ...(run.agentHandoff ? { agentHandoff: run.agentHandoff } : {}),
     ...(previous?.submittedWhileIdle !== undefined ? { submittedWhileIdle: previous.submittedWhileIdle } : {}),
   };
   for (const frame of run.frames) {
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
     message.lastSeq = seq;
+    message = applyTurnTiming(message, frame);
+    if (frame.type === 'compaction') message.compacting = frame.phase === 'start';
+    if (['done', 'error', 'cancelled'].includes(String(frame.type))) message.compacting = false;
     if (frame.type === 'coding_progress') {
       const progress = CodingProgressSchema.safeParse(frame.progress);
       if (progress.success) message.progress = progress.data;
@@ -100,6 +106,7 @@ export function workerRunMessages(
   }
   if (previous && (previous.lastSeq ?? 0) > (message.lastSeq ?? 0))
     message = previous;
+  if (run.agentHandoff) message = { ...message, agentHandoff: run.agentHandoff };
   return [
     ...(run.handoff ? [{ id: `${run.requestId}:handoff`, role: 'notice' as const, text: `Continuing with ${PROVIDER_NAMES[run.handoff.to]}.`, handoff: run.handoff }] : []),
     question,

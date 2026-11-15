@@ -1,4 +1,5 @@
 import { useRevealedText } from '@/hooks/useRevealedText';
+import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
@@ -45,6 +46,7 @@ import {
   frame,
   padding,
   foregroundStyle,
+  strokeBorder,
   font,
   buttonStyle,
   glassEffect,
@@ -433,8 +435,10 @@ const UserBubble = React.memo(function UserBubble({
   text,
   images,
   scheme,
+  handoff,
 }: {
   text: string;
+  handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
   scheme: 'dark' | 'light';
 }) {
@@ -471,19 +475,16 @@ const UserBubble = React.memo(function UserBubble({
       ) : null}
       {text ? (
         <CopyContextMenu text={text} dark={scheme === 'dark'}>
-          <UIText
-            modifiers={[
-              foregroundStyle(BUBBLE_FG[scheme]),
-              font({ size: 16 }),
-              padding({ horizontal: 15, vertical: 12 }),
-              glassEffect({
-                glass: { variant: 'regular' },
-                shape: 'roundedRectangle',
-                cornerRadius: 20,
-              }),
-            ]}>
-            {text}
-          </UIText>
+          <VStack alignment="leading" spacing={6} modifiers={[
+            padding({ horizontal: 15, vertical: 12 }),
+            glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
+            ...(handoff ? [strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 20, style: { lineWidth: 1 } })] : []),
+          ]}>
+            {handoff ? <UIText modifiers={[font({ size: 12, weight: 'semibold' }), foregroundStyle(BUBBLE_FG[scheme])]}>
+              {`Agent handoff · ${handoff.sender}`}
+            </UIText> : null}
+            <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text}</UIText>
+          </VStack>
         </CopyContextMenu>
       ) : null}
     </VStack>
@@ -588,6 +589,7 @@ function ToolLine({
 /** The monospace `12s` counter pinned to the trailing edge of a live turn's thinking word / tool
  *  line. Deliberately faint — it's a background heartbeat that shouldn't pull the eye off the reply. */
 function ElapsedLabel({ secs }: { secs: number }) {
+  if (secs <= 0) return null;
   return (
     <UIText
       modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), opacity(0.3)]}>
@@ -596,10 +598,7 @@ function ElapsedLabel({ secs }: { secs: number }) {
   );
 }
 
-/** The frozen total a settled turn took, right-aligned and even fainter than the live counter — the
- *  ticking clock repurposed as a quiet footer once the reply lands, so a slow turn's cost is legible
- *  after the fact. Hidden on turns recovered after relaunch, which never ran the live counter so
- *  `secs` stays 0. */
+/** Persisted execution duration, also available after reopening the conversation. */
 function TotalElapsedLabel({ secs }: { secs: number }) {
   return (
     <HStack modifiers={[fullWidthLeading]}>
@@ -728,15 +727,17 @@ const LucidBubble = React.memo(function LucidBubble({
   // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
   // bails, same as a truly empty reply.
   const copyText = msg.text;
-  const thinkingWord = useThinkingWord(working && !hasBody);
+  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(isActiveTurn(msg));
+  const elapsed = useElapsedSeconds(isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
+  const showConnectionNotice = useTurnConnectionNotice(msg);
 
   if (isQueuedTurn(msg)) return null;
   if (isPendingTurn(msg)) {
+    if (!showConnectionNotice) return <HStack modifiers={[fullWidthLeading]}><WorkingGlyph /></HStack>;
     return (
       <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>
         {msg.note || (msg.state === 'sending' ? 'Sending…' : 'Waiting for computer…')}
@@ -754,7 +755,9 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
-        <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+        {showConnectionNotice
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+          : <WorkingGlyph />}
         {resendButton}
       </VStack>
     );
@@ -766,7 +769,7 @@ const LucidBubble = React.memo(function LucidBubble({
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
         <UIText
-          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
+          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : `${thinkingWord}…`}</UIText>
         <Spacer />
         <ElapsedLabel secs={elapsed} />
       </HStack>
@@ -827,8 +830,10 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </HStack>
         ) : null}
-        {working ? <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
-        {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} /> : null}
+        {working ? msg.compacting ? <HStack spacing={7} modifiers={[fullWidthLeading]}><UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>Compacting context…</UIText><Spacer /><ElapsedLabel secs={elapsed} /></HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {abnormal ? showConnectionNotice
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
+          : <WorkingGlyph /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
           <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>
@@ -1402,7 +1407,7 @@ export function ChatSurface({
                 m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' ? (
-                  <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} />
+                  <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff} />
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
                     <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} />

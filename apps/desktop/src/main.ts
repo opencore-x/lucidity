@@ -1,97 +1,384 @@
-import { app, BrowserWindow, nativeImage, shell } from 'electron'
-import path from 'node:path'
-import http from 'node:http'
-import sirv from 'sirv'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  net,
+  protocol,
+  safeStorage,
+  shell,
+} from 'electron';
+import { appendFile, mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { hostname } from 'node:os';
+import { startDesktopAppUpdates } from './desktopAppUpdates.js';
+import { DesktopConnection } from './connection.js';
+import { RemoteWorkbench } from './workbench.js';
+import { TaskService, taskMethods } from './taskService.js';
+import { NotesService, noteMethods } from './notesService.js';
+import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
+import { applyWindowAppearance } from './appearance.js';
+import type { HostEvent } from './protocol.js';
+import { applicationMenu } from './menu.js';
+import { FileDeliveryStore } from './deliveryStore.js';
+import { developmentOrigin } from './development.js';
+import { browserLink } from './messageLinks.js';
 
-// The desktop app renders the SAME build the web app/PWA ship. We serve it over
-// a real http://localhost origin (not file://) so Clerk's auth flows behave
-// exactly as they do on the web — this is the core of the auth spike.
-// Set the app name before `ready` so the menu bar / About panel read "Lucidity"
-// instead of "Electron". NOTE: the Cmd+Tab switcher name comes from the running
-// bundle's Info.plist (CFBundleName) — in dev that's Electron.app, so it stays
-// "Electron" until electron-builder packages a real Lucidity.app.
-app.setName('Lucidity')
-
-const WEB_DIST = path.join(__dirname, '../../web/dist')
-const ICON_PNG = path.join(__dirname, '../assets/icon.png')
-const PORT = 7777
-const ORIGIN = `http://localhost:${PORT}`
-
-function startStaticServer(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // `single: true` → SPA fallback to index.html for client-side routes.
-    const serve = sirv(WEB_DIST, { single: true, dev: false })
-    const server = http.createServer((req, res) =>
-      serve(req, res, () => {
-        res.statusCode = 404
-        res.end('Not found')
-      }),
+declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
+app.setName('Lucidity Code');
+if (process.env.LUCIDITY_CODE_DATA)
+  app.setPath('userData', path.resolve(process.env.LUCIDITY_CODE_DATA));
+else
+  app.setPath('userData', path.join(app.getPath('appData'), 'Lucidity Code'));
+if (!app.requestSingleInstanceLock()) app.exit(0);
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'lucidity-code',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
+const APP_URL = 'lucidity-code://app/index.html';
+const DEV_ORIGIN = developmentOrigin(app.isPackaged, process.env.LUCIDITY_CODE_DEV_ORIGIN);
+const DIST = path.resolve(__dirname, '../dist');
+const icon = path.join(__dirname, process.platform === 'win32' ? '../assets/icon.ico' : '../assets/icon.png');
+let window: BrowserWindow | undefined;
+let connection: DesktopConnection;
+let workbench: RemoteWorkbench;
+let tasks: TaskService;
+let notes: NotesService;
+let computerSettings: ComputerSettingsService;
+let quitting = false;
+let closeRequested = false;
+let closeTimer: NodeJS.Timeout | undefined;
+let devRendererReady = false;
+let devClosePending = false;
+function diagnostic(event: string, details: Record<string, unknown> = {}) {
+  const directory = app.getPath('userData');
+  void mkdir(directory, { recursive: true })
+    .then(() =>
+      appendFile(
+        path.join(directory, 'desktop.log'),
+        `${JSON.stringify({ at: new Date().toISOString(), event, ...details })}\n`,
+      ),
     )
-    server.on('error', reject)
-    server.listen(PORT, '127.0.0.1', () => {
-      console.log(`[desktop] serving ${WEB_DIST} at ${ORIGIN}`)
-      resolve(ORIGIN)
-    })
-  })
+    .catch(() => {});
 }
-
+app.on('second-instance', () => {
+  if (window?.isMinimized()) window.restore();
+  window?.show();
+  window?.focus();
+});
+const rendererMethods = new Set([
+  'windowState',
+  'commit',
+  'push',
+  'pullRequest',
+  'providerModels',
+  'providerMcpStatus',
+  'createFile',
+  'createFolder',
+  'renameFile',
+  'deleteFile',
+  'restoreFile',
+  'search',
+  'snapshot',
+  'announcementTargets',
+  'sendAnnouncement',
+  'activate',
+  'olderHistory',
+  'newTask',
+  'archiveWorkspace',
+  'renameWorkspace',
+  'refreshWorkspaceName',
+  'conversationOverview',
+  'overviewSource',
+  'files',
+  'read',
+  'imagePreview',
+  'messageImage',
+  'save',
+  'changes',
+  'diff',
+  'settings',
+  'send',
+  'steer',
+  'stop',
+  'approve',
+  'dropQueued',
+  'editQueued',
+  'steerQueued',
+  'terminalOpen',
+  'terminalRead',
+  'terminalWrite',
+  'terminalResize',
+  'terminalRestart',
+  'run',
+  'stopRun',
+  'retryDelivery',
+  'discardDelivery',
+  'shellStart',
+  'shellStop',
+]);
+function broadcast(event: HostEvent) {
+  if (window && !window.isDestroyed())
+    window.webContents.send('code:event', event);
+}
+async function callHost(method: string, input?: unknown): Promise<unknown> {
+  return workbench.call(method, input);
+}
+async function openRepository() {
+  return callHost('chooseRepository');
+}
+async function openExternal(url: unknown) {
+  await shell.openExternal(browserLink(url));
+}
 async function createWindow() {
-  const url = await startStaticServer()
-
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 860,
-    title: 'Lucidity',
-    icon: ICON_PNG,
+  window = new BrowserWindow({
+    width: 1480,
+    height: 960,
+    minWidth: 1000,
+    minHeight: 650,
+    title: 'Lucidity Code',
+    show: process.env.LUCIDITY_CODE_TEST_HIDE !== '1',
+    backgroundColor: '#202020',
+    // Vibrancy needs an alpha-backed window from creation. Changing only the
+    // background later leaves stale Chromium pixels in the translucent sidebar.
+    transparent: process.platform === 'darwin',
+    icon,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 17, y: 17 },
+    visualEffectState: 'followWindow',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
     },
-  })
-
-  // Clerk opens OAuth (Google/Apple) and its hosted account pages via window.open.
-  // Allow those to open as child windows so the sign-in flow can complete in-app.
-  // Anything that isn't our origin or Clerk's could alternatively be punted to the
-  // system browser; for the spike we allow popups so OAuth can round-trip.
-  win.webContents.setWindowOpenHandler(({ url: target }) => {
-    const isInternal =
-      target.startsWith(ORIGIN) ||
-      target.includes('.clerk.accounts.dev') ||
-      target.includes('clerk.') ||
-      target.includes('accounts.google.com') ||
-      target.includes('appleid.apple.com')
-    if (isInternal) return { action: 'allow' }
-    shell.openExternal(target)
-    return { action: 'deny' }
-  })
-
-  win.webContents.on('did-fail-load', (_e, code, desc, validatedURL) => {
-    console.error(`[desktop] did-fail-load ${code} ${desc} @ ${validatedURL}`)
-  })
-  win.webContents.on('console-message', (_e, level, message) => {
-    // Surface renderer console (incl. Clerk errors) in the main-process log.
-    console.log(`[renderer:${level}] ${message}`)
-  })
-
-  await win.loadURL(url)
-  // Open devtools during the spike so auth issues are visible.
-  win.webContents.openDevTools({ mode: 'detach' })
+  });
+  const currentWindow = window;
+  const updateWindowState = () => broadcast({ type: 'windowState', fullscreen: currentWindow.isFullScreen() });
+  currentWindow.on('enter-full-screen', updateWindowState);
+  currentWindow.on('leave-full-screen', updateWindowState);
+  const updateAppearance = () => applyWindowAppearance(currentWindow, nativeTheme);
+  updateAppearance();
+  nativeTheme.on('updated', updateAppearance);
+  currentWindow.once('closed', () => nativeTheme.removeListener('updated', updateAppearance));
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    void openExternal(url).catch(() => {});
+    return { action: 'deny' };
+  });
+  window.webContents.on('will-navigate', (event, url) => {
+    if (url !== APP_URL) event.preventDefault();
+  });
+  window.webContents.session.setPermissionRequestHandler(
+    (_contents, _permission, callback) => callback(false),
+  );
+  window.webContents.session.setPermissionCheckHandler(() => false);
+  window.webContents.on('render-process-gone', (_event, details) => {
+    diagnostic('renderer-exit', {
+      reason: details.reason,
+      exitCode: details.exitCode,
+    });
+    if (quitting || !window || window.isDestroyed()) return;
+    clearTimeout(closeTimer);
+    closeRequested = false;
+    void dialog
+      .showMessageBox(window, {
+        type: 'error',
+        message: 'The editor stopped unexpectedly.',
+        detail: 'You can reload to recover drafts saved on this computer.',
+        buttons: ['Reload editor', 'Close'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      .then(({ response }) =>
+        response === 0 ? window?.webContents.reload() : finishClose(),
+      );
+  });
+  window.on('unresponsive', () => diagnostic('window-unresponsive'));
+  window.on('responsive', () => diagnostic('window-responsive'));
+  window.on('close', (event) => {
+    if (!quitting) {
+      event.preventDefault();
+      requestClose();
+    }
+  });
+  window.on('closed', () => {
+    window = undefined;
+  });
+  await window.loadURL(APP_URL);
+  diagnostic('window-ready');
 }
 
-app.whenReady().then(() => {
-  // In dev (unpackaged) the dock shows the generic Electron icon — override it.
-  // Packaging (electron-builder) will bake assets/icon.icns in for real builds.
-  if (process.platform === 'darwin' && app.dock) {
-    app.dock.setIcon(nativeImage.createFromPath(ICON_PNG))
+app.whenReady().then(async () => {
+  nativeTheme.themeSource = 'dark';
+  protocol.handle('lucidity-code', async (request) => {
+    const url = new URL(request.url);
+    if (DEV_ORIGIN) {
+      if (url.hostname !== 'app' || request.method !== 'GET')
+        return new Response('Not found', { status: 404 });
+      return net.fetch(`${DEV_ORIGIN}${url.pathname}${url.search}`);
+    }
+    const pathname = decodeURIComponent(url.pathname);
+    const target = path.resolve(DIST, `.${pathname}`);
+    if (
+      url.hostname !== 'app' ||
+      request.method !== 'GET' ||
+      !target.startsWith(DIST + path.sep)
+    )
+      return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(target).href);
+  });
+  ipcMain.handle(
+    'code:request',
+    async (event, method: unknown, input: unknown) => {
+      if (
+        !window ||
+        event.sender !== window.webContents ||
+        event.senderFrame !== window.webContents.mainFrame ||
+        event.senderFrame.url !== APP_URL
+      )
+        throw new Error('Untrusted desktop request.');
+      if (method === 'confirmClose') {
+        if (!closeRequested) return;
+        clearTimeout(closeTimer);
+        if ((input as { saved?: boolean })?.saved === true) finishClose();
+        else closeRequested = false;
+        return;
+      }
+      if (method === 'windowState') return { fullscreen: window?.isFullScreen() ?? false };
+      if (method === 'connection') {
+        devRendererReady = true;
+        if (devClosePending) setImmediate(requestClose);
+        return connection.view;
+      }
+      if (method === 'signIn') return connection.signIn();
+      if (method === 'signOut') return connection.signOut();
+      if (method === 'takeControl') return connection.takeControl();
+      if (method === 'renameDevice') return connection.renameDevice((input as { name: string })?.name);
+      if (method === 'chooseRepository') return openRepository();
+      if (method === 'openExternal')
+        return openExternal((input as { url?: unknown })?.url);
+      if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
+      if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
+      if (typeof method === 'string' && computerSettingsMethods.has(method)) {
+        const result = await computerSettings.call(method, input);
+        if (method === 'saveComputerSettings' && !(result as { restarting?: boolean }).restarting)
+          void workbench.refresh().catch(() => {});
+        return result;
+      }
+      if (typeof method !== 'string' || !rendererMethods.has(method))
+        throw new Error('Unsupported desktop operation.');
+      return callHost(method, input);
+    },
+  );
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform,
+    command => broadcast({ type: 'command', command }),
+  )));
+  if (process.platform === 'darwin')
+    app.dock?.setIcon(nativeImage.createFromPath(icon));
+  try {
+    const encryption = {
+      available: () => safeStorage.isAsyncEncryptionAvailable(),
+      encrypt: (value: string) => safeStorage.encryptStringAsync(value),
+      decrypt: async (value: Buffer) => {
+        const result = await safeStorage.decryptStringAsync(value);
+        return result.result;
+      },
+    };
+    connection = new DesktopConnection({
+      directory: app.getPath('userData'),
+      release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || 'https://lucidity.my',
+      name: `Lucidity Code on ${hostname()}`.slice(0, 120),
+      encryption,
+      openBrowser: openExternal,
+      emit: (event) => { broadcast(event); if (event.type === 'connection') workbench?.reconcile(); },
+    });
+    workbench = new RemoteWorkbench(connection, broadcast,
+      () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
+      { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
+    computerSettings = new ComputerSettingsService(connection);
+    tasks = new TaskService({
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      session: () => {
+        const accountId = connection.view.account?.id, credential = connection.auth.credential;
+        return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
+      },
+    });
+    await connection.start();
+    notes = new NotesService({
+      directory: app.getPath('userData'), account: () => connection.view.auth === 'signed-in' ? connection.view.account?.id : undefined,
+      chooseDirectory: async () => (await dialog.showOpenDialog(window!, { title: 'Open your Lucidity Notes vault', properties: ['openDirectory'] })).filePaths[0],
+      chooseImport: async attachment => (await dialog.showOpenDialog(window!, { title: attachment ? 'Add attachment' : 'Import Markdown note', properties: ['openFile'],
+        filters: [{ name: attachment ? 'Attachments' : 'Markdown', extensions: attachment ? ['png', 'jpg', 'jpeg', 'gif', 'webp', 'pdf', 'txt', 'csv'] : ['md'] }] })).filePaths[0],
+      chooseExport: async name => (await dialog.showSaveDialog(window!, { title: 'Export note', defaultPath: name, filters: [{ name: 'Markdown', extensions: ['md'] }] })).filePath,
+      openAttachment: async file => { const error = await shell.openPath(file); if (error) throw Error(error); },
+    });
+    await createWindow();
+    startDesktopAppUpdates(diagnostic);
+  } catch (error) {
+    dialog.showErrorBox('Lucidity Code could not start', String(error));
+    app.quit();
   }
-  createWindow()
-})
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
-
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow()
-})
+});
+app.on('window-all-closed', () => app.quit());
+function finishClose() {
+  clearTimeout(closeTimer);
+  quitting = true;
+  workbench?.close();
+  connection?.close();
+  app.quit();
+}
+function requestClose() {
+  if (closeRequested) return;
+  closeRequested = true;
+  if (!window || window.isDestroyed()) {
+    finishClose();
+    return;
+  }
+  broadcast({ type: 'prepareClose' });
+  closeTimer = setTimeout(() => {
+    if (!closeRequested || quitting || !window || window.isDestroyed()) return;
+    diagnostic('close-draft-timeout');
+    void dialog
+      .showMessageBox(window, {
+        type: 'warning',
+        message: 'The editor is not responding.',
+        detail:
+          'Lucidity Code could not confirm that the latest drafts were saved. You can keep waiting or close the app now.',
+        buttons: ['Keep waiting', 'Close now'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      .then(({ response }) => {
+        if (quitting) return;
+        if (response === 1) finishClose();
+        else closeRequested = false;
+      });
+  }, 8000);
+}
+if (DEV_ORIGIN) {
+  process.on('message', (message) => {
+    if (message !== 'lucidity:dev-close') return;
+    devClosePending = true;
+    // React subscribes to prepareClose before requesting its initial connection.
+    if (devRendererReady) requestClose();
+  });
+}
+app.on('before-quit', (event) => {
+  if (quitting) return;
+  event.preventDefault();
+  requestClose();
+});

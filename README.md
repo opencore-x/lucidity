@@ -122,7 +122,7 @@ buildBriefingPrompt(userId) → { messages, tools, schema }
 
 - **Free / self-host**: MCP + local daemon on your always-on hardware (Mac mini, VPS, Docker host). Uses your existing Claude or ChatGPT subscription.
 - **Pro tier** (price TBD): Lucidity-hosted always-on agent for users without local always-on infra.
-- **Clients**: mobile, a desktop app, and a `lucidity` CLI. The desktop app — replacing the web app — has real filesystem access: it reads the vault directly, runs the daemon in-process, and hosts the CLI.
+- **Clients**: mobile, a desktop app, and a `lucidity` CLI. Lucidity Code connects to the same paired daemon as mobile: execution, worktrees and provider sessions stay on that computer while macOS and Windows clients resume the saved work. Desktop sign-in is required.
 
 ## Connect your AI (BYOAI)
 

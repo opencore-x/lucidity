@@ -1,6 +1,7 @@
 // @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import { dirname } from 'node:path';
 import type { HarnessRequest, RunReview } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
@@ -24,6 +25,12 @@ export function conversationKey(request: { kind: string; repoId?: string; worker
 /** Local execution authority. Transactions commit before their receipts reach the transport. */
 export class RuntimeStore {
   readonly recall: RecallIndex;
+  private readonly changes = new EventEmitter().setMaxListeners(0);
+
+  subscribe(id: string, listener: () => void): () => void {
+    this.changes.on(id, listener);
+    return () => { this.changes.off(id, listener); };
+  }
   private db: any;
   private storageError?: Error;
   get writable(): boolean { return !this.storageError; }
@@ -107,7 +114,7 @@ export class RuntimeStore {
         if (!review || review.reviewId !== request.recoveryReviewId || review.continuationId !== request.id ||
             source?.kind !== 'code' || conversationKey(source) !== conversationKey(request) ||
             this.read(source.id).frames.at(-1)?.code !== 'interrupted_unknown' ||
-            review.continuedAt || !request.prompt.trim() || request.prompt.trim().startsWith('/') || request.prompt.trim() === source.prompt.trim())
+            review.continuedAt || !request.prompt.trim() || request.prompt.trim().startsWith('/'))
           throw new Error('A current review is required before continuing this interrupted turn.');
         this.set('run-reviews', source.id, { ...review, continuedAt: new Date().toISOString(), instruction: request.prompt });
       }
@@ -136,7 +143,7 @@ export class RuntimeStore {
       this.set('protocol-fault', id, { type: event.type, at: new Date().toISOString() });
       return JSON.parse(run.terminal);
     }
-    const frame = { ...event, seq: run.cursor + 1 };
+    const frame = { ...event, at: Date.now(), seq: run.cursor + 1 };
     const serialized = JSON.stringify(frame);
     const terminal = terminalTypes.has(String(event.type));
     const state = terminal ? String(event.type) : event.type === 'accepted' ? 'accepted' : event.type === 'queue_state' ? String(event.state) : 'running';
@@ -146,7 +153,9 @@ export class RuntimeStore {
     return frame;
   }
   append(id: string, event: Record<string, unknown>): TurnFrame {
-    return this.transaction(() => this.appendInside(id, event));
+    const frame = this.transaction(() => this.appendInside(id, event));
+    this.changes.emit(id); // Notify only after the durable transaction commits.
+    return frame;
   }
 
   status(id: string): Omit<TurnState, 'frames'> {
@@ -188,9 +197,21 @@ export class RuntimeStore {
       AND runs.rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
       ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation, after ?? '')?.session;
   }
+  /** Current work remains visible even when follow-ups fill a history page.
+   * Keep SQLite admission order: device clocks and UUID timestamps can differ. */
+  withActiveCommands(conversation: string, page: ReturnType<RuntimeStore['commands']>): ReturnType<RuntimeStore['commands']> {
+    const ids = page.map((run) => run.request.id);
+    const placeholders = ids.map(() => '?').join(',');
+    const rows: { id: string; command: string }[] = this.db.prepare(
+      `SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL
+       AND (terminal IS NULL${ids.length ? ` OR id IN (${placeholders})` : ''}) ORDER BY rowid LIMIT 110`,
+    ).all(conversation, ...ids);
+    return rows.map((row) => ({ request: JSON.parse(row.command), state: this.read(row.id) }));
+  }
   /** Summary refreshes need prompts and final replies, without decoding tool logs or attachments. */
-  completedText(conversation: string, after?: string): Array<{ id: string; prompt: string; text: string; outcome: string; queueAction: string | null; completedAt: number }> {
+  completedText(conversation: string, after?: string): Array<{ id: string; prompt: string; senderKind: string | null; text: string; outcome: string; queueAction: string | null; completedAt: number }> {
     return this.db.prepare(`SELECT id, json_extract(command, '$.prompt') AS prompt,
+      json_extract(command, '$.senderKind') AS senderKind,
       COALESCE(json_extract(terminal, '$.text'), json_extract(terminal, '$.message'), '') AS text,
       json_extract(terminal, '$.type') AS outcome, json_extract(terminal, '$.queueAction') AS queueAction, updated AS completedAt
       FROM runs WHERE conversation=? AND terminal IS NOT NULL AND json_extract(command, '$.kind')='code'
@@ -214,5 +235,5 @@ export class RuntimeStore {
         message: 'Lucid restarted before this turn settled. It was not run again. Review its work before continuing.' });
     }
   }
-  close(): void { this.db.close(); }
+  close(): void { this.changes.removeAllListeners(); this.db.close(); }
 }

@@ -2,6 +2,33 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Match parsed Markdown blocks to native renderers
+
+The 11 November mobile report showed an entire table missing between two visible
+paragraphs. `markdown-it` already parsed its rows, but both native block walkers
+skipped table tokens. Parser support alone does not establish rendering support.
+Handle tables explicitly on both platforms, retain inline cell content and
+alignment, and allow horizontal scrolling with naturally growing row heights.
+The [table regression and native preview](../apps/mobile/scripts/markdown-preview/README.md)
+check the complete eight-row example, following prose, empty cells, nested tables
+and streaming completion; fenced pipe text must remain code.
+On iOS, align the text's frame as well as its multiline text: a leading frame
+keeps a short cell left-aligned even when its paragraph alignment is centered.
+
+## Keep Code terminology consistent across clients
+
+The 8 November desktop review caught “Workspaces” and “New task” where mobile uses “Worktrees” and “New worktree”. Follow the [mobile Code menu](../apps/mobile/lib/worktree-menu.ts): Repositories, Main, Worktrees and New worktree. Use conversation for the chat and working folder for a filesystem path. Check Main and isolated worktrees separately, including settings, empty states, tooltips, dialogs and error messages. Internal protocol names do not determine product labels.
+
+## Review the real host's unavailable states
+
+The 8 November [Conductor comparison](design-references/conductor.md) found that Lucidity's paired computer could load conversations but did not advertise the new editor/Git/terminal capability. Files stayed blank and Changes claimed the tree was clean; only Terminal explained that the computer needed an update. The earlier fixture supplied every capability and missed this state. Treat unknown Git status separately from a clean result, show the missing capability beside its tools, and test a connected older host alongside a fully capable fixture. The subsequent desktop simplification fixes the display and clears stale file state when capabilities change. Its fixture checks the unavailable state and recovery; that does not replace or authorize updating the paired daemon.
+
+The 15 November desktop flicker affected Files, Changes, modals and the composer together. One daemon was repeatedly replacing its own relay connection: a retired socket's late close or error scheduled another dial over a healthy replacement. Check process uptime, relay close reasons and socket ownership before treating this as a rendering defect or a second daemon. Reconnect tests must deliver late events after the replacement opens and verify that only one relay socket remains.
+
+## Check the actual first request when sharing navigation
+
+The desktop simplification review found that mobile fetches Main's first history page before calling the shared pagination helper. Adding navigation metadata only inside the helper missed the real opening request. Put the explicit open marker on the caller's first request, keep pagination/background reads separate, and verify the initial-page and already-fetched-page paths. A navigation operation must not start inference, create a checkout or replay a prompt. Also cover empty initial desktop snapshots, which can arrive before the host's catalog and must not prevent restoring the last selection.
+
 ## Review iPad presentation and rotation independently
 
 The 30 October task review showed that a medium sheet leaves little room for task content on iPad. Task details now use a full-screen presentation with a separately scrolling properties sidebar in portrait and landscape; the iPhone keeps its expandable sheet. Check the smallest supported tablet width, explicit Close and parent navigation, native menus, read-only controls and keyboard avoidance. A successful phone check does not establish the tablet layout.
@@ -13,6 +40,19 @@ For rotation checks, capture `XCUIScreen.main.screenshot()`. In this review, `ap
 The 30 October phone report showed earlier progress duplicated below a mid-run instruction until the real reply arrived. The transcript correctly split the text, but the continuation retained its bubble identity and animation state. The reveal loop only advanced when the new target was longer, leaving the old text visible while streaming. The shared `useRevealedText` hook now hides an invalid prefix during render and restarts from the new content on the next frame. Its regression uses the production steering split, fails with the old hook, and covers empty, shorter and equal-length replacements plus interrupted and saved replies. Both platform renderers use the hook; this check does not establish native or physical-device acceptance.
 
 ## Stop isolated previews after native checks
+
+The 15 November Android Code keyboard run reached Send but threw because its
+synthetic room client lacked the production composer's `snapshot().yielded`
+check. Keep preview service contracts current, including stable client identity.
+After tapping Send, require the transcript message outside the editor and the
+draft's removal in the same accessibility snapshot; finding the draft text alone
+can pass before submission. Preserve the failing accessibility tree for diagnosis.
+
+The next Android diagnostic stopped before Send: its saved editor contained
+`MMain first short` after word-at-a-time ADB injection requested `Main first short`.
+Wait for the keyboard transition and pace individual native key events in this
+fixture. Keep the exact draft assertion before dismissal and submission; do not
+repair the field or relax the assertion to make an input failure pass.
 
 An idle iOS recall preview accumulated enough Metro connections to exhaust the host's ephemeral TCP ports. Unrelated MCP stdio tests then failed with `EADDRNOTAVAIL` even though their authentication and routing were correct. Terminating the test app let the transport suite pass. Check the failing socket's cause and local `TIME_WAIT` destinations before changing production networking, and stop isolated preview apps after collecting evidence.
 
@@ -88,6 +128,8 @@ Save originals under `.context/`. Copy only the useful inspected captures into t
 When adding a lesson, describe the observed symptom, the mistaken assumption, the correction and a source or capture that demonstrates it. Update an existing entry when new evidence changes it; mark outdated examples as superseded. Keep setup commands in the relevant fixture README and aesthetic decisions in `taste.md` so this guide stays useful without becoming another conflicting design system.
 
 The 13 October report for #504 had 121,776 transcript-subtree profiler callbacks but only 2,032 chat-surface renders. A parent render counter misses animation work in its children: `ThinkingOrb` was publishing a new picture through React state every frame. Its regression test reproduces 600 additional React commits over 600 frames in the original implementation, and zero with the picture passed through a Skia-observed shared value. Measure the painter separately (`orb.record.ms`), since removing React commits does not remove its JS drawing cost. These checks establish unnecessary rendering work, not the cause of phone heating or a measured improvement in long-chat scrolling; those still need a phone comparison.
+
+The 8 November desktop port shares that pure geometry and vocabulary through `@lucidity/shared`, while drawing directly to a canvas. Its regression test verifies zero additional React commits across 600 display frames, about 300 draws at 60 Hz, bounded drawing at 120 Hz, and cancellation when hidden, offscreen, paused or under Reduce Motion. Visibility must control JavaScript loops explicitly; CSS reduced-motion rules alone do not stop `requestAnimationFrame`. Keep the one-second elapsed timer and slower word changes inside the activity row, and unmount that row when the editor hides the conversation. These are rendering and lifecycle checks, not thermal measurements.
 
 The 24 October chat preview rendered an incoming task notice as a narrow grey strip with no readable text. The long-press `MenuView` measures its React Native label inside a native host, so the notice's percentage width had no parent width to resolve against. Giving the label wrapper the window width restored the card and its 44-point task link. The same preview exposed an unnamed header popup despite an accessibility label on the React Native child; put that label on the SwiftUI `Menu` itself. The header also retained its original measured width when Dynamic Type grew the label, truncating even `@alice`. Keying its host by `fontScale` made it remeasure, verified at 92, 149 and 92 points while changing text size and restoring it. Check the native accessibility tree as well as pixels. The [chat preview](../apps/mobile/scripts/chat-preview/README.md) exercises these cases with synthetic messages.
 
@@ -412,3 +454,94 @@ The 30 October Messages review found a composer floating above a partially dismi
 ## Size dashboard cards from their container
 
 The 30 October shelf review found that GitHub's graph derived its width from the window, which is too wide when several cards share that window. Pass the tile's geometry to card content and check dense graphs alongside editable cards. Keep tile keys flat and stable when changing row counts so rotation does not discard an open editor. Check live system text-size changes as well as a fresh launch: React Native action labels can retain stale measurements, so recreate the label, rather than its stateful card, when the font scale changes.
+
+
+## Keep transient composer status out of its geometry
+
+The 8 November desktop review found that adding and removing the loading/follow-up footnote moved the input. Keep a fixed status slot, even when empty. A floating input also needs measured end clearance as drafts, selection attachments and approval controls change height. Let the transcript fill the panel behind the input, keep its outer backing transparent, and make overflowing approval/queue controls scroll independently. Check idle/loading/running/read-only transitions without moving the input, the final message at the bottom, reading older messages during new arrivals, and long drafts with the terminal open at minimum window size and 130% zoom.
+
+The 11 November screenshot review found the same jump from an extra thumbnail row. Fit image chips into the existing toolbar height and scroll them horizontally. Measure one and six attachments against the empty composer at normal and 130% zoom; verify that Send stays reachable, keyboard focus scrolls the last removal control into view, and removing a chip returns focus to the draft. Simulate desktop zoom with a smaller CSS viewport and increased device scale; applying body zoom stretches viewport-height containers below the window and does not reproduce Electron zoom.
+
+## Verify transparent desktop windows with native captures
+
+The 9 November review found old sidebar selections and dismissed banner text persisting in the frosted Mac sidebar. Chromium screenshots showed the correct DOM while native window captures revealed the stale pixels. Create the Mac window with transparency enabled before applying vibrancy; changing its background alpha after creation is insufficient. Check repeated repository switches, error dismissal, window resizing and Reduce Transparency with native captures. Keep file errors in their tabs and global notices outside the layout flow so neither moves the navigation. Background history refresh must also preserve loaded content and composer availability.
+
+## Preserve drafts across desktop modes
+
+The 11 November desktop mode review extends draft retention across Code, Tasks
+and Notes. Keep Code mounted while hidden, but scope its global shortcuts to the
+visible mode. Persist personal drafts by account and vault, preserve the original
+version for conflict checks, and include drafts whose files were deleted in the
+recovery browser after restart. A switch-away/back test alone misses that last
+case; the `test:personal` fixture deletes a temporary note before reloading.
+
+## Wait for the renderer before a development restart
+
+The 11 November hot-reload check caught a second main-process rebuild requesting
+closure before React subscribed to `prepareClose`. The new window then waited
+for a draft acknowledgement it could never receive. Defer development closure
+until the renderer's initial connection request. Keep the normal app origin when
+proxying Vite assets so local drafts and preferences survive development mode.
+The isolated Electron check exercised CSS/React updates without page reload,
+successive main-process restarts, retained local storage and the IPC bridge.
+
+## Keep file browsing independent of Git latency
+
+The 9 November file-loading review found that the desktop cleared its tree on every repository switch and waited for Git status before showing files. Keep a bounded cache scoped to the account, computer and repository, render cached content on the first frame, and refresh files and Git independently. Test with deliberately unequal response times and failed Git requests. Reopening an image should reuse its bytes while preserving a way to refresh external changes. Coalesce overlapping reads, retain unsaved drafts and reject late responses from a previous repository or account.
+
+
+## Distinguish viewing from a lost connection
+
+The 10 November desktop investigation found a composer hint derived only from `writable`. That flag is also false when the socket disconnects, so a network interruption displayed “Use on this device” without evidence that another device held control. Derive the notice from connection, compatibility, control and checkout state separately. The [workbench regressions](../apps/desktop/src/workbench.test.ts) cover each connection state and verify that a slow background history refresh leaves a loaded composer available. The [browser check](../apps/desktop/scripts/composer-check.mjs) also types during delayed history, checks the actual Send button and measures composer position when the notice appears at normal and 130% zoom. These isolated fixtures do not establish the cause of the reported disabled Send button and composer movement in the installed app.
+
+## Keep recovery controls independent of background reads
+
+The 10 November mobile summary report exposed a retry button that disappeared during every three-second poll because its callback was conditional on `isFetching`. Keep the recovery action mounted while reads are in flight, guard duplicate taps inside the handler, and stop interval polling after generation or transport errors. Resume progress polling when an explicit retry is accepted. The overview hook regression exercises delayed reads and repeat failures with the real query cache; it does not establish native-device visual acceptance.
+
+## Measure circular targets in the presented sheet
+
+The 10 November task-footer check measured a declared 44-point circle at 42.25 points in the iPhone's medium sheet. Use 48-point footer circles and check their actual accessibility frames, along with right alignment, read-only actions and comment-keyboard transitions. A source-level frame size alone does not verify the presented touch target.
+
+## Check selected controls under real pointer hover
+
+The 11 November desktop review found that the shared button hover rule replaced a selected mode's violet background while leaving its dark text. Programmatic clicks did not expose the hover state. Keep the selected hover rule more specific than shared button rules, and move the browser pointer over each selected mode to verify its computed foreground and background at normal and 130% zoom.
+
+## Restore focus when dialogs unmount
+
+The 11 November More-menu check found that closing Settings left keyboard focus on the document. Removing an open dialog did not restore its opener. Capture the focused element before showing a modal, close it during cleanup and restore focus to the connected opener. Exercise opening the dropdown, selecting an action and closing its dialog entirely from the keyboard.
+
+The interrupted-work review on the same day exposed a separate shared-modal gap: only forms supplied body padding, leaving explanations, errors and disclosures against the dialog edge. Give the shared modal a padded body and remove duplicate form insets. List-style pickers may keep their own row gutters. Check loading/error content, expanded evidence and the final action at normal and enlarged zoom, not just a form-only dialog.
+
+React's `autoFocus` can run while a dialog is still hidden. For Quick Open, focus the intended input after `showModal()`, and refocus it when the shortcut is invoked again. Verify immediate typing, repeated invocation and Escape focus restoration without clicking the input.
+
+Backdrop dismissal must check both where the pointer press starts and where the click ends. A dialog's own padding is not backdrop, and dragging from its contents onto the backdrop must not close it. Exercise actual pointer input and verify that dismissal returns focus to the opener.
+
+## Route desktop shortcuts through native menus
+
+Electron's `close` menu role binds ⌘W to the window, which reached Lucidity's quit path. Define Close Tab explicitly in the native menu and route it to the active view. Keep dialog dismissal ahead of workspace actions and retain unsaved buffers when closing files. Test both renderer key input and actual native menu actions in Electron; a browser-only check cannot detect a conflicting native menu role. Scope Save and Search to the visible Code, Tasks or Notes mode.
+
+## Distinguish an active turn from a waiting queue
+
+The 11 November desktop composer review found that the projected `running` status also covers a queue waiting for its first turn. Using that status for Stop exposed a control with no running target. Project the active turn explicitly and test waiting-only, active and completed states. Keep the send arrow in all three states. Queue editing must retrieve the original attachments before withdrawing the message; history's text-only projection is insufficient.
+
+The subsequent queue-flash report showed the other side of that distinction: an idle send was rendered in Up next until its first running frame. Preserve its local chat placement through acceptance, queued startup frames and stale history, while retaining the daemon's actual execution state. An explicit hold overrides that placement. Browser checks must observe intermediate queue mounts while acceptance and startup are delayed, rather than checking only the final chat.
+
+## Fit full-page settings at app zoom
+
+The 11 November settings check found that a full-page dialog sized with `100vw` and `100vh` exceeded the window at 130% zoom. Fixed positioning with all four insets and automatic dimensions kept its scroll area inside the window. The desktop `test:personal` check measures those bounds, verifies DM Sans and code-font separation, and checks returning focus and preserving drafts after Settings closes. Keep underlying work mounted, and prevent its Save shortcut from running while Settings has focus.
+
+The shared-settings check also produced native dialog `cancel` events with `cancelable: false`. Opening a discard confirmation from that event closed the settings page underneath it despite `preventDefault()`, and a subsequent Escape cancelled both nested dialogs. Intercept Escape in each dialog before the native close action, stopping propagation and closing only that dialog. Verify both cancelling the discard and retaining the typed draft.
+
+## Preserve worktree lifecycle state in desktop views
+
+The 11 November aurora review found that desktop discarded worker creation/setup states and durable archive operations when projecting daemon snapshots. Carry those fields through to the selected conversation. A waiting archive receipt is not an active archive, and a queued prompt is not an executing turn. Keep partial snapshots from clearing lifecycle state, but clear the glow on failure, completion, or navigation. Setup must publish when its running flag is added or cleared, so both success and failure reach connected apps. Animate the decorative columns with transforms and opacity, without React updates per frame; pause hidden views and honor Reduced Motion.
+
+## Keep chat history outside the typing render path
+
+The 12 November production-renderer investigation found that draft updates reparsed every historical Markdown message and recreated inline link components. Memoize message Markdown by text and keep its renderer components stable across updates, including fresh objects received over IPC. Compare the same typing workload with short and long histories, and verify existing message links retain their DOM identity through typing and a completed workspace refresh. A faster JavaScript benchmark does not establish smooth scrolling: measure frame delivery separately in the app and a minimal native window.
+
+The 12 November turn-timer review found both chat clients starting their clocks when the activity view mounted. Leaving and reopening a conversation reset the duration, and restored completed replies lost it. Derive duration from daemon timestamps saved with the turn, excluding queued time, and freeze it at the terminal event. View timers should only refresh the display. The [shared timing tests](../packages/shared/src/turnTiming.test.ts), [mobile remount test](../apps/mobile/hooks/useElapsedSeconds.test.ts), and [desktop history tests](../apps/desktop/src/conversation.test.ts) cover reopening, replay, compaction and completion. Legacy history without timestamps has no reliable duration; do not manufacture one from when the user opens it.
+
+## Bound desktop capture checks and render a Windows window
+
+On 13 November, the packaged Windows app answered renderer and IPC checks while its hidden test window left `Page.captureScreenshot` pending indefinitely. A visible isolated test window captured successfully through both SSH and an interactive scheduled task. Show the Windows smoke window, bound DevTools connection/command waits and local HTTP requests, and retain logs on failure. A responsive DOM does not prove screenshot capture completed; keep both assertions. These functional captures do not establish interactive frame pacing.

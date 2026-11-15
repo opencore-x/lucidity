@@ -1,5 +1,6 @@
+import type { FileStore } from '../files/store.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
-import type { HarnessFile } from '@lucidity/shared';
+import type { HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
 import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
@@ -102,10 +103,14 @@ const STREAM_EVENT_TYPES = new Set([
 
 export type CodeHandler = (
   req: {
+    senderKind?: 'human' | 'agent';
+    agentMessage?: import('@lucidity/shared').AgentMessage;
+    replyTo?: import('@lucidity/shared').ConversationSource;
     recoveryOf?: string;
     id: string;
     repoId: string;
     prompt: string;
+    queuedFollowUps?: number;
     images?: HarnessImage[];
     files?: HarnessFile[];
     videos?: string[];
@@ -136,9 +141,11 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
   recallService?: RecallBackend;
   admission?: WorkAdmission;
   videos?: VideoStore;
+  files?: FileStore;
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
@@ -150,6 +157,7 @@ export interface DispatchDeps {
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
+  mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
   harness: LucidHarness;
   askContext: (query?: string) => Promise<AskContext>;
   briefingContext: () => Promise<BriefingContext>;
@@ -219,7 +227,7 @@ function sendStreamEvent(
     send({ type: 'session', requestId, sessionId: ev.sessionId });
   else if (ev.type === 'delta')
     send({ type: 'delta', requestId, text: ev.text });
-  else if (ev.type === 'tool_call' || ev.type === 'artifact')
+  else if (ev.type === 'tool_call' || ev.type === 'artifact' || ev.type === 'compaction')
     send({ ...ev, requestId });
   else
     send({
@@ -271,6 +279,7 @@ export async function dispatchRequest(
   if (!deps.admission) return execute();
   try {
     const control = ['pull', 'cancel', 'permission', 'steer', 'queue-control', 'progress-check'].includes(req.kind)
+      || (req.kind === 'workspace-io' && ['terminalRead', 'terminalWrite', 'terminalResize', 'stopRun', 'shellList', 'shellStop'].includes(req.command.operation.action))
       || (req.kind === 'automation' && req.command.action === 'cancel');
     if (control) await deps.admission.control(execute);
     else await deps.admission.run(execute);
@@ -354,7 +363,14 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         throw new Error(
           'Update Lucidity on your computer to manage queued messages.',
         );
+      if (req.action === 'draft') {
+        if (req.senderKind !== 'human') throw new Error('Editing queued messages requires a human client.');
+        send({ kind: 'control', requestId: req.id, accepted: true, queuedDraft: deps.turnQueue.draft(req.targetId, req.includeFiles) });
+        return;
+      }
       await deps.turnQueue.control(req.targetId, req.action, req.activeId);
+      if (req.action === 'steer' && req.activeId)
+        deps.workspaces?.recordQueuedSteering(req.activeId, req.targetId);
       send({ kind: 'control', requestId: req.id, accepted: true });
     } catch (error) {
       send({
@@ -461,7 +477,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     const result = deps.controls
       ? await deps.controls.once(req.id, JSON.stringify(req), async () => {
           if (control.kind === 'steer')
-            await deps.controls!.steer(control.targetId, control.prompt);
+            await deps.controls!.steer(control.targetId, control.prompt, control.images);
           else
             deps.controls!.approve(
               control.targetId,
@@ -474,8 +490,17 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           message: 'Live controls are unavailable on this daemon.',
         };
     if (req.kind === 'steer' && result.accepted)
-      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt);
+      deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, req.images, req.imageOnly);
     send({ kind: 'control', requestId: req.id, ...result });
+    return;
+  }
+  if (req.kind === 'file-upload') {
+    try {
+      if (!deps.files) throw new Error('Update Lucidity on your computer to upload files.');
+      send({ kind: 'file-upload', requestId: req.id, receipt: await deps.files.command(req.command) });
+    } catch (error) {
+      send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'File upload failed.' });
+    }
     return;
   }
   if (req.kind === 'video-upload') {
@@ -484,6 +509,16 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       send({ kind: 'video-upload', requestId: req.id, receipt: await deps.videos.command(req.command) });
     } catch (error) {
       send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Video upload failed.' });
+    }
+    return;
+  }
+  if (req.kind === 'mcp-status') {
+    try {
+      if (!deps.mcpStatus) throw new Error('MCP status is unavailable.');
+      send({ kind: 'mcp-status', requestId: req.id, provider: req.provider, servers: await deps.mcpStatus(req.provider, req.context) });
+    } catch {
+      // Provider diagnostics can contain server configuration or credentials.
+      send({ type: 'error', requestId: req.id, message: 'Could not check MCP connections. Try again.' });
     }
     return;
   }
@@ -589,6 +624,11 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     try {
       if (!deps.turnQueue)
         throw new Error('Update Lucidity on your computer to queue messages.');
+      if (req.kind === 'code' && req.expectedConversationRevision !== undefined && !deps.turnLogs.runtime.command(req.id)) {
+        const workspace = deps.workspaces?.editorWorkspace({ repoId: req.repoId, workerId: req.workerId, checkout: req.mode === 'in-place' }, true);
+        if (!workspace || workspace.revision !== req.expectedConversationRevision)
+          throw new Error('This conversation changed before your message arrived. Remove the saved message and send it in the current conversation.');
+      }
       deps.turnQueue.enqueue(req);
     } catch (error) {
       send({
@@ -781,6 +821,10 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     } else if (req.kind === 'recall') {
       if (!deps.recallService) throw new Error('Update Lucidity on your computer to read recalled sources.');
       send({ requestId: req.id, kind: 'recall', result: await recallCommand(deps.recallService, req.command) });
+    } else if (req.kind === 'workspace-io') {
+      if (req.senderKind !== 'human') throw new Error('Desktop workspace controls require a human client.');
+      if (!deps.workspaceIO) throw new Error('Update Lucidity on your paired computer to use desktop workspace tools.');
+      send({ requestId: req.id, kind: 'workspace-io', result: await deps.workspaceIO(req.command) });
     } else if (req.kind === 'workspaces') {
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'continue-run') {
@@ -872,10 +916,14 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         deps.codeHandler!(
           {
             id: req.id,
+            ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
+            ...(req.replyTo ? { replyTo: req.replyTo } : {}),
+            ...(deps.turnQueue?.pendingAfter(req.id) !== undefined ? { queuedFollowUps: deps.turnQueue.pendingAfter(req.id) } : {}),
             images: req.images,
             ...(req.files?.length ? { files: req.files } : {}),
+            ...(req.uploadedFiles?.length ? { uploadedFiles: req.uploadedFiles } : {}),
             ...(req.videos?.length ? { videos: req.videos } : {}),
             resume: req.resume,
             provider: req.provider,
@@ -916,12 +964,19 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
 }
 
 export interface RoomClientOptions {
-  memoryContext?: () => Promise<string | undefined>;
+  workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
+  memoryContext?: (query?: string) => Promise<string | undefined>;
   recallService?: RecallBackend;
   recall?: (query: string) => Promise<string | undefined>;
-  updateReadiness?: { version: string; changed: (ready: boolean) => void };
+  updateReadiness?: {
+    /** Development refreshes probe readiness without managed client admission. */
+    managed: boolean;
+    version: string;
+    changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }) => void;
+  };
   admission?: WorkAdmission;
   videos?: VideoStore;
+  files?: FileStore;
   workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
   capturesDir?: string;
@@ -933,6 +988,7 @@ export interface RoomClientOptions {
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   usage?: (provider: AgentProvider) => Promise<import('@lucidity/shared').AiUsage>;
   commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
+  mcpStatus?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<import('@lucidity/shared').AgentMcpServer[]>;
   config: DaemonConfig;
   harness: LucidHarness;
   vault: Vault;
@@ -968,6 +1024,7 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
+  enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   stop(): void;
   drain(): Promise<void>;
   /**
@@ -1208,7 +1265,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   });
 
   function scheduleReconnect(): void {
-    if (stopped || reconnectTimer) return;
+    if (!needsRedial({ stopped, readyState: socket?.readyState, reconnectPending: !!reconnectTimer })) return;
     const delay =
       Math.min(1000 * 2 ** attempt, MAX_BACKOFF_MS) +
       Math.floor(Math.random() * 500);
@@ -1216,6 +1273,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     attempt++;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
+      if (!needsRedial({ stopped, readyState: socket?.readyState, reconnectPending: false })) return;
       // connect() can throw synchronously while the network is mid-switch (DNS/interface in
       // flux). Unguarded, that escapes the timer with no timer left to fire and nothing
       // rearms — the daemon is out of the room for good. Catch it and back off instead.
@@ -1244,18 +1302,24 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       models: opts.models,
       usage: opts.usage,
       commands: opts.commands,
+      mcpStatus: opts.mcpStatus,
       askContext,
       briefingContext,
       send: turnSend,
       sendRaw,
       turnLogs,
       workspaces: opts.workspaces,
+      workspaceIO: opts.workspaceIO,
       recallService: opts.recallService,
       signal,
       codeHandler: codeHandler ? (request, context) => {
         const worker = opts.workspaces?.list(request.repoId).find(w => w.workerId === request.workerId);
         codingActivity.begin(request, worker?.title ?? (request.workerId ? `Worktree ${request.workerId.slice(0, 8)}` : 'Main'));
-        return codeHandler(request, context);
+        // Every connected UI continues the daemon's canonical conversation,
+        // including clients that have no cached provider session handle.
+        return codeHandler(opts.workspaces
+          ? { ...request, ...opts.workspaces.continuationFields(request) }
+          : request, context);
       } : undefined,
         cloneHandler,
       queue: executionLanes,
@@ -1268,6 +1332,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       getConfig,
       speech: opts.speech,
       videos: opts.videos,
+      files: opts.files,
       captures,
       automations: opts.automations,
       setConfig: setConfig
@@ -1300,7 +1365,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         queue: undefined,
       }),
     steer: opts.controls
-      ? (targetId, prompt) => opts.controls!.steer(targetId, prompt)
+      ? (targetId, prompt, images) => opts.controls!.steer(targetId, prompt, images)
       : undefined,
   });
   turnLogs.reconcile((id) => durableQueue!.owns(id));
@@ -1386,6 +1451,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
     ws.on('open', () => {
+      if (stopped || socket !== ws) { ws.terminate(); return; }
       attempt = 0;
       telemetry.record('open', url);
       log(`connected to ${url}`);
@@ -1407,6 +1473,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     });
     ws.on('pong', () => heartbeat.markAlive());
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
+      if (stopped || socket !== ws) return;
       heartbeat.markAlive();
       const raw = Array.isArray(data)
         ? Buffer.concat(data).toString()
@@ -1415,7 +1482,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         try {
           const ready = DaemonUpdateReadySchema.safeParse(JSON.parse(raw));
           if (ready.success && ready.data.nonce === readinessNonce && ready.data.version === opts.updateReadiness.version) {
-            opts.updateReadiness.changed(true);
+            opts.updateReadiness.changed(true, { computerId: identity, features: computerRuntime(opts).features });
             return;
           }
         } catch { /* ordinary request */ }
@@ -1431,21 +1498,27 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
       }
-      if (socket === ws) { socket = null; opts.updateReadiness?.changed(false); }
+      if (stopped || socket !== ws) return;
+      socket = null;
+      opts.updateReadiness?.changed(false);
       const why = reason?.length
         ? `${code} ${reason.toString()}`
         : String(code);
       telemetry.record('close', why);
+      log(`socket closed: ${why}`);
       scheduleReconnect();
     });
     ws.on('error', (err: Error) => {
+      if (stopped || socket !== ws) return;
       telemetry.record('error', err.message);
       log(`socket error: ${err.message}`);
       // 'close' USUALLY follows and drives reconnection — but a Wi-Fi switch produced an
       // error with an empty message and no close at all, and the daemon never re-dialed.
       // Arm it here too; scheduleReconnect is a no-op when an attempt is already pending,
       // so the ordinary error-then-close path still dials exactly once.
-      if (socket === ws) { socket = null; opts.updateReadiness?.changed(false); }
+      socket = null;
+      opts.updateReadiness?.changed(false);
+      ws.terminate();
       scheduleReconnect();
     });
   }
@@ -1491,7 +1564,13 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop, push: sendRaw, pushRepos, async drain() {
+  return { stop, push: sendRaw, pushRepos, enqueueCode(request) {
+    if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
+    const parsed = HarnessRequestSchema.parse(request);
+    if (parsed.kind !== 'code' || !parsed.agentMessage || parsed.senderKind !== 'agent')
+      throw new Error('Expected an attributed Code agent message.');
+    durableQueue!.enqueue(parsed);
+  }, async drain() {
     while (pendingRequests.size) await Promise.allSettled(pendingRequests);
     await executionLanes.drain();
   } };

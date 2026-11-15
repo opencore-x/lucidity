@@ -82,6 +82,20 @@ def back():
     run('shell', 'input', 'keyevent', '4')
 
 
+def wait_for_submission(text, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        root = tree()
+        fields = [n for n in root.iter('node') if n.get('class') == 'android.widget.EditText']
+        submitted = any(n.get('text') == text and n.get('class') != 'android.widget.EditText'
+                        for n in root.iter('node'))
+        # Android may expose the placeholder as an empty editor's text.
+        if submitted and fields and all(n.get('text') != text for n in fields):
+            return
+    (out / 'failure.xml').write_bytes(ET.tostring(root))
+    raise AssertionError('Send did not add the transcript message and clear the draft.')
+
+
 wait('Empty chat preview', seconds=90, dismiss_system_startup=True)
 for appearance in ['first', 'second']:
     for state in ['Main', 'Worktree']:
@@ -92,13 +106,15 @@ for appearance in ['first', 'second']:
             wait(tip)
             field = next(n for n in tree().iter('node') if n.get('class') == 'android.widget.EditText')
             touch(field)
+            # Wait for keyboard focus to settle before sending native key events.
+            wait(tip, present=False)
             text = f'{state} {appearance} {length}'
             if length == 'long':
                 text += ' Keep Send visible above the keyboard while writing a long draft.' * 6
-            # Give the controlled native input time between words; injecting a whole long
-            # string at once can drop keystrokes on a cold emulator. Verify it before blur.
-            for index, word in enumerate(text.split(' ')):
-                run('shell', 'input', 'text', ('%s' if index else '') + word)
+            # adb injects each word's key events in a burst. Pace individual characters
+            # so the controlled input can acknowledge each edit on a cold emulator.
+            for character in text:
+                run('shell', 'input', 'text', '%s' if character == ' ' else character)
                 time.sleep(0.1)
             wait(text)
             wait(tip, present=False)
@@ -116,9 +132,7 @@ for appearance in ['first', 'second']:
             touch(send)
             # The synthetic production onSubmit handler adds a transcript message. Require
             # that message and the cleared editor, not just an accessible Send control.
-            wait(text)
-            fields = [n for n in tree().iter('node') if n.get('class') == 'android.widget.EditText']
-            assert all(n.get('text') != text for n in fields), 'Send did not clear the draft.'
+            wait_for_submission(text)
             back()
             if find('Empty chat preview', tree()) is None:
                 back()

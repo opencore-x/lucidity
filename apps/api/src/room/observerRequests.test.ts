@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { observerMaySend } from './observerRequests.js';
+
+test('observers can retrieve a workspace without changing it', () => {
+  for (const action of ['list', 'history', 'settings', 'model-settings', 'overview-source', 'message-image'])
+    assert.equal(observerMaySend({ kind: 'workspaces', command: { action } }), true, action);
+  for (const action of ['create', 'archive', 'restore', 'import', 'clear-history', 'continue-run',
+    'save-settings', 'setup', 'delete', 'overview', 'save-model-settings', 'desktop-import', 'desktop-import-list'])
+    assert.equal(observerMaySend({ kind: 'workspaces', command: { action } }), false, action);
+});
+
+test('malformed and unknown observer requests fail closed', () => {
+  for (const request of [null, [], 1, 'list', {}, { kind: 'workspaces' },
+    { kind: 'workspaces', command: null }, { kind: 'workspaces', command: 'history' },
+    { kind: 'workspaces', command: { action: ['history'] } },
+    { kind: 'workspaces', command: { action: 'future-mutation' } },
+    { kind: 'code' }, { kind: 'permission' }, { kind: 'cancel' }])
+    assert.equal(observerMaySend(request), false, JSON.stringify(request));
+});
+
+test('observing editor files and terminal output never starts a shell or changes a file', () => {
+  for (const action of ['info', 'files', 'read', 'search', 'changes', 'diff', 'terminalRead', 'shellList'])
+    assert.equal(observerMaySend({ kind: 'workspace-io', command: { operation: { action } } }), true, action);
+  for (const action of ['save', 'createFile', 'renameFile', 'deleteFile', 'restoreFile', 'commit', 'push', 'pullRequest',
+    'runSettings', 'terminalOpen', 'terminalWrite', 'terminalResize', 'terminalRestart', 'run', 'stopRun', 'shellStart', 'shellStop', 'unknown'])
+    assert.equal(observerMaySend({ kind: 'workspace-io', command: { operation: { action } } }), false, action);
+});
+
+test('delivery receipt lookup is a read-only observer action', () => {
+  assert.equal(observerMaySend({ kind: 'workspaces', command: { action: 'delivery-status' } }), true);
+});

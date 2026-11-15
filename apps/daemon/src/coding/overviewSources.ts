@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ConversationOverviewContentSchema, type ConversationOverview, type ConversationSource } from '@lucidity/shared';
 
 export interface OverviewEntry {
-  role: 'user' | 'assistant'; text: string; outcome?: string; source: ConversationSource;
+  role: 'user' | 'assistant'; text: string; outcome?: string; source: ConversationSource; savedAt?: string;
 }
 
 export function overviewEntry(identity: Omit<ConversationSource, 'version' | 'revision'>,
@@ -27,7 +27,8 @@ export const OverviewGenerationSchema = z.object({
     title: topic.shape.title, summary: topic.shape.summary,
     sources: z.array(z.string()).min(1).max(8),
     decisions: z.array(z.object({ text: z.string().trim().min(1).max(300),
-      sources: z.array(z.string()).min(1).max(4) })).max(5),
+      sources: z.array(z.string()).min(1).max(4),
+      completionSources: z.array(z.string()).max(4).default([]) })).max(5),
   })).min(1).max(12),
 });
 
@@ -43,15 +44,18 @@ export function overviewEvidence(entries: OverviewEntry[], previous?: Conversati
   const prior = previous ? { title: previous.title, summary: previous.summary,
     topics: previous.topics.map(t => ({ id: t.id, mergedFrom: [], title: t.title,
       summary: t.summary, sources: (t.sources ?? []).map(tokenFor),
-      decisions: t.decisions.map((text, i) => ({ text, sources: (t.decisionSources?.[i] ?? []).map(tokenFor) })) })) } : null;
-  const allowed = new Set(prior?.topics.flatMap(t => [...t.sources, ...t.decisions.flatMap(d => d.sources)]) ?? []);
+      decisions: t.decisions.map((text, i) => ({ text, sources: (t.decisionSources?.[i] ?? []).map(tokenFor),
+        completionSources: (t.decisionCompletionSources?.[i] ?? []).map(tokenFor) })) })) } : null;
+  const allowed = new Set(prior?.topics.flatMap(t => [...t.sources, ...t.decisions.flatMap(d => [...d.sources, ...d.completionSources])]) ?? []);
   return { prior, tokenFor,
     allowBatch(batch: OverviewEntry[]) { for (const entry of batch) allowed.add(tokenFor(entry.source)); },
-    resolve(ids: string[], userOnly = false): ConversationSource[] {
+    resolve(ids: string[], purpose: 'topic' | 'decision' | 'completion' = 'topic'): ConversationSource[] {
       return [...new Set(ids)].map(id => {
         const entry = byToken.get(id);
-        if (!allowed.has(id) || !entry || (userOnly && entry.role !== 'user'))
+        if (!allowed.has(id) || !entry || (purpose === 'decision' && entry.role !== 'user'))
           throw new Error('The overview cited an unsupplied source or attributed an assistant statement to the user.');
+        if (purpose === 'completion' && entry.role === 'assistant' && (entry.source.kind !== 'reply' || entry.outcome !== 'done'))
+          throw new Error('Completion must cite a user confirmation or a successful assistant reply.');
         return entry.source;
       });
     },
@@ -69,12 +73,13 @@ export function groundedOverview(content: z.infer<typeof OverviewGenerationSchem
         usedIds.add(id);
       }
       const sources = evidence.resolve(t.sources);
-      const decisionSources = t.decisions.map(d => evidence.resolve(d.sources, true));
-      const dates = [...sources, ...decisionSources.flat()].flatMap(s => s.recordedAt ? [s.recordedAt] : []).sort();
+      const decisionSources = t.decisions.map(d => evidence.resolve(d.sources, 'decision'));
+      const decisionCompletionSources = t.decisions.map(d => evidence.resolve(d.completionSources, 'completion'));
+      const dates = [...sources, ...decisionSources.flat(), ...decisionCompletionSources.flat()].flatMap(s => s.recordedAt ? [s.recordedAt] : []).sort();
       const mergedFrom = [...new Set([...t.mergedFrom,
         ...(previous?.topics.filter(p => p.id === t.id || t.mergedFrom.includes(p.id!)).flatMap(p => p.mergedFrom ?? []) ?? [])])];
       return { id: t.id ?? randomUUID(), title: t.title, summary: t.summary, sources,
-        decisions: t.decisions.map(d => d.text), decisionSources,
+        decisions: t.decisions.map(d => d.text), decisionSources, decisionCompletionSources,
         ...(mergedFrom.length ? { mergedFrom } : {}),
         ...(dates.length ? { firstRecordedAt: dates[0], lastRecordedAt: dates.at(-1) } : {}) };
     }) };

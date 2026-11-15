@@ -19,6 +19,7 @@ import {
 import { stripUnsafeEnv } from './claudeCode.js';
 import { AsyncQueue } from './asyncQueue.js';
 import { LiveTurns } from './liveTurns.js';
+import { inheritsCodingIntegrations } from './integrations.js';
 import type {
   AgentExecutor,
   ExecutorRunInput,
@@ -109,7 +110,7 @@ export function claudeAgentOptions(
       input.permissionMode && !input.readTools
         ? ['user', 'project', 'local']
         : [],
-    strictMcpConfig: true,
+    strictMcpConfig: !inheritsCodingIntegrations(input),
     mcpServers,
     permissionMode: input.permissionMode ?? 'default',
     allowDangerouslySkipPermissions:
@@ -170,9 +171,10 @@ export function requireClaudeSubscription(account: AccountInfo): void {
     'CLAUDE_CODE_OAUTH_TOKEN',
     'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
   ].includes(account.tokenSource ?? '');
-  const subscription = /^Claude (Pro|Max|Teams?|Enterprise)$/i.test(
-    account.subscriptionType ?? '',
-  );
+  // The CLI builds the label from the plan name on the account, so a new plan needs no SDK
+  // release. "Claude API" is its fallback for an account with no subscription.
+  const label = account.subscriptionType ?? '';
+  const subscription = /^Claude \S/i.test(label) && !/^Claude API$/i.test(label);
   if (
     account.apiProvider !== 'firstParty' ||
     (!oauthSource && !subscription) ||
@@ -225,8 +227,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     this.sessions = new RetainedSessions((s) => s.close(), (s) => s.isConnected, options.sessionRetention, options.onSessionEvent);
   }
 
-  steer(requestId: string, text: string) {
-    return this.turns.steer(requestId, text);
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
+    return this.turns.steer(requestId, text, images);
   }
   async interrupt(requestId: string) {
     return this.turns.interrupt(requestId);
@@ -340,6 +342,35 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     }
   }
 
+  async mcpStatus(input: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'> = {}): Promise<import('@lucidity/shared').AgentMcpServer[]> {
+    const incoming = new AsyncQueue<SDKUserMessage>();
+    const abortController = new AbortController();
+    const active = (this.options.query ?? query)({ prompt: incoming, options: {
+      ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken), abortController,
+    } });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          requireClaudeSubscription(await active.accountInfo());
+          const deadline = Date.now() + 12_000;
+          let servers = await active.mcpServerStatus();
+          while (servers.some(server => server.status === 'pending') && Date.now() < deadline && !abortController.signal.aborted) {
+            await new Promise(resolve => setTimeout(resolve, 300));
+            if (abortController.signal.aborted) break;
+            servers = await active.mcpServerStatus();
+          }
+          return servers.map(server => ({ name: server.name.slice(0, 200), status: server.status,
+            ...(server.tools ? { toolCount: server.tools.length } : {}),
+          }));
+        })(),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('MCP discovery timed out.')), 20_000); }),
+      ]);
+    } finally {
+      clearTimeout(timer); incoming.end(); abortController.abort(); active.close(); await active.return();
+    }
+  }
+
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {
     for await (const event of this.runStream(input))
       if (event.type === 'done') return event;
@@ -359,6 +390,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     let hadAmbientTasks = false;
     let commandOutput = '';
     let compacted = false;
+    let compacting = false;
     let cleared = false;
     let commandName = command?.name;
     let active: Query | undefined;
@@ -371,14 +403,14 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const carried: string[] = [];
     let carriedSession = '';
     let grace: ReturnType<typeof setTimeout> | undefined;
-    const owner = this.turns.open(input, async (text) => {
+    const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
           'Wait for the command to finish before sending a message.',
         );
       if (ended || !active || !ready)
         throw new Error('Claude has no active turn to steer.');
-      const update = message({ userPrompt: text }, 'now');
+      const update = message({ userPrompt: text, images }, 'now');
       pending.add(update.uuid!);
       session!.send(update);
     });
@@ -402,6 +434,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       else session = new ClaudeSession(this.options.query ?? query, options, fingerprint, input, owner.controller.signal);
       active = session.query;
       requireClaudeSubscription(await active.accountInfo());
+      input.onExecutionSettings?.({ stage: 'runtime-confirmed', evidence: 'authenticated-provider-query',
+        settings: { provider: 'claude', model: null, effort: null,
+          provenance: { provider: 'provider-response', model: 'not-reported', effort: 'not-reported' } } });
       owner.check();
       input.onRecovery?.({ ...(session.pid ? { pid: session.pid } : {}),
         ...(session.sessionId ? { sessionId: session.sessionId } : {}), inspectionDisabled: !!command });
@@ -443,6 +478,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         if (grace) { clearTimeout(grace); grace = undefined; }
         if (event.type === 'system' && event.subtype === 'init') {
           session.sessionId = event.session_id;
+          input.onExecutionSettings?.({ stage: 'runtime-confirmed', sessionId: event.session_id, evidence: 'system-init',
+            settings: { provider: 'claude', model: event.model ?? null, effort: null,
+              provenance: { provider: 'provider-response', model: event.model ? 'provider-response' : 'not-reported', effort: 'not-reported' } } });
           input.onRecovery?.({ sessionId: event.session_id });
           yield { type: 'session', sessionId: event.session_id };
         }
@@ -454,8 +492,20 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           commandOutput += event.content;
           yield { type: 'delta', text: event.content };
         }
-        if (event.type === 'system' && event.subtype === 'compact_boundary')
+        if (event.type === 'system' && event.subtype === 'status') {
+          const active = event.status === 'compacting';
+          if (active !== compacting) {
+            compacting = active;
+            yield { type: 'compaction', phase: active ? 'start' : 'end' };
+          }
+        }
+        if (event.type === 'system' && event.subtype === 'compact_boundary') {
           compacted = true;
+          if (compacting) {
+            compacting = false;
+            yield { type: 'compaction', phase: 'end' };
+          }
+        }
         if (event.type === 'conversation_reset') cleared = true;
         if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
         if (event.type === 'stream_event') {

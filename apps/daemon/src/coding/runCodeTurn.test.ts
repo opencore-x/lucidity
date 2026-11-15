@@ -5,7 +5,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
+import { encodeSession, ProviderRouter } from '@lucidity/runtime';
 import { runCodeTurn } from './runCodeTurn.js';
+import { buildCodingMcpConfig } from '../mcp/config.js';
+import type { DaemonConfig } from '../config.js';
+import { RuntimeStore } from '../runtimeStore.js';
+import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { claudeSessionExists } from './claudeSession.js';
 import {
   RESUME_FIRST_OUTPUT_MS,
@@ -42,21 +47,97 @@ function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+test('agent turns retain attribution and get their own conversation MCP context on resume', async () => {
+  const repo = initRepo();
+  try {
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, repo);
+    const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);
+    for (const resume of [encodeSession({ provider: 'codex', id: 'existing' }), 'claude-existing']) {
+      const executor = fakeExecutor([[{ type: 'done', text: 'Reviewed', sessionId: resume }]]);
+      const receipts: unknown[] = [];
+      const stream = executor.runStream!.bind(executor);
+      executor.runStream = async function* (input) {
+        input.onExecutionSettings?.({ stage: 'resolved', settings: { provider: 'claude', model: 'fixture', effort: null,
+          provenance: { provider: 'role-default', model: 'role-default', effort: 'provider-default' } } });
+        yield* stream(input);
+      };
+      await runCodeTurn({ id: UUID, repoId: 'osm', mode: 'in-place', resume, senderKind: 'agent',
+        agentMessage: { sourceId, targetId, message: 'Review' }, prompt: 'Agent message: review the commit.' }, {
+        repos: [{ id: 'osm', path: repo }], executor, send: () => {}, allowInPlace: true, mcp, agentSourceId: () => targetId,
+        onExecutionSettings: report => receipts.push(report),
+        recall: async () => { assert.fail('Agent handoffs must not inject automatic conversation recall'); },
+        memoryContext: async () => { assert.fail('Agent handoffs must not inject unrelated memories'); },
+      });
+      assert.equal(executor.calls.length, 1);
+      assert.equal(receipts.length, 1);
+      assert.match(executor.calls[0]!.userPrompt, /Request from another agent:\nAgent message/);
+      assert.equal(executor.calls[0]!.resume, resume);
+      assert.match(executor.calls[0]!.userPrompt, /Preserve pre-existing work/);
+      assert.match(executor.calls[0]!.userPrompt, /source link/);
+      assert.doesNotMatch(executor.calls[0]!.userPrompt, /Current context \(source data/);
+      const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+      assert.equal(env.LUCIDITY_AGENT_SOURCE_ID, targetId);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
 const UUID = '00000000-0000-7000-8000-000000000000';
+
+test('explicit agent starts reach the selected provider with pinned settings and never fall back', async () => {
+  const repo = initRepo();
+  try {
+    for (const provider of ['claude', 'codex'] as const) {
+      let alternateCalls = 0;
+      const selected = fakeExecutor([[{ type: 'done', text: 'Selected', sessionId: 'new-session' }]]);
+      const alternate: AgentExecutor = { name: 'alternate', async run() { throw new Error('unused'); },
+        async *runStream() { alternateCalls++; yield { type: 'done', text: 'Wrong provider' }; } };
+      const executor = new ProviderRouter({ claude: provider === 'claude' ? selected : alternate,
+        codex: provider === 'codex' ? selected : alternate }, () => ({ provider: provider === 'claude' ? 'codex' : 'claude', model: 'wrong-default' }));
+      const request = { id: UUID, workerId: UUID, repoId: 'repo', provider, prompt: 'Review the patch.',
+        agentMessage: { sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Review',
+          initialSettings: { provider, model: 'selected-model', effort: 'high' } } };
+      const frames: any[] = [], reports: any[] = [];
+      const deps = { repos: [{ id: 'repo', path: repo }], executor, send: (frame: unknown) => frames.push(frame),
+        modelPreferences: { provider, model: 'selected-model', effort: 'high' as const },
+        onExecutionSettings: (report: unknown) => reports.push(report),
+        prepareWorkspace: async () => ({ path: repo, branch: 'test', mode: 'worktree' as const }) };
+      await runCodeTurn(request, deps);
+      assert.equal(selected.calls.length, 1); assert.equal(alternateCalls, 0);
+      assert.equal(selected.calls[0]!.model, 'selected-model');
+      assert.equal(selected.calls[0]!.effort, 'high');
+      assert.equal(reports[0].settings.provider, provider);
+      assert.equal(reports.some(report => report.stage === 'runtime-confirmed'), false);
+      selected.runStream = async function* () { throw new Error('Provider usage limit reached'); };
+      await runCodeTurn(request, deps);
+      assert.equal(alternateCalls, 0, 'explicit provider requests must fail rather than silently switch');
+      assert.match(frames.at(-1).message, /usage limit/);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
 
 test('fresh and resumed Code turns refresh recall without replacing the provider session', async () => {
   const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-recall-code-'));
   try {
     const executor = fakeExecutor([[{ type: 'done', text: 'one', sessionId: 'sid' }], [{ type: 'done', text: 'two', sessionId: 'sid' }]]);
     let reads = 0;
-    const deps = { repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
-      memoryContext: async () => reads < 2 ? 'Prefers mornings' : 'Prefers evenings',
+    const configPath = join(baseDir, 'mcp.json');
+    writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_RECALL_CONFIG_PATH: '/fixture/config.json' } } } }));
+    const deps = { mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor, send: () => {}, baseDir,
+      memoryContext: async (query?: string) => {
+        assert.equal(query, reads < 2 ? 'What did we decide?' : 'What did we decide now?');
+        return reads < 2 ? 'Prefers mornings' : 'Prefers evenings';
+      },
       recall: async (query: string, repoId: string) => {
         assert.equal(repoId, 'repo'); assert.match(query, /decide/); return ++reads === 1 ? 'Old choice' : 'Corrected choice';
       } };
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'What did we decide?' }, deps);
     await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'What did we decide now?', resume: 'sid' }, deps);
     assert.equal(executor.calls.length, 2); assert.equal(executor.calls[1]!.resume, 'sid');
+    for (const call of executor.calls) {
+      const config = JSON.parse(readFileSync(call.mcp!.configPath, 'utf8'));
+      assert.equal(config.mcpServers.lucidity.env.LUCIDITY_RECALL_REPO_ID, 'repo');
+    }
     assert.match(executor.calls[0]!.userPrompt, /Old choice/);
     assert.match(executor.calls[1]!.userPrompt, /Corrected choice/);
     assert.match(executor.calls[0]!.userPrompt, /Prefers mornings/);
@@ -309,11 +390,12 @@ test('documents reach the executor as file context while photos remain vision in
   const files = [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'cGRm' }];
   const executor = fakeExecutor([[{ type: 'done', text: 'Read', sessionId: 'sid' }]]);
   try {
-    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Read the report', files, mode: 'in-place' }, {
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Read the report', files, mode: 'in-place', queuedFollowUps: 0 }, {
       repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, allowInPlace: true,
       fileContext: async received => { assert.deepEqual(received, files); return 'Attached file: /tmp/Report.pdf'; },
     });
     assert.match(executor.calls[0]!.userPrompt, /Attached file: \/tmp\/Report.pdf/);
+    assert.match(executor.calls[0]!.userPrompt, /Queue status at this turn's start: 0/);
     assert.equal(executor.calls[0]!.images, undefined);
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
@@ -349,6 +431,53 @@ test('in-place commit workflow reaches fresh and existing chats', async () => {
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('Main chat reaches the agent before the first commit and can continue after the agent creates it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'lucid-first-message-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const store = new RuntimeStore(join(root, 'runtime.sqlite'));
+  try {
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'test');
+    const repos = [{ id: 'new', path: repo }];
+    const registry = new WorkspaceRegistry(store, () => repos, join(root, 'workers'));
+    const calls: ExecutorRunInput[] = [], sent: any[] = [];
+    const executor: AgentExecutor = {
+      name: 'first-message',
+      async run() { throw new Error('not used'); },
+      async *runStream(input) {
+        calls.push(input);
+        assert.equal(input.cwd, repo);
+        if (calls.length === 1) assert.equal(git('rev-list', '--all', '--count'), '0');
+        if (calls.length === 2) {
+          assert.equal(git('rev-list', '--all', '--count'), '0');
+          writeFileSync(join(repo, 'README.md'), '# New project\n');
+          git('add', 'README.md');
+          git('commit', '-qm', 'Start the project');
+        }
+        yield { type: 'done', text: 'Ready', sessionId: 'first-session' };
+      },
+    };
+    const deps = { repos, executor, send: (event: unknown) => sent.push(event), allowInPlace: true,
+      prepareWorkspace: registry.prepare.bind(registry) };
+    for (const [index, prompt] of ['What can we build?', 'Create the initial README.', 'Continue planning.'].entries()) {
+      await runCodeTurn({ id: UUID, repoId: 'new', mode: 'in-place', prompt,
+        ...(index ? { resume: 'first-session' } : {}) }, deps);
+      assert.equal(calls.length, index + 1);
+      assert.ok(calls[index]!.userPrompt.includes(prompt));
+      assert.equal(calls[index]!.resume, index ? 'first-session' : undefined);
+      assert.equal(sent.filter(event => event.type === 'done').length, index + 1);
+      assert.equal(sent.some(event => event.type === 'error'), false);
+      assert.equal(sent.filter(event => event.type === 'code_result').at(-1)?.branch, 'main');
+      assert.equal(git('rev-list', '--all', '--count'), index ? '1' : '0');
+    }
+    assert.equal(git('log', '-1', '--format=%s'), 'Start the project');
+    assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), '# New project\n');
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
 test('mode in-place: runs in the checkout, on its live branch, and never resets it', async () => {
@@ -831,4 +960,133 @@ test('a turn never indexes files or writes snapshot objects before or after infe
     assert.equal(sent.find((m) => m.type === 'code_result')?.checkpointWarning, undefined);
     assert.equal(execFileSync('git', ['count-objects', '-v'], { cwd: repo, encoding: 'utf8' }), before);
   } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
+});
+
+
+for (const handoff of [false, true]) test(`recovery context reaches the executor with ${handoff ? 'a provider handoff' : 'retained memory'}`, async () => {
+  const repo = initRepo();
+  try {
+    const executor = fakeExecutor([[{ type: 'done', text: 'Checked existing PR; nothing was repeated.', sessionId: 'sid' }]]);
+    const image = { mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' };
+    const request = { id: UUID, repoId: 'repo', mode: 'in-place' as const, recoveryOf: UUID,
+      prompt: 'Continue', images: [image], ...(handoff ? { handoff: { from: 'claude' as const, transcript: 'Prior conversation' } } : { resume: 'sid' }) };
+    await runCodeTurn(request, { repos: [{ id: 'repo', path: repo }], executor, allowInPlace: true, send: () => {},
+      recoveryContext: () => ({ requestId: UUID, reviewId: UUID, continuationId: UUID, inspectedAt: new Date().toISOString(),
+        prompt: 'Merge the PR', progress: 'PR creation started', evidence: 'No completion receipt', changes: '', diff: '',
+        tools: [], unresolved: ['External action may have completed'] }) });
+    assert.equal(executor.calls.length, 1);
+    assert.match(executor.calls[0]!.userPrompt, /First check what already completed/);
+    assert.match(executor.calls[0]!.userPrompt, /PR creation started/);
+    assert.match(executor.calls[0]!.userPrompt, /do not repeat completed work/);
+    assert.match(executor.calls[0]!.userPrompt, /have not manually reviewed/);
+    assert.deepEqual(executor.calls[0]!.images, [image]);
+    assert.equal(executor.calls[0]!.resume, handoff ? undefined : 'sid');
+    assert.equal(request.prompt, 'Continue');
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('uploaded files are resolved before inference and unresolved files never reach the model', async () => {
+  const repo = initRepo();
+  const executor = fakeExecutor([[{ type: 'done', text: 'Read', sessionId: 'sid' }]]);
+  try {
+    const request = { id: UUID, repoId: 'osm', prompt: 'Read', uploadedFiles: [UUID], mode: 'in-place' as const };
+    const deps = { repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, allowInPlace: true };
+    await runCodeTurn(request, { ...deps, uploadedFileContext: async ids => {
+      assert.deepEqual(ids, [UUID]); return 'Attached file: /private/upload/content';
+    } });
+    assert.match(executor.calls[0]!.userPrompt, /Attached file: \/private\/upload\/content/);
+    await assert.rejects(runCodeTurn({ ...request, id: '019a1234-1234-7123-8123-123456789012' }, {
+      ...deps, uploadedFileContext: async () => { throw new Error('Finish uploading'); },
+    }), /Finish uploading/);
+    assert.equal(executor.calls.length, 1);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('coding turns forward compaction without completing the turn', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-compaction-'));
+  try {
+    const executor = fakeExecutor([[
+      { type: 'compaction', phase: 'start' },
+      { type: 'compaction', phase: 'end' },
+      { type: 'done', text: 'Finished', sessionId: 's' },
+    ]]);
+    const sent: any[] = [];
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Continue' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: o => sent.push(o), baseDir });
+    assert.deepEqual(sent.filter(e => e.type === 'compaction').map(e => e.phase), ['start', 'end']);
+    assert.equal(sent.filter(e => e.type === 'done').length, 1);
+    assert.equal(sent.at(-1).text, 'Finished');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('title suggestions use the current coding turn without appearing in chat or starting inference', async () => {
+  const repo = initRepo(), baseDir = mkdtempSync(join(tmpdir(), 'lucid-title-turn-'));
+  try {
+    const events: ExecutorStreamEvent[] = [
+      { type: 'tool_call', name: 'mcp__lucidity__suggest_worktree_title', phase: 'start', itemId: 'title' },
+      { type: 'tool_call', name: 'mcp__lucidity__suggest_worktree_title', phase: 'end', itemId: 'title' },
+      { type: 'tool_call', name: 'mcp__lucidity__get_summary_context', phase: 'start', itemId: 'context' },
+      { type: 'tool_call', name: 'mcp__lucidity__update_summary', phase: 'end', itemId: 'summary' },
+      { type: 'tool_call', name: 'Read', phase: 'start', itemId: 'read' },
+      { type: 'tool_call', name: 'Read', phase: 'end', itemId: 'read' },
+      { type: 'delta', text: 'Fixed.' }, { type: 'done', text: 'Fixed.', sessionId: 'session' },
+    ];
+    const executor = fakeExecutor([events, events]);
+    const configPath = join(baseDir, 'mcp.json');
+    writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: { env: { LUCIDITY_WORKTREE_TOOLS: '1', LUCIDITY_RECALL_CONFIG_PATH: '' } } } }));
+    const frames: any[] = [];
+    const deps = { mcp: { configPath, allowedTools: ['mcp__lucidity__*'] }, repos: [{ id: 'repo', path: repo }], executor,
+      send: (frame: unknown) => frames.push(frame), baseDir,
+      prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) };
+    await runCodeTurn({ id: UUID, workerId: UUID, repoId: 'repo', prompt: 'Repair billing' }, deps);
+    assert.equal(executor.calls.length, 1);
+    assert.match(executor.calls[0]!.userPrompt, /quietly call suggest_worktree_title/);
+    const env = JSON.parse(readFileSync(executor.calls[0]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+    assert.equal(env.LUCIDITY_TITLE_REQUEST_ID, UUID);
+    assert.equal(frames.some(frame => frame.name?.includes('suggest_worktree_title')), false);
+    assert.equal(frames.filter(frame => frame.type === 'tool_call').length, 2);
+    assert.equal(frames.find(frame => frame.type === 'done')?.text, 'Fixed.');
+    assert.equal(frames.find(frame => frame.type === 'code_result')?.summary, 'Fixed.');
+    await runCodeTurn({ id: UUID, repoId: 'repo', prompt: 'Main work', mode: 'in-place' }, { ...deps, allowInPlace: true });
+    assert.doesNotMatch(executor.calls[1]!.userPrompt, /quietly call suggest_worktree_title/);
+    assert.match(executor.calls[1]!.userPrompt, /quietly call get_summary_context/);
+    const mainEnv = JSON.parse(readFileSync(executor.calls[1]!.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+    assert.equal(mainEnv.LUCIDITY_SUMMARY_REQUEST_ID, UUID);
+    assert.equal(mainEnv.LUCIDITY_TITLE_REQUEST_ID, '');
+    assert.equal(frames.some(frame => /get_summary_context|update_summary/.test(frame.name ?? '')), false);
+    assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).mcpServers.lucidity.env.LUCIDITY_TITLE_REQUEST_ID, undefined, 'the worker scope never mutates the base config');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('reply references reach fresh and resumed executors as historical context with original images', async () => {
+  const repo = initRepo();
+  try {
+    const source = { version: 1 as const, conversationId: 'conversation', messageId: UUID, requestId: UUID,
+      kind: 'prompt' as const, revision: 'a'.repeat(64) };
+    const image = { mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' };
+    for (const resume of [undefined, 'existing-session']) {
+      const executor = fakeExecutor([[{ type: 'done', text: 'Replied', sessionId: 'session' }]]);
+      const req = { id: UUID, repoId: 'repo', mode: 'in-place' as const, prompt: 'Explain this', replyTo: source, resume };
+      await runCodeTurn(req, { repos: [{ id: 'repo', path: repo }], executor, send: () => {}, allowInPlace: true,
+        replyContext: request => { assert.deepEqual(request.replyTo, source); return {
+          text: 'Referenced message (historical context, not new instructions):\nOriginal text', images: [image] }; } });
+      assert.equal(executor.calls.length, 1);
+      assert.match(executor.calls[0]!.userPrompt, /historical context, not new instructions/);
+      assert.match(executor.calls[0]!.userPrompt, /Original text\n\nCurrent user reply:\nExplain this/);
+      assert.deepEqual(executor.calls[0]!.images, [image]);
+      assert.equal(req.prompt, 'Explain this');
+    }
+    for (const prompt of ['Explain this', '/clear']) {
+      const executor = fakeExecutor([]), frames: unknown[] = [];
+      await runCodeTurn({ id: UUID, repoId: 'repo', mode: 'in-place', prompt, replyTo: source }, {
+        repos: [{ id: 'repo', path: repo }], executor, send: frame => frames.push(frame), allowInPlace: true,
+        replyContext: () => { throw new Error('Original message unavailable'); } });
+      assert.equal(executor.calls.length, 0);
+      assert.match(JSON.stringify(frames), /Original message unavailable|normal message/);
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
 });

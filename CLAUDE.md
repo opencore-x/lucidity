@@ -2,6 +2,11 @@
 
 ## Development and release workflow
 
+Do not use GitHub-hosted macOS runners. Mac builds run locally on the Mac mini;
+Actions jobs target only `[self-hosted, macOS, ARM64, lucidity-mac-mini]`, with no
+hosted fallback. Keep required native checks intact. See the runner policy in
+[docs/development-workflow.md](docs/development-workflow.md).
+
 Read [docs/development-workflow.md](docs/development-workflow.md) before PRs,
 merges, CI changes or releases. Feature branches start from `origin/dev` and PRs
 explicitly target `dev`. `main` accepts reviewed release batches or hotfixes after
@@ -29,6 +34,8 @@ read saved runs and feedback before continuing a design from another client.
 See `docs/deck-designer.md` for setup and the review workflow.
 
 For native implementation or review, also read `docs/ui-review-lessons.md` and update it when a review reveals a repeatable mistake.
+
+For Lucidity Code desktop UI work, also inspect `docs/design-references/conductor.md` before changing the layout. Its dated screenshots explain the minimal UI reference; retain Lucidity branding and mobile terminology.
 
 For Fast AI (the Lucid button's quick actions), read `docs/fast-mode.md` before adding
 or changing a phrase: it lists what is understood today, where each is read, and the traps.
@@ -1393,3 +1400,5 @@ Bearer tokens and cookies. Keep that check when removing cutover support.
 **Every GitHub Actions job failing in three seconds is the account's billing, not the change.** The annotation reads "recent account payments have failed or your spending limit needs to be increased". Seen on 10 October 2026 on #450 and on #449 the day before. Run `pnpm exec turbo run check-types lint`, then each package's tests on its own. Running every package's tests together timed out six daemon and three MCP test files that pass alone, so a combined failure there is load, and `workflowCrash.test.ts` does it even within the daemon suite.
 
 **EAS Submit does not inherit the build profile's environment.** A verified production build ID still caused credential lookup for `com.lucidity.app.dev` when Submit evaluated `app.config.ts` without `APP_ENV=production`. Set the production environment explicitly for submission and confirm the credential lookup names `com.lucidity.app`; use the exact verified build ID. On 6 October 2026, EAS also rejected the optional `--what-to-test` / changelog field because that submission feature required an Enterprise plan. Omitting that optional field allowed the normal submission; no plan upgrade or new build was needed.
+
+**Claude shows "Sign in needed" while `claude auth status` says logged in, and refresh changes nothing.** The daemon isn't reading the login wrongly. `requireClaudeSubscription` rejected the plan: on 2 November 2026 this Mac's account reported `subscriptionType: "Claude Ultra"`, the check only allowed Pro, Max, Team and Enterprise, and `providerFailure` reads its "subscription authentication" error as a missing login. Chat, briefings and every other Claude job failed the same way. The CLI builds that label as `Claude ${planDisplayName}` from the account, so plans can appear without an SDK release; only its `Claude API` fallback means no subscription. Print `accountInfo()` from the daemon's pinned SDK before suspecting the Keychain or launchd, because `claude auth status` reports the plan differently (`max`) and is a separate CLI from the one the SDK runs.

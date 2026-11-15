@@ -440,7 +440,7 @@ export default function CodeScreen() {
               subtitle={
                 activeRepo
                   ? worker
-                    ? worker.title
+                    ? worker.shortName ?? worker.title
                     : `Main${!workerId && activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
                   : null
               }

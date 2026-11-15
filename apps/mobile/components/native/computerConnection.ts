@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Alert, Linking } from 'react-native';
 import { useRouter } from 'expo-router';
-import type { ComputerProvider, ProviderHealth } from '@lucidity/shared';
+import type { ComputerProvider, ProviderHealth, ProviderRole } from '@lucidity/shared';
 import { apiFetch } from '@/api/client';
 import { useApiNetworkStore } from '@/stores/apiNetworkStore';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
@@ -52,13 +52,23 @@ export function providerSummary(health: ProviderHealth) {
   };
 }
 
+export function roleValue(role: ProviderRole) {
+  if (!role.provider) return 'Set per automation';
+  const label = providerLabel(role.provider);
+  if (!role.fallback) return label;
+  const from = providerLabel(role.fallback.from);
+  return `${label}, ${from} ${role.fallback.reason === 'login' ? 'signed out' : 'out of quota'}`;
+}
+
 export const SETUP_INTRO =
   'Install Lucidity on your computer, connect this account, and sign in to Claude or Codex. Choose which workspaces it can access.';
 export const SETUP_COMMAND = 'npm install -g @opencorelabs/lucidity\nlucidity --help';
 export const SETUP_REQUIREMENTS =
   'Requires Node.js 22 or newer. Keep Lucidity running on your computer for AI work.';
 export const MODELS_FOOTER =
-  'Existing conversations keep their provider. Providers and billing never switch automatically.';
+  'Activity summaries use the agent in each coding conversation. Requests can use the other available provider. Existing conversations move only when their saved history can be carried safely.';
+export const FALLBACK_FOOTER =
+  'AI requests automatically use the other available provider when it is safe to retry. This includes background jobs. Their text goes to that provider and uses its subscription. Work already underway is preserved.';
 export const READ_ONLY_DETAIL = 'Another device currently controls AI requests.';
 export const STALE_PROVIDERS = 'Last reported by your computer. Reconnect to refresh.';
 
@@ -129,10 +139,8 @@ export function useComputerConnection() {
     router.replace('/(tabs)/(dashboard)');
   };
   const primary = neverPaired
-    ? { label: 'Continue without a computer', onPress: enterApp, opensChat: false }
-    : availability.canSend
-      ? { label: 'Open chat', onPress: () => router.push('/ask-lucid'), opensChat: true }
-      : { label: 'Back to Lucidity', onPress: close, opensChat: false };
+    ? { label: 'Continue without a computer', onPress: enterApp }
+    : null;
 
   const refreshProvider = async (provider: ComputerProvider) => {
     if (checking) return;
@@ -163,6 +171,9 @@ export function useComputerConnection() {
       setRetrying(false);
     }
   };
+
+  const usedFor = config?.providerRoles ?? null;
+  const switchedJobs = usedFor?.filter((role) => role.fallback).length ?? 0;
 
   const defaults = presence?.runtime?.defaults;
   const chatProvider = config?.chatProvider ?? defaults?.chat;
@@ -217,6 +228,8 @@ export function useComputerConnection() {
     retryConnection,
     providerRoles,
     providersFooter,
+    usedFor,
+    switchedJobs,
     phoneStatus,
     accountServices,
     aiConnection,

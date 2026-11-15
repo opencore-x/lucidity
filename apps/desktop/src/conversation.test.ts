@@ -1,0 +1,267 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { WorkspaceRun } from '@lucidity/shared';
+import { conversationView, createConversationProjector, mergeRun, type ConversationRun } from './conversation.js';
+import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
+
+const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
+const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('cached histories avoid frame replay and still reflect live updates, removal and provider changes', () => {
+  const project = createConversationProjector('workspace');
+  let reads = 0;
+  const frames = [{ seq: 1, type: 'done', text: 'Saved response' }];
+  const saved = { ...run([], true), get frames() { reads++; return frames; } };
+  const initial = project([saved], undefined, 'codex');
+  const initialReads = reads;
+  // Local delivery and shell overlays must not contaminate the cached history.
+  initial.messages.push({ id: 'local', role: 'notice', text: 'Sending…' });
+  const repeat = project([saved], undefined, 'codex');
+  assert.equal(reads, initialReads, 'unchanged background histories must not replay raw frames');
+  assert.equal(repeat.messages.length, initial.messages.length - 1);
+  assert.equal(repeat.messages[0], initial.messages[0]);
+  const changedProvider = project([saved], undefined, 'claude');
+  assert.equal(changedProvider.messages.at(-1)?.provider, 'claude');
+  const updated = mergeRun(saved, run([{ seq: 2, type: 'done', text: 'New response' }], true));
+  assert.equal(project([updated], undefined, 'claude').messages.at(-1)?.text, 'New response');
+  assert.deepEqual(project([], undefined, 'claude').messages, []);
+  const legacy = [{ id: 'legacy', role: 'user' as const, text: 'Imported prompt' }];
+  assert.equal(project([], legacy, 'claude').messages[0]?.text, 'Imported prompt');
+  assert.deepEqual(project([], [], 'claude').messages, []);
+});
+
+test('idle sends stay in chat through acceptance and startup without claiming to be running', () => {
+  let current: ConversationRun = { ...run([]), submittedWhileIdle: true };
+  for (const frames of [[], [{ seq: 1, type: 'accepted' }], [{ seq: 2, type: 'queue_state', state: 'queued' }]]) {
+    current = mergeRun(current, run(frames));
+    const view = conversationView('workspace', [current]);
+    assert.deepEqual(view.queue, []);
+    assert.equal(view.messages.length, 1);
+    assert.equal(view.messages[0].id, `${first}:user`);
+    assert.equal(view.activeId, undefined);
+    assert.equal(view.status, 'idle');
+    assert.equal(view.activity, 'Waiting for computer…');
+  }
+  current = mergeRun(current, run([{ seq: 3, type: 'queue_state', state: 'running' }]));
+  const view = conversationView('workspace', [current]);
+  assert.equal(view.activeId, first);
+  assert.equal(view.messages.filter(message => message.role === 'user').length, 1);
+  assert.equal(view.messages.at(-1)?.live, true);
+});
+
+test('explicit holds override idle placement while follow-ups and remote waiting turns stay queued', () => {
+  const waiting = run([{ seq: 1, type: 'queue_state', state: 'queued' }]);
+  for (const submittedWhileIdle of [false, undefined])
+    assert.equal(conversationView('workspace', [{ ...waiting, submittedWhileIdle }]).queue[0]?.id, first);
+  const idle = { ...waiting, submittedWhileIdle: true };
+  const held = mergeRun(idle, run([{ seq: 2, type: 'queue_state', state: 'queued', blockedBy: second }]));
+  const view = conversationView('workspace', [held]);
+  assert.equal(view.queuePaused, true);
+  assert.equal(view.queue[0]?.id, first);
+  assert.deepEqual(view.messages, []);
+  const released = mergeRun(held, run([{ seq: 3, type: 'queue_state', state: 'queued' }]));
+  assert.equal(conversationView('workspace', [released]).messages[0]?.id, `${first}:user`);
+});
+
+test('only the live reply animates, and tool labels share the mobile state mapping', () => {
+  const old = run([{ seq: 1, type: 'cancelled' }], true);
+  const current = { ...run([{ seq: 1, type: 'queue_state', state: 'running' }]), requestId: second };
+  let replies = conversationView('workspace', [old, current]).messages.filter(message => message.role === 'assistant');
+  assert.equal(replies[0]?.live, false); assert.equal(replies[0]?.stopped, true);
+  assert.equal(replies[1]?.live, true);
+  current.frames.push({ seq: 2, type: 'tool_call', phase: 'start', name: 'Read' },
+    { seq: 3, type: 'tool_call', phase: 'end', name: 'Read' }, { seq: 4, type: 'delta', text: 'Reviewing the file.' });
+  let reply = conversationView('workspace', [old, current]).messages.at(-1)!;
+  assert.equal(reply.tools?.length, 1, 'tool endings do not count twice');
+  assert.equal(orbStateForTurn(reply.tools, true), 'searching');
+  assert.equal(toolLineLabel(reply.tools!, true), 'Read…');
+  current.frames.push({ seq: 5, type: 'tool_call', phase: 'start', name: 'Edit' });
+  reply = conversationView('workspace', [current]).messages.at(-1)!;
+  assert.equal(orbStateForTurn(reply.tools, true), 'solving');
+  current.frames.push({ seq: 6, type: 'done', text: 'Finished.' }); current.terminated = true;
+  reply = conversationView('workspace', [current]).messages.at(-1)!;
+  assert.equal(reply.live, false); assert.equal(toolLineLabel(reply.tools!, false), 'Read and 1 more tool used');
+  assert.equal(orbStateForTurn([], true), 'shaping');
+  assert.equal(orbStateForTurn([], false), 'working');
+});
+
+test('history arriving after live output cannot duplicate or rewind the reply', () => {
+  const live = run([{ seq: 1, type: 'accepted' }, { seq: 2, type: 'delta', text: 'Hello' }, { seq: 3, type: 'delta', text: ' desktop' }]);
+  const oldHistory = run(live.frames.slice(0, 2));
+  const merged = mergeRun(live, oldHistory);
+  assert.equal(conversationView('workspace', [merged]).messages.at(-1)?.text, 'Hello desktop');
+  assert.deepEqual(mergeRun(merged, oldHistory), merged);
+  const finished = mergeRun(merged, run([{ seq: 4, type: 'done', text: 'Finished', sessionId: 'saved-session' }], true));
+  const view = conversationView('workspace', [finished]);
+  assert.equal(view.status, 'idle');
+  assert.equal(view.resume, 'saved-session');
+  assert.equal(view.messages.at(-1)?.text, 'Finished');
+});
+
+test('pending approvals and held follow-ups survive history restoration without executing', () => {
+  const active = run([{ seq: 1, type: 'approval_request', id: 'approval', toolName: 'Bash', toolInput: { command: 'build' } }]);
+  const queued = { ...run([{ seq: 1, type: 'queue_state', state: 'queued', blockedBy: first }]), requestId: second, prompt: 'Then test' };
+  let view = conversationView('workspace', [queued, active]);
+  assert.equal(view.status, 'needs-approval');
+  assert.equal(view.activeId, first);
+  assert.equal(view.approvals[0]?.workspaceId, 'workspace');
+  assert.equal(view.queue[0]?.text, 'Then test');
+  assert.equal(view.queuePaused, true);
+  view = conversationView('workspace', [mergeRun(active, run([{ seq: 2, type: 'approval_resolved', id: 'approval' },
+    { seq: 3, type: 'error', code: 'interrupted_unknown', message: 'Review the interrupted work' }], true)), queued]);
+  assert.equal(view.approvals.length, 0);
+  assert.equal(view.reviewRequestId, first);
+  assert.equal(view.queuePaused, true);
+  assert.equal(view.error, undefined);
+  assert.ok(view.messages.some((message) => message.text.includes('Some changes may already be complete')));
+  const continued = { ...mergeRun(active, run([{ seq: 2, type: 'error', code: 'interrupted_unknown' }], true)), reviewedContinuationId: second };
+  assert.equal(conversationView('workspace', [continued]).reviewRequestId, undefined);
+});
+
+test('provider identity comes from the saved session and queue cancellation removes only its prompt', () => {
+  const session = `lucidity-session:${Buffer.from(JSON.stringify({ provider: 'codex', id: 'thread' })).toString('base64url')}`;
+  const completed = run([{ seq: 1, type: 'done', text: 'Answer', sessionId: session }], true);
+  const removed = { ...run([{ seq: 1, type: 'cancelled', queueAction: 'cancel' }], true), requestId: second, prompt: 'Removed' };
+  const view = conversationView('workspace', [completed, removed]);
+  assert.equal(view.messages.find((message) => message.role === 'assistant')?.provider, 'codex');
+  assert.equal(view.messages.some((message) => message.text === 'Removed'), false);
+  assert.ok(view.messages.every((message) => Number.isFinite(message.at)));
+});
+
+test('accepted steering survives stale history without duplicate user messages', () => {
+  const active = run([{ seq: 1, type: 'queue_state', state: 'running' }]);
+  const steered = { ...active, steering: [{ id: second, prompt: 'Keep the existing component' }] };
+  const merged = mergeRun(mergeRun(steered, active), steered);
+  assert.equal(conversationView('workspace', [merged]).messages.filter(m => m.text === 'Keep the existing component').length, 1);
+});
+
+test('accepted steering freezes prior output and streams below the instruction through refresh and completion', () => {
+  let current = mergeRun(undefined, run([
+    { seq: 1, type: 'delta', text: 'Before correction.' },
+    { seq: 2, type: 'tool_call', phase: 'start', name: 'Read' },
+  ]));
+  current = mergeRun(current, { ...current, steering: [{ id: second, prompt: 'Use blue' }] });
+  const before = conversationView('workspace', [current]).messages;
+  assert.deepEqual(before.map(m => m.text), ['Started on mobile', 'Before correction.', 'Use blue', '']);
+  assert.equal(before[1].live, false);
+  assert.equal(before.at(-1)?.live, true);
+  current = mergeRun(current, run([
+    { seq: 3, type: 'delta', text: 'Applying blue.' },
+    { seq: 4, type: 'tool_call', phase: 'start', name: 'Edit' },
+  ]));
+  const view = conversationView('workspace', [current]);
+  assert.deepEqual(view.messages.map(m => m.text), ['Started on mobile', 'Before correction.', 'Use blue', 'Applying blue.']);
+  assert.deepEqual(view.messages.at(-1)?.tools, [{ name: 'Edit', afterChars: 'Applying blue.'.length }]);
+  const stale = { ...run([{ seq: 1, type: 'delta', text: 'Before correction.' }]), steering: [{ id: second, prompt: 'Use blue' }] };
+  assert.deepEqual(conversationView('workspace', [mergeRun(current, stale)]).messages, view.messages);
+  current = mergeRun(current, run([{ seq: 5, type: 'done', text: 'Blue is ready.' }], true));
+  assert.deepEqual(conversationView('workspace', [current]).messages.map(m => m.text),
+    ['Started on mobile', 'Before correction.', 'Use blue', 'Blue is ready.']);
+  assert.equal(conversationView('workspace', [current]).messages.some(m => m.live), false);
+});
+
+test('durable boundaries restore multiple instructions and remove the steered queue copy', () => {
+  const third = '01900000-0000-7000-8000-000000000003';
+  const current = { ...run([
+    { seq: 1, type: 'delta', text: 'One' }, { seq: 2, type: 'delta', text: 'Two' },
+    { seq: 3, type: 'delta', text: 'Three' },
+  ]), steering: [{ id: second, prompt: 'First correction', afterSeq: 1 }, { id: third, prompt: 'Second correction', afterSeq: 2 }] };
+  const queued = { ...run([{ seq: 1, type: 'cancelled', queueAction: 'steer' }], true), requestId: second, prompt: 'First correction' };
+  const view = conversationView('workspace', [queued, current]);
+  assert.deepEqual(view.messages.map(m => m.text), ['Started on mobile', 'One', 'First correction', 'Two', 'Second correction', 'Three']);
+  assert.equal(view.messages.filter(m => m.live).length, 1);
+  assert.equal(new Set(view.messages.map(m => m.id)).size, view.messages.length);
+});
+
+test('steering before output and multiple instructions at one boundary produce no empty old replies', () => {
+  const current = { ...run([{ seq: 1, type: 'delta', text: 'Response' }]), steering: [
+    { id: 'a', prompt: 'First', afterSeq: 0 }, { id: 'b', prompt: 'Second', afterSeq: 0 },
+  ] };
+  assert.deepEqual(conversationView('workspace', [current]).messages.map(m => m.text), ['Started on mobile', 'First', 'Second', 'Response']);
+  const failed = mergeRun(current, run([{ seq: 2, type: 'error', message: 'Failed' }], true));
+  assert.equal(conversationView('workspace', [failed]).messages.some(m => m.live), false);
+});
+
+test('image-only messages show attachments without generated text before and after history reload', () => {
+  const image = { mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
+  const current: ConversationRun = { ...run([{ seq: 1, type: 'done', text: 'Seen.' }], true),
+    prompt: 'Please look at the attached images.', imageOnly: true, imageCount: 1, images: [image] };
+  const live = conversationView('workspace', [current]).messages[0];
+  assert.equal(live.text, '');
+  assert.equal(live.images?.[0].dataUrl, 'data:image/png;base64,cGljdHVyZQ==');
+  const { images, ...saved } = current;
+  const restored = conversationView('workspace', [saved]).messages[0];
+  assert.equal(restored.text, '');
+  assert.deepEqual(restored.images, [{ requestId: first, steeringId: undefined, index: 0 }]);
+  assert.equal(conversationView('workspace', [{ ...saved, imageOnly: false }]).messages[0].text, current.prompt,
+    'Explicitly typed text must not be hidden');
+  assert.equal(conversationView('workspace', [{ ...saved, imageOnly: undefined }]).messages[0].text, '',
+    'Older image-only requests also hide their generated prompt');
+  const steering = conversationView('workspace', [{ ...run([{ seq: 1, type: 'delta', text: 'Before' }]),
+    steering: [{ id: second, prompt: current.prompt, imageOnly: true, imageCount: 1, afterSeq: 1 }] }]);
+  const correction = steering.messages.find(message => message.id === `${second}:user`)!;
+  assert.equal(correction.text, '');
+  assert.deepEqual(correction.images, [{ requestId: first, steeringId: second, index: 0 }]);
+});
+
+test('compaction is projected for a running turn and never left on a finished reply', () => {
+  const frames = [{ seq: 1, type: 'queue_state', state: 'running' }, { seq: 2, type: 'compaction', phase: 'start' }];
+  assert.equal(conversationView('workspace', [run(frames)]).messages.at(-1)?.compacting, true);
+  assert.equal(conversationView('workspace', [run([...frames, { seq: 3, type: 'compaction', phase: 'end' }])]).messages.at(-1)?.compacting, false);
+  assert.equal(conversationView('workspace', [run([...frames, { seq: 3, type: 'done', text: 'Done' }], true)]).messages.at(-1)?.compacting, false);
+});
+
+test('switching conversations rebuilds the original start and final duration from saved frames', () => {
+  const frames = [
+    { seq: 1, type: 'queue_state', state: 'queued', at: 1_000 },
+    { seq: 2, type: 'queue_state', state: 'running', at: 10_000 },
+    { seq: 3, type: 'compaction', phase: 'start', at: 20_000 },
+  ];
+  for (let visit = 0; visit < 2; visit++)
+    assert.equal(conversationView('workspace', [run(frames)]).messages.at(-1)?.startedAt, 10_000);
+  const reply = conversationView('workspace', [run([...frames, { seq: 4, type: 'done', text: 'Done', at: 70_000 }], true)]).messages.at(-1)!;
+  assert.equal(reply.startedAt, 10_000);
+  assert.equal(reply.finishedAt, 70_000);
+});
+
+
+test('attachment filenames survive live, reloaded and steering messages without image bytes', () => {
+  const image = { name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
+  const live = { ...run([], false), submittedWhileIdle: true, images: [image] };
+  assert.equal(conversationView('workspace', [live]).messages[0].images?.[0].name, image.name);
+  const saved = { ...run([{ seq: 1, type: 'done', text: 'Seen' }], true), imageCount: 2, imageNames: [image.name, null] };
+  const restored = conversationView('workspace', [saved]).messages[0].images!;
+  assert.equal(restored[0].name, image.name);
+  assert.equal(restored[0].dataUrl, undefined);
+  assert.equal(restored[1].name, undefined, 'legacy unnamed attachments keep a neutral fallback');
+  const steering = conversationView('workspace', [{ ...saved, steering: [{ id: second, prompt: 'Look', imageCount: 1, imageNames: ['Correction.png'] }] }]);
+  assert.equal(steering.messages.find(message => message.id === `${second}:user`)?.images?.[0].name, 'Correction.png');
+});
+
+
+test('handoff attribution survives queue, execution and history reload without relabeling human text', () => {
+  const agentHandoff = { sender: 'Main checkout', message: 'Review the change.' };
+  const run = { requestId: 'handoff', prompt: 'Canonical execution instructions', agentHandoff, terminated: false, frames: [] as Record<string, unknown>[] };
+  assert.deepEqual(conversationView('worker', [run]).queue[0]?.agentHandoff, agentHandoff);
+  for (const type of ['delta', 'done', 'error', 'cancelled']) {
+    const view = conversationView('worker', [{ ...run, terminated: type !== 'delta', frames: [{ seq: 1, type, text: 'Reply' }] }]);
+    assert.deepEqual(view.messages[0]?.agentHandoff, agentHandoff);
+    assert.equal(view.messages[0]?.text, agentHandoff.message);
+  }
+  const human = conversationView('worker', [{ ...run, agentHandoff: undefined, prompt: 'Agent message from Main', terminated: true }]);
+  assert.equal(human.messages[0]?.agentHandoff, undefined);
+});
+
+
+test('saved message reply actions and references survive projection without treating notices or live text as replyable', () => {
+  const replyTo = { version: 1 as const, conversationId: 'saved', messageId: 'old', kind: 'legacy' as const, revision: 'a'.repeat(64) };
+  const saved = { ...run([{ seq: 1, type: 'done', text: 'Saved reply' }], true), replyTo };
+  const view = conversationView('workspace', [saved], [{ id: 'old', role: 'user', text: 'Old prompt' }, { id: 'notice', role: 'notice', text: 'System notice' }]);
+  assert.equal(view.messages.find(m => m.id === 'old')?.canReply, true);
+  assert.equal(view.messages.find(m => m.id === 'notice')?.canReply, false);
+  assert.equal(view.messages.find(m => m.id === `${first}:reply`)?.canReply, true);
+  assert.deepEqual(view.messages.find(m => m.id === `${first}:user`)?.replyTo, replyTo);
+  const live = conversationView('workspace', [run([{ seq: 1, type: 'delta', text: 'In progress' }])]);
+  assert.ok(live.messages.every(message => !message.canReply));
+  assert.deepEqual(conversationView('workspace', [{ ...run([]), replyTo }]).queue[0]?.replyTo, replyTo);
+});

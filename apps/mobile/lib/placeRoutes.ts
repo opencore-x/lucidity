@@ -11,9 +11,10 @@ import { INBOX_PROJECT_ID } from '@/utils/helpers';
  * pushed over the tabs) rather than resolving to whichever copy the current stack has.
  *
  * Standups and procurement belong to an organization and Profile to whoever is signed in, so
- * their routes are made when they are opened (see useActCommands).
+ * their routes are made when they are opened, and Lucid's conversation is a sheet rather than a
+ * route (see useActCommands).
  */
-export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'procurement' | 'profile'>, string> = {
+export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'procurement' | 'profile' | 'ask_lucid'>, string> = {
   dash: '/(tabs)/(dashboard)',
   plan: '/(tabs)/(dashboard)/plan',
   deck: '/(tabs)/(dashboard)/deck',
@@ -45,7 +46,6 @@ export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'proc
   weekly_review: '/weekly-review',
   focus: '/focus',
   card_studio: '/card-studio',
-  ask_lucid: '/ask-lucid',
 };
 
 /** Screens that are deliberately not places, each with why. Routes with a `[param]` never are. */

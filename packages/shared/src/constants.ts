@@ -379,9 +379,11 @@ export function normalizeBio(input: string): string | null {
 // re-fetches an interrupted turn's frames from the daemon's durable turn log
 // (`sinceSeq` onward) so a dropped reply is recovered, never re-run.
 export const HARNESS_REQUEST_KINDS = [
+  'file-upload',
   'video-upload',
   'usage',
   'workspaces',
+  'workspace-io',
   'recall',
   'getAutomations',
   'automation',

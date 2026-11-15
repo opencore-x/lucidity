@@ -1,3 +1,4 @@
+import { FileUploadReceiptSchema, type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 import { WorkspaceSnapshotSchema, type WorkspaceSnapshot as WorkspaceUpdateSnapshot, CodingProgressSchema, type CodingProgress } from '@lucidity/shared';
 import { attachmentPayload } from './attachmentPayload';
 import { ArtifactSchema, type Artifact } from '@lucidity/shared';
@@ -200,10 +201,13 @@ export interface RoomSnapshot {
 
 export interface AskCallbacks {
   onRecall?: (result: import('@lucidity/shared').RecallResponse) => void;
+  onFileUpload?: (receipt: FileUploadReceipt) => void;
   onVideoUpload?: (receipt: VideoUploadReceipt) => void;
   onArtifact?: (artifact: Artifact, seq?: number) => void;
   onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
+  onTiming?: (frame: import('@lucidity/shared').TurnTimingFrame) => void;
+  onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
@@ -359,10 +363,11 @@ type RNWebSocketCtor = new (
 function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
   if (t === 'coding_progress' && !CodingProgressSchema.safeParse(m.progress).success) return null;
+  if (t === 'compaction' && m.phase !== 'start' && m.phase !== 'end') return null;
   if (t === 'artifact' && !ArtifactSchema.safeParse(m.artifact).success) return null;
   if (
     typeof m.requestId === 'string' &&
-    (t === 'accepted' ||
+    (t === 'compaction' || t === 'accepted' ||
       t === 'queue_state' ||
       t === 'session' ||
       t === 'approval_request' ||
@@ -400,6 +405,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'prs' ||
       k === 'config' ||
       k === 'transcription' ||
+      k === 'file-upload' ||
       k === 'video-upload' ||
       k === 'automations' ||
       k === 'workspaces' ||
@@ -520,6 +526,7 @@ export type ProviderSwitchFields = {
 
 export class LucidRoomClient {
   private computerPresence: ComputerPresence | null = null;
+  private controlWaiters = new Set<(error?: Error) => void>();
   private workspaceListeners = new Set<(snapshot: WorkspaceUpdateSnapshot, computerId: string) => void>();
   subscribeWorkspaces(listener: (snapshot: WorkspaceUpdateSnapshot, computerId: string) => void): () => void {
     this.workspaceListeners.add(listener);
@@ -1100,7 +1107,7 @@ export class LucidRoomClient {
     resume?: string,
     mode?: WorkspaceMode,
     expectedBranch?: string,
-    images?: (HarnessImage & { video?: { id: string }; file?: HarnessFile })[],
+    images?: (HarnessImage & { video?: { id: string }; file?: HarnessFile; upload?: { fileId: string } })[],
     /** The worktree this turn belongs to. Absent → the repository's main session. */
     workerId?: string,
     afterRequestId?: string,
@@ -1230,6 +1237,30 @@ export class LucidRoomClient {
   }
   permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
+  }
+
+  uploadFile(command: FileUploadCommand): Promise<FileUploadReceipt> {
+    const availability = this.availability('file-upload');
+    if (!availability.canSend) return Promise.reject(new Error(availability.detail));
+    return new Promise((resolve, reject) => {
+      const failed = (message: string) => {
+        // markLost installs its recovery timer after invoking onInterrupted.
+        queueMicrotask(() => this.finish(id));
+        reject(new Error(message || 'File upload interrupted. Tap Send to retry.'));
+      };
+      const id = this.enqueue(
+        { kind: 'file-upload', command },
+        {
+          onDelta: () => {},
+          onDone: () => {},
+          onError: failed,
+          onInterrupted: failed,
+          onGaveUp: () => failed('Upload interrupted. Tap Send to retry.'),
+          onFileUpload: resolve,
+        },
+        command.action === 'finish' ? 30_000 : 15_000,
+      );
+    });
   }
 
   uploadVideo(command: VideoUploadCommand): Promise<VideoUploadReceipt> {
@@ -1415,6 +1446,10 @@ export class LucidRoomClient {
       );
       return id;
     }
+    if (Array.isArray(body.uploadedFiles) && body.uploadedFiles.length && !this.availability('file-upload').canSend) {
+      queueMicrotask(() => cb.onError('Update Lucidity on your computer to send uploaded files. This message was not sent.'));
+      return id;
+    }
     if (Array.isArray(body.files) && body.files.length && !this.availability('file-attachments').canSend) {
       queueMicrotask(() => cb.onError('Update Lucidity on your computer to send files. This message was not sent.'));
       return id;
@@ -1458,6 +1493,7 @@ export class LucidRoomClient {
 
   close(): void {
     this.closedByUser = true;
+    for (const finish of this.controlWaiters) finish(new Error('Connection closed. Your draft is kept.'));
     this.flushRecorder(); // persist the ledger before the client is torn down
     this.stopKeepalive();
     this.clearAllTimers();
@@ -1514,6 +1550,37 @@ export class LucidRoomClient {
     this.reconnect();
   }
 
+  setDeviceProfile(profile: import('@lucidity/shared').ControlDeviceProfile): void {
+    const url = new URL(this.opts.url);
+    url.searchParams.set('deviceName', profile.name);
+    url.searchParams.set('deviceKind', profile.kind);
+    this.opts.url = url.toString();
+    try { if (this.status === 'open' && this.computerPresence?.devices) this.ws?.send(JSON.stringify({ type: 'client_hello', ...profile })); }
+    catch { /* The next handshake carries the saved name after a socket closes. */ }
+  }
+
+  /** A Send gesture claims control, then waits for the relay to confirm it. */
+  useHereForSend(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(new Error('Send cancelled. Your draft is kept.'));
+    const computerId = this.computerPresence?.computer?.id;
+    return new Promise((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        this.controlWaiters.delete(finish);
+        if (error) reject(error);
+        else if (this.computerPresence?.computer?.id !== computerId)
+          reject(new Error('Computer changed. Your draft is kept; review it before sending.'));
+        else resolve();
+      };
+      const abort = () => finish(new Error('Send cancelled. Your draft is kept.'));
+      const timer = setTimeout(() => finish(new Error('Could not take control. Your draft is kept. Try Send again.')), 10_000);
+      signal.addEventListener('abort', abort, { once: true });
+      this.controlWaiters.add(finish);
+      this.useHere();
+    });
+  }
+
   private handleMessage(raw: string): void {
     let json: unknown;
     try {
@@ -1549,6 +1616,8 @@ export class LucidRoomClient {
         this.computerPresence = parsed.data;
         this.opts.onComputer?.(parsed.data);
         this.opts.onYield?.(parsed.data.readOnly ? 'rejected' : null);
+        for (const finish of this.controlWaiters) finish(parsed.data.readOnly
+          ? new Error('Another device still has control. Your draft is kept. Try Send again.') : undefined);
       }
       const connected = msg.daemonConnected === true;
       const m = typeof msg.machine === 'string' ? msg.machine : null;
@@ -1565,6 +1634,7 @@ export class LucidRoomClient {
     if (msg.type === 'device_conflict') {
       const outcome: DeviceYield = msg.outcome === 'evicted' ? 'evicted' : 'rejected';
       this.yielded = outcome;
+      for (const finish of this.controlWaiters) finish(new Error('Another device took control. Your draft is kept.'));
       this.diag('yield', outcome);
       this.setStatus('closed');
       this.opts.onYield?.(outcome);
@@ -1649,6 +1719,7 @@ export class LucidRoomClient {
         this.opts.onObservedEvent?.(ev, seq);
       return;
     }
+    cb.onTiming?.(ev);
     // Proof of life — this request wasn't actually dead. An `error` frame is NOT proof of life,
     // though: it's about to give up (unrecoverable pull) or defer (retryable). Recovering on it
     // logged a phantom `recovered` right before `gaveUp` (the same-millisecond artifact in the
@@ -1669,7 +1740,10 @@ export class LucidRoomClient {
       ev.type === 'clone_result'
     )
       this.recorder.frame(ev.requestId, seq);
-    if (ev.type === 'queue_state') {
+    if (ev.type === 'compaction') {
+      this.clearTimeout(ev.requestId);
+      cb.onCompaction?.(ev.phase, seq);
+    } else if (ev.type === 'queue_state') {
       this.clearTimeout(ev.requestId);
       cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message });
       // Not for a turn the watchdog asked about: its `running` is the answer to a question,
@@ -1778,6 +1852,10 @@ export class LucidRoomClient {
       cb.onUsage?.(resp.usage);
     } else if (resp.kind === 'models') {
       cb.onModels?.(resp.models);
+    } else if (resp.kind === 'file-upload') {
+      const result = FileUploadReceiptSchema.safeParse(resp.receipt);
+      if (result.success) cb.onFileUpload?.(result.data);
+      else cb.onError('The computer returned an invalid file receipt. Retry the upload.');
     } else if (resp.kind === 'video-upload') {
       const result = VideoUploadReceiptSchema.safeParse(resp.receipt);
       if (result.success) cb.onVideoUpload?.(result.data);
@@ -2032,9 +2110,9 @@ export class LucidRoomClient {
  *  stable per-install id: it's how the relay tells this phone reconnecting (replace itself,
  *  silently) from a second device wanting in (turned away, so the two can't evict each other
  *  in a loop — #221). Omit it and the relay falls back to plain last-writer-wins. */
-export function roomWsUrl(apiUrl: string, deviceId?: string, releaseId?: string | null): string {
+export function roomWsUrl(apiUrl: string, deviceId?: string, releaseId?: string | null, profile?: import('@lucidity/shared').ControlDeviceProfile): string {
   const base = apiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
-  return `${base}/api/room?role=phone&observe=1${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}`;
+  return `${base}/api/room?role=phone&observe=1${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}${profile ? `&deviceName=${encodeURIComponent(profile.name)}&deviceKind=${profile.kind}` : ''}`;
 }
 
 // The live room client, published by LucidProvider so screens mounted OUTSIDE the

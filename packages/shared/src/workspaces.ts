@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { ActivityRecoverySchema } from './activityRecovery.js';
 import { EFFORT_LEVELS } from './constants.js';
+import { AgentHandoffSchema } from './agentMessages.js';
 
 export const SavedChatMessageSchema = z.object({
   id: z.string().min(1), role: z.enum(['user', 'lucid', 'notice']), text: z.string(),
@@ -57,6 +59,8 @@ export const ConversationOverviewContentSchema = z.object({
     mergedFrom: z.array(z.string()).optional(),
     sources: z.array(ConversationSourceSchema).max(8).optional(),
     decisionSources: z.array(z.array(ConversationSourceSchema).max(4)).max(5).optional(),
+    /** Explicit completion reports, aligned with decisions. Missing/empty means no completion claim. */
+    decisionCompletionSources: z.array(z.array(ConversationSourceSchema).max(4)).max(5).optional(),
     firstRecordedAt: z.iso.datetime().optional(),
     lastRecordedAt: z.iso.datetime().optional(),
   })).min(1).max(12),
@@ -66,6 +70,7 @@ export type ConversationOverview = z.infer<typeof ConversationOverviewSchema>;
 export const ConversationOverviewStateSchema = z.object({
   status: z.enum(['empty', 'updating', 'ready', 'error']),
   overview: ConversationOverviewSchema.optional(),
+  recovery: ActivityRecoverySchema.optional(),
 });
 export type ConversationOverviewState = z.infer<typeof ConversationOverviewStateSchema>;
 
@@ -79,6 +84,8 @@ export type WorkspaceModelPreferences = z.infer<typeof WorkspaceModelPreferences
 
 export const WorkerWorkspaceSchema = z.object({
   workerId: z.uuidv7(), repoId: z.string().min(1), title: z.string().min(1).max(200),
+  /** Stable compact label, independent of the descriptive title. Older daemons omit it. */
+  shortName: z.string().regex(/^Worktree [1-9]\d*$/).optional(),
   brief: z.string().max(8000).default(''),
   workspaceId: z.string(), conversationId: z.string(),
   state: z.enum(['creating', 'ready', 'setup_failed', 'archived']),
@@ -94,17 +101,21 @@ export const WorkerWorkspaceSchema = z.object({
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
-  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'model-settings', 'save-model-settings']),
+  action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'delivery-status']),
   source: ConversationSourceSchema.optional(),
+  messageId: z.string().min(1).max(400).optional(),
   /** Retry a failed overview without discarding the last saved one. */
   retry: z.boolean().optional(),
+  imageIndex: z.number().int().min(0).max(5).optional(), steeringId: z.string().optional(),
   requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
   instruction: z.string().trim().min(1).max(8000).optional(),
   repoId: z.string().min(1).optional(), workerId: z.uuidv7().optional(),
   checkout: z.boolean().optional(), revision: z.string().optional(),
   title: z.string().trim().min(1).max(200).optional(),
   brief: z.string().max(8000).optional(), before: z.string().optional(),
+  /** History navigation only: remember an explicitly opened Main conversation. */
+  open: z.boolean().optional(),
   settings: RepoSettingsSchema.optional(),
   provider: z.enum(['claude', 'codex']).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.optional(),
@@ -127,6 +138,19 @@ export type UnmergedWork = z.infer<typeof UnmergedWorkSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  replyTo: ConversationSourceSchema.optional(),
+  agentHandoff: AgentHandoffSchema.optional(),
+  fileNames: z.array(z.string().min(1).max(180)).max(6).optional(),
+  imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
+  imageNames: z.array(z.string().min(1).max(255).nullable()).max(6).optional(),
+  steering: z.array(z.object({ id: z.string(), prompt: z.string(),
+    imageCount: z.number().int().min(0).max(6).optional(), imageOnly: z.boolean().optional(),
+    imageNames: z.array(z.string().min(1).max(255).nullable()).max(6).optional(),
+    /** Last output frame when the provider accepted this instruction. */
+    afterSeq: z.number().int().min(0).optional(),
+  })).optional(),
+  /** A reviewed continuation was durably accepted; the original is not replayable. */
+  reviewedContinuationId: z.uuidv7().optional(),
   handoff: z.object({ from: z.enum(['claude', 'codex']), to: z.enum(['claude', 'codex']) }).optional(),
   frames: z.array(z.record(z.string(), z.unknown())),
   terminated: z.boolean(),
@@ -152,6 +176,8 @@ export const WorktreeOperationSchema = z.object({
 export type WorktreeOperation = z.infer<typeof WorktreeOperationSchema>;
 export const WorktreeLifecycleRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list') }),
+  z.object({ action: z.literal('create'), repoId: z.string().min(1).max(300), workerId: z.uuidv7(),
+    title: z.string().trim().min(1).max(120).optional() }),
   z.object({ action: z.enum(['archive', 'delete']), id: z.string().uuid(),
     repoId: z.string().min(1), workerId: z.uuidv7(),
     /** Only after the owner explicitly approves discarding the reported unmerged work. */
@@ -161,8 +187,11 @@ export const WorktreeLifecycleRequestSchema = z.discriminatedUnion('action', [
 export type WorktreeLifecycleRequest = z.infer<typeof WorktreeLifecycleRequestSchema>;
 
 export const WorkspaceSnapshotSchema = z.object({
+  continuationProvider: z.enum(['claude', 'codex']).optional(),
   /** Present only for complete lists, never history or other partial replies. */
   scope: z.object({ repoIds: z.array(z.string()), revision: z.number().int().nonnegative() }).optional(),
+  /** Main conversations opened on a client or containing saved work. List replies only. */
+  openedCheckouts: z.array(z.string()).optional(),
   operations: z.array(WorktreeOperationSchema).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.nullable().optional(),
   workers: z.array(WorkerWorkspaceSchema),
@@ -174,6 +203,9 @@ export const WorkspaceSnapshotSchema = z.object({
     resume: z.string().optional(),
   }).optional(),
   runs: z.array(WorkspaceRunSchema).optional(),
+  delivery: z.object({ requestId: z.uuidv7(), state: z.enum(['accepted', 'missing', 'unavailable']), revision: z.string(),
+    requestDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).optional(),
+  messageImage: z.string().max(5_000_100).optional(),
   legacyMessages: z.array(SavedChatMessageSchema).optional(),
   nextBefore: z.string().optional(),
   settings: RepoSettingsSchema.optional(),

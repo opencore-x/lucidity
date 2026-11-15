@@ -78,8 +78,10 @@ jobs:
           path: spikes/mobile-sync/${{ matrix.candidate }}/results
 
   ios:
+    # Never execute fork PR code on the local build machine.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: iOS SQLite / ${{ matrix.candidate }}
-    runs-on: macos-26
+    runs-on: [self-hosted, macOS, ARM64, lucidity-mac-mini]
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -88,6 +90,8 @@ jobs:
     env:
       CI: 'true'
       EXPO_NO_TELEMETRY: '1'
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
     defaults:
       run:
         working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native

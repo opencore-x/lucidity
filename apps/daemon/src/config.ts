@@ -81,6 +81,8 @@ export interface DaemonConfig {
   scheduledWork?: boolean;
   chatProvider?: 'claude' | 'codex';
   codeProvider?: 'claude' | 'codex';
+  /** Compatibility field for older clients. Provider fallback is now automatic. */
+  backgroundFallback?: boolean;
   /** Lucidity API key, `luc_…`. */
   apiKey: string;
   /** API base URL. Default: `http://localhost:3001`. */
@@ -148,9 +150,9 @@ const EXAMPLE = `{
   "apiKey": "luc_xxx",            // from Lucidity → Settings → API Key
   "apiUrl": "http://localhost:3001",
   "briefingTime": "08:00",
-  "chatModel": "haiku",           // optional; model for Ask Lucid + voice (default haiku, tuned for speed)
+  "chatModel": "default",         // optional; provider default for Ask Lucid + voice
   "chatEffort": "low",            // optional; low | medium | high | xhigh | max (default low)
-  "codeModel": "opus",            // optional; model for repo coding + briefings (default opus)
+  "codeModel": "default",         // optional; provider default for coding + briefings; Activity follows the coding conversation
   "codeEffort": "high",           // optional; low | medium | high | xhigh | max (default high)
   "timezone": "Asia/Kolkata",     // optional; IANA name
   "delivery": "macos",            // optional; "macos" | "stdout"
@@ -385,6 +387,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     briefingTime,
     chatProvider,
     codeProvider,
+    backgroundFallback: true,
     chatModel,
     chatEffort,
     codeModel,
@@ -416,6 +419,7 @@ const EDITABLE_KEYS = [
   'sttModel',
   'chatProvider',
   'codeProvider',
+  'backgroundFallback',
   'chatModel',
   'chatEffort',
   'codeModel',
@@ -442,6 +446,7 @@ export function configView(config: DaemonConfig): DaemonConfigView {
     sttModel: config.sttModel ?? DEFAULT_SPEECH_MODEL,
     chatProvider: config.chatProvider ?? 'claude',
     codeProvider: config.codeProvider ?? 'claude',
+    backgroundFallback: true,
     chatModel: config.chatModel,
     chatEffort: config.chatEffort,
     codeModel: config.codeModel,
@@ -499,6 +504,7 @@ export function writeConfigPatch(
   for (const key of EDITABLE_KEYS) {
     if (p[key] !== undefined) raw[key] = p[key];
   }
+  raw['backgroundFallback'] = true;
   if (patch.capabilities) {
     const cur =
       typeof raw['capabilities'] === 'object' && raw['capabilities'] !== null
@@ -544,6 +550,7 @@ export function persistNormalizedConfig(
   }
 
   const stale =
+    raw['backgroundFallback'] !== true ||
     'model' in raw ||
     'effort' in raw ||
     raw['chatModel'] !== config.chatModel ||
@@ -553,6 +560,7 @@ export function persistNormalizedConfig(
   if (!stale) return false;
 
   raw['chatModel'] = config.chatModel;
+  raw['backgroundFallback'] = true;
   raw['chatEffort'] = config.chatEffort;
   raw['codeModel'] = config.codeModel;
   raw['codeEffort'] = config.codeEffort;
@@ -643,6 +651,7 @@ export function applyPatchInMemory(
     config.chatProvider = patch.chatProvider;
   if (patch.codeProvider !== undefined)
     config.codeProvider = patch.codeProvider;
+  config.backgroundFallback = true;
   if (patch.chatModel !== undefined) config.chatModel = patch.chatModel;
   if (patch.chatEffort !== undefined) config.chatEffort = patch.chatEffort;
   if (patch.codeModel !== undefined) config.codeModel = patch.codeModel;

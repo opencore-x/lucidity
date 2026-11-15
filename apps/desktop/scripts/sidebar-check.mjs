@@ -1,0 +1,642 @@
+/** Exercise the built renderer with the real workbench and an isolated sidebar fixture. */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { RemoteWorkbench } from '../src/workbench.ts';
+import { createRequire } from 'node:module';
+// Match the CommonJS loader used by the TypeScript workbench in this fixture.
+const { RoomRequestTimeoutError } = createRequire(import.meta.url)('@lucidity/shared/room-client');
+
+const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
+const output = fileURLToPath(new URL('../../../.context/sidebar-check', import.meta.url));
+await mkdir(output, { recursive: true });
+const profile = await mkdtemp(path.join(output, 'browser-'));
+const clients = new Set();
+let receive, finishArchive;
+let rejectArchive = true;
+let loseArchiveReply = false;
+const commands = [];
+let overviewUpdating = true;
+let activityRecovery;
+let failActivityRead = false;
+let finishActivityRetry;
+let finishNameRefresh;
+let rejectNameRefresh = false;
+let interceptedDrag;
+const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
+const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
+  topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.', 'Add a rename control.'], sources: [source], decisionSources: [[source], [source]],
+    decisionCompletionSources: [[], [{ ...source, kind: 'reply', messageId: 'completion' }]] }] };
+const workers = [{ workerId: '01900000-0000-7000-8000-000000000001', repoId: 'fixture/lucidity',
+  title: 'Sidebar navigation and archive controls', brief: '', workspaceId: 'fixture-worker',
+  conversationId: 'worker:fixture', state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
+const repos = ['fixture/lucidity', 'fixture/journal'];
+let avatarUnavailable = false;
+const avatarRequests = [];
+const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
+  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Mac mini' } } },
+  subscribe(listener) { receive = listener; return () => {}; },
+};
+connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
+  if (request.kind === 'repos') return { kind: 'repos', repos: repos.map(id => ({id, branch: 'main', allowInPlace: true,
+    htmlUrl: id === repos[0] ? 'https://github.com/example-owner/lucidity' : undefined })) };
+  if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude' } };
+  if (request.kind === 'workspaces') {
+    const command = request.command; commands.push(command);
+    if (command.action === 'overview') {
+      if (failActivityRead) throw new Error('SECRET provider raw output');
+      if (command.retry) await new Promise(resolve => { finishActivityRetry = resolve; });
+      if (activityRecovery) return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status: 'error', overview, recovery: activityRecovery } } };
+      const status = overviewUpdating ? 'updating' : 'ready'; overviewUpdating = false;
+      return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status, ...(status === 'ready' ? { overview } : {}) } } };
+    }
+    if (command.action === 'overview-source') return { kind: 'workspaces', snapshot: { workers: [], sourceResult: { status: 'available', source, role: 'user', text: 'Keep the label on hover.' } } };
+    if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
+      { requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
+        frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] },
+    ] } };
+    if (command.action === 'archive') {
+      await new Promise(resolve => { finishArchive = resolve; });
+      if (rejectArchive) throw Error('Exit this worktree’s terminal before archiving.');
+      if (loseArchiveReply) throw new RoomRequestTimeoutError(request);
+      workers.find(worker => worker.workerId === command.workerId).state = 'archived';
+    }
+    if (command.action === 'create') workers.push({ ...workers[0], workerId: command.workerId, repoId: command.repoId, title: 'Worktree 2', state: 'ready' });
+    if (command.action === 'rename') workers.find(worker => worker.workerId === command.workerId).title = command.title;
+    if (command.action === 'refresh-title') {
+      await new Promise(resolve => { finishNameRefresh = resolve; });
+      if (rejectNameRefresh) throw Error('Name provider unavailable.');
+      workers.find(worker => worker.workerId === command.workerId).title = 'Refine Activity';
+    }
+    return { kind: 'workspaces', snapshot: { workers: structuredClone(workers), openedCheckouts: repos } };
+  }
+  throw Error(`Unexpected fixture request: ${request.kind}`);
+} };
+const workbench = new RemoteWorkbench(connection, event => {
+  for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
+});
+const bridge = `const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
+window.lucidityCode = { platform: 'darwin', subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
+const result = await response.json(); if (!response.ok) throw Error(result.error); return result; } };
+if (!localStorage.getItem('workbench')) localStorage.setItem('workbench', JSON.stringify({ left: true, right: false }));`;
+const server = createServer(async (request, response) => {
+  try {
+    if (request.url === '/events') {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write(': ready\n\n');
+      clients.add(response); request.on('close', () => clients.delete(response)); return;
+    }
+    if (request.url === '/bridge') {
+      let body = ''; for await (const chunk of request) body += chunk;
+      const { method, input } = JSON.parse(body);
+      if (method === 'renameDevice') connection.view.device.name = input.name.trim();
+      if (method === 'takeControl') { connection.view.presence.readOnly = false; connection.view.presence.controllerId = connection.view.device.id; }
+      const result = ['connection', 'renameDevice', 'takeControl'].includes(method) ? connection.view : await workbench.call(method, input);
+      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
+    }
+    if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
+    const file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
+    if (!file.startsWith(`${dist}${path.sep}`)) throw Error('Invalid fixture path');
+    const type = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' }[path.extname(file)];
+    response.setHeader('Content-Type', type ?? 'application/octet-stream');
+    const data = await readFile(file);
+    response.end(file.endsWith('/index.html') ? data.toString().replace('</head>', '<script src="/fixture.js"></script></head>') : data);
+  } catch (error) { response.writeHead(500); response.end(JSON.stringify({ error: String(error) })); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let child, socket;
+const pending = new Map(); let next = 0;
+const until = async (check) => { for (let n = 0; n < 200; n++) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 25)); } throw Error('Fixture timed out'); };
+try {
+  workbench.reconcile(); await workbench.refresh();
+  child = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  child.on('error', error => { console.error(error); });
+  const port = await until(async () => { try { return (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { return null; } });
+  const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page');
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  socket.onmessage = ({ data }) => {
+    const result = JSON.parse(data), request = pending.get(result.id);
+    if (request) { pending.delete(result.id); result.error ? request.reject(result.error) : request.resolve(result.result); }
+    if (result.method === 'Input.dragIntercepted') interceptedDrag = result.params.data;
+    if (result.method === 'Fetch.requestPaused') {
+      const { requestId, request: image } = result.params;
+      avatarRequests.push(image);
+      const response = avatarUnavailable
+        ? call('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' })
+        : image.url.startsWith('https://github.com/')
+          ? call('Fetch.fulfillRequest', { requestId, responseCode: 302, responseHeaders: [{name: 'Location', value: 'https://avatars.githubusercontent.com/u/123?s=40'}] })
+          : call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{name: 'Content-Type', value: 'image/png'}],
+            body: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' });
+      response.catch(error => console.error(error));
+    }
+  };
+  const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
+  const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
+  await call('Fetch.enable', {patterns: [{urlPattern: 'https://github.com/*', resourceType: 'Image'}, {urlPattern: 'https://avatars.githubusercontent.com/*', resourceType: 'Image'}]});
+  await call('Page.navigate', { url: origin });
+  await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  const click = async (selector, button = 'left') => {
+    const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
+    await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    await call('Input.dispatchMouseEvent', {type:'mousePressed', button, clickCount:1, ...point});
+    await call('Input.dispatchMouseEvent', {type:'mouseReleased', button, clickCount:1, ...point});
+  };
+  const hover = async selector => {
+    const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
+    await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  };
+  // A device roster is metadata, never a request to transfer control to a remote device.
+  connection.view.device = { id: 'desktop', name: 'Mac mini', kind: 'desktop' };
+  Object.assign(connection.view.presence, { deviceId: 'desktop', controllerId: 'ipad', readOnly: true,
+    devices: [ { ...connection.view.device, connected: true }, { id: 'ipad', name: 'iPad', kind: 'tablet', connected: true }, { id: 'iphone', name: 'iPhone', kind: 'phone', connected: false } ] });
+  const publishConnection = () => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`); };
+  publishConnection();
+  await until(() => evaluate(`document.querySelector('.computer-controller')?.textContent === 'iPad'`));
+  await click('.computer-badge .popover-trigger');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.computer-explanation'))`), false);
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
+  assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
+  connection.view.localComputerId = 'different-computer'; publishConnection();
+  assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'same display name never establishes local identity');
+  connection.view.localComputerId = 'fixture-computer'; publishConnection();
+  await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 2`));
+  assert.match(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
+  assert.match(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), /Mac miniThis deviceConnected/);
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.computer-description');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'host description fits one line');
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');const edit=el.querySelector('.device-edit');return el.getBoundingClientRect().height <= Math.max(parseFloat(getComputedStyle(el).lineHeight), edit?.getBoundingClientRect().height ?? 0) + 1})()`), true, 'device name, connection and local identity share a row');
+  assert.match(await evaluate(`document.querySelector('.control-devices').textContent`), /iPad.*iPhone/s);
+  await hover('.coding-computer-card');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '1');
+  await click('.device-edit');
+  await evaluate(`document.querySelector('#control-device-name').focus(); document.querySelector('#control-device-name').select()`);
+  await call('Input.insertText', { text: 'Office Mac' });
+  await click('.device-rename .primary-button');
+  await until(() => connection.view.device.name === 'Office Mac').catch(async error => { console.error('Rename state', connection.view.device, await evaluate(`document.querySelector('.computer-badge').textContent`)); throw error; });
+  if (!await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
+  await until(() => evaluate(`document.querySelector('.coding-computer-card strong')?.textContent === 'Office Mac'`));
+  await writeFile(path.join(output, 'device-menu.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await click('.computer-devices > .primary-button');
+  await until(() => evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').animationName`), 'control-shimmer');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.computer-badge .popover-trigger'), '::after').display`), 'none');
+  await call('Emulation.setEmulatedMedia', { features: [] });
+  if (await evaluate(`Boolean(document.querySelector('.control-devices'))`)) await click('.computer-badge .popover-trigger');
+  connection.view.connected = false; publishConnection();
+  await until(() => evaluate(`!document.querySelector('.computer-badge').classList.contains('control-moved')`));
+  connection.view.connected = true; publishConnection();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await evaluate(`document.querySelector('.computer-badge').classList.contains('control-moved')`), false, 'reconnect must not announce a new transfer');
+  console.log('PASS: named device roster, quiet hairline rows, hover rename, confirmed transfer and reduced-motion feedback.');
+  // Exercise the factory defaults against active work and worktree creation.
+  const originalSnapshot = workbench.snapshot;
+  const auroraSnapshot = structuredClone(originalSnapshot);
+  const activeAuroraWorkspace = auroraSnapshot.workspaces.find(workspace => workspace.id === auroraSnapshot.activeId);
+  const publishAurora = snapshot => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot })}\n\n`); };
+  // Attention styling must not carry over into ordinary work or a queued follow-up.
+  for (const status of ['failed', 'interrupted', 'needs-approval', 'running', 'idle']) {
+    activeAuroraWorkspace.status = status;
+    activeAuroraWorkspace.hasActiveTurn = status === 'running' || status === 'needs-approval';
+    publishAurora(auroraSnapshot);
+    const attention = ['failed', 'interrupted', 'needs-approval'].includes(status);
+    await until(() => evaluate(`document.querySelector('.workspace-row.selected')?.classList.contains('has-status') === ${attention}`));
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.workspace-row.selected .worktree-title')).fontWeight`), attention ? '600' : '400');
+  }
+  await click('.repository-group:first-child .repository-toggle');
+  for (const [status, attention] of [['failed', true], ['running', false], ['idle', false]]) {
+    activeAuroraWorkspace.status = status; publishAurora(auroraSnapshot);
+    await until(() => evaluate(`document.querySelector('.repository-group:first-child .repository-toggle')?.classList.contains('has-status') === ${attention}`)).catch(async error => {
+      console.error('Collapsed state', status, await evaluate(`document.querySelector('.workspace-list').innerHTML`)); throw error;
+    });
+  }
+  await click('.repository-group:first-child .repository-toggle');
+  await click('.composer-editor');
+  console.log('PASS: sidebar attention clears for running/idle turns, including collapsed repositories; approval, failure and interruption remain highlighted.');
+  activeAuroraWorkspace.hasActiveTurn = true; activeAuroraWorkspace.status = 'running';
+  publishAurora(auroraSnapshot);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await evaluate(`document.querySelectorAll('.aurora-curtain').length`), 0, 'regular coding and thinking do not animate a green aurora by default');
+  activeAuroraWorkspace.preparing = true; publishAurora(auroraSnapshot);
+  await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'create'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.aurora-curtain').length`), 3, 'gold creation aurora remains enabled by default');
+  publishAurora(originalSnapshot);
+  await until(() => evaluate(`!document.querySelector('.chat-aurora')?.dataset.variant`));
+  const action = label => `[aria-label="${label}"]`;
+  const archive = action('Archive Sidebar navigation and archive controls');
+  const row = '.repository-group:first-child .repository-row';
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
+  await until(() => evaluate(`document.querySelector('.repository-avatar img')?.naturalWidth > 0`));
+  assert.equal(avatarRequests[0].url, 'https://github.com/example-owner.png?size=40', 'avatar follows the actual remote owner, not the configured repository label');
+  assert.equal(avatarRequests.some(request => Object.keys(request.headers).some(key => key.toLowerCase() === 'referer')), false, 'avatar requests do not disclose the app or repository URL');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.repository-group:nth-child(2) .repository-avatar svg'))`), true, 'local repository keeps its folder icon');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in journal"]'))`), true);
+  const dragRow = async (from, to, after = true) => {
+    await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector(${JSON.stringify(from)}).dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
+    await evaluate(`(() => { const target = document.querySelector(${JSON.stringify(to)}), box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.top + box.height * ${after ? 0.8 : 0.2} })); })()`);
+    await evaluate(`(() => { const target = document.querySelector(${JSON.stringify(to)}), box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.top + box.height * ${after ? 0.8 : 0.2} })); })()`);
+    await evaluate(`document.querySelector(${JSON.stringify(from)})?.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.sidebarDrag }))`);
+  };
+  const repoOrder = `[...document.querySelectorAll('.repository-toggle .repository-name')].map(node => node.textContent)`;
+  await evaluate(`(() => {
+    const setImage = DataTransfer.prototype.setDragImage, animate = Element.prototype.animate;
+    window.sidebarAnimations = [];
+    DataTransfer.prototype.setDragImage = function(node, x, y) {
+      window.sidebarDragImage = { group: node.classList.contains('repository-group'), rows: node.querySelectorAll('.workspace-row').length };
+      return setImage.call(this, node, x, y);
+    };
+    Element.prototype.animate = function(frames, options) {
+      if (this.matches('.repository-group, .workspace-motion')) window.sidebarAnimations.push(options.duration);
+      return animate.call(this, frames, options);
+    };
+  })()`);
+  // Start the repository drag with real mouse input, then let Chrome deliver the drop.
+  const dragPoints = await evaluate(`(() => { const boxes = [document.querySelector('.repository-toggle'), document.querySelectorAll('.repository-group')[1]].map(node => node.getBoundingClientRect()); return boxes.map(box => ({ x: box.left + 55, y: box.top + box.height * 0.8 })); })()`);
+  await call('Input.setInterceptDrags', { enabled: true });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...dragPoints[0] });
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...dragPoints[0] });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: dragPoints[0].x + 12, y: dragPoints[0].y + 12 });
+  await until(() => interceptedDrag);
+  await until(() => evaluate(`Boolean(document.querySelector('.repository-group[data-sidebar-dragging]'))`));
+  assert.deepEqual(await evaluate('window.sidebarDragImage'), { group: true, rows: 2 }, 'drag image includes the entire expanded repository');
+  assert.equal(await evaluate(`document.querySelector('.repository-group[data-sidebar-dragging] .repository-name').textContent`), 'lucidity');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.repository-group[data-sidebar-dragging] .repository-row')).opacity`), '0', 'the source is an empty placeholder, not a second copy');
+  await writeFile(path.join(output, 'repository-block-drag.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  for (const type of ['dragEnter', 'dragOver']) await call('Input.dispatchDragEvent', { type, ...dragPoints[1], data: interceptedDrag });
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'groups preview their new positions before the drop');
+  assert.ok(await evaluate('window.sidebarAnimations.includes(200)'), 'surrounding groups animate into position');
+  assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('workbench')).repositoryOrder`), [], 'preview does not persist before drop');
+  await until(() => evaluate(`[...document.querySelectorAll('.repository-group')].every(node => node.getAnimations().every(animation => animation.playState === 'finished'))`));
+  const dropPoint = await evaluate(`(() => { const box = document.querySelector('.repository-group[data-sidebar-dragging]').getBoundingClientRect(); return { x: box.left + 55, y: box.top + 10 }; })()`);
+  await call('Input.dispatchDragEvent', { type: 'dragOver', ...dropPoint, data: interceptedDrag });
+  await call('Input.dispatchDragEvent', { type: 'drop', ...dropPoint, data: interceptedDrag });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...dropPoint });
+  await call('Input.setInterceptDrags', { enabled: false });
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
+  await call('Page.reload');
+  await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity'], 'repository order survives a renderer reload');
+  await evaluate(`document.querySelector('.repository-group:nth-child(2) .repository-toggle').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal']);
+  await until(() => evaluate(`document.querySelectorAll('.repository-group')[0].getAnimations().every(animation => animation.playState === 'finished')`));
+  // Cancellation restores the saved order, including when motion is disabled.
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await evaluate(`(() => { window.sidebarDrag = new DataTransfer(); document.querySelector('.repository-toggle').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.sidebarDrag })); })()`);
+  await evaluate(`(() => { const target = document.querySelectorAll('.repository-group')[1], box = target.getBoundingClientRect(); target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.sidebarDrag, clientY: box.bottom - 2 })); })()`);
+  assert.deepEqual(await evaluate(repoOrder), ['journal', 'lucidity']);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.repository-group')].flatMap(node => node.getAnimations()).filter(animation => animation.playState === 'running').length`), 0);
+  await evaluate(`document.querySelector('.repository-group[data-sidebar-dragging] .repository-toggle').dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: window.sidebarDrag }))`);
+  assert.deepEqual(await evaluate(repoOrder), ['lucidity', 'journal'], 'cancel restores the saved order');
+  assert.equal(await evaluate(`document.querySelectorAll('[data-sidebar-dragging]').length`), 0);
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  const mainSelect = '.repository-group:first-child .workspace-select[aria-label^="Main,"]';
+  const workerSelect = '.workspace-select[aria-label^="Sidebar navigation"]';
+  const selectedBeforeReorder = await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`);
+  await dragRow(mainSelect, workerSelect);
+  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  await call('Page.reload');
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(workerSelect)}))`));
+  assert.equal(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label')`), 'Sidebar navigation and archive controls, Idle');
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').getAttribute('aria-label')`), selectedBeforeReorder, 'reordering does not select another conversation');
+  await dragRow(workerSelect, '.repository-group:nth-child(2) .workspace-select');
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group:nth-child(2) .workspace-select').length`), 1, 'worktrees cannot move into another repository');
+  await evaluate(`document.querySelector(${JSON.stringify(mainSelect)}).focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', modifiers: 1 });
+  assert.ok(await evaluate(`document.querySelector('.repository-group:first-child .workspace-select').getAttribute('aria-label').startsWith('Main,')`));
+  console.log('PASS: repository and worktree drag order persists across reloads, keyboard reordering works, selection is preserved, and cross-repository drops are rejected.');
+  await hover('.composer-editor');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '0');
+  const before = await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`);
+  await hover(row);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
+  assert.equal(await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`), before);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity']);
+  await hover(action('New worktree in lucidity'));
+  assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('${row}')).backgroundColor`), 'rgba(0, 0, 0, 0)', 'plus shares the full row hover');
+  for (const [width, zoom] of [[1280, 1], [1000, 1.3]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.workbench').style.setProperty('--sidebar-width', '180px')`);
+    await hover(row);
+    assert.equal(await evaluate(`(() => { const list=document.querySelector('.workspace-list'); return list.scrollWidth <= list.clientWidth; })()`), true, 'sidebar never overflows');
+    assert.equal(await evaluate(`(() => { const row=document.querySelector('${row}').getBoundingClientRect(); return [...document.querySelectorAll('${row} button')].every(button => {const box=button.getBoundingClientRect(); return box.x>=row.x && box.right<=row.right+1 && box.width>20;}); })()`), true);
+  }
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.body.style.zoom = 1; document.querySelector('.workbench').style.setProperty('--sidebar-width', '250px')`);
+  await hover('.composer-editor');
+  await evaluate(`document.querySelector('${row} .repository-toggle').focus()`);
+  await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
+  await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Close lucidity');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
+  const image = await call('Page.captureScreenshot', {format:'png'});
+  await writeFile(path.join(output, 'repository-hover.png'), Buffer.from(image.data, 'base64'));
+
+  // Closing a background project must not change the selected conversation or send a command.
+  await click('.composer-editor'); await call('Input.insertText', {text:'Retain this draft'});
+  const count = commands.length;
+  await click(action('Close Main in journal'));
+  await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 1`));
+  assert.equal(commands.length, count);
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
+  await click(action('Close lucidity'));
+  await until(() => evaluate(`Boolean(document.querySelector('.welcome'))`));
+  await call('Page.reload');
+  await until(() => evaluate(`Boolean(document.querySelector('.welcome'))`));
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group').length`), 0, 'closed projects stay closed after reload');
+  await click(action('Open repository'));
+  await until(() => evaluate(`Boolean(document.querySelector('.repository-results button'))`));
+  await click('.repository-results button');
+  await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
+  assert.equal(await evaluate(`document.querySelectorAll('.repository-group').length`), 1);
+  assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true, 'close preserves worktrees');
+
+  // Archive from a background row must not select that worktree, even on failure.
+  const worktreeLayout = () => evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(archive)}).closest('.workspace-row');
+    const actions = row.querySelector('.sidebar-row-actions');
+    const label = row.querySelector('.workspace-select').getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    const overlay = actions.getBoundingClientRect();
+    return { labelWidth: label.width, unusedRight: bounds.right - label.right,
+      height: bounds.height, overlayHeight: overlay.height, right: bounds.right - overlay.right,
+      position: getComputedStyle(actions).position, blur: getComputedStyle(actions, '::before').backdropFilter,
+      mask: getComputedStyle(actions, '::before').maskImage };
+  })()`);
+  await hover('.composer-editor');
+  const restingLayout = await worktreeLayout();
+  assert.ok(restingLayout.unusedRight <= 5, 'hidden controls leave the label the full row width');
+  await hover(archive);
+  const hoveredLayout = await worktreeLayout();
+  assert.equal(hoveredLayout.labelWidth, restingLayout.labelWidth, 'hover overlays controls without shortening the label');
+  assert.equal(hoveredLayout.position, 'absolute');
+  assert.equal(hoveredLayout.overlayHeight, hoveredLayout.height, 'overlay covers the full row height');
+  assert.equal(hoveredLayout.right, 0, 'overlay sits at the right edge');
+  assert.match(hoveredLayout.blur, /blur/);
+  assert.match(hoveredLayout.mask, /linear-gradient/);
+  const capture = await call('Page.captureScreenshot', {format:'png'});
+  await writeFile(path.join(output, 'worktree-hover.png'), Buffer.from(capture.data, 'base64'));
+  await click(archive);
+  await until(() => !!finishArchive);
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(archive)}).disabled`), true);
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Main');
+  assert.equal(await evaluate(`document.querySelector('.chat-aurora')?.dataset.variant ?? null`), null, 'background archive does not glow on Main');
+  finishArchive(); finishArchive = undefined;
+  await until(() => evaluate(`Boolean(document.querySelector('.error-toast'))`));
+  assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(archive)}))`), true);
+  await click(action('Dismiss message'));
+  await click(action('Sidebar navigation and archive controls, Idle'));
+  await until(() => evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent === 'Sidebar navigation and archive controls'`));
+  await hover('.composer-editor');
+  const worktreeActionsOpacity = () => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(archive)}).parentElement).opacity`);
+  await until(async () => await worktreeActionsOpacity() === '0');
+  assert.equal(await evaluate(`document.activeElement.classList.contains('workspace-select')`), true, 'mouse focus remains on the selected row without pinning its actions');
+  await call('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  await call('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  await until(async () => await worktreeActionsOpacity() === '1');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Refresh name for Sidebar navigation and archive controls');
+  await click(archive); await until(() => !!finishArchive);
+  await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
+  const selected = workbench.snapshot.workspaces.find(workspace => workspace.id === workbench.snapshot.activeId);
+  assert.equal(selected.canSend, false);
+  await assert.rejects(workbench.call('send', { workspaceId: selected.id, text: 'Do not race archiving' }), /being archived/);
+  finishArchive(); finishArchive = undefined;
+  await until(() => evaluate(`Boolean(document.querySelector('.error-toast'))`));
+  await until(() => evaluate(`!document.querySelector('.chat-aurora')?.dataset.variant`));
+  await click(action('Dismiss message'));
+  rejectArchive = false;
+  loseArchiveReply = true;
+  await click(archive); await until(() => !!finishArchive);
+  await until(() => evaluate(`document.querySelector('.chat-aurora')?.dataset.variant === 'archive'`));
+  assert.equal(await evaluate(`document.querySelectorAll('.workspace-exit').length`), 0, 'pending archive keeps its row');
+  finishArchive(); finishArchive = undefined;
+  await until(() => evaluate(`document.querySelector('.composer-footnote')?.textContent.includes('Doctor')`));
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(archive)}).disabled`), true, 'uncertain archive stays visible and cannot be repeated');
+  assert.equal(await evaluate(`Boolean(document.querySelector('.error-toast'))`), false);
+  workers[0].state = 'archived';
+  await until(() => evaluate(`Boolean(document.querySelector('.workspace-exit'))`));
+  assert.equal(await evaluate(`document.querySelector('.workspace-exit').inert`), true);
+  await evaluate(`document.querySelector('.workspace-exit').getAnimations({subtree:true}).forEach(animation => { animation.pause(); animation.currentTime = 220; })`);
+  assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.workspace-exit .workspace-row')).transform`), 'none');
+  await writeFile(path.join(output, 'worktree-falling.png'), Buffer.from((await call('Page.captureScreenshot', {format:'png'})).data, 'base64'));
+  await until(() => evaluate(`!document.querySelector(${JSON.stringify(archive)})`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.error-toast'))`), false, 'Doctor confirms a lost archive reply without a timeout toast');
+  assert.equal(commands.filter(command => command.action === 'archive').length, 3, 'only the two rejected attempts and explicit retry were sent');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), true);
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
+  await click(action('New worktree in lucidity'));
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Worktree 2"]'))`));
+  assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Worktree 2');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
+  await click('.repository-group:first-child .repository-toggle');
+  const activeBeforeAgent = workbench.snapshot.activeId;
+  workers.push({ ...workers[1], workerId: '01900000-0000-7000-8000-000000000099', title: 'Agent-created worktree', shortName: 'Worktree 44' });
+  await workbench.refresh();
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Agent-created worktree"]'))`));
+  assert.equal(workbench.snapshot.activeId, activeBeforeAgent, 'agent creation does not steal selection');
+  assert.equal(workbench.snapshot.workspaces.find(workspace => workspace.name === 'Agent-created worktree')?.shortName, 'Worktree 44');
+  assert.match(await evaluate(`document.querySelector('[aria-label="Archive Agent-created worktree"]').closest('.workspace-row').querySelector('.workspace-select').title`), /Worktree 44\nAgent-created worktree/);
+  assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Agent-created worktree"]').closest('.workspace-motion').classList.contains('workspace-enter')`), true);
+  await call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.workspace-enter .workspace-row')).animationName`), 'none');
+  workers.at(-1).state = 'archived';
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('[aria-label="Archive Agent-created worktree"]')`));
+  await call('Emulation.setEmulatedMedia', {features: []});
+  console.log('PASS: acknowledged archive falls out, agent creation expands the accordion without stealing focus, reduced motion stays still.');
+  workers[1].shortName = 'Worktree 2';
+  workers[1].title = 'Repair message delivery';
+  await workbench.refresh();
+  const namedRow = `[aria-label="Archive Repair message delivery"]`;
+  const namedText = `document.querySelector(${JSON.stringify(namedRow)}).closest('.workspace-row').querySelector('.worktree-descriptive-name')`;
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(namedRow)}))`));
+  await until(() => evaluate(`${namedText}?.classList.contains('is-typing')`));
+  assert.notEqual(await evaluate(`${namedText}.textContent`), 'Repair message delivery');
+  await until(() => evaluate(`${namedText}.textContent === 'Repair message delivery' && !${namedText}.classList.contains('is-typing')`));
+  await workbench.refresh();
+  assert.equal(await evaluate(`${namedText}.classList.contains('is-typing')`), false, 'snapshot refresh does not repeat typing');
+  const selectNamed = `.workspace-select[aria-label="Repair message delivery, Idle"]`;
+  await hover(selectNamed);
+  assert.notEqual(await evaluate(`getComputedStyle(${namedText}).display`), 'none', 'hover keeps the descriptive name');
+  await hover('.repository-heading');
+  workers[1].title = 'Worktree 2'; await workbench.refresh();
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Worktree 2"]'))`));
+  await call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+  workers[1].title = 'Repair message delivery'; await workbench.refresh();
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(namedRow)}))`));
+  assert.equal(await evaluate(`${namedText}.textContent`), 'Repair message delivery');
+  assert.equal(await evaluate(`${namedText}.classList.contains('is-typing')`), false);
+  workers[1].title = 'Worktree 2'; await workbench.refresh();
+  await call('Emulation.setEmulatedMedia', {features: []});
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Refresh name for Worktree 2"]'))`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Rename Worktree 2"]')`), null);
+  const worktreeSelect = '.workspace-select[aria-label="Worktree 2, Idle"]';
+  await click(worktreeSelect, 'right');
+  await until(() => evaluate(`document.activeElement?.getAttribute('role') === 'menuitem'`));
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
+  await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
+  assert.equal(await evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Worktree 2, Idle');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F10', modifiers: 8 });
+  await until(() => evaluate(`Boolean(document.querySelector('.worktree-context-menu'))`));
+  await click('.repository-heading');
+  await until(() => evaluate(`!document.querySelector('.worktree-context-menu')`));
+  await click(worktreeSelect, 'right');
+  await click('.worktree-context-menu [role="menuitem"]');
+  await evaluate(`(()=>{const input=document.querySelector('.rename-worktree input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Custom worktree name');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await click('.rename-worktree button[type="submit"]');
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Custom worktree name"]')) && !document.querySelector('.rename-worktree')`));
+  assert.equal(workers[1].title, 'Custom worktree name');
+  const refreshNameButton = '[aria-label="Refresh name for Custom worktree name"]';
+  await click(refreshNameButton);
+  await until(() => finishNameRefresh && evaluate(`Boolean(document.querySelector('[aria-label="Refreshing name…"]'))`));
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(refreshNameButton)}).disabled`), true);
+  finishNameRefresh(); finishNameRefresh = undefined;
+  await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Refine Activity"]'))`));
+  await workbench.refresh();
+  assert.equal(workers[1].title, 'Refine Activity');
+  assert.equal(commands.filter(command => command.action === 'refresh-title').length, 1);
+  rejectNameRefresh = true;
+  await click('[aria-label="Refresh name for Refine Activity"]');
+  await until(() => finishNameRefresh);
+  finishNameRefresh(); finishNameRefresh = undefined;
+  await until(() => evaluate(`Boolean(document.querySelector('dialog [role="alert"]'))`));
+  assert.equal(workers[1].title, 'Refine Activity', 'failed generation preserves the name');
+  await click('[aria-label="Close dialog"]');
+  workers[1].title = 'Worktree 2'; await workbench.refresh();
+  console.log('PASS: names type in once; context-menu rename, explicit refresh, failure, hover and reduced motion preserve the correct label.');
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => evaluate(`document.querySelector('.explorer-heading button.active')?.textContent.trim() === 'Files'`));
+  assert.equal(await evaluate(`document.querySelector('.activity-panel').parentElement.hidden`), true);
+  await until(() => evaluate(`Boolean(document.querySelector('.activity-panel h2'))`));
+  assert.equal(await evaluate(`document.querySelector('.explorer-heading button.active').textContent.trim()`), 'Activity');
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  assert.equal(await evaluate(`document.querySelector('.activity-topics details').open`), true);
+  assert.equal(await evaluate(`document.querySelectorAll('.activity-complete-mark').length`), 1);
+  assert.equal(await evaluate(`document.querySelector('.activity-item-complete').textContent.trim()`), 'Add a rename control.');
+  assert.equal(await evaluate(`document.querySelector('.activity-complete-mark').getAttribute('aria-label')`), 'Reported complete');
+  assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.activity-topics li:not(.activity-item-complete)')).listStyleType`), 'none');
+  await until(() => evaluate(`!document.querySelector('.activity-status')`));
+  await writeFile(path.join(output, 'activity-completion.png'), Buffer.from((await call('Page.captureScreenshot', {format:'png'})).data, 'base64'));
+  assert.equal(await evaluate(`document.querySelectorAll('.activity-source').length`), 0);
+  await until(() => evaluate(`document.querySelector('.activity-read-more')?.textContent === 'Read more'`));
+  assert.ok(await evaluate(`(()=>{const p=document.querySelector('.activity-summary p');return p.clientHeight <= parseFloat(getComputedStyle(p).lineHeight)*2+1 && p.scrollHeight>p.clientHeight})()`));
+  await click('.activity-read-more');
+  assert.equal(await evaluate(`document.querySelector('.activity-read-more').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await evaluate(`document.querySelector('.activity-read-more').textContent`), 'Read less');
+  assert.ok(await evaluate(`(()=>{const p=document.querySelector('.activity-summary p');return p.clientHeight>parseFloat(getComputedStyle(p).lineHeight)*2})()`));
+  await click('.activity-read-more');
+  assert.equal(await evaluate(`document.querySelector('.activity-read-more').getAttribute('aria-expanded')`), 'false');
+  const reads = commands.filter(command => command.action === 'overview').length;
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  assert.equal(commands.filter(command => command.action === 'overview').length, reads, 'settled summaries stop polling');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-heading')).paddingLeft`), '12px');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.explorer-heading')).paddingRight`), '12px');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'none', 'reduced motion suppresses the reveal');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'activity-reveal');
+  console.log('PASS: Files waits for Activity, reveals it with reduced-motion support, expands the summary and stops polling when ready.');
+  activityRecovery = { id: 'repair', problem: 'source_validation', phase: 'waiting', attempts: 1,
+    updatedAt: new Date().toISOString(), nextAttemptAt: new Date(Date.now() + 15000).toISOString(), retryAfter: new Date(Date.now() + 60000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('summary will retry')`));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice .inline-notice-actions button'))`), false);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  assert.doesNotMatch(await evaluate(`document.querySelector('.activity-notice').textContent`), /provider|Doctor/);
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.notification-stack').getBoundingClientRect().bottom - (innerHeight - 12)) < 1`), 'notices float at the bottom of the window');
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.notification-stack').getBoundingClientRect().width - (document.querySelector('.explorer-sidebar').getBoundingClientRect().width - 24)) < 1`), 'stack follows the sidebar width');
+  const repairReads = commands.filter(command => command.action === 'overview').length;
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  assert.ok(commands.filter(command => command.action === 'overview').length > repairReads);
+  assert.ok(commands.filter(command => command.action === 'overview').every(command => !command.retry));
+  activityRecovery = { ...activityRecovery, phase: 'paused', problem: 'unknown', retryAfter: new Date(Date.now() - 1000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Couldn’t update the summary. Showing the last saved version.')`));
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.activity-notice .inline-notice-actions button').getBoundingClientRect().left - document.querySelector('.activity-notice .inline-notice-text').getBoundingClientRect().left) < 1`), 'retry action aligns with the message text');
+  const notify = message => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'hostError', message })}\n\n`); };
+  notify('Couldn’t open the file. Try again.');
+  notify('Couldn’t connect to your computer.');
+  notify('Couldn’t open the file. Try again.');
+  await until(() => evaluate(`document.querySelectorAll('.notification-stack .error-toast').length === 2`));
+  assert.equal(await evaluate(`document.querySelectorAll('.notification-stack > .inline-notice').length`), 3, 'summary and distinct errors share one stack');
+  assert.ok(await evaluate(`(() => { const cards = [...document.querySelectorAll('.notification-stack > .inline-notice')].map(node => node.getBoundingClientRect()); return cards.every((card, index) => !index || card.top >= cards[index - 1].bottom + 7); })()`), 'cards never overlap each other');
+  await writeFile(path.join(output, 'notification-stack.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.error-toast .notice-dismiss');
+  assert.equal(await evaluate(`document.querySelectorAll('.notification-stack > .inline-notice').length`), 2, 'closing a card preserves the other notices');
+  await click('.error-toast .notice-dismiss');
+  await click('[aria-label="Dismiss summary notice"]');
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice'))`), false, 'refetching the same recovery does not undo dismissal');
+  activityRecovery = { ...activityRecovery, id: 'new-repair', updatedAt: new Date().toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`Boolean(document.querySelector('.activity-notice'))`));
+  await writeFile(path.join(output, 'activity-recovery.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  const savedTopics = overview.topics;
+  overview.topics = Array.from({ length: 18 }, (_, index) => ({ ...savedTopics[0], id: `topic-${index}`, title: `Topic ${index}` }));
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelectorAll('.activity-topics details').length === 18`));
+  const overlayBottom = await evaluate(`document.querySelector('.notification-stack').getBoundingClientRect().bottom`);
+  await evaluate(`document.querySelector('.activity-content').scrollTop = document.querySelector('.activity-content').scrollHeight`);
+  assert.equal(await evaluate(`document.querySelector('.notification-stack').getBoundingClientRect().bottom`), overlayBottom, 'overlay stays fixed while topics scroll');
+  assert.ok(await evaluate(`document.querySelector('.activity-topics details:last-child').getBoundingClientRect().bottom <= document.querySelector('.notification-stack').getBoundingClientRect().top`), 'last topic can scroll clear of the overlay');
+  overview.topics = savedTopics;
+  const pausedRecovery = activityRecovery;
+  activityRecovery = undefined;
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title, 'a successful summary update clears the error even with identical saved content');
+  activityRecovery = pausedRecovery;
+  activityRecovery = { ...activityRecovery, phase: 'needs_action', problem: 'provider_auth', retryAfter: new Date(Date.now() - 1000).toISOString() };
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Sign in')`));
+  await click('.activity-notice .inline-notice-actions button');
+  await until(() => commands.some(command => command.action === 'overview' && command.retry));
+  await until(() => evaluate(`document.querySelector('.activity-notice .inline-notice-actions button')?.disabled === true`));
+  finishActivityRetry();
+  await until(() => evaluate(`document.querySelector('.activity-notice .inline-notice-actions button')?.disabled === false`));
+  failActivityRead = true;
+  await click('.activity-notice .inline-notice-actions button');
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('computer connection')`));
+  assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack').textContent`), /SECRET/);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  const retries = commands.filter(command => command.action === 'overview' && command.retry).length;
+  failActivityRead = false; activityRecovery = undefined;
+  await click('.activity-notice .inline-notice-actions button');
+  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  assert.equal(commands.filter(command => command.action === 'overview' && command.retry).length, retries);
+  console.log('PASS: Bottom notification stack preserves scrolling, clears resolved summary failures, polls safely and redacts transport failures.');
+  connection.view.presence.readOnly = true; workbench.reconcile();
+  await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
+  connection.view.presence.daemonConnected = false; workbench.reconcile();
+  await until(() => evaluate(`document.querySelector('.composer-footnote').textContent.includes('offline')`));
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`), true);
+  avatarUnavailable = true;
+  await call('Network.setCacheDisabled', {cacheDisabled: true});
+  await call('Page.reload');
+  await until(() => evaluate(`Boolean(document.querySelector('.repository-group:first-child .repository-avatar svg'))`));
+  assert.equal(await evaluate(`document.querySelector('.repository-avatar').getBoundingClientRect().width`), 18, 'failed avatar keeps its space');
+  console.log('PASS: remote owner avatars and offline/local fallbacks, whole-row hover, stable narrow layout, keyboard actions, Main close policy, persistent close/reopen with drafts, archive pending/failure/success and offline/observer guards.');
+} finally {
+  finishArchive?.(); workbench.close(); socket?.close();
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    child.kill(); await exited;
+  }
+  for (const response of clients) response.end();
+  server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}

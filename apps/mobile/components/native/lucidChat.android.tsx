@@ -1,4 +1,5 @@
 import { useRevealedText } from '@/hooks/useRevealedText';
+import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
@@ -438,8 +439,10 @@ const UserBubble = React.memo(function UserBubble({
   images,
   scheme,
   onTap,
+  handoff,
 }: {
   text: string;
+  handoff?: AskMessage['agentHandoff'];
   images?: import('@/lib/videoTypes').AttachmentEcho[];
   scheme: 'dark' | 'light';
   onTap?: () => void;
@@ -471,7 +474,10 @@ const UserBubble = React.memo(function UserBubble({
       ) : null}
       {text ? (
         <CopyContextMenu text={text} scheme={scheme} onTap={onTap}>
-          <View style={[styles.userBubble, { backgroundColor: BUBBLE[scheme] }]}>
+          <View style={[styles.userBubble, { backgroundColor: BUBBLE[scheme] }, handoff && { gap: 6, borderWidth: 1, borderColor: '#C7A33E' }]}>
+            {handoff ? <Text style={{ fontFamily: 'DMSans_600SemiBold', fontSize: 12, color: COLORS[scheme].foreground }}>
+              {`Agent handoff · ${handoff.sender}`}
+            </Text> : null}
             <Text style={[styles.userText, { color: COLORS[scheme].foreground }]}>{text}</Text>
           </View>
         </CopyContextMenu>
@@ -563,13 +569,11 @@ function ToolLine({
 /** The monospace `12s` counter pinned to the trailing edge of a live turn's thinking word / tool
  *  line. Deliberately faint — it's a background heartbeat that shouldn't pull the eye off the reply. */
 function ElapsedLabel({ secs }: { secs: number }) {
+  if (secs <= 0) return null;
   return <Text style={styles.elapsed}>{formatElapsed(secs)}</Text>;
 }
 
-/** The frozen total a settled turn took, right-aligned and even fainter than the live counter — the
- *  ticking clock repurposed as a quiet footer once the reply lands, so a slow turn's cost is legible
- *  after the fact. Hidden on turns recovered after relaunch, which never ran the live counter so
- *  `secs` stays 0. */
+/** Persisted execution duration, also available after reopening the conversation. */
 function TotalElapsedLabel({ secs }: { secs: number }) {
   return <Text style={styles.totalElapsed}>{formatElapsed(secs)}</Text>;
 }
@@ -712,15 +716,17 @@ const LucidBubble = React.memo(function LucidBubble({
   // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
   // bails, same as a truly empty reply.
   const copyText = msg.text;
-  const thinkingWord = useThinkingWord(working && !hasBody);
+  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(isActiveTurn(msg));
+  const elapsed = useElapsedSeconds(isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
+  const showConnectionNotice = useTurnConnectionNotice(msg);
 
   if (isQueuedTurn(msg)) return null;
   if (isPendingTurn(msg)) {
+    if (!showConnectionNotice) return <View style={styles.inlineRow}><WorkingGlyph /></View>;
     return <Text style={styles.thinking}>{msg.note || (msg.state === 'sending' ? 'Sending…' : 'Waiting for computer…')}</Text>;
   }
   if (msg.state === 'cancelled' && !hasBody) {
@@ -730,7 +736,9 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <View style={styles.tightColumn}>
-        <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+        {showConnectionNotice
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
+          : <WorkingGlyph />}
         {resendButton}
       </View>
     );
@@ -739,7 +747,7 @@ const LucidBubble = React.memo(function LucidBubble({
     return (
       <View style={styles.inlineRow}>
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-        <Text style={styles.thinking}>{`${thinkingWord}…`}</Text>
+        <Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : `${thinkingWord}…`}</Text>
         <View style={styles.grow} />
         <ElapsedLabel secs={elapsed} />
       </View>
@@ -796,8 +804,10 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </View>
         ) : null}
-        {working ? <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
-        {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} /> : null}
+        {working ? msg.compacting ? <View style={styles.inlineRow}><Text style={styles.thinking}>Compacting context…</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {abnormal ? showConnectionNotice
+          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} />
+          : <WorkingGlyph /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}
         {/* Once the turn lands, the live counter's frozen final value becomes a faint footer — the
@@ -1451,6 +1461,7 @@ export function ChatSurface({
                 <UserBubble
                   key={m.id}
                   text={m.text}
+                  handoff={m.agentHandoff}
                   images={m.images}
                   scheme={scheme}
                   onTap={onTranscriptTap}

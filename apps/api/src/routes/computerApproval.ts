@@ -58,16 +58,16 @@ async function renderAccount() {
   try {
     if (!code) return await manage();
     const candidate = await request('/inspect', {code});
-    box.innerHTML = '<p class="eyebrow">One last check</p><h1>Is this your<br>computer?</h1><p class="lead">Only connect a computer you started setting up. Match this code with the one on its setup screen.</p><div class="card"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to your Lucidity account. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny">This isn’t mine</button></div>';
+    box.innerHTML = '<p class="eyebrow">One last check</p><h1>Is this your<br>computer?</h1><p class="lead">Only approve a request you started in Lucidity. Match this code with the one in the requesting window.</p><div class="card"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to your Lucidity account. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny">This isn’t mine</button></div>';
     for (const action of ['approve','deny']) box.querySelector('#' + action).onclick = async () => {
       box.querySelectorAll('button').forEach(b => b.disabled = true); error.hidden = true;
       try {
         await request('/' + action, {code});
-        box.innerHTML = action === 'approve' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the setup window to choose your AI and finish.</p><a href="/connect-computer">Manage connected computers</a>' : '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>';
+        box.innerHTML = action === 'approve' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the Lucidity window to continue.</p><a href="/connect-computer">Manage connected computers</a>' : '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>';
       } catch(e) { showError(e); box.querySelectorAll('button').forEach(b => b.disabled = false); }
     };
     box.querySelector('h1').tabIndex = -1; box.querySelector('h1').focus();
-  } catch(e) { box.innerHTML = '<h1>Let’s try that again.</h1><p class="lead">Start a new connection from the setup window on your computer.</p>'; showError(e); }
+  } catch(e) { box.innerHTML = '<h1>Let’s try that again.</h1><p class="lead">Start a new connection from the Lucidity window on your computer.</p>'; showError(e); }
 }
 window.addEventListener('load', async () => {
   try {

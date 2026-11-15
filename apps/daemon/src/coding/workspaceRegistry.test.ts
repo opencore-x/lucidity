@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { CodeRequestSchema, type WorkerWorkspace } from '@lucidity/shared';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,15 +31,163 @@ function fixture() {
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
 
+test('history carries agent attribution without classifying human text as a handoff', async () => {
+  const f = fixture();
+  try {
+    const base = { kind: 'code' as const, mode: 'in-place' as const, repoId: 'repo', stream: true,
+      prompt: 'Agent message from "Main" in "repo". Canonical execution instructions.' };
+    const agentMessage = { sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Review the change.',
+      dispatch: { at: '2026-11-13', source: { title: 'Main checkout', conversationId: 'source' },
+        target: { title: 'Worker', conversationId: 'target', revision: 'revision' }, resolved: null } };
+    const agentId = uuidv7(), oldId = uuidv7(), humanId = uuidv7();
+    f.store.accept({ ...base, id: agentId, senderKind: 'agent', agentMessage });
+    f.store.accept({ ...base, id: oldId, senderKind: 'agent', agentMessage: { ...agentMessage, dispatch: undefined } });
+    f.store.accept({ ...base, id: humanId, senderKind: 'human' });
+    const runs = (await f.registry.command({ action: 'history', repoId: 'repo', checkout: true })).runs!;
+    assert.deepEqual(runs.find(run => run.requestId === agentId)?.agentHandoff,
+      { sender: 'Main checkout', message: 'Review the change.' });
+    assert.equal(runs.find(run => run.requestId === oldId)?.agentHandoff?.sender, 'Another agent');
+    assert.equal(runs.find(run => run.requestId === humanId)?.agentHandoff, undefined);
+    assert.equal(runs.find(run => run.requestId === agentId)?.prompt, base.prompt);
+    assert.equal(f.store.command(agentId)?.kind, 'code');
+  } finally { f.close(); }
+});
+
+test('descriptive worktrees retain distinct compact names across restart and legacy migration', async () => {
+  const f = fixture();
+  try {
+    const doctor = await f.registry.create('repo', uuidv7(), 'Lucidity Doctor');
+    const normal = await f.registry.create('repo', uuidv7());
+    assert.equal(doctor.title, 'Lucidity Doctor');
+    assert.equal(doctor.shortName, 'Worktree 1');
+    assert.equal(normal.title, 'Worktree 2');
+    assert.equal(normal.shortName, 'Worktree 2');
+    // Simulate records saved before compact names existed, preserving their paths.
+    for (const worker of f.store.list<WorkerWorkspace>('workers')) {
+      delete worker.shortName;
+      f.store.set('workers', worker.workerId, worker);
+    }
+    const migrated = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(migrated.list().find(w => w.workerId === normal.workerId)?.shortName, 'Worktree 2');
+    const custom = migrated.list().find(w => w.workerId === doctor.workerId)!;
+    assert.equal(custom.title, 'Lucidity Doctor');
+    assert.equal(custom.shortName, 'Worktree 3');
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restarted.list().find(w => w.workerId === doctor.workerId)?.shortName, custom.shortName);
+    const next = await restarted.create('repo', uuidv7(), 'Another task');
+    assert.equal(next.shortName, 'Worktree 4');
+    assert.equal((await restarted.create('repo', next.workerId)).shortName, 'Worktree 4');
+  } finally { f.close(); }
+});
+
+function titleTurn(f: ReturnType<typeof fixture>, workerId?: string) {
+  const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, repoId: 'repo', workerId,
+    ...(workerId ? {} : { mode: 'in-place' as const }), prompt: 'Fix billing errors', stream: true };
+  f.store.accept(request);
+  return request;
+}
+function finishTitleTurn(f: ReturnType<typeof fixture>, request: ReturnType<typeof titleTurn>, success = true) {
+  f.store.append(request.id, success ? { type: 'done', text: 'Billing fixed.' } : { type: 'error', message: 'Interrupted' });
+  f.registry.refreshOverview(request);
+}
+
+test('agent suggestions stay private, name once after context, and refresh without inference', async () => {
+  const f = fixture();
+  try {
+    const worker = await f.registry.create('repo', uuidv7());
+    const refresh = () => f.registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+    await assert.rejects(refresh(), /No name suggestion/);
+    for (let i = 0; i < 3; i++) {
+      const request = titleTurn(f, worker.workerId);
+      f.registry.suggestTitle(request.id, 'Fix billing errors');
+      assert.equal(f.registry.list()[0]!.title, worker.shortName);
+      assert.ok(!JSON.stringify(f.registry.snapshot()).includes('TitleSuggestion'));
+      assert.ok(!JSON.stringify(f.registry.snapshot()).includes('titleSuggestion'));
+      finishTitleTurn(f, request);
+      assert.equal(f.registry.list()[0]!.title, i === 2 ? 'Fix billing errors' : worker.shortName);
+    }
+    const later = titleTurn(f, worker.workerId);
+    f.registry.suggestTitle(later.id, 'Add deployment checks');
+    finishTitleTurn(f, later);
+    assert.equal(f.registry.list()[0]!.title, 'Fix billing errors', 'generated name remains stable');
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal((await restarted.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId })).workers[0]!.title, 'Add deployment checks');
+    await restarted.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+    assert.equal(f.store.completedText(worker.conversationId).length, 4, 'refresh adds no chat turn');
+    assert.ok(f.store.read(later.id).frames.every(frame => !JSON.stringify(frame).includes('Add deployment checks')));
+  } finally { f.close(); }
+});
+
+test('suggestions preserve manual names and reject interrupted, stale and unavailable turns', async () => {
+  const f = fixture();
+  try {
+    const worker = await f.registry.create('repo', uuidv7(), 'Doctor');
+    const refresh = () => f.registry.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
+    const request = titleTurn(f, worker.workerId);
+    f.registry.suggestTitle(request.id, 'Diagnose Activity');
+    await assert.rejects(refresh(), /No name suggestion/, 'in-progress suggestions stay pending');
+    await f.registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title: 'My Doctor' });
+    finishTitleTurn(f, request);
+    await assert.rejects(refresh(), /No name suggestion/, 'a manual rename invalidates a pending suggestion');
+    assert.equal(f.registry.list()[0]!.title, 'My Doctor');
+    assert.throws(() => f.registry.suggestTitle(request.id, 'Late title'), /current worktree turn/);
+    const failed = titleTurn(f, worker.workerId);
+    f.registry.suggestTitle(failed.id, 'Failed suggestion');
+    finishTitleTurn(f, failed, false);
+    await assert.rejects(refresh(), /No name suggestion/);
+    for (let i = 0; i < 3; i++) {
+      const next = titleTurn(f, worker.workerId); f.registry.suggestTitle(next.id, 'Diagnose Activity'); finishTitleTurn(f, next);
+    }
+    assert.equal(f.registry.list()[0]!.title, 'My Doctor', 'automatic naming cannot change manual names');
+    await refresh();
+    assert.equal(f.registry.list()[0]!.title, 'Diagnose Activity', 'explicit refresh applies the saved suggestion');
+    const main = titleTurn(f);
+    assert.throws(() => f.registry.suggestTitle(main.id, 'Main title'), /current worktree turn/);
+    assert.throws(() => f.registry.suggestTitle(uuidv7(), 'Missing turn'), /current worktree turn/);
+    const hidden = titleTurn(f, worker.workerId);
+    f.store.set('memory-hidden-conversations', worker.conversationId, true);
+    assert.throws(() => f.registry.suggestTitle(hidden.id, 'Hidden task'), /current worktree turn/);
+    await assert.rejects(refresh(), /unavailable/);
+    f.store.delete('memory-hidden-conversations', worker.conversationId);
+    f.store.set('workers', worker.workerId, { ...f.store.get<object>('workers', worker.workerId), state: 'archived' });
+    assert.throws(() => f.registry.suggestTitle(hidden.id, 'Archived task'), /current worktree turn/);
+    await assert.rejects(refresh(), /unavailable/);
+  } finally { f.close(); }
+});
+
+test('restart recovers only completed suggestions without starting a model', async () => {
+  const f = fixture();
+  try {
+    const worker = await f.registry.create('repo', uuidv7());
+    const request = titleTurn(f, worker.workerId);
+    f.registry.suggestTitle(request.id, 'Repair account sync');
+    f.store.append(request.id, { type: 'done', text: 'Sync repaired.' });
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal((await restarted.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId })).workers[0]!.title, 'Repair account sync');
+  } finally { f.close(); }
+});
+
+test('manual rename preserves the worktree identity and rejects invalid or unavailable targets', async () => {
+  const f = fixture();
+  try {
+    const worker = await f.registry.create('repo', uuidv7());
+    const rename = (title: string) => f.registry.command({ action: 'rename', repoId: 'repo', workerId: worker.workerId, title });
+    const snapshot = await rename('  Custom task  ');
+    const named = snapshot.workers.find(w => w.workerId === worker.workerId)!;
+    assert.equal(named.title, 'Custom task');
+    assert.equal(named.shortName, worker.shortName);
+    assert.equal(named.branch, worker.branch);
+    assert.equal(named.conversationId, worker.conversationId);
+    for (const title of ['', 'a'.repeat(201), 'Two\nlines']) await assert.rejects(rename(title));
+    await assert.rejects(f.registry.command({ action: 'rename', repoId: 'repo', workerId: uuidv7(), title: 'Missing' }));
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: worker.workerId });
+    await assert.rejects(rename('Archived'));
+  } finally { f.close(); }
+});
+
 test('overviews use completed history, accepted corrections and the current Main revision', async () => {
   const f = fixture();
-  const prompts: string[] = [];
-  const overviews = new WorkspaceOverviews(f.store, async input => {
-    prompts.push(input.userPrompt);
-    return { text: JSON.stringify({ title: 'Main work', summary: 'Discussing the toast.', topics: [
-      { id: null, mergedFrom: [], title: 'Toast', summary: 'Keep its height.', sources: ['s0', 's1', 's2'],
-        decisions: [{ text: 'Keep the height.', sources: ['s1'] }] }] }) };
-  });
+  const overviews = new WorkspaceOverviews(f.store);
   const registry = new WorkspaceRegistry(f.store, f.repos, f.base, overviews);
   try {
     const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
@@ -45,14 +195,22 @@ test('overviews use completed history, accepted corrections and the current Main
     f.store.accept(request);
     registry.recordOverviewSteering(request.id, 'correction', 'Keep the height');
     registry.recordOverviewSteering(request.id, 'correction', 'Keep the height');
+    const history = await registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.deepEqual(history.runs?.find(run => run.requestId === request.id)?.steering,
+      [{ id: 'correction', prompt: 'Keep the height', afterSeq: f.store.status(request.id).maxSeq }]);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
+    const context = registry.summaryMetadata({ action: 'summary-context', requestId: request.id }) as { revision: string; entries: Array<{ text: string }> };
+    assert.deepEqual(context.entries.map(e => e.text), ['Improve the toast', 'Keep the height']);
+    registry.summaryMetadata({ action: 'update-summary', requestId: request.id, revision: context.revision,
+      update: { title: 'Main work', summary: 'You are discussing the toast.', topics: [
+        { id: null, mergedFrom: [], title: 'Toast', summary: 'Keep its height.', sources: ['s0', 's1'],
+          decisions: [{ text: 'Keep the height.', sources: ['s1'], completionSources: [] }] }] } });
     f.store.append(request.id, { type: 'done', text: 'Spacing changed.' });
+    assert.throws(() => registry.summaryMetadata({ action: 'summary-context', requestId: request.id }), /current coding turn/);
     f.store.accept({ ...request, id: uuidv7(), workerId: uuidv7(), prompt: 'Other worktree' });
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base, new WorkspaceOverviews(f.store));
+    assert.equal(restored.overview({ repoId: 'repo' }).overviewState?.status, 'ready', 'a completed suggestion publishes after restart');
     registry.refreshOverview(request);
-    await overviews.drain();
-    assert.equal(prompts.length, 1);
-    assert.deepEqual(JSON.parse(prompts[0]!).conversation.map((e: { text: string }) => e.text),
-      ['Improve the toast', 'Keep the height', 'Spacing changed.']);
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'ready');
     const summary = registry.overview({ repoId: 'repo' }).overviewState!.overview!;
     const source = summary.topics[0]!.decisionSources![0]![0]!;
@@ -75,7 +233,7 @@ test('overviews use completed history, accepted corrections and the current Main
     await registry.command({ action: 'clear-history', checkout: true, repoId: 'repo' }, 'clear');
     assert.equal((await registry.command({ action: 'overview-source', repoId: 'repo', source })).sourceResult?.status, 'unavailable');
     assert.equal((await registry.command({ action: 'overview', repoId: 'repo' })).overviewState?.status, 'empty');
-  } finally { await overviews.drain(); f.close(); }
+  } finally { f.close(); }
 });
 
 test('legacy source references resolve only while the exact imported message remains', async () => {
@@ -114,6 +272,33 @@ test('Main history imports once, rebuilds after restart and stays separate from 
   } finally { f.close(); }
 });
 
+test('opened Main conversations survive devices and restart without creating a turn', async () => {
+  const f = fixture();
+  try {
+    assert.deepEqual(f.registry.snapshot().openedCheckouts, []);
+    await f.registry.command({ action: 'history', checkout: true, repoId: 'repo' });
+    assert.deepEqual(f.registry.snapshot().openedCheckouts, [], 'background history is not navigation');
+    let updates = 0;
+    f.registry.subscribe(() => updates++);
+    const history = await f.registry.command({ action: 'history', checkout: true, repoId: 'repo', open: true });
+    await f.registry.command({ action: 'history', checkout: true, repoId: 'repo', open: true });
+    assert.equal(updates, 1);
+    assert.deepEqual(history.runs, []);
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.deepEqual(restarted.snapshot().openedCheckouts, ['repo']);
+    assert.deepEqual(restarted.snapshot('other-repository').openedCheckouts, []);
+    assert.equal(f.store.lastCommand(history.checkout!.conversationId), undefined);
+  } finally { f.close(); }
+});
+
+test('existing Main work is discoverable without opening every configured repository', async () => {
+  const f = fixture();
+  try {
+    f.store.accept({ id: uuidv7(), kind: 'code', senderKind: 'human', mode: 'in-place', repoId: 'repo', prompt: 'Saved mobile work', stream: true });
+    assert.deepEqual(f.registry.snapshot().openedCheckouts, ['repo']);
+  } finally { f.close(); }
+});
+
 test('review continuation cannot move to a repointed repository after admission or restart', async () => {
   const f = fixture();
   try {
@@ -128,6 +313,9 @@ test('review continuation cannot move to a repointed repository after admission 
     assert.throws(() => changed.continuation(continueCommand), /workspace changed/);
     await assert.rejects(changed.prepare(continuation), /workspace changed/);
     assert.equal((await f.registry.prepare(continuation)).path, f.repo);
+    f.store.accept(continuation);
+    const history = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.equal(history.runs?.find((run) => run.requestId === request.id)?.reviewedContinuationId, continuation.id);
   } finally { f.close(); }
 });
 
@@ -399,6 +587,32 @@ test('each worktree keeps its own block of ports, and its turns and setup comman
 });
 
 
+test('setup pushes running and settled snapshots on success and failure', async () => {
+  const f = fixture();
+  try {
+    for (const failed of [false, true]) {
+      f.store.set('repo-settings', 'repo', { copy: [], setup: failed ? 'echo fixture-setup-failed >&2; exit 1' : 'echo ready > setup-result' });
+      const workerId = uuidv7();
+      const updates: Array<{ revision: number; setup?: string; error?: string }> = [];
+      const unsubscribe = f.registry.subscribe(() => {
+        const snapshot = f.registry.snapshot();
+        const worker = snapshot.workers.find(w => w.workerId === workerId);
+        if (worker) updates.push({ revision: snapshot.scope!.revision, setup: worker.setup, error: worker.error });
+      });
+      try {
+        await f.registry.create('repo', workerId);
+        await f.registry.prepare({ id: uuidv7(), repoId: 'repo', workerId, prompt: 'work' });
+        const running = updates.find(update => update.setup === 'running');
+        assert.ok(running, 'subscribers see setup start without another request');
+        const settled = updates.at(-1)!;
+        assert.equal(settled.setup, failed ? 'failed' : undefined);
+        assert.ok(settled.revision > running.revision, 'the final push supersedes the running state');
+        if (failed) assert.match(settled.error!, /fixture-setup-failed/);
+      } finally { unsubscribe(); }
+    }
+  } finally { f.close(); }
+});
+
 test('repository verification defers copying and setup across restarts until execution', async () => {
   const f = fixture();
   try {
@@ -495,5 +709,195 @@ test('failed archive keeps the worktree and a restart never replays a running ar
     assert.match(restarted.requestLifecycle(interrupted).message, /restarted/);
     await restarted.processLifecycle();
     assert.equal(restarted.list()[0]?.state, 'ready');
+  } finally { f.close(); }
+});
+
+test('a long follow-up queue cannot hide the active turn and its pending approval', async () => {
+  const f = fixture();
+  try {
+    const first = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const, repoId: 'repo', prompt: 'Active work', stream: true };
+    f.store.accept(first);
+    f.store.append(first.id, { type: 'approval_request', id: 'approval', toolName: 'Fixture approval', toolInput: {} });
+    for (let index = 0; index < 15; index++) f.store.accept({ ...first, id: uuidv7(), prompt: `Follow-up ${index}`, afterRequestId: first.id });
+    const history = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.equal(history.runs?.length, 16);
+    assert.equal(history.runs?.[0]?.requestId, first.id);
+    assert.ok(history.runs?.[0]?.frames.some((frame) => frame.type === 'approval_request'));
+    assert.ok(history.nextBefore);
+    const older = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true, before: history.nextBefore });
+    assert.equal(older.runs?.length, 6, 'older pagination retains its existing boundary');
+  } finally { f.close(); }
+});
+
+test('steering history retains acknowledgement boundaries across later output and retries', async () => {
+  const f = fixture();
+  try {
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
+      repoId: 'repo', prompt: 'Start', stream: true };
+    f.store.accept(request);
+    const before = f.store.append(request.id, { type: 'delta', text: 'Before' });
+    f.registry.recordOverviewSteering(request.id, 'correction', 'Change it');
+    f.store.append(request.id, { type: 'delta', text: 'After' });
+    f.registry.recordOverviewSteering(request.id, 'correction', 'Change it');
+    const queued = { ...request, id: uuidv7(), prompt: 'Queued correction' };
+    f.store.accept(queued);
+    const boundary = f.store.status(request.id).maxSeq;
+    f.registry.recordQueuedSteering(request.id, queued.id);
+    f.store.append(request.id, { type: 'done', text: 'Finished' });
+    f.registry.recordQueuedSteering(request.id, queued.id);
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
+    const history = await restored.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.deepEqual(history.runs?.find(run => run.requestId === request.id)?.steering, [
+      { id: 'correction', prompt: 'Change it', afterSeq: before.seq },
+      { id: queued.id, prompt: 'Queued correction', afterSeq: boundary },
+    ]);
+  } finally { f.close(); }
+});
+
+test('message images survive history and steering without embedding bytes in history or crossing scope', async () => {
+  const f = fixture();
+  try {
+    const image = { name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
+      repoId: 'repo', prompt: 'Please look at the attached images.', images: [image], imageOnly: true, stream: true };
+    f.store.accept(request);
+    f.store.append(request.id, { type: 'done', requestId: request.id, text: 'Seen.' });
+    const correction = uuidv7();
+    f.registry.recordOverviewSteering(request.id, correction, request.prompt, [image], true);
+    const scope = { repoId: 'repo', checkout: true };
+    const history = await f.registry.command({ action: 'history', ...scope });
+    assert.equal(history.runs?.[0]?.imageCount, 1);
+    assert.deepEqual(history.runs?.[0]?.imageNames, ['Screenshot.png']);
+    assert.deepEqual(history.runs?.[0]?.steering?.[0]?.imageNames, ['Screenshot.png']);
+    assert.equal(history.runs?.[0]?.imageOnly, true);
+    assert.equal(history.runs?.[0]?.steering?.[0]?.imageCount, 1);
+    assert.ok(!JSON.stringify(history).includes(image.dataBase64));
+    for (const steeringId of [undefined, correction]) {
+      const result = await f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0, steeringId });
+      assert.equal(result.messageImage, 'data:image/png;base64,cGljdHVyZQ==');
+    }
+    await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 1 }), /unavailable/);
+    await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0, workerId: uuidv7() }), /unavailable/);
+    await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0, steeringId: uuidv7() }), /unavailable/);
+    await f.registry.command({ action: 'clear-history', ...scope });
+    await assert.rejects(f.registry.command({ action: 'message-image', ...scope, requestId: request.id, imageIndex: 0 }), /cleared/);
+  } finally { f.close(); }
+});
+
+test('delivery lookup distinguishes missing messages from durable receipts and validates conversation scope', async () => {
+  const f = fixture();
+  try {
+    const id = uuidv7(), scope = { action: 'delivery-status' as const, repoId: 'repo', checkout: true, requestId: id };
+    assert.deepEqual((await f.registry.command(scope)).delivery, { requestId: id, state: 'missing', revision: '0' });
+    f.store.accept({ id, kind: 'code', senderKind: 'human', repoId: 'repo', mode: 'in-place', prompt: 'Work', stream: true, queue: true });
+    assert.equal((await f.registry.command(scope)).delivery?.state, 'accepted');
+    f.store.append(id, { type: 'done', text: 'Finished' });
+    await f.registry.command({ action: 'clear-history', repoId: 'repo', checkout: true }, 'new-revision');
+    assert.equal((await f.registry.command(scope)).delivery?.state, 'accepted');
+    const other = uuidv7();
+    f.store.accept({ id: other, kind: 'code', senderKind: 'human', repoId: 'other', mode: 'in-place', prompt: 'Private', stream: true });
+    await assert.rejects(f.registry.command({ ...scope, requestId: other }), /another conversation/);
+    const unknown = uuidv7(); f.store.append(unknown, { type: 'done', text: 'Legacy result' });
+    assert.equal((await f.registry.command({ ...scope, requestId: unknown })).delivery?.state, 'unavailable');
+  } finally { f.close(); }
+});
+
+test('delivery digest identifies the exact parsed request including attachment bytes', async () => {
+  const f = fixture();
+  try {
+    const input = { prompt: 'Read this', mode: 'in-place', repoId: 'repo', kind: 'code', id: uuidv7(), queue: true, stream: true,
+      files: [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'JVBERg==' }],
+      images: [{ mediaType: 'image/png', dataBase64: 'aW1hZ2U=' }] };
+    const request = CodeRequestSchema.parse(input);
+    f.store.accept(request);
+    const receipt = (await f.registry.command({ action: 'delivery-status', repoId: 'repo', checkout: true, requestId: request.id })).delivery!;
+    const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(value))).digest('hex');
+    assert.equal(receipt.requestDigest, digest(input), 'schema parsing normalizes key order and sender defaults');
+    assert.notEqual(receipt.requestDigest, digest({ ...input, prompt: 'Different work' }));
+    assert.notEqual(receipt.requestDigest, digest({ ...input, files: [{ ...input.files[0], dataBase64: 'b3RoZXI=' }] }));
+    assert.notEqual(receipt.requestDigest, digest({ ...input, images: [{ ...input.images[0], dataBase64: 'b3RoZXI=' }] }));
+  } finally { f.close(); }
+});
+
+test('agent creation receipts reuse one worktree and publish normal workspace changes', async () => {
+  const f = fixture();
+  let changes = 0;
+  const unsubscribe = f.registry.subscribe(() => changes++);
+  try {
+    const request = { action: 'create' as const, repoId: 'repo', workerId: uuidv7() };
+    assert.equal(f.registry.requestCreation(request).state, 'creating');
+    assert.equal(f.registry.requestCreation(request).state, 'creating');
+    assert.throws(() => f.registry.requestCreation({ ...request, title: 'Changed' }), /original input/);
+    for (let i = 0; i < 400 && f.registry.creations()[0]?.state === 'creating'; i++)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(f.registry.requestCreation(request).state, 'ready');
+    assert.equal(f.registry.list().length, 1);
+    assert.equal(f.registry.list()[0]?.title, 'Worktree 1');
+    assert.ok(changes > 0);
+    assert.equal(f.registry.agentConversations()[0]?.started, false);
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restarted.requestCreation(request).state, 'ready');
+    assert.throws(() => restarted.requestCreation({ ...request, repoId: 'unconfigured' }), /repository/i);
+    const interrupted = { ...request, workerId: uuidv7(), state: 'creating' };
+    f.store.set('agent-worktree-creations', interrupted.workerId, interrupted);
+    const recovered = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(recovered.requestCreation(interrupted).state, 'failed');
+    assert.equal(f.registry.list().length, 1, 'restart never repeats uncertain setup');
+  } finally { unsubscribe(); f.close(); }
+});
+
+test('replies resolve exact saved text and images, preserve IDs, and reject changed or cleared scope', async () => {
+  const f = fixture();
+  try {
+    const image = { name: 'Original.png', mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' };
+    const original = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const,
+      repoId: 'repo', mode: 'in-place' as const, prompt: 'Explain the screenshot', images: [image], stream: true };
+    f.store.accept(original);
+    f.store.append(original.id, { type: 'delta', text: 'Before the correction.' });
+    const steeringId = uuidv7();
+    f.registry.recordOverviewSteering(original.id, steeringId, 'The correction', [image]);
+    f.store.append(original.id, { type: 'done', text: 'Final answer.' });
+    const scope = { repoId: 'repo', checkout: true };
+    for (const [messageId, expected, imageCount] of [
+      [`${original.id}:user`, original.prompt, 1], [`${steeringId}:user`, 'The correction', 1],
+      [`${original.id}:reply`, 'Final answer.', 0], [`${original.id}:before:${steeringId}`, 'Before the correction.', 0],
+    ] as const) {
+      const result = (await f.registry.command({ action: 'message-source', ...scope, messageId })).sourceResult!;
+      assert.equal(result.status, 'available');
+      if (result.status !== 'available') throw new Error('Missing source');
+      const reply = CodeRequestSchema.parse({ ...original, id: uuidv7(), images: undefined, prompt: 'Explain this', replyTo: result.source });
+      const context = f.registry.replyContext(reply);
+      assert.ok(context.text.includes(expected));
+      assert.deepEqual(context.images, imageCount ? [image] : []);
+      assert.throws(() => f.registry.replyContext({ ...reply, replyTo: { ...result.source, revision: 'f'.repeat(64) } }), /changed/);
+      assert.throws(() => f.registry.replyContext({ ...reply, replyTo: { ...result.source, conversationId: 'another' } }), /no longer available/);
+      assert.throws(() => f.registry.replyContext({ ...reply, workerId: uuidv7() }), /not registered/);
+      f.store.accept(reply);
+      f.store.append(reply.id, { type: 'done', text: 'Explained.' });
+      const runs = (await f.registry.command({ action: 'history', ...scope })).runs!;
+      assert.deepEqual(runs.find(run => run.requestId === reply.id)?.replyTo, result.source);
+    }
+    const source = (await f.registry.command({ action: 'message-source', ...scope, messageId: `${original.id}:user` })).sourceResult!;
+    assert.equal(source.status, 'available');
+    await f.registry.command({ action: 'clear-history', ...scope });
+    if (source.status === 'available') assert.throws(() => f.registry.replyContext({ ...original, replyTo: source.source }), /no longer available/);
+    assert.equal((await f.registry.command({ action: 'message-source', ...scope, messageId: `${original.id}:user` })).sourceResult?.status, 'unavailable');
+  } finally { f.close(); }
+});
+
+
+test('replying to interrupted assistant output references the displayed text rather than the terminal error', async () => {
+  const f = fixture();
+  try {
+    const original = titleTurn(f);
+    f.store.append(original.id, { type: 'delta', text: 'The investigation found an invalid path.' });
+    f.store.append(original.id, { type: 'error', message: 'Provider disconnected' });
+    const result = (await f.registry.command({ action: 'message-source', repoId: 'repo', checkout: true,
+      messageId: `${original.id}:reply` })).sourceResult!;
+    assert.equal(result.status, 'available');
+    if (result.status !== 'available') throw new Error('Missing source');
+    assert.equal(result.text, 'The investigation found an invalid path.');
+    assert.ok(f.registry.replyContext({ ...original, replyTo: result.source }).text.includes(result.text));
+    assert.ok(!f.registry.replyContext({ ...original, replyTo: result.source }).text.includes('Provider disconnected'));
   } finally { f.close(); }
 });

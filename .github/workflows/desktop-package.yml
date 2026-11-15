@@ -1,0 +1,57 @@
+name: Desktop package acceptance
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    # Never execute fork PR code on the local build machine.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [mac-mini, windows-latest]
+    runs-on: ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted","macOS","ARM64","lucidity-mac-mini"]') || matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
+      - run: pnpm --filter @lucidity/shared build
+      - run: pnpm --filter @lucidity/desktop check-types
+      - run: pnpm --filter @lucidity/desktop test
+      - run: pnpm --filter @lucidity/desktop package
+      - name: Launch the packaged app in an isolated profile
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            binary=$(find apps/desktop/release -path '*/Lucidity Code.app/Contents/MacOS/Electron' -type f -print -quit)
+          else
+            binary=$(find apps/desktop/release -name 'Lucidity Code.exe' -type f -print -quit)
+          fi
+          node apps/desktop/scripts/smoke.mjs "$binary" .context/desktop-acceptance
+      - name: Verify OS credential encryption
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            python3 .github/scripts/with-test-keychain.py pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+          else
+            pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            apps/desktop/release/**/artifact.json
+            .context/desktop-acceptance/
+          include-hidden-files: true
+          retention-days: 14

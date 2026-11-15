@@ -8,6 +8,7 @@ import { useLucid } from '@/hooks/useLucidAsk';
 import { useWorktreesState } from '@/hooks/useWorktreesContext';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
+import { useTranscriptSheetStore } from '@/stores/transcriptSheetStore';
 import { API_URL } from '@/stores/envStore';
 import { canEditSheetTask } from '@/lib/taskSheet';
 import { startTaskHandoff, type TaskHandoffTarget } from '@/lib/taskHandoff';
@@ -78,8 +79,10 @@ export function TaskHandoffScreen({ taskId }: { taskId: string }) {
         setError('Lucid could not start. Check the computer connection and try again.');
         return;
       }
-      if (result.kind === 'lucid') router.replace('/ask-lucid');
-      else router.dismissTo({
+      if (result.kind === 'lucid') {
+        if (router.canGoBack()) router.back();
+        useTranscriptSheetStore.getState().show();
+      } else router.dismissTo({
         pathname: '/(tabs)/(code)',
         params: { worker: result.workerId },
       });

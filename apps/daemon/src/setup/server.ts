@@ -147,6 +147,8 @@ export interface SetupOptions {
   fetch?: typeof globalThis.fetch;
   providers?: typeof checkSetupProviders;
   clients?: ReturnType<typeof createClientSetup>;
+  /** Supplied by the packaged bootstrap, never by a browser request. */
+  background?: { install: () => Promise<void> };
   onFinish?: (start: boolean) => void;
 }
 export async function createSetupServer(options: SetupOptions = {}) {
@@ -199,8 +201,9 @@ export async function createSetupServer(options: SetupOptions = {}) {
       );
     return value;
   };
-  const publicState = () =>
-    pending
+  const publicState = () => ({
+    background: !!options.background,
+    ...(pending
       ? {
           name: pending.name,
           code: pending.code,
@@ -211,7 +214,8 @@ export async function createSetupServer(options: SetupOptions = {}) {
             '/connect-computer#code=' +
             pending.code,
         }
-      : {};
+      : {}),
+  });
   const removePending = () => {
     if (existsSync(pendingPath)) unlinkSync(pendingPath);
     pending = undefined;
@@ -289,6 +293,20 @@ export async function createSetupServer(options: SetupOptions = {}) {
         return send(res, 409, { error: 'A setup step is already running.' });
       mutation = true;
       try {
+        if (req.url === '/api/start-background') {
+          z.object({}).strict().parse(input);
+          if (!options.background) throw new Error('This setup does not include a background installer.');
+          if (!existsSync(configPath)) throw new Error('Finish connecting your account first.');
+          await options.background.install();
+          finished = true;
+          send(res, 200, { ok: true });
+          setTimeout(() => {
+            server.close();
+            // The OS service owns the daemon. Never also start a foreground copy.
+            options.onFinish?.(false);
+          }, 500);
+          return;
+        }
         if (req.url === '/api/configure-clients') {
           if (!existsSync(configPath))
             throw new Error('Finish connecting your account first.');
@@ -399,6 +417,11 @@ export async function createSetupServer(options: SetupOptions = {}) {
               }));
             }
           }
+          if (options.background) {
+            // Pairing is durable even if registration fails or setup is closed.
+            // Leave the server open for the explicit background-start step.
+            return send(res, 200, { ok: true, clients: clientResults, backgroundPending: true });
+          }
           finished = true;
           send(res, 200, { ok: true, clients: clientResults });
           setTimeout(() => {
@@ -458,9 +481,9 @@ export async function createSetupServer(options: SetupOptions = {}) {
   return { server, url: origin + '/#session=' + token, token, origin };
 }
 
-export async function runSetup(): Promise<boolean> {
+export async function runSetup(options: Pick<SetupOptions, 'background'> = {}): Promise<boolean> {
   return new Promise<boolean>((resolve, reject) => {
-    void createSetupServer({ onFinish: resolve }).then(({ url }) => {
+    void createSetupServer({ ...options, onFinish: resolve }).then(({ url }) => {
       console.error('Open this private setup link on this computer:\n' + url);
       const command =
         process.platform === 'darwin'

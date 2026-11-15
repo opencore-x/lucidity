@@ -16,6 +16,7 @@ import {
   type RpcMessage,
 } from './codexRpc.js';
 import { LiveTurns, abortError } from './liveTurns.js';
+import { inheritsCodingIntegrations } from './integrations.js';
 import {
   CodexSessions,
   codexBindingFingerprint,
@@ -61,18 +62,18 @@ function userInput(
   ];
 }
 
-/** Override inherited tool integrations before starting any thread. */
+/** Keep coding integrations; isolate companion and scoped runs. */
 export function codexRunConfig(
   input: ExecutorRunInput,
   inherited: Record<string, unknown>,
 ): NonNullable<ThreadStartParams['config']> {
+  const inheritIntegrations = inheritsCodingIntegrations(input);
   const config: NonNullable<ThreadStartParams['config']> = {
     'features.shell_tool': !!input.permissionMode && !input.noTools,
-    'features.apps': false,
+    ...(!inheritIntegrations ? { 'features.apps': false, 'features.plugins': false } : {}),
     'features.multi_agent': false,
     'features.multi_agent_v2': false,
-    // Keep inherited integrations outside Lucidity's permission surface disabled.
-    'features.plugins': false,
+    // These native capabilities still need their own Lucidity interaction support.
     'features.browser_use': false,
     'features.browser_use_external': false,
     'features.browser_use_full_cdp_access': false,
@@ -91,7 +92,7 @@ export function codexRunConfig(
     model_provider: 'openai',
   };
   // config/read expands optional fields to null; those cannot round-trip to TOML.
-  // Disable inherited entries with their transport only, without copying defaults.
+  // Preserve coding server policy and transport, omitting absent optional fields.
   const serversConfig: Record<
     string,
     {
@@ -103,8 +104,9 @@ export function codexRunConfig(
   for (const [name, raw] of Object.entries(
     (inherited.mcp_servers ?? {}) as Record<string, Record<string, unknown>>,
   )) {
-    serversConfig[name] =
-      typeof raw.url === 'string'
+    serversConfig[name] = inheritIntegrations
+      ? JSON.parse(JSON.stringify(raw, (_key, value) => value ?? undefined))
+      : typeof raw.url === 'string'
         ? { url: raw.url, enabled: false }
         : {
             command:
@@ -117,12 +119,14 @@ export function codexRunConfig(
     config.web_search = input.readTools.includes('WebSearch')
       ? 'live'
       : 'disabled';
-  config.plugins = Object.fromEntries(
-    Object.keys((inherited.plugins ?? {}) as object).map((name) => [
-      name,
-      { enabled: false },
-    ]),
-  );
+  if (!inheritIntegrations) {
+    config.plugins = Object.fromEntries(
+      Object.keys((inherited.plugins ?? {}) as object).map((name) => [
+        name,
+        { enabled: false },
+      ]),
+    );
+  }
   if (input.noTools) config.web_search = 'disabled';
   if (input.isolateContext) {
     if (input.resume || input.permissionMode || input.readTools?.length || input.allowedTools?.length || (!input.noTools && !input.mcp))
@@ -233,8 +237,8 @@ export class CodexExecutor implements AgentExecutor {
       await rpc.close();
     }
   }
-  steer(requestId: string, text: string) {
-    return this.turns.steer(requestId, text);
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
+    return this.turns.steer(requestId, text, images);
   }
   async interrupt(requestId: string) {
     return this.turns.interrupt(requestId);
@@ -292,6 +296,47 @@ export class CodexExecutor implements AgentExecutor {
     } finally {
       await rpc.close();
     }
+  }
+
+  async mcpStatus(input: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'> = {}): Promise<import('@lucidity/shared').AgentMcpServer[]> {
+    const rpc = this.connect(input.cwd);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          await initializeCodex(rpc);
+          const inherited = await rpc.request<{ config: Record<string, unknown> }>('config/read', { includeLayers: false, cwd: input.cwd });
+          // An ephemeral thread loads the same integrations without sending a prompt or changing the user's session.
+          const { thread } = await rpc.request<{ thread: { id: string } }>('thread/start', {
+            ephemeral: true, cwd: input.cwd, approvalPolicy: 'never', sandbox: 'read-only',
+            config: codexRunConfig({ ...input, userPrompt: '' }, inherited.config),
+          });
+          const servers: import('@lucidity/shared').AgentMcpServer[] = [];
+          let cursor: string | null = null;
+          const seen = new Set<string>();
+          do {
+            const page: { data: Array<{ name: string; runtimeStatus?: string | null; tools?: Record<string, unknown>; toolsError?: string | null; authStatus?: string }>; nextCursor: string | null } =
+              await rpc.request('mcpServerStatus/list', { threadId: thread.id, detail: 'toolsAndAuthOnly', cursor, limit: 100 });
+            for (const server of page.data) {
+              const status = server.runtimeStatus;
+              servers.push({ name: server.name.slice(0, 200),
+                status: status === 'connected' ? 'connected'
+                  : status === 'authenticationRequired' || server.authStatus === 'notLoggedIn' ? 'needs-auth'
+                  : status === 'disabled' ? 'disabled'
+                  : status === 'failed' || status === 'cancelled' || server.toolsError ? 'failed'
+                  : status === 'starting' || status === 'notStarted' ? 'pending' : 'unknown',
+                ...(server.tools && !server.toolsError ? { toolCount: Object.keys(server.tools).length } : {}),
+              });
+            }
+            cursor = page.nextCursor;
+            if (cursor && (seen.has(cursor) || servers.length >= 1000)) throw new Error('MCP discovery returned too many results.');
+            if (cursor) seen.add(cursor);
+          } while (cursor);
+          return servers;
+        })(),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('MCP discovery timed out.')), 20_000); }),
+      ]);
+    } finally { clearTimeout(timer); await rpc.close(); }
   }
 
   async commands(
@@ -401,7 +446,7 @@ export class CodexExecutor implements AgentExecutor {
     let thread: CodexThread | undefined;
     let fingerprint = '';
     let reusable = false;
-    const owner = this.turns.open(input, async (text) => {
+    const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
           'Wait for the command to finish before sending a message.',
@@ -411,7 +456,7 @@ export class CodexExecutor implements AgentExecutor {
       const params: TurnSteerParams = {
         threadId,
         expectedTurnId: turnId,
-        input: userInput({ userPrompt: text }),
+        input: userInput({ userPrompt: text, images }),
       };
       await rpc.request('turn/steer', params);
     });
@@ -549,6 +594,15 @@ export class CodexExecutor implements AgentExecutor {
         sessionId: threadId, durationMs: Math.round(performance.now() - setupStarted), requestId: input.requestId,
       });
       input.onRecovery?.({ sessionId: threadId });
+      const retained = pooled?.fingerprint === fingerprint;
+      // A retained thread object predates this turn and may no longer describe its settings.
+      const reportedModel = retained ? null : thread.model ?? null;
+      const reportedEffort = retained || input.effort ? null : thread.reasoningEffort ?? null;
+      input.onExecutionSettings?.({ stage: 'runtime-confirmed', sessionId: threadId,
+        evidence: retained ? 'retained-connection-no-new-settings-response' : 'thread-start-or-resume-response',
+        settings: { provider: 'codex', model: reportedModel, effort: reportedEffort,
+          provenance: { provider: 'provider-response', model: reportedModel ? 'provider-response' : 'not-reported',
+            effort: input.effort ? 'turn-override-not-echoed' : reportedEffort ? 'provider-response' : 'not-reported' } } });
       const sessionId =
         isEmptySession(input.resume) &&
         command &&
@@ -713,6 +767,8 @@ export class CodexExecutor implements AgentExecutor {
                         : item.type === 'dynamicToolCall'
                           ? (item.tool ?? 'Dynamic tool')
                           : undefined;
+          if (item.type === 'contextCompaction')
+            yield { type: 'compaction', phase: event.method === 'item/started' ? 'start' : 'end' };
           if (name)
             yield {
               type: 'tool_call',

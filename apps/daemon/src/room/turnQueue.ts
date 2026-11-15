@@ -42,7 +42,7 @@ export class DurableTurnQueue {
       admission?: WorkAdmission;
       sendRaw: (frame: unknown) => void;
       execute: (request: Request) => Promise<void>;
-      steer?: (targetId: string, prompt: string) => Promise<void>;
+      steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
     },
   ) {
     this.unsubscribeResume = deps.admission?.onResume(() => this.wake());
@@ -175,8 +175,12 @@ export class DurableTurnQueue {
         this.deps.sendRaw(frame);
       return;
     }
-    if (this.deps.logs.read(request.id).exists)
-      throw new Error('This request was already submitted.');
+    if (this.deps.logs.read(request.id).exists) {
+      if (!this.deps.logs.runtime.command(request.id)) throw new Error('This request was already submitted.');
+      const receipt = this.deps.logs.runtime.accept(request);
+      for (const frame of receipt.frames) this.deps.sendRaw(frame);
+      return;
+    }
     if (
       [...this.entries.values()].filter((e) => this.owns(e.request.id))
         .length >= 100
@@ -315,6 +319,23 @@ export class DurableTurnQueue {
       }
     });
   }
+  pendingAfter(id: string): number | undefined {
+    const current = this.entries.get(id);
+    if (!current) return undefined;
+    return [...this.entries.values()].filter(entry => entry.request.id !== id &&
+      entry.state === 'queued' && turnLane(entry.request) === turnLane(current.request)).length;
+  }
+  draft(id: string, includeFiles = false) {
+    const entry = this.entries.get(id);
+    if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))
+      throw new Error('This message has already started or left the queue.');
+    if (entry.request.kind === 'code' && entry.request.replyTo)
+      throw new Error('This reply keeps a reference to an earlier message. Cancel it and reply again to edit it.');
+    if (entry.request.kind === 'code' && (entry.request.videos?.length || (!includeFiles && entry.request.files?.length) || entry.request.uploadedFiles?.length))
+      throw new Error('Edit this message on mobile to keep its video or document attachments.');
+    return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: entry.request.images,
+      ...(entry.request.kind === 'code' && entry.request.files?.length ? { files: entry.request.files } : {}) };
+  }
   async control(
     id: string,
     action: 'cancel' | 'steer',
@@ -330,8 +351,10 @@ export class DurableTurnQueue {
     if (entry.state !== 'queued' && entry.state !== 'held')
       throw new Error('This message has already started or left the queue.');
     if (action === 'steer') {
+      if (entry.request.kind === 'code' && entry.request.replyTo)
+        throw new Error('Replies to earlier messages must run as a separate turn.');
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');
-      if (entry.request.images?.length || (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length)))
+      if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length || entry.request.uploadedFiles?.length))
         throw new Error('Attachments must run as a separate turn.');
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');
@@ -347,7 +370,7 @@ export class DurableTurnQueue {
         );
       this.save({ ...entry, state: 'steering' });
       try {
-        await this.deps.steer(activeId, entry.request.prompt);
+        await this.deps.steer(activeId, entry.request.prompt, entry.request.images);
       } catch (error) {
         this.save(entry);
         this.wake();

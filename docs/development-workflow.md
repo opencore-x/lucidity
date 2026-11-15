@@ -7,19 +7,22 @@ merge `origin/dev` before opening a new PR; do not reset or rewrite someone else
 work. Review every commit, retain focused commits and use real merges or rebase
 merges, never squash. An authorized feature merge goes into `dev`, not `main`.
 
-## Feature checks and release batches
+## Local feature checks and release batches
 
-- Feature PRs into `dev` run affected-package lint, types and unit checks. Mobile
-  sync integration and API PostgreSQL tests are deferred to promotion. Other
-  packages retain their existing test scripts; further splitting is tracked in
-  task #549. Documentation-only PRs still receive the aggregate check.
+- PRs into `dev` and pushes to `dev` run no automatic CI. Run relevant lint,
+  types, tests and UI checks locally before merging, and record the results in
+  the PR. The CI and native workflows remain manually runnable for diagnostics.
+  This defers clean-runner and cross-platform feedback until promotion, so `dev`
+  can contain regressions that block a release batch. CI cannot guarantee that
+  every issue is caught; review and native UI checks still matter.
 - The `Prerelease` workflow runs on PRs targeting `main`. It has no path filter
   that could leave a required aggregate waiting forever. Draft candidates cannot
   receive approval. Mark a small, frozen batch ready to run the expensive checks.
 - The tested source is GitHub's candidate merge with the current `main` base.
   The workflow selects API packaging, PowerSync, mobile sync pilot, watch and
-  Code keyboard jobs as applicable. Shared/tooling changes and missing diffs
-  select everything. Any mobile change, including JS-only OTA changes, selects
+  Code keyboard and desktop packaging jobs as applicable. Desktop acceptance
+  builds and launches packages on macOS and Windows. Shared/tooling changes and
+  missing diffs select everything. Any mobile change, including JS-only OTA changes, selects
   the keyboard matrix. The full package checks run with PostgreSQL where needed.
 - The `Prerelease approval` aggregate requires every applicable job to succeed.
   A skipped, failed, cancelled or missing required job cannot produce a receipt.
@@ -34,6 +37,53 @@ release branch for the frozen batch and target `main`. New head commits, a chang
 base or a release-version/config change require a new candidate run. Never
 substitute old feature-PR results. Retarget any pre-existing feature PRs from
 `main` to `dev` and confirm their diff before merging.
+
+## Mac builds: local Mac mini only
+
+GitHub-hosted macOS runners are prohibited. All Mac jobs (desktop packaging,
+watch, keyboard, sync pilots/full app, npm speech packaging and install checks)
+target `[self-hosted, macOS, ARM64, lucidity-mac-mini]`. Linux and Windows jobs
+retain their existing runners. There is no hosted Mac fallback or runner-choice
+input. `.github/runner-policy.test.mjs` checks for hosted Mac labels in workflows.
+
+The labels describe the required local runner, not proof it has been installed.
+Registering a runner is a separate setup operation. Until a matching runner is
+online, Mac jobs wait and cannot satisfy the release gate. Use a dedicated build
+account and checkout on the Mac mini; do not attach an unattended runner to the
+interactive development account with its personal credentials. Reusable Mac
+jobs reject fork PRs. Review same-repository code before sending it to the runner.
+GitHub documents [self-hosted runner routing and queueing](https://docs.github.com/en/actions/reference/runners/self-hosted-runners).
+
+For local diagnostics, run the existing recipes on the Mac mini:
+
+- Desktop: `pnpm --filter @lucidity/shared build`, then
+  `pnpm --filter @lucidity/desktop check-types`, `test` and `package`.
+  `.github/workflows/desktop-package.yml` also contains the packaged-launch and
+  OS credential-encryption checks.
+- Watch: `swift test --package-path apps/mobile/watch` and
+  `swift test --package-path apps/mobile/modules/quick-capture`, followed by the
+  watch simulator typecheck in `.github/workflows/watch-capture.yml`.
+- iOS keyboard, sync pilot and full app: use their workflow build/simulator
+  commands in a disposable checkout; they generate native projects and fixtures.
+- npm: follow [the local package recipe](../npm/README.md#building-a-release),
+  including the Apple Silicon speech helper for publication.
+
+These commands do not publish or replace exact-candidate prerelease evidence.
+For interactive macOS testing, close the existing desktop normally so it saves
+drafts, then launch the built bundle through LaunchServices:
+`open -a "apps/desktop/release/<release-id>/Lucidity Code.app"`.
+Do not leave the user's desktop running as a detached child of the coding daemon.
+On 12 November, the same minimal Electron window produced about 10–12 frame
+callbacks/second when directly spawned from the agent, versus 100 when opened
+through LaunchServices on the Mac mini's 100 Hz display. The packaged workbench
+also reached 100 after relaunching this way. Disabling blur, transparency or the
+graphics backend did not resolve the directly spawned case. Direct launch smoke
+tests still check functionality, but do not establish interactive frame pacing.
+
+Keep required checks and receipts intact; offline runners or exhausted Actions
+credits must block promotion rather than turn required Mac checks into skips.
+Existing remote branches keep their old workflows until this change reaches
+those refs. Do not dispatch or rerun an older revision with hosted Mac labels.
 
 ## Promotion commands for humans and AI agents
 
@@ -67,7 +117,8 @@ enough. Manual prerelease dispatches on other branches fail.
 ## Release enforcement and current infrastructure limits
 
 Configure GitHub branch protection for `main` to require **Prerelease approval**
-and an up-to-date base. Require **Feature checks** for `dev`. On 30 October 2026,
+and an up-to-date base. Do not require the removed automatic **Feature checks**
+on `dev`; feature validation is local. On 30 October 2026,
 the private organization repository's branch-protection/ruleset APIs returned
 403 because the current plan does not support them. GitHub Team/Enterprise or
 equivalent server-side enforcement is still needed. No plan purchase is implied.
@@ -80,9 +131,8 @@ checks as repository-enforced protection.
 
 GitHub Actions billing was also blocked on 30 October. Billing failures, queued
 jobs and skipped dependents are not passing prerelease evidence. Do not bypass
-the gate for a release. Feature changes may be reviewed with documented local
-checks while infrastructure is repaired; main promotion and release wait for the
-new candidate's actual passing receipt.
+the gate for a release. Feature changes use documented local checks; main
+promotion and release wait for the new candidate's actual passing receipt.
 
 ## API, native mobile and OTA releases
 
@@ -140,3 +190,54 @@ Future optimization: compatible native-client caching, more focused unit scripts
 for other packages, redundant dependency installation and build setup, and API
 suite overlap between package CI and archive validation. Retain deployment
 verification and exact-source provenance when reducing work.
+
+## Daemon development refresh and installation retention
+
+Use `pnpm daemon:reload` (maintained `scripts/refresh-daemon.mjs`) for an installed
+macOS development daemon. It builds and packs the checkout, validates the archive
+and published dependency lock through the existing runtime installer, selects a
+content-addressed installation, drains work through the authenticated local
+admission gate, verifies process/local/relay readiness, and then cleans obsolete
+installations. Repeating an identical archive reuses its verified installation.
+Do not create new `.context` activation scripts or use build + `launchctl
+kickstart`: the service executes its installed package, not the checkout build.
+
+When running from an active coding turn, use `--prepare-only` to avoid waiting for
+your own turn to drain. Run `--activate` from an independent terminal after work
+finishes. A legacy loaded daemon without the admission contract is never stopped
+by this command: preparation is retained, and the first activation requires
+finishing work and stopping its standalone service before `--activate`. Subsequent
+refreshes use the drain contract. No user database or configuration is migrated.
+
+Other supported operations:
+
+- `pnpm daemon:reload --inventory`: dry-run eligible and retained installations.
+- `pnpm daemon:reload --cleanup`: the same guarded retention used after activation.
+- `pnpm daemon:reload --archive /absolute/package.tgz --prepare-only`: inspect and
+  prepare an existing locally built archive without rebuilding it.
+- `--reference-file FILE` adds a nonstandard CLI/MCP configuration to reference
+  discovery; `--protect SLOT` retains an extra installation during inventory or
+  cleanup. Standard Lucidity, Claude, Codex, Cursor, desktop Claude and PATH CLI
+  configuration, service definitions, loaded services and native child processes
+  are inspected automatically.
+- `--adopt-rollback-receipt FILE` with cleanup imports a completed historical
+  readiness receipt whose exact entry matches a validated legacy installation.
+  This records the receipt as historical evidence, not a fresh launch test.
+
+Both `~/.lucidity/installations` and managed updater `runtimes` use one SQLite
+store lease for installation, activation and cleanup. Keep active + one verified
+rollback, plus every configured/running/pending/pinned bootstrap reference.
+Additional references can therefore retain more than two installations. Cleanup
+fails closed if references or ownership cannot be inspected. It rejects escaping
+links and unknown directories; interrupted deletion is journaled and resumed.
+Only marked abandoned staging is eligible. Worktrees, credentials, configuration,
+Notes, conversations and runtime databases are outside the deletion boundary.
+
+Reports live in the store's `.maintenance/cleanup-report.json`; development state
+is in `.maintenance/development.json`. Cleanup errors are visible and do not undo
+a healthy activation. `reclaimedBytes` counts allocated blocks removed, not an
+APFS free-space guarantee. Managed updates retain their pinned supervisor as well
+as journal current/previous/pending runtimes. Production release signing, feeds
+and deployment approval remain unchanged. Automatic Windows deletion currently fails closed pending a native owner ACL
+verifier; preparation and activation remain available. Linux process discovery
+and service behavior require native acceptance checks before release.

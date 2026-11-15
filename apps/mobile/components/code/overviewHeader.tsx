@@ -10,9 +10,9 @@ function OverviewButton({ onPress }: { onPress: () => void }) {
       buttonStyle('plain'),
       frame({ width: 44, height: 44 }),
       glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
-      accessibilityLabel('Conversation overview'),
+      accessibilityLabel('Conversation activity'),
     ]}>
-      <Image systemName="info" size={17} modifiers={[
+      <Image systemName="map" size={17} modifiers={[
         frame({ width: 44, height: 44 }), contentShape(shapes.circle()),
       ]} />
     </Button>

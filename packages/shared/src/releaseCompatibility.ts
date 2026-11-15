@@ -6,19 +6,22 @@ import {
 
 const ProtocolsSchema = z.array(z.number().int().positive().max(1000)).min(1).max(16)
   .refine((values) => new Set(values).size === values.length, 'Duplicate protocol');
-export const MobileReleaseSchema = z.object({
+export const ClientReleaseSchema = z.object({
   // Immutable identity includes native build and OTA revision, not only the display version.
   id: z.string().regex(/^[a-zA-Z0-9._-]{1,120}$/),
   generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  platform: z.enum(['ios', 'android']),
+  platform: z.enum(['ios', 'android', 'macos', 'windows']),
   appVersion: DaemonVersionSchema,
   protocols: ProtocolsSchema,
   minimumDaemon: DaemonVersionSchema,
   recommendedDaemon: DaemonVersionSchema,
   supported: z.boolean(),
 }).strict().refine((release) => compareDaemonVersions(release.recommendedDaemon, release.minimumDaemon) >= 0,
-{ message: 'Recommended daemon must meet the mobile minimum' });
-export type MobileRelease = z.infer<typeof MobileReleaseSchema>;
+{ message: 'Recommended daemon must meet the client minimum' });
+export type ClientRelease = z.infer<typeof ClientReleaseSchema>;
+/** Retained for existing mobile consumers. */
+export const MobileReleaseSchema = ClientReleaseSchema;
+export type MobileRelease = ClientRelease;
 
 export const CompatibleDaemonSchema = z.object({
   artifact: DaemonReleaseSchema,
@@ -43,20 +46,20 @@ export const ReleaseCatalogSchema = z.object({
   distributionPaused: z.boolean(),
   serverProtocols: ProtocolsSchema,
   rollout: z.object({ percent: z.number().int().min(0).max(100), salt: z.string().min(1).max(100) }).strict(),
-  clients: z.array(MobileReleaseSchema).max(512),
+  clients: z.array(ClientReleaseSchema).max(512),
   daemons: z.array(CompatibleDaemonSchema).min(1).max(128),
 }).strict().superRefine((catalog, ctx) => {
   const invalid = (message: string) => ctx.addIssue({ code: 'custom', message });
   const lifetime = Date.parse(catalog.expiresAt) - Date.parse(catalog.issuedAt);
   if (lifetime <= 0 || lifetime > 30 * 86400_000) invalid('Catalog validity must be between zero and 30 days');
-  if (new Set(catalog.clients.map((release) => release.id)).size !== catalog.clients.length) invalid('Duplicate mobile release ID');
+  if (new Set(catalog.clients.map((release) => release.id)).size !== catalog.clients.length) invalid('Duplicate client release ID');
   if (new Set(catalog.clients.map((release) => `${release.platform}:${release.generation}`)).size !== catalog.clients.length)
-    invalid('Duplicate mobile release generation');
+    invalid('Duplicate client release generation');
   if (new Set(catalog.daemons.map((release) => release.artifact.version)).size !== catalog.daemons.length) invalid('Duplicate daemon version');
   for (const client of catalog.clients.filter((release) => release.supported)) {
     const recommended = catalog.daemons.find((release) => release.artifact.version === client.recommendedDaemon);
     if (!recommended || negotiateComputerProtocol(client.protocols, recommended.clientProtocols) === null)
-      invalid(`Mobile release ${client.id} needs a declared compatible recommendation`);
+      invalid(`Client release ${client.id} needs a declared compatible recommendation`);
   }
 });
 export type ReleaseCatalog = z.infer<typeof ReleaseCatalogSchema>;
@@ -68,9 +71,9 @@ export function assertCatalogEvolution(previous: ReleaseCatalog, next: ReleaseCa
   if (previous.channel !== next.channel) throw new Error('Release channel mismatch');
   for (const old of previous.clients) {
     const current = next.clients.find((client) => client.id === old.id);
-    if (!current) throw new Error('Published mobile releases must be retained or explicitly retired');
+    if (!current) throw new Error('Published client releases must be retained or explicitly retired');
     if (JSON.stringify({ ...old, supported: true }) !== JSON.stringify({ ...current, supported: true }))
-      throw new Error('Published mobile compatibility declarations are immutable');
+      throw new Error('Published client compatibility declarations are immutable');
   }
   for (const old of previous.daemons) {
     const current = next.daemons.find((daemon) => daemon.artifact.version === old.artifact.version);
@@ -89,7 +92,7 @@ export type DeviceCompatibility = ComputerClient & {
   protocol: number | null;
 };
 export type CoordinatedUpdateDecision = Omit<DaemonUpdateDecision, 'reason'> & {
-  reason: DaemonUpdateDecision['reason'] | 'unknown_client' | 'unknown_daemon' | 'compatibility_conflict' | 'distribution_paused';
+  reason: DaemonUpdateDecision['reason'] | 'unknown_client' | 'unknown_daemon' | 'compatibility_conflict' | 'distribution_paused' | 'missing_capability';
   target: DaemonRelease | null;
   devices: DeviceCompatibility[];
 };
@@ -100,7 +103,7 @@ export function catalogDaemonSupported(catalog: ReleaseCatalog, version: string)
     !catalog.withdrawnVersions.includes(version) && negotiateComputerProtocol(daemon.serverProtocols, catalog.serverProtocols) !== null);
 }
 
-function supportsClient(daemon: CompatibleDaemon, client: MobileRelease): boolean {
+function supportsClient(daemon: CompatibleDaemon, client: ClientRelease): boolean {
   return compareDaemonVersions(daemon.artifact.version, client.minimumDaemon) >= 0 &&
     negotiateComputerProtocol(client.protocols, daemon.clientProtocols) !== null;
 }
@@ -117,7 +120,7 @@ export function computerClientCompatibility(catalog: ReleaseCatalog, version: st
 }
 
 /** Pure release selection. Only authenticated, catalog-recognized device reports may enroll. */
-export function selectDaemonRelease(catalog: ReleaseCatalog, installed: DaemonInstallation, devices: readonly ComputerClient[]): CoordinatedUpdateDecision {
+export function selectDaemonRelease(catalog: ReleaseCatalog, installed: DaemonInstallation, devices: readonly ComputerClient[], requiredFeatures: readonly string[] = []): CoordinatedUpdateDecision {
   if (catalog.channel !== installed.channel) throw new Error('Update channel mismatch');
   if (!Number.isFinite(installed.rolloutBucket) || installed.rolloutBucket < 0 || installed.rolloutBucket >= 100)
     throw new Error('Invalid rollout bucket');
@@ -132,16 +135,18 @@ export function selectDaemonRelease(catalog: ReleaseCatalog, installed: DaemonIn
   const clients = devices.flatMap((device) => catalog.clients.filter((client) => client.id === device.releaseId && client.supported));
   let wanted = catalog.minimumVersion;
   for (const client of clients) if (compareDaemonVersions(client.recommendedDaemon, wanted) > 0) wanted = client.recommendedDaemon;
-  if (!required && compareDaemonVersions(installed.version, wanted) >= 0)
+  const hasFeatures = (daemon: CompatibleDaemon) => requiredFeatures.every(feature => daemon.features.includes(feature));
+  const capabilityMissing = !hasFeatures(catalog.daemons.find(daemon => daemon.artifact.version === installed.version)!);
+  if (!required && !capabilityMissing && compareDaemonVersions(installed.version, wanted) >= 0)
     return result('none', clients.length ? 'current' : 'no_client_requirement');
   if (catalog.distributionPaused) return result('blocked', 'distribution_paused');
   // Old supported devices constrain every candidate, even while asleep/disconnected.
   const candidates = catalog.daemons.filter((daemon) =>
     compareDaemonVersions(daemon.artifact.version, installed.version) > 0 &&
     compareDaemonVersions(daemon.artifact.version, wanted) >= 0 &&
-    catalogDaemonSupported(catalog, daemon.artifact.version) && clients.every((client) => supportsClient(daemon, client)))
+    hasFeatures(daemon) && catalogDaemonSupported(catalog, daemon.artifact.version) && clients.every((client) => supportsClient(daemon, client)))
     .sort((a, b) => compareDaemonVersions(a.artifact.version, b.artifact.version));
-  if (!candidates.length) return result('blocked', 'compatibility_conflict');
+  if (!candidates.length) return result('blocked', capabilityMissing ? 'missing_capability' : 'compatibility_conflict');
   // Prefer the lowest tested release satisfying all requirements, never the newest by default.
   let blocked: CoordinatedUpdateDecision | undefined;
   for (const candidate of candidates) {

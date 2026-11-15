@@ -46,7 +46,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue) {
   let phoneConnected = true;
   const gates = new Map<string, ReturnType<typeof deferred>>();
   const queues: DurableTurnQueue[] = [];
-  const create = (steer?: (id: string, prompt: string) => Promise<void>) => {
+  const create = (steer?: (id: string, prompt: string, images?: CodeRequest['images']) => Promise<void>) => {
     const queue = new DurableTurnQueue({
       dir: logs.queueDirectory(),
       logs,
@@ -257,13 +257,18 @@ test('steering owns the queued message even when the active turn finishes before
   try {
     const ack = deferred();
     let steeringCalls = 0;
-    const q = f.create(async () => {
+    const images = [{ mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+    const q = f.create(async (id, prompt, attached) => {
+      assert.equal(id, a.id);
+      assert.equal(prompt, b.prompt);
+      assert.deepEqual(attached, images);
       steeringCalls++;
       await ack.promise;
     });
     const a = request(),
       b = request(a.id),
       c = request(b.id);
+    b.images = images;
     const gate = deferred();
     f.gates.set(a.id, gate);
     q.enqueue(a);
@@ -294,7 +299,7 @@ test('steering owns the queued message even when the active turn finishes before
   }
 });
 
-test('rejected steering leaves the message queued in its original position', async () => {
+test('rejected image steering leaves the message and images queued in their original position', async () => {
   const f = fixture();
   try {
     const q = f.create(async () => {
@@ -302,12 +307,14 @@ test('rejected steering leaves the message queued in its original position', asy
     });
     const a = request(),
       b = request(a.id);
+    b.images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
     const gate = deferred();
     f.gates.set(a.id, gate);
     q.enqueue(a);
     q.enqueue(b);
     await until(() => f.calls.length === 1);
     await assert.rejects(q.control(b.id, 'steer', a.id), /turn ended/);
+    assert.deepEqual(q.draft(b.id).images, b.images);
     gate.resolve();
     await until(() => f.logs.read(b.id).terminated);
     assert.deepEqual(
@@ -415,4 +422,95 @@ test('a queued lane callback rechecks admission before marking a turn running', 
     await until(() => f.logs.read(a.id).terminated);
     assert.equal(f.calls.length, 1);
   } finally { occupied.resolve(); f.close(); }
+});
+
+test('preparing a queued draft preserves its images and leaves execution untouched', async () => {
+  const f = fixture();
+  const gate = deferred();
+  try {
+    const q = f.create(), a = request(), b = request(a.id);
+    b.images = [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.deepEqual(q.draft(b.id), { text: b.prompt, images: b.images });
+    const c = { ...request(a.id), images: b.images, imageOnly: true };
+    q.enqueue(c);
+    assert.deepEqual(q.draft(c.id), { text: '', images: b.images });
+    await q.control(c.id, 'cancel');
+    assert.equal(f.logs.read(b.id).terminated, false);
+    assert.throws(() => q.draft(a.id), /already started/);
+    await q.control(b.id, 'cancel');
+    assert.throws(() => q.draft(b.id), /left the queue/);
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    assert.equal(f.calls.length, 1);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('document drafts require explicit client support and keep their original bytes', async () => {
+  const f = fixture();
+  const gate = deferred();
+  try {
+    const q = f.create(), a = request(), b = request(a.id);
+    b.files = [{ name: 'note.txt', mediaType: 'text/plain', dataBase64: 'aGVsbG8=' }];
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.throws(() => q.draft(b.id), /mobile/);
+    assert.deepEqual(q.draft(b.id, true).files, b.files);
+    assert.equal(q.pendingAfter(a.id), 1);
+    assert.equal(q.pendingAfter(b.id), 0);
+    assert.equal(q.pendingAfter(uuidv7()), undefined);
+    assert.equal(f.logs.read(b.id).terminated, false);
+    await q.control(b.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('uploaded file references survive restart and cannot be stripped by text-only queue controls', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const q = f.create(), a = request(), b = { ...request(), uploadedFiles: [uuidv7()] };
+    b.afterRequestId = a.id;
+    f.gates.set(a.id, gate);
+    q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.throws(() => q.draft(b.id), /mobile/);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /Attachments/);
+    q.stop(); gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    f.create().wake();
+    await until(() => f.logs.read(b.id).terminated);
+    assert.deepEqual(f.calls.find(call => call.id === b.id)?.uploadedFiles, b.uploadedFiles);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('a replay with a durable receipt but no queue entry never executes again', () => {
+  const f = fixture();
+  try {
+    const req = request();
+    f.logs.runtime.accept(req);
+    f.logs.append(req.id, { requestId: req.id, type: 'done', text: 'Already finished' });
+    const q = f.create(); q.enqueue(req);
+    assert.equal(f.calls.length, 0);
+    assert.ok(f.received.some(frame => frame.requestId === req.id && frame.type === 'accepted'));
+    assert.ok(f.received.some(frame => frame.requestId === req.id && frame.type === 'done'));
+    assert.throws(() => q.enqueue({ ...req, prompt: 'Different work' }), /different input/);
+  } finally { f.close(); }
+});
+
+test('queued replies retain their references and cannot become plain-text steering or drafts', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const q = f.create(async () => { assert.fail('Must not steer an unresolved reply'); }), a = request(), b = request(a.id);
+    b.replyTo = { version: 1, conversationId: 'saved', messageId: a.id, kind: 'prompt', revision: 'a'.repeat(64) };
+    f.gates.set(a.id, gate); q.enqueue(a); q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    assert.throws(() => q.draft(b.id, true), /reference/);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /separate turn/);
+    gate.resolve(); await until(() => f.calls.length === 2);
+    assert.deepEqual(f.calls[1]!.replyTo, b.replyTo);
+  } finally { gate.resolve(); f.close(); }
 });

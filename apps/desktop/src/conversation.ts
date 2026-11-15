@@ -1,0 +1,158 @@
+import { applyTurnTiming } from '@lucidity/shared';
+import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
+import type { ToolMark } from '@lucidity/shared/chat-activity';
+import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
+
+export interface ConversationRun extends WorkspaceRun {
+  images?: HarnessImage[];
+  steering?: (NonNullable<WorkspaceRun['steering']>[number] & { images?: HarnessImage[] })[];
+  submittedWhileIdle?: boolean;
+}
+
+/** Runs are replaced by mergeRun when history or live frames change. Reuse the
+ * projection of unchanged histories instead of replaying every background turn
+ * on every snapshot. The caller may append local delivery/shell messages. */
+export function createConversationProjector(workspaceId: string) {
+  let previous: { runs: ConversationRun[]; legacy: WorkspaceSnapshot['legacyMessages']; fallback: Provider;
+    view: ReturnType<typeof conversationView> } | undefined;
+  return (runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'], fallback: Provider) => {
+    if (!previous || previous.legacy !== legacy || previous.fallback !== fallback ||
+      previous.runs.length !== runs.length || runs.some((run, i) => run !== previous!.runs[i])) {
+      previous = { runs, legacy, fallback, view: conversationView(workspaceId, runs, legacy, fallback) };
+    }
+    const view = previous.view;
+    return { ...view, messages: [...view.messages], queue: [...view.queue], approvals: [...view.approvals] };
+  };
+}
+
+export function mergeRun(previous: ConversationRun | undefined, incoming: ConversationRun): ConversationRun {
+  const frames = new Map<number, Record<string, unknown>>();
+  for (const frame of [...(previous?.frames ?? []), ...incoming.frames])
+    if (Number.isSafeInteger(frame.seq) && Number(frame.seq) > 0) frames.set(Number(frame.seq), frame);
+  const ordered = [...frames.entries()].sort(([a], [b]) => a - b).map(([, frame]) => frame);
+  const instructions = new Map((previous?.steering ?? []).map(item => [item.id, item]));
+  for (const item of incoming.steering ?? []) instructions.set(item.id, {
+    ...instructions.get(item.id), ...item,
+    afterSeq: item.afterSeq ?? instructions.get(item.id)?.afterSeq ??
+      Number(ordered.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0),
+  });
+  const steering = [...instructions.values()];
+  return { ...previous, ...incoming, ...(steering.length ? { steering } : {}), prompt: incoming.prompt || previous?.prompt || '', frames: ordered,
+    terminated: ordered.some((frame) => ['done', 'error', 'cancelled'].includes(String(frame.type))) || incoming.terminated };
+}
+
+function userContent(run: { prompt: string; fileNames?: string[]; imageOnly?: boolean; imageCount?: number; imageNames?: (string | null)[]; images?: HarnessImage[] }, requestId: string, steeringId?: string) {
+  const count = run.imageCount ?? run.images?.length ?? 0;
+  return { text: count > 0 && (run.imageOnly || (run.imageOnly === undefined && run.prompt === 'Please look at the attached images.')) ? '' : run.prompt,
+    ...(run.fileNames?.length ? { fileNames: run.fileNames } : {}),
+    ...(count ? { images: Array.from({ length: count }, (_, index) => ({ requestId, steeringId, index,
+      ...((run.imageNames?.[index] ?? run.images?.[index]?.name) ? { name: run.imageNames?.[index] ?? run.images?.[index]?.name } : {}),
+      ...(run.images?.[index] ? { dataUrl: `data:${run.images[index].mediaType};base64,${run.images[index].dataBase64}` } : {}) })) } : {}) };
+}
+
+function timestamp(id: string): number | undefined {
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-7/i.test(id) ? Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) : undefined;
+}
+
+/** Render durable history and live events identically. The daemon owns the
+ * conversation; this projection contains no executor or executable queue. */
+export function conversationView(workspaceId: string, runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude') {
+  const messages: Message[] = legacy.map((message) => ({ id: message.id,
+    role: message.role === 'lucid' ? 'assistant' : message.role, text: message.text, canReply: message.role !== 'notice' && !!message.text.trim(),
+    provider: message.provider === 'claude' || message.provider === 'codex' ? message.provider : undefined,
+    at: typeof message.at === 'number' ? message.at : undefined }));
+  const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
+  let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
+  let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false;
+  const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
+  for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
+    let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
+    let failure: string | undefined, progress: string | undefined, blocked = false;
+    let timing: import('@lucidity/shared').TurnTiming = {};
+    let compacting = false;
+    let queueAction: unknown, freshStart = false, interrupted = false;
+    const pending = new Map<string, Approval>();
+    let tools: ToolMark[] = [];
+    const segments: Message[] = [];
+    const fallbackSeq = Number(run.frames.slice().reverse().find(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0);
+    const instructions = [...(run.steering ?? [])].sort((a, b) => (a.afterSeq ?? fallbackSeq) - (b.afterSeq ?? fallbackSeq));
+    let nextInstruction = 0;
+    let provider = run.handoff?.to ?? fallback;
+    const splitBefore = (seq: number) => {
+      while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
+        const instruction = instructions[nextInstruction++];
+        if (text || tools.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
+          text, tools, provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
+        segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated, ...userContent(instruction, run.requestId, instruction.id), at: timestamp(instruction.id) });
+        text = ''; tools = [];
+      }
+    };
+    for (const frame of run.frames) {
+      splitBefore(Number(frame.seq));
+      if (typeof frame.sessionId === 'string') {
+        resume = frame.sessionId;
+        provider = sessionProvider(resume) ?? provider;
+      }
+      timing = applyTurnTiming(timing, frame);
+      if (frame.type === 'compaction') compacting = frame.phase === 'start';
+      if (frame.type === 'queue_state') {
+        state = frame.state === 'running' ? 'running' : 'queued';
+        blocked = typeof frame.blockedBy === 'string';
+        if (typeof frame.message === 'string') progress = frame.message;
+      }
+      if (frame.type === 'delta' && typeof frame.text === 'string') { text += frame.text; state = 'running'; }
+      if (frame.type === 'coding_progress' && frame.progress && typeof frame.progress === 'object' &&
+        typeof (frame.progress as { detail?: unknown }).detail === 'string') progress = (frame.progress as { detail: string }).detail;
+      if (frame.type === 'tool_call' && typeof frame.name === 'string') { progress = frame.name; state = 'running'; }
+      if (frame.type === 'tool_call' && frame.phase === 'start' && typeof frame.name === 'string')
+        tools.push({ name: frame.name, afterChars: text.length });
+      if (frame.type === 'approval_request' && typeof frame.id === 'string' && typeof frame.toolName === 'string') {
+        pending.set(frame.id, { id: frame.id, workspaceId, toolName: frame.toolName,
+          input: JSON.stringify(frame.toolInput ?? {}, null, 2) });
+        state = 'running';
+      }
+      if (frame.type === 'approval_resolved' && typeof frame.id === 'string') pending.delete(frame.id);
+      if (frame.type === 'done') { text = typeof frame.text === 'string' ? frame.text : text; state = 'done'; freshStart = frame.freshStart === true; pending.clear(); }
+      if (frame.type === 'error') {
+        state = 'failed'; failure = typeof frame.message === 'string' ? frame.message : 'This turn could not finish.';
+        if (frame.code === 'interrupted_unknown') {
+          interrupted = true;
+          failure = 'This run was interrupted. Some changes may already be complete.';
+          if (!run.reviewedContinuationId) reviewRequestId = run.requestId;
+        }
+        pending.clear();
+      }
+      if (frame.type === 'cancelled') { state = 'cancelled'; queueAction = frame.queueAction; pending.clear(); }
+    }
+    splitBefore(Infinity);
+    if (run.terminated && (state === 'queued' || state === 'running')) {
+      state = 'failed'; failure = 'This turn ended without a saved result. Review its work before continuing.';
+    }
+    if (queueAction === 'cancel' || (queueAction === 'steer' && anchored.has(run.requestId))) continue;
+    const at = timestamp(run.requestId);
+    if (run.handoff) messages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at });
+    const waiting = state === 'queued' && !run.terminated;
+    if (waiting) activity = progress ?? 'Waiting for computer…';
+    if (waiting && (!run.submittedWhileIdle || blocked)) {
+      if (run.prompt) queue.push({ id: run.requestId, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
+      queuePaused ||= blocked;
+    } else {
+      if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent(run, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
+      messages.push(...segments);
+      if (!waiting && queueAction !== 'steer') messages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, provider, at, ...timing, canReply: run.terminated && !!text.trim(),
+        compacting: !run.terminated && state === 'running' && compacting,
+        live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools });
+      if (failure) messages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at });
+      if (freshStart) messages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at });
+    }
+    if (!run.terminated && state !== 'failed' && state !== 'cancelled' && state !== 'done') {
+      if (state === 'running') { activeId = run.requestId; activity = progress; status = pending.size ? 'needs-approval' : 'running'; }
+      approvals.push(...pending.values());
+    } else if (!activeId) {
+      status = interrupted || state === 'cancelled' ? 'interrupted' : state === 'failed' ? 'failed' : 'idle';
+      error = interrupted ? undefined : failure;
+    }
+  }
+  if (queue.length && !activeId && !queuePaused) status = 'running';
+  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused };
+}

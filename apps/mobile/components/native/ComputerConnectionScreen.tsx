@@ -39,8 +39,10 @@ import { LARGE_TITLE_CONTENT_GAP, LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/heade
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { HeaderGlassButton } from './HeaderGlassButton';
+import { DeviceNameSettings } from './DeviceNameSettings';
 import { useComputerSpeech } from './ComputerSpeechSettings';
 import {
+  FALLBACK_FOOTER,
   MODELS_FOOTER,
   PROVIDERS,
   READ_ONLY_DETAIL,
@@ -51,6 +53,7 @@ import {
   openSetupGuide,
   providerLabel,
   providerSummary,
+  roleValue,
   useComputerConnection,
 } from './computerConnection';
 
@@ -188,6 +191,8 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
     retryConnection,
     providerRoles,
     providersFooter,
+    usedFor,
+    switchedJobs,
     phoneStatus,
     accountServices,
     aiConnection,
@@ -196,6 +201,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
   const speech = useComputerSpeech();
   const [showSetup, setShowSetup] = React.useState(false);
   const [showDetails, setShowDetails] = React.useState(false);
+  const [showUsedFor, setShowUsedFor] = React.useState(false);
 
   const statusColor = connected ? green : connectionAttention ? orange : MUTED;
   const phoneColor = phoneOnline ? green : phoneOffline ? orange : MUTED;
@@ -221,7 +227,13 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         <List modifiers={[listStyle('insetGrouped'), padding({ horizontal: gutter })]}>
           <Section
-            footer={<Text>{summary}</Text>}
+            footer={
+              <Text>
+                {phoneOffline
+                  ? `${summary} Check your phone’s network connection, then try again.`
+                  : summary}
+              </Text>
+            }
             modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}>
             <HStack spacing={14} modifiers={[padding({ vertical: 4 })]}>
               <Image
@@ -252,12 +264,35 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
               </VStack>
               <Spacer />
             </HStack>
-            <ActionRow
-              label={primary.label}
-              systemImage={primary.opensChat ? 'bubble.left.and.bubble.right' : undefined}
-              accent={accent}
-              onPress={primary.onPress}
-            />
+            {primary ? (
+              <ActionRow label={primary.label} accent={accent} onPress={primary.onPress} />
+            ) : null}
+            <DisclosureGroup
+              isExpanded={showDetails || phoneOffline}
+              onIsExpandedChange={setShowDetails}>
+              <DisclosureGroup.Label>
+                <HStack spacing={12}>
+                  <Image
+                    systemName="antenna.radiowaves.left.and.right"
+                    size={17}
+                    color={accent}
+                    modifiers={[frame({ width: 26, alignment: 'center' })]}
+                  />
+                  <Text>Connection</Text>
+                  <Spacer />
+                  <Text modifiers={[foregroundStyle(phoneColor), lineLimit(1)]}>{phoneStatus}</Text>
+                </HStack>
+              </DisclosureGroup.Label>
+              <ValueRow label="Account services" value={accountServices} />
+              <ValueRow label="AI connection" value={aiConnection} />
+              {lastSeen ? <ValueRow label="Computer last seen" value={lastSeen} /> : null}
+              <ActionRow
+                label={retrying ? 'Checking…' : 'Retry connection'}
+                accent={accent}
+                busy={retrying}
+                onPress={() => void retryConnection()}
+              />
+            </DisclosureGroup>
           </Section>
 
           {presence?.runtime ? (
@@ -325,6 +360,40 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
             </Section>
           ) : null}
 
+          {presence?.runtime && usedFor ? (
+            <Section footer={<Text>{FALLBACK_FOOTER}</Text>}>
+              <DisclosureGroup
+                isExpanded={showUsedFor || switchedJobs > 0}
+                onIsExpandedChange={setShowUsedFor}>
+                <DisclosureGroup.Label>
+                  <HStack spacing={12}>
+                    <Image
+                      systemName="list.bullet"
+                      size={17}
+                      color={accent}
+                      modifiers={[frame({ width: 26, alignment: 'center' })]}
+                    />
+                    <Text>What uses which AI</Text>
+                    <Spacer />
+                    {switchedJobs > 0 ? (
+                      <Text modifiers={[foregroundStyle(orange), lineLimit(1)]}>
+                        {`${switchedJobs} switched`}
+                      </Text>
+                    ) : null}
+                  </HStack>
+                </DisclosureGroup.Label>
+                {usedFor.map((role) => (
+                  <ValueRow
+                    key={role.id}
+                    label={role.label}
+                    value={roleValue(role)}
+                    color={role.fallback ? orange : MUTED}
+                  />
+                ))}
+              </DisclosureGroup>
+            </Section>
+          ) : null}
+
           {presence?.runtime ? (
             <Section footer={<Text>{MODELS_FOOTER}</Text>}>
               <NavRow
@@ -368,6 +437,8 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
             </Section>
           ) : null}
 
+          <DeviceNameSettings />
+
           {presence?.readOnly ? (
             <Section footer={<Text>{READ_ONLY_DETAIL}</Text>}>
               <ActionRow
@@ -379,48 +450,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
             </Section>
           ) : null}
 
-          <Section
-            footer={
-              phoneOffline ? (
-                <Text>Check your phone’s network connection, then try again.</Text>
-              ) : undefined
-            }>
-            <DisclosureGroup
-              isExpanded={showDetails || phoneOffline}
-              onIsExpandedChange={setShowDetails}>
-              <DisclosureGroup.Label>
-                <HStack spacing={12}>
-                  <Image
-                    systemName="antenna.radiowaves.left.and.right"
-                    size={17}
-                    color={accent}
-                    modifiers={[frame({ width: 26, alignment: 'center' })]}
-                  />
-                  <Text>Connection</Text>
-                  <Spacer />
-                  <Text modifiers={[foregroundStyle(phoneColor), lineLimit(1)]}>{phoneStatus}</Text>
-                </HStack>
-              </DisclosureGroup.Label>
-              <ValueRow label="Account services" value={accountServices} />
-              <ValueRow label="AI connection" value={aiConnection} />
-              {lastSeen ? <ValueRow label="Computer last seen" value={lastSeen} /> : null}
-              <ActionRow
-                label={retrying ? 'Checking…' : 'Retry connection'}
-                accent={accent}
-                busy={retrying}
-                onPress={() => void retryConnection()}
-              />
-            </DisclosureGroup>
-          </Section>
-
           <Section>
-            <NavRow
-              systemImage="bubble.left.and.bubble.right"
-              label="Conversations & drafts"
-              accent={accent}
-              chevron={chevron}
-              onPress={() => router.push('/ask-lucid')}
-            />
             <NavRow
               systemImage="clock.arrow.circlepath"
               label="Automations"

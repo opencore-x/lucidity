@@ -46,6 +46,21 @@ test('the AI handshake carries the same immutable release identity used by updat
   assert.equal(new URL(roomWsUrl('https://example.com', 'dev', null)).searchParams.has('release'), false);
 });
 
+test('device metadata is encoded and a rename does not interrupt the current socket', async t => {
+  const url = new URL(roomWsUrl('https://example.com', 'stable-id', null, { name: 'My iPad & keyboard', kind: 'tablet' }));
+  assert.equal(url.searchParams.get('device'), 'stable-id');
+  assert.equal(url.searchParams.get('deviceName'), 'My iPad & keyboard');
+  assert.equal(url.searchParams.get('deviceKind'), 'tablet');
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const original = socket();
+  socket().message({ ...client.getComputerPresence(), devices: [] });
+  client.setDeviceProfile({ name: 'Travel iPad', kind: 'tablet' });
+  assert.equal(socket(), original);
+  assert.deepEqual(JSON.parse(original.sent.at(-1)!), { type: 'client_hello', name: 'Travel iPad', kind: 'tablet' });
+});
+
 test('attachment delivery validates paths and deduplicates replayed frames', async (t) => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());
@@ -253,6 +268,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
       protocol: 1,
       features: [
         'turn-queue',
+        'file-upload',
         'video-upload',
         'file-attachments',
         'workspaces',
@@ -1068,6 +1084,96 @@ test('live presence clears a previous observer warning when control becomes avai
   assert.equal(client.snapshot().outbox, 0);
 });
 
+test('Send takes control and dispatches once after fresh relay presence', async t => {
+  const { client, socket, sockets, urls } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const observed = { ...client.getComputerPresence(), readOnly: true };
+  socket().message(observed);
+  const sending = client.useHereForSend(new AbortController().signal).then(() => {
+    assert.equal(client.availability('code').canSend, true);
+    client.code('repo', 'kept draft', NOOP);
+  });
+  await tick();
+  assert.equal(sockets.length, 2);
+  assert.match(urls[1]!, /takeover=1/);
+  socket().onopen?.();
+  await tick();
+  assert.equal(socket().sent.some(raw => JSON.parse(raw).kind === 'code'), false);
+  socket().message({ ...observed, readOnly: false });
+  await sending;
+  socket().message({ ...observed, readOnly: false });
+  assert.equal(socket().sent.filter(raw => JSON.parse(raw).kind === 'code').length, 1);
+});
+
+test('cancelled Send never dispatches when control arrives later', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ ...client.getComputerPresence(), readOnly: true });
+  const controller = new AbortController();
+  const sending = client.useHereForSend(controller.signal).then(() => client.code('repo', 'old draft', NOOP));
+  const rejected = assert.rejects(sending, /Send cancelled/);
+  controller.abort();
+  await rejected;
+  await tick();
+  socket().open();
+  assert.equal(socket().sent.some(raw => JSON.parse(raw).kind === 'code'), false);
+});
+
+test('Send also reclaims control from a parked connection', async t => {
+  const { client, socket, urls } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ type: 'device_conflict', outcome: 'evicted' });
+  socket().drop(1005);
+  const sending = client.useHereForSend(new AbortController().signal).then(() => client.ask('Send here', NOOP));
+  await tick();
+  assert.match(urls.at(-1)!, /takeover=1/);
+  socket().onopen?.();
+  await tick();
+  assert.equal(socket().sent.some(raw => JSON.parse(raw).kind === 'ask'), false);
+  presence(socket(), true);
+  await sending;
+  assert.equal(socket().sent.filter(raw => JSON.parse(raw).kind === 'ask').length, 1);
+});
+
+test('Send preserves the draft if takeover times out or changes computer', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ ...client.getComputerPresence(), readOnly: true });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const timeout = assert.rejects(client.useHereForSend(new AbortController().signal), /Could not take control.*draft is kept/);
+  t.mock.timers.tick(10_000);
+  await timeout;
+  t.mock.timers.reset();
+  await tick();
+  socket().open();
+  const previous = client.getComputerPresence()!;
+  const changed = assert.rejects(client.useHereForSend(new AbortController().signal), /Computer changed/);
+  await tick();
+  socket().onopen?.();
+  socket().message({ ...previous, readOnly: false, computer: { ...previous.computer, id: 'different' } });
+  await changed;
+  assert.equal(client.snapshot().outbox, 0);
+});
+
+test('Send stops on rejected control or a closed client', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const observed = { ...client.getComputerPresence(), readOnly: true };
+  const rejected = assert.rejects(client.useHereForSend(new AbortController().signal), /still has control/);
+  await tick();
+  socket().onopen?.();
+  socket().message(observed);
+  await rejected;
+  const closed = assert.rejects(client.useHereForSend(new AbortController().signal), /Connection closed/);
+  client.close();
+  await closed;
+});
+
 test('a parked client requires explicit takeover before a new request', async () => {
   const { client, socket, sockets } = await makeClient();
   socket().open();
@@ -1406,4 +1512,67 @@ test('unsolicited worktree updates are schema-validated and bound to the connect
   unsubscribe();
   socket().message({ kind: 'workspace-update', computerId, snapshot });
   assert.equal(received.length, 1);
+});
+
+test('file chunks are acknowledged independently and chat carries only the uploaded ID', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const fileId = '01900000-0000-7000-8000-000000000088';
+  const pending = client.uploadFile({ action: 'chunk', fileId, offset: 0, base64: 'YWJj' });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'file-upload');
+  socket().message({ kind: 'file-upload', requestId: sent.id, receipt: { fileId, offset: 3, ready: false } });
+  assert.equal((await pending).offset, 3);
+  client.code('repo', 'Read', NOOP, undefined, undefined, undefined, [{ mediaType: 'image/jpeg', dataBase64: '',
+    file: { name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: '' }, upload: { fileId } }]);
+  const code = JSON.parse(socket().sent.at(-1)!);
+  assert.deepEqual(code.uploadedFiles, [fileId]);
+  assert.deepEqual(code.files, []); assert.deepEqual(code.images, []);
+});
+test('interrupted file uploads reject and leave no chat recovery request', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const pending = client.uploadFile({ action: 'finish', fileId: '01900000-0000-7000-8000-000000000088' });
+  const rejected = assert.rejects(pending, /interrupt|disconnect|connection/i);
+  socket().drop(); await rejected; await tick();
+  assert.equal(client.snapshot().pending, 0);
+});
+
+test('older computers reject uploaded file references before a chat is sent', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, runtime: { ...current.runtime, features: current.runtime!.features.filter(f => f !== 'file-upload') } });
+  const before = socket().sent.length;
+  let error = '';
+  client.code('repo', 'Read', { ...NOOP, onError: message => { error = message; } }, undefined, undefined, undefined,
+    [{ mediaType: 'image/jpeg', dataBase64: '', upload: { fileId: '01900000-0000-7000-8000-000000000088' } }]);
+  await tick();
+  assert.equal(socket().sent.length, before);
+  assert.match(error, /Update Lucidity/);
+  await assert.rejects(client.uploadFile({ action: 'finish', fileId: '01900000-0000-7000-8000-000000000088' }), /Update Lucidity/);
+});
+
+test('compaction events reach the active turn without being mistaken for a final answer', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const phases: string[] = [];
+  let done = false;
+  client.code('repo', 'Continue', { ...NOOP, onCompaction: phase => phases.push(phase), onDone: () => { done = true; } });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  for (const phase of ['start', 'invalid', 'end'])
+    socket().message({ type: 'compaction', requestId: sent.id, phase });
+  assert.deepEqual(phases, ['start', 'end']);
+  assert.equal(done, false);
+});
+
+test('live and replayed timing callbacks retain the daemon clock', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close()); socket().open();
+  const frames: { at?: unknown }[] = [];
+  client.code('repo', 'Continue', { ...NOOP, onTiming: frame => frames.push(frame) });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  socket().message({ type: 'queue_state', state: 'running', requestId: sent.id, at: 10_000 });
+  socket().message({ type: 'done', text: 'Done', requestId: sent.id, at: 70_000 });
+  assert.deepEqual(frames.map(frame => frame.at), [10_000, 70_000]);
 });

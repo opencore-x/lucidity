@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  pull_request:
-    branches: [dev]
   workflow_dispatch:
   workflow_call:
 
@@ -30,7 +28,6 @@ jobs:
           CI_FULL: ${{ github.event_name == 'workflow_dispatch' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          CI_FEATURE: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
         run: node .github/ci-scope.mjs
 
   verify:
@@ -38,20 +35,19 @@ jobs:
     needs: scope
     if: needs.scope.outputs.run == 'true' && needs.scope.outputs.database != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/verify
         with:
           packages: ${{ needs.scope.outputs.packages }}
-          feature: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
 
   verify-database:
     name: Verify with PostgreSQL
     needs: scope
     if: needs.scope.outputs.database == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -73,10 +69,9 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lucidity_test
         with:
           packages: ${{ needs.scope.outputs.packages }}
-          feature: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
 
   result:
-    name: Feature checks
+    name: Package checks
     if: always()
     needs: [scope, verify, verify-database]
     runs-on: ubuntu-latest

@@ -1,0 +1,90 @@
+import { z } from 'zod';
+import { uuidv7 } from 'uuidv7';
+import {
+  ConfigResponseSchema, AgentModelOptionSchema, DaemonConfigPatchSchema, DaemonConfigViewSchema,
+  type DaemonConfigView, type DaemonConfigPatch, type AgentModelOption,
+  type HarnessRequestInput,
+} from '@lucidity/shared';
+import type { WorkbenchConnection } from './workbench.js';
+
+export interface ComputerSettingsState {
+  computerId: string;
+  config: DaemonConfigView;
+  needsRestart?: boolean;
+  restarting?: boolean;
+}
+export interface ComputerSettingsRequests {
+  computerSettings: { input: void; output: ComputerSettingsState };
+  saveComputerSettings: {
+    input: { computerId: string; patch: DaemonConfigPatch; expected: DaemonConfigView; restart: boolean };
+    output: ComputerSettingsState;
+  };
+  computerModels: { input: { computerId: string; provider: 'claude' | 'codex' }; output: AgentModelOption[] };
+}
+const patchSchema = DaemonConfigPatchSchema.strict();
+const inputs = {
+  computerSettings: z.void(),
+  saveComputerSettings: z.object({ computerId: z.string().min(1), patch: patchSchema, expected: DaemonConfigViewSchema, restart: z.boolean() }).strict(),
+  computerModels: z.object({ computerId: z.string().min(1), provider: z.enum(['claude', 'codex']) }).strict(),
+};
+export const computerSettingsMethods = new Set(Object.keys(inputs));
+
+/** Uses the phone's redacted config protocol; no local config file or credentials cross IPC. */
+export class ComputerSettingsService {
+  constructor(private readonly connection: WorkbenchConnection) {}
+
+  private session(computerId?: string, write = false) {
+    const { view, client } = this.connection;
+    const computer = view.presence?.computer;
+    if (view.auth !== 'signed-in' || !view.account) throw Error('Sign in to read computer settings.');
+    if (!view.connected || !view.presence?.daemonConnected || !computer || !client)
+      throw Error('Your paired computer is offline. Reconnect to read its settings.');
+    if (view.workReady === false) throw Error(view.message || 'Update Lucidity on your computer before changing settings.');
+    if (computerId && computer.id !== computerId) throw Error('The paired computer changed. Reopen Settings.');
+    if (write && view.presence.readOnly !== false) throw Error('Choose “Use on this device” before changing computer settings.');
+    return { accountId: view.account.id, computerId: computer.id, client };
+  }
+
+  async call(method: string, value?: unknown): Promise<unknown> {
+    if (!Object.hasOwn(inputs, method)) throw Error('Unsupported computer settings operation.');
+    const key = method as keyof ComputerSettingsRequests;
+    const input = inputs[key].parse(value);
+    const write = key === 'saveComputerSettings';
+    const session = this.session(input?.computerId, write);
+    const request = async (body: HarnessRequestInput) => {
+      const current = this.session(session.computerId, write);
+      if (current.accountId !== session.accountId || current.client !== session.client)
+        throw Error('The connection changed. Reopen Settings.');
+      const result = await session.client.request(body);
+      const after = this.session(session.computerId);
+      if (after.accountId !== session.accountId || after.client !== session.client)
+        throw Error('The connection changed. Reload settings to check the saved values.');
+      if ('error' in result && result.error) throw Error(String(result.error));
+      return result;
+    };
+    if (key === 'computerModels') {
+      const args = input as ComputerSettingsRequests['computerModels']['input'];
+      const result = await request({ id: uuidv7(), kind: 'models', provider: args.provider });
+      if (result.kind !== 'models') throw Error('The computer could not load its models.');
+      return z.array(AgentModelOptionSchema).parse(result.models);
+    }
+    let result = ConfigResponseSchema.parse(await request({ id: uuidv7(), kind: 'getConfig' }));
+    if (write) {
+      const args = input as ComputerSettingsRequests['saveComputerSettings']['input'];
+      if (!Object.keys(args.patch).length) throw Error('No settings changed.');
+      // Only compare edited fields; unrelated phone edits can safely coexist with this draft.
+      for (const field of Object.keys(args.patch) as (keyof DaemonConfigPatch)[]) {
+        if (field === 'capabilities') {
+          for (const capability of Object.keys(args.patch.capabilities ?? {}) as (keyof NonNullable<DaemonConfigPatch['capabilities']>)[]) {
+            if ((args.expected.capabilities[capability] ?? false) !== (result.config.capabilities[capability] ?? false))
+              throw Error('Computer settings changed on another device. Reload settings before saving.');
+          }
+        } else if (args.expected[field] !== result.config[field]) {
+          throw Error('Computer settings changed on another device. Reload settings before saving.');
+        }
+      }
+      result = ConfigResponseSchema.parse(await request({ id: uuidv7(), kind: 'setConfig', patch: args.patch, restart: args.restart }));
+    }
+    return { computerId: session.computerId, config: result.config, needsRestart: result.needsRestart, restarting: result.restarting } satisfies ComputerSettingsState;
+  }
+}

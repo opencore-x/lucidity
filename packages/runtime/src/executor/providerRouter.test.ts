@@ -7,6 +7,20 @@ import {
 } from './providerRouter.js';
 import type { AgentExecutor, ExecutorRunInput } from './types.js';
 
+test('a lost connection after native acceptance is not replayed on another provider', async () => {
+  let alternateCalls = 0;
+  const primary: AgentExecutor = { name: 'primary', async run() { throw new Error('Expected streaming'); },
+    async *runStream(input) {
+      input.onRecovery?.({ sessionId: 'accepted', turnId: 'turn-1' });
+      throw new Error('ECONNRESET');
+    } };
+  const alternate: AgentExecutor = { name: 'alternate', async run() { return { text: '' }; },
+    async *runStream() { alternateCalls++; yield { type: 'done', text: 'replayed' }; } };
+  const router = new ProviderRouter({ claude: primary, codex: alternate }, () => ({ provider: 'claude' }));
+  await assert.rejects(router.run({ userPrompt: 'work' }), /ECONNRESET/);
+  assert.equal(alternateCalls, 0);
+});
+
 test('switching defaults never sends an old provider session or model to the new provider', async () => {
   const calls: Record<string, ExecutorRunInput[]> = { claude: [], codex: [] };
   const fake = (name: string): AgentExecutor => ({
@@ -33,6 +47,32 @@ test('switching defaults never sends an old provider session or model to the new
   assert.equal(calls.codex!.length, 0);
   const fresh = await router.run({ userPrompt: 'new conversation' });
   assert.equal(decodeSession(fresh.sessionId!).provider, 'codex');
+});
+
+test('a job scoped to a Claude model runs on the configured provider without that model', async () => {
+  const calls: Record<string, ExecutorRunInput[]> = { claude: [], codex: [] };
+  const fake = (name: string): AgentExecutor => ({
+    name,
+    async run(input) {
+      calls[name]!.push(input);
+      return { text: name, sessionId: 'native-id' };
+    },
+  });
+  let provider: 'claude' | 'codex' = 'codex';
+  const router = new ProviderRouter(
+    { claude: fake('claude'), codex: fake('codex') },
+    () => ({ provider, model: provider === 'codex' ? 'gpt-6-astra' : 'opus' }),
+  );
+  const job = {
+    userPrompt: 'review',
+    modelPreferences: { provider: 'claude', model: 'sonnet', effort: 'low' },
+  } as const;
+  await router.run(job);
+  assert.equal(calls.codex![0]!.model, 'gpt-6-astra');
+  provider = 'claude';
+  await router.run(job);
+  assert.equal(calls.claude![0]!.model, 'sonnet');
+  assert.equal(calls.claude![0]!.effort, 'low');
 });
 
 test('a requested provider starts a new session there, but never overrides a resumed one', async () => {
@@ -145,4 +185,124 @@ test('conversation overrides respect provider affinity and automatic selections'
   await router.run({ userPrompt: 'automatic', resume, modelPreferences: { provider: 'claude', model: 'default', effort: 'auto' } });
   assert.equal(calls.at(-1)?.model, undefined);
   assert.equal(calls.at(-1)?.effort, undefined);
+});
+
+test('tool-free AI requests retry once on the other provider with a clean model and session', async () => {
+  for (const problem of ['Claude needs subscription authentication.', 'Usage limit reached', '503 Service unavailable']) {
+    const calls: Array<{ provider: string; input: ExecutorRunInput }> = [];
+    const engine = (provider: 'claude' | 'codex'): AgentExecutor => ({
+      name: provider,
+      async run(input) {
+        calls.push({ provider, input });
+        if (provider === 'claude') throw new Error(problem);
+        return { text: 'summary', sessionId: 'codex-session' };
+      },
+    });
+    const router = new ProviderRouter({ claude: engine('claude'), codex: engine('codex') },
+      () => ({ provider: 'claude', model: 'haiku', effort: 'low' }));
+    const result = await router.run({ userPrompt: 'summarize', noTools: true, isolateContext: true,
+      sessionId: 'claude-session', outputSchema: { type: 'object' },
+      modelPreferences: { provider: 'claude', model: 'sonnet', effort: 'high' } });
+    assert.deepEqual(calls.map(c => c.provider), ['claude', 'codex']);
+    assert.equal(calls[1]!.input.model, undefined);
+    assert.equal(calls[1]!.input.sessionId, undefined);
+    assert.equal(calls[1]!.input.noTools, true);
+    assert.equal(calls[1]!.input.isolateContext, true);
+    assert.deepEqual(calls[1]!.input.outputSchema, { type: 'object' });
+    assert.equal(decodeSession(result.sessionId!).provider, 'codex');
+  }
+});
+
+test('fresh streams fall back in either direction and retain the successful session', async () => {
+  for (const first of ['claude', 'codex'] as const) {
+    const calls: string[] = [];
+    const engine = (provider: 'claude' | 'codex'): AgentExecutor => ({
+      name: provider, async run() { throw new Error('Expected streaming'); },
+      async *runStream() {
+        calls.push(provider);
+        yield { type: 'session', sessionId: `${provider}-session` };
+        if (provider === first) throw new Error('Usage limit reached');
+        yield { type: 'done', text: 'completed', sessionId: `${provider}-session` };
+      },
+    });
+    const router = new ProviderRouter({ claude: engine('claude'), codex: engine('codex') }, () => ({ provider: first }));
+    const result = await router.run({ userPrompt: 'start' });
+    assert.equal(result.text, 'completed');
+    assert.deepEqual(calls, [first, first === 'claude' ? 'codex' : 'claude']);
+    assert.notEqual(decodeSession(result.sessionId!).provider, first);
+  }
+});
+
+test('provider fallback never replays a stream after output, tools, artifacts or approval', async () => {
+  for (const progress of ['delta', 'tool_call', 'artifact', 'approval'] as const) {
+    let alternateCalls = 0;
+    const primary: AgentExecutor = { name: 'primary', async run() { throw new Error('Expected streaming'); },
+      async *runStream(input) {
+        if (progress === 'delta') yield { type: 'delta', text: 'started' };
+        if (progress === 'tool_call') yield { type: 'tool_call', name: 'write', phase: 'start' };
+        if (progress === 'artifact') yield { type: 'artifact', artifact: {} as never };
+        if (progress === 'approval') await input.onApproval!({ id: 'a', toolName: 'write', toolInput: {} });
+        throw new Error('Usage limit reached');
+      } };
+    const alternate: AgentExecutor = { name: 'alternate', async run() { alternateCalls++; return { text: 'wrong' }; },
+      async *runStream() { alternateCalls++; yield { type: 'done', text: 'wrong' }; } };
+    const router = new ProviderRouter({ claude: primary, codex: alternate }, () => ({ provider: 'claude' }));
+    await assert.rejects(router.run({ userPrompt: 'work', onApproval: async () => true }), /Usage limit/);
+    assert.equal(alternateCalls, 0, progress);
+  }
+});
+
+test('fallback is bounded and does not reset resumed sessions or retry cancellations and application errors', async () => {
+  for (const scenario of ['both-fail', 'resume', 'cancel', 'application', 'unavailable', 'coordinated'] as const) {
+    let calls = 0;
+    const controller = new AbortController();
+    const engine: AgentExecutor = { name: 'fixture', async run() {
+      calls++;
+      if (scenario === 'cancel') controller.abort();
+      throw new Error(scenario === 'application' ? 'Invalid output schema' : 'Usage limit reached');
+    } };
+    const router = new ProviderRouter({ claude: engine, codex: { ...engine,
+      health: () => ({ auth: scenario === 'unavailable' ? 'login_required' : 'authenticated', allowance: 'unknown' }) } },
+    () => ({ provider: 'claude' }));
+    await assert.rejects(router.run({ userPrompt: 'summarize', noTools: true, signal: controller.signal,
+      resume: scenario === 'resume' ? 'old-session' : undefined,
+      automaticFallback: scenario === 'coordinated' ? false : undefined }));
+    assert.equal(calls, scenario === 'both-fail' ? 2 : 1, scenario);
+  }
+});
+
+test('execution receipts distinguish defaults, session affinity and workspace overrides from runtime confirmation', async () => {
+  const reports: any[] = [];
+  const fake: AgentExecutor = { name: 'fixture', async run() { return { text: '' }; },
+    async *runStream(input) {
+      input.onExecutionSettings?.({ stage: 'runtime-confirmed', evidence: 'fixture-response', settings: {
+        provider: 'codex', model: 'reported-model', effort: null,
+        provenance: { provider: 'provider-response', model: 'provider-response', effort: 'not-reported' } } });
+      yield { type: 'done', text: 'done' };
+    } };
+  const router = new ProviderRouter({ claude: fake, codex: fake }, () => ({ provider: 'codex', model: 'default', effort: 'auto' }));
+  assert.deepEqual(router.executionSettings({ userPrompt: '' }), { provider: 'codex', model: 'default', effort: 'auto',
+    provenance: { provider: 'role-default', model: 'role-default', effort: 'role-default' } });
+  const scoped = { userPrompt: '', resume: encodeSession({ provider: 'claude', id: 'old', model: 'old-model', effort: 'high' }),
+    modelPreferences: { provider: 'claude' as const, model: 'opus', effort: 'max' as const } };
+  assert.deepEqual(router.executionSettings(scoped), { provider: 'claude', model: 'opus', effort: 'max',
+    provenance: { provider: 'session-affinity', model: 'workspace-override', effort: 'workspace-override' } });
+  assert.equal(router.executionSettings({ ...scoped, modelPreferences: undefined }).provenance.model, 'session-setting');
+  for await (const _ of router.runStream({ userPrompt: '', model: 'requested-alias', onExecutionSettings: r => reports.push(r) })) {}
+  assert.equal(reports[0].stage, 'resolved'); assert.equal(reports[0].settings.model, 'requested-alias');
+  assert.equal(reports[0].settings.provenance.model, 'request-override');
+  assert.equal(reports[1].stage, 'runtime-confirmed'); assert.equal(reports[1].settings.model, 'reported-model');
+  assert.equal(reports[1].settings.effort, null);
+});
+
+test('fallback reports each resolved attempt without inventing runtime confirmation', async () => {
+  const reports: any[] = [];
+  const failed: AgentExecutor = { name: 'failed', async run() { throw new Error('ECONNREFUSED'); },
+    async *runStream() { throw new Error('ECONNREFUSED'); } };
+  const succeeded: AgentExecutor = { name: 'next', async run() { return { text: 'ok' }; },
+    async *runStream() { yield { type: 'done', text: 'ok' }; } };
+  const router = new ProviderRouter({ claude: failed, codex: succeeded }, () => ({ provider: 'claude', model: 'opus', effort: 'high' }));
+  for await (const _ of router.runStream({ userPrompt: '', onExecutionSettings: r => reports.push(r) })) {}
+  assert.deepEqual(reports.map(r => [r.stage, r.settings.provider]), [['resolved', 'claude'], ['resolved', 'codex']]);
+  assert.equal(reports[1].settings.model, null);
 });

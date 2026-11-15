@@ -1,179 +1,123 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { ExecutorRunInput } from '@lucidity/runtime';
-import { WorkspaceOverviews, type OverviewEntry } from './workspaceOverview.js';
+import { WorkspaceOverviews, isSummaryMetadataEvent } from './workspaceOverview.js';
 import { overviewEntry } from './overviewSources.js';
-import { ConversationOverviewSchema } from '@lucidity/shared';
 
-const content = { title: 'Worktree experience', summary: 'Started with Aurora; now improving archive feedback.',
-  topics: [{ title: 'Aurora', summary: 'Added a creation variant.', decisions: [] },
-    { title: 'Archive feedback', summary: 'Discussing toast placement.', decisions: ['Keep its height.'] }] };
+const entry = (text: string, requestId = text, role: 'user' | 'assistant' = 'user', outcome?: string) =>
+  overviewEntry({ conversationId: 'a', messageId: requestId, requestId, kind: role === 'user' ? 'prompt' : 'reply' }, role, text, outcome);
+const topic = (source = 's0') => ({ id: null as string | null, mergedFrom: [] as string[], title: 'Toasts', summary: 'You chose an inset overlay.',
+  sources: [source], decisions: [{ text: 'Use an inset overlay.', sources: [source], completionSources: [] as string[] }] });
+const update = (source = 's0') => ({ title: 'Notification styling', summary: 'You are refining notification styling.', topics: [topic(source)] });
 function fixture() {
   const rows = new Map<string, unknown>();
   const store = { get: <T>(bucket: string, id: string) => rows.get(`${bucket}:${id}`) as T | undefined,
-    set: (bucket: string, id: string, value: unknown) => { rows.set(`${bucket}:${id}`, value); } };
-  const calls: ExecutorRunInput[] = [];
-  let response: string | undefined;
-  const service = new WorkspaceOverviews(store, async input => {
-    calls.push(input);
-    const { previous, conversation } = JSON.parse(input.userPrompt);
-    const source = conversation.find((e: { role: string }) => e.role === 'user')?.sourceId ?? previous.topics[0].sources[0];
-    return { text: response ?? JSON.stringify({ ...content, topics: content.topics.map((t, i) => ({ ...t,
-      id: previous?.topics[i]?.id ?? null, mergedFrom: [], sources: [source],
-      decisions: t.decisions.map(text => ({ text, sources: [source] })) })) }) };
-  });
-  return { service, calls, store, respond: (text: string) => { response = text; } };
+    set: (bucket: string, id: string, value: unknown) => { rows.set(`${bucket}:${id}`, value); },
+    delete: (bucket: string, id: string) => { rows.delete(`${bucket}:${id}`); },
+    list: <T>(bucket: string) => [...rows].filter(([key]) => key.startsWith(`${bucket}:`)).map(([, value]) => value as T) };
+  return { rows, store, service: new WorkspaceOverviews(store) };
 }
-const entry = (text: string): OverviewEntry => overviewEntry({ conversationId: 'a', messageId: text, kind: 'prompt' }, 'user', text);
 
-test('forgetting hides saved timelines and prevents regeneration from retained originals', async () => {
-  const f = fixture(), entries = [entry('Private preference')];
-  f.service.read('a', entries);
-  await f.service.drain();
-  assert.ok(f.service.peek('a'));
-  f.store.set('memory-hidden-conversations', 'a', ['forgotten-memory']);
-  assert.equal(f.service.peek('a'), undefined);
-  assert.deepEqual(f.service.read('a', entries, true), { status: 'empty' });
-  assert.equal(f.calls.length, 1);
+test('reads do not generate work, including legacy failures; accepted metadata waits for a successful turn', () => {
+  const { service, store } = fixture(), entries = [entry('Use an inset overlay.', 'run')];
+  store.set('conversation-overviews', 'a', { recovery: { phase: 'paused' }, failedFingerprint: 'old' });
+  assert.deepEqual(service.read('a', entries), { status: 'empty' });
+  const context = service.context('a', entries);
+  assert.deepEqual(service.suggest('run', 'a', entries, context.revision, update()), { accepted: true, published: false });
+  assert.equal(service.peek('a'), undefined);
+  service.finish('run', 'a', [...entries, entry('Done.', 'run', 'assistant', 'done')], true);
+  assert.equal(service.read('a', entries).status, 'ready');
+  const saved = service.peek('a')!;
+  assert.equal(saved.topics[0]!.decisionSources![0]![0]!.requestId, 'run');
+  assert.deepEqual(service.read('a', [...entries, entry('New question')]), { status: 'ready', overview: saved });
 });
 
-test('empty conversations do not infer and repeated reads share one isolated generation', async () => {
-  const f = fixture();
-  assert.equal(f.service.read('a', []).status, 'empty');
-  assert.equal(f.calls.length, 0);
-  assert.equal(f.service.read('a', [entry('Add an Aurora')]).status, 'updating');
-  f.service.read('a', [entry('Add an Aurora')]);
-  await f.service.drain();
-  assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0]!.noTools, true);
-  assert.equal(f.calls[0]!.isolateContext, true);
-  assert.equal(f.calls[0]!.resume, undefined);
-  assert.equal(f.calls[0]!.outputSchema?.$schema, 'http://json-schema.org/draft-07/schema#');
-  const saved = f.service.read('a', [entry('Add an Aurora')]);
-  assert.equal(saved.status, 'ready');
-  assert.equal(saved.overview?.title, content.title);
-  const restarted = new WorkspaceOverviews(f.store, async () => { throw new Error('Should use saved data'); });
-  assert.deepEqual(restarted.read('a', [entry('Add an Aurora')]), saved);
+test('current completion resolves to the actual saved final reply, never to its request', () => {
+  const { service } = fixture(), entries = [entry('Use an overlay.', 'run')];
+  const context = service.context('a', entries), content = update();
+  content.topics[0]!.sources.push(context.finalReplySourceId);
+  content.topics[0]!.decisions[0]!.completionSources = [context.finalReplySourceId];
+  service.suggest('run', 'a', entries, context.revision, content);
+  const reply = entry('Implemented the overlay; browser checks passed.', 'run', 'assistant', 'done');
+  service.finish('run', 'a', [...entries, reply], true);
+  assert.deepEqual(service.peek('a')!.topics[0]!.decisionCompletionSources![0], [reply.source]);
 });
 
-test('long histories are processed chronologically, then only new messages are sent', async () => {
-  const f = fixture();
-  const entries = Array.from({ length: 29 }, (_, i) => entry(`message ${i}`));
-  f.service.read('a', entries);
-  await f.service.drain();
-  assert.equal(f.calls.length, 3);
-  assert.deepEqual(f.calls.flatMap(c => JSON.parse(c.userPrompt).conversation).map(e => e.text), entries.map(e => e.text));
-  assert.equal(JSON.parse(f.calls[1]!.userPrompt).previous.title, content.title);
-  const next = [...entries, entry('Now work on the summary')];
-  f.service.read('a', next);
-  await f.service.drain();
-  assert.equal(JSON.parse(f.calls[3]!.userPrompt).conversation[0].text, next.at(-1)?.text);
-  assert.equal(f.service.read('a', next).status, 'ready');
+test('incremental updates retain untouched topics and require current context', () => {
+  const { service } = fixture(), first = [entry('Use an inset overlay.', 'run')];
+  service.suggest('run', 'a', first, service.context('a', first).revision, update());
+  service.finish('run', 'a', first, true);
+  const previous = service.peek('a')!, entries = [...first, entry('Improve devices', 'next')];
+  const context = service.context('a', entries);
+  const added = { title: null, summary: null, topics: [{ ...topic('s1'), title: 'Devices' }] };
+  service.suggest('next', 'a', entries, context.revision, added);
+  service.finish('next', 'a', entries, true);
+  const saved = service.peek('a')!;
+  assert.equal(saved.title, previous.title);
+  assert.deepEqual(saved.topics[0], previous.topics[0]);
+  assert.equal(saved.topics.length, 2);
+  assert.throws(() => service.suggest('next', 'a', entries, context.revision, added), /context changed/);
+  const merge = { ...topic('s1'), id: saved.topics[0]!.id!, mergedFrom: [saved.topics[1]!.id!] };
+  service.suggest('next', 'a', entries, service.context('a', entries).revision, { title: null, summary: null, topics: [merge] });
+  service.finish('next', 'a', entries, true);
+  assert.equal(service.peek('a')!.topics.length, 1);
 });
 
-test('bad output keeps the previous overview and requires retry or new conversation content', async () => {
-  const f = fixture();
-  const entries = [entry('Aurora')];
-  f.service.read('a', entries);
-  await f.service.drain();
-  const saved = f.service.peek('a');
-  f.respond('{"title":"Invented"}');
-  const next = [...entries, entry('Keep the toast height')];
-  f.service.read('a', next);
-  await f.service.drain();
-  assert.deepEqual(f.service.read('a', next), { status: 'error', overview: saved });
-  assert.equal(f.calls.length, 2);
-  f.respond(JSON.stringify({ ...content, topics: [{ ...content.topics[0], id: saved!.topics[0]!.id, mergedFrom: [], sources: ['s1'], decisions: [] }] }));
-  assert.equal(f.service.read('a', next, true).status, 'updating');
-  await f.service.drain();
-  assert.equal(f.service.read('a', next).status, 'ready');
+test('unknown sources, assistant decisions and incomplete replies cannot be cited as completion', () => {
+  const { service } = fixture();
+  const entries = [entry('Use an overlay.', 'run'), entry('Maybe move it.', 'old', 'assistant', 'error')];
+  const revision = service.context('a', entries).revision;
+  assert.throws(() => service.suggest('run', 'a', entries, revision, update('s99')), /unsupplied/);
+  assert.throws(() => service.suggest('run', 'a', entries, revision, update('s1')), /assistant/);
+  const completed = update(); completed.topics[0]!.decisions[0]!.completionSources = ['s1'];
+  assert.throws(() => service.suggest('run', 'a', entries, revision, completed), /Completion/);
+  const invalid = update(); invalid.topics[0]!.id = 'invented';
+  assert.throws(() => service.suggest('run', 'a', entries, revision, invalid), /identity/);
+  assert.equal(service.peek('a'), undefined);
 });
 
-test('replacement histories and other worktrees never inherit the old conversation', async () => {
-  const f = fixture();
-  f.service.read('a', [entry('Original')]);
-  await f.service.drain();
-  f.service.read('a', [entry('Replacement')]);
-  f.service.read('b', [entry('Other worktree')]);
-  await f.service.drain();
-  for (const call of f.calls.slice(1)) assert.equal(JSON.parse(call.userPrompt).previous, null);
-});
-
-const generated = (sources: string[], decisions: Array<{ text: string; sources: string[] }> = []) => JSON.stringify({
-  title: 'Architecture', summary: 'Keeping Lucidity and borrowing ideas.',
-  topics: [{ id: null, mergedFrom: [], title: 'Architecture', summary: 'Keep Lucidity.', sources, decisions }],
-});
-
-test('decisions retain original user references, revisions and recorded dates', async () => {
-  const f = fixture();
-  const decision = overviewEntry({ conversationId: 'a', messageId: 'steering-1', requestId: 'run-1',
-    kind: 'steering', recordedAt: '2026-10-29T00:00:00.000Z' }, 'user', 'Keep our codebase.');
-  f.respond(generated(['s0', 's1'], [{ text: 'Keep the codebase.', sources: ['s1'] }]));
-  const entries = [overviewEntry({ conversationId: 'a', messageId: 'run-1', kind: 'reply' }, 'assistant', 'We could migrate.'), decision];
-  f.service.read('a', entries);
-  await f.service.drain();
-  const overview = f.service.peek('a')!;
-  assert.equal(overview.sourceVersion, 1);
-  assert.ok(overview.topics[0]!.id);
-  assert.deepEqual(overview.topics[0]!.decisionSources, [[decision.source]]);
-  assert.equal(overview.topics[0]!.firstRecordedAt, decision.source.recordedAt);
-  assert.equal(ConversationOverviewSchema.safeParse(overview).success, true);
-  assert.match(f.calls[0]!.systemPrompt!, /Decisions may cite only user messages/);
-});
-
-test('unknown references, assistant-only decisions and unsupplied future turns fail closed', async () => {
-  for (const kind of ['invented', 'assistant', 'future']) {
-    const f = fixture();
-    const entries = kind === 'future' ? Array.from({ length: 13 }, (_, i) => entry(String(i))) :
-      [overviewEntry({ conversationId: 'a', messageId: 'proposal', kind: 'reply' }, 'assistant', 'Consider migrating.')];
-    const token = kind === 'invented' ? 's999' : kind === 'future' ? 's12' : 's0';
-    f.respond(generated([token], kind === 'assistant' ? [{ text: 'Migrate.', sources: [token] }] : []));
-    f.service.read('a', entries);
-    await f.service.drain();
-    assert.equal(f.service.read('a', entries).status, 'error');
-    assert.equal(f.service.peek('a'), undefined);
+test('steering, cleared conversations, cancellation and competing updates cannot publish stale metadata', () => {
+  for (const change of ['steering', 'clear', 'hidden', 'cancel', 'competing']) {
+    const { service, store } = fixture(), entries = [entry('Use an overlay.', 'run')];
+    service.suggest('run', 'a', entries, service.context('a', entries).revision, update());
+    if (change === 'hidden') store.set('memory-hidden-conversations', 'a', true);
+    if (change === 'competing') store.set('conversation-overviews', 'a', { overview: { title: 'Newer' } });
+    service.finish('run', change === 'clear' ? 'b' : 'a', change === 'steering' ? [...entries, entry('Correction')] : entries, change !== 'cancel');
+    assert.equal(service.peek('a')?.title, change === 'competing' ? 'Newer' : undefined);
+    assert.equal(store.get('conversation-overview-suggestions', 'run'), undefined);
   }
 });
 
-test('continuations and merges preserve identities and earlier decision evidence', async () => {
-  const f = fixture();
-  const entries = [entry('Original choice')];
-  f.service.read('a', entries);
-  await f.service.drain();
-  const original = f.service.peek('a')!;
-  const [first, second] = original.topics;
-  f.respond(JSON.stringify({ ...content, topics: [{ id: first!.id, mergedFrom: [second!.id],
-    title: 'Combined topic', summary: 'Two related topics.', sources: ['s0', 's1'],
-    decisions: [{ text: 'Keep its height.', sources: ['s0'] }] }] }));
-  f.service.read('a', [...entries, entry('Related refinement')]);
-  await f.service.drain();
-  const merged = f.service.peek('a')!.topics[0]!;
-  assert.equal(merged.id, first!.id);
-  assert.deepEqual(merged.mergedFrom, [second!.id]);
-  assert.deepEqual(merged.decisionSources, [[entries[0]!.source]]);
+test('bounded context pages carry stable sources and revision, and changed originals invalidate submission', () => {
+  const { service } = fixture();
+  const entries = Array.from({ length: 45 }, (_, i) => entry(`Message ${i}`));
+  const first = service.context('a', entries), second = service.context('a', entries, first.nextOffset);
+  assert.equal(first.entries.length, 20);
+  assert.equal(first.entries[0]!.sourceId, 's25');
+  assert.equal(first.nextOffset, 20);
+  assert.equal(second.entries[0]!.sourceId, 's5');
+  assert.equal(second.revision, first.revision);
+  const last = service.context('a', entries, second.nextOffset);
+  assert.equal(last.entries.length, 5);
+  assert.equal(last.nextOffset, undefined);
+  assert.throws(() => service.suggest('run', 'a', [...entries.slice(0, -1), entry('Edited')], first.revision, update()), /context changed/);
+  assert.equal(service.context('a', [entry('x'.repeat(7000))]).entries[0]!.truncated, true);
 });
 
-test('legacy summaries remain readable during a provenance rebuild', async () => {
-  const f = fixture();
-  const old = { ...content, updatedAt: '2026-10-28T00:00:00.000Z' };
-  assert.equal(ConversationOverviewSchema.safeParse(old).success, true);
-  f.store.set('conversation-overviews', 'a', { overview: old, covered: 1, fingerprint: 'legacy' });
-  assert.deepEqual(f.service.read('a', [entry('Recovered original')]).overview, old);
-  await f.service.drain();
-  assert.equal(JSON.parse(f.calls[0]!.userPrompt).previous, null);
-  assert.equal(f.service.peek('a')!.sourceVersion, 1);
-  assert.equal(f.service.peek('a')!.topics[0]!.firstRecordedAt, undefined);
+test('saved summaries survive restart and storage failures never report acceptance', () => {
+  const { service, store } = fixture(), entries = [entry('Use an overlay.', 'run')];
+  service.suggest('run', 'a', entries, service.context('a', entries).revision, update());
+  const restarted = new WorkspaceOverviews(store);
+  restarted.finish('run', 'a', entries, true);
+  assert.equal(restarted.peek('a')!.title, 'Notification styling');
+  const broken = new WorkspaceOverviews({ ...store, set() { throw new Error('SQLITE_FULL'); } });
+  assert.throws(() => broken.suggest('run', 'a', entries, broken.context('a', entries).revision, update()), /SQLITE_FULL/);
+  assert.equal(restarted.peek('a')!.title, 'Notification styling');
 });
 
-test('a changed decision rebuilds from originals instead of carrying stale sources', async () => {
-  const f = fixture();
-  const old = entry('Keep the old choice');
-  f.service.read('a', [old]);
-  await f.service.drain();
-  const replacement = overviewEntry({ conversationId: 'a', messageId: old.source.messageId, kind: 'prompt' }, 'user', 'Use the new choice');
-  f.service.read('a', [replacement]);
-  await f.service.drain();
-  assert.equal(JSON.parse(f.calls[1]!.userPrompt).previous, null);
-  assert.notEqual(replacement.source.revision, old.source.revision);
-  assert.deepEqual(f.service.peek('a')!.topics[0]!.sources, [replacement.source]);
+test('only scoped metadata tool calls are hidden from chat', () => {
+  for (const name of ['get_summary_context', 'mcp__lucidity__update_summary', 'functions.mcp__lucidity__update_summary', 'lucidity.get_summary_context'])
+    assert.equal(isSummaryMetadataEvent({ type: 'tool_call', name }), true);
+  for (const name of ['mcp__other__update_summary', 'Shell', 'update_summary_extra'])
+    assert.equal(isSummaryMetadataEvent({ type: 'tool_call', name }), false);
+  assert.equal(isSummaryMetadataEvent({ type: 'delta', name: 'update_summary' }), false);
 });

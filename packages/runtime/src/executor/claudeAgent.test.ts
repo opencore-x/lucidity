@@ -81,6 +81,44 @@ test('a turn can add variables to the agent environment without replacing it', (
   assert.equal(options.env?.PATH, process.env.PATH);
 });
 
+test('coding loads inherited MCP alongside Lucidity without auto-approving third-party tools', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-claude-coding-mcp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, 'mcp.json');
+  const lucidity = { command: process.execPath, args: ['/fixture/mcp.js'] };
+  writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity } }));
+  for (const permissionMode of ['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const) {
+    const options = claudeAgentOptions({ userPrompt: 'Use my connectors', permissionMode,
+      mcp: { configPath, allowedTools: ['mcp__lucidity__*'] } });
+    assert.equal(options.strictMcpConfig, false);
+    assert.deepEqual(options.settingSources, ['user', 'project', 'local']);
+    assert.deepEqual(options.mcpServers, { lucidity });
+    assert.deepEqual(options.allowedTools, ['mcp__lucidity__*']);
+  }
+  for (const approved of [false, true]) {
+    let tool: string | undefined;
+    const options = claudeAgentOptions({ userPrompt: 'Use connector', permissionMode: 'default',
+      onApproval: async request => { tool = request.toolName; return approved; } });
+    const decision = await options.canUseTool!('mcp__figma__edit', { file: 'fixture' }, {
+      signal: new AbortController().signal, toolUseID: 'connector-tool', requestId: 'connector-approval',
+    });
+    assert.equal(tool, 'mcp__figma__edit');
+    assert.equal(decision?.behavior, approved ? 'allow' : 'deny');
+  }
+});
+
+test('Claude keeps inherited connectors isolated outside writable coding', () => {
+  for (const policy of [
+    {},
+    { permissionMode: 'plan' as const },
+    { permissionMode: 'auto' as const, readTools: [] },
+    { permissionMode: 'auto' as const, noTools: true },
+    { isolateContext: true, noTools: true },
+  ]) {
+    assert.equal(claudeAgentOptions({ userPrompt: 'Scoped request', ...policy }).strictMcpConfig, true);
+  }
+});
+
 test('companion policy cannot regain shell or subagents, and approvals default to deny', async () => {
   const options = claudeAgentOptions({ userPrompt: 'hello' });
   assert.deepEqual(options.settingSources, []);
@@ -155,9 +193,13 @@ test('Claude live input stays open and a late correction is drained before compl
     requestId: 'turn',
   })) {
     events.push(event);
-    if (event.type === 'delta') await executor.steer('turn', 'use SwiftUI');
+    if (event.type === 'delta') await executor.steer('turn', 'use SwiftUI', [{ mediaType: 'image/png', dataBase64: 'aGVsbG8=' }]);
   }
   assert.equal(received?.priority, 'now');
+  assert.deepEqual(received?.message.content, [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+    { type: 'text', text: 'use SwiftUI' },
+  ]);
   assert.deepEqual(
     events.filter((event) => event.type === 'done').map((event) => event.text),
     ['corrected'],
@@ -325,6 +367,31 @@ test('invalid resolved Claude authentication closes the query before the model l
   assert.equal(closed, true);
 });
 
+test('Claude MCP discovery returns only status and counts without an inference prompt', async () => {
+  for (const fail of [false, true]) {
+    let closed = false;
+    let incoming: AsyncIterable<SDKUserMessage> | undefined;
+    const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+      incoming = args.prompt as AsyncIterable<SDKUserMessage>;
+      assert.deepEqual(args.options?.settingSources, ['user', 'project', 'local']);
+      return {
+        async accountInfo() { return { apiProvider: 'firstParty', tokenSource: 'claude.ai' }; },
+        async mcpServerStatus() {
+          if (fail) throw new Error('Failed');
+          return [{ name: 'lucidity', status: 'connected', tools: [{ name: 'one' }], config: { secret: 'hidden' } }];
+        },
+        close() { closed = true; },
+        async return() { return { done: true, value: undefined }; },
+      };
+    }) as unknown as typeof query;
+    const result = new ClaudeAgentExecutor({ query: fakeQuery }).mcpStatus({ cwd: '/repo', permissionMode: 'auto' });
+    if (fail) await assert.rejects(result, /Failed/);
+    else assert.deepEqual(await result, [{ name: 'lucidity', status: 'connected', toolCount: 1 }]);
+    assert.ok(closed);
+    assert.equal((await incoming![Symbol.asyncIterator]().next()).done, true);
+  }
+});
+
 test('Claude discovery returns SDK metadata without a prompt and closes its child', async () => {
   let incoming: AsyncIterable<SDKUserMessage> | undefined;
   let closed = false;
@@ -415,6 +482,7 @@ test('saved subscription logins omit token sources; API and ambiguous auth still
     'Claude Max',
     'Claude Team',
     'Claude Enterprise',
+    'Claude Ultra',
   ])
     requireClaudeSubscription({ apiProvider: 'firstParty', subscriptionType });
   requireClaudeSubscription({
@@ -424,6 +492,8 @@ test('saved subscription logins omit token sources; API and ambiguous auth still
   for (const account of [
     { apiProvider: 'firstParty' as const },
     { apiProvider: 'firstParty' as const, subscriptionType: 'Claude API' },
+    { apiProvider: 'firstParty' as const, subscriptionType: 'Claude' },
+    { apiProvider: 'bedrock' as const, subscriptionType: 'Claude Ultra' },
     { apiProvider: 'firstParty' as const, tokenSource: 'anthropic-profile' },
     {
       apiProvider: 'firstParty' as const,
@@ -756,4 +826,37 @@ test('isolated shared requests expose all explicit MCP tools, including deletes,
   assert.throws(() => claudeAgentOptions({ ...input, permissionMode: 'auto' }));
   assert.throws(() => claudeAgentOptions({ ...input, readTools: ['Read'] }));
   assert.throws(() => claudeAgentOptions({ ...input, allowedTools: ['Bash'] }));
+});
+
+test('Claude reports automatic compaction and clears it on boundary or failure status', async () => {
+  const fake = (() => Object.assign((async function* () {
+    for (const message of [
+      { type: 'system', subtype: 'status', status: 'compacting' },
+      { type: 'system', subtype: 'status', status: 'compacting' },
+      { type: 'system', subtype: 'compact_boundary' },
+      { type: 'system', subtype: 'status', status: null },
+      { type: 'system', subtype: 'status', status: 'compacting' },
+      { type: 'system', subtype: 'status', status: null, compact_result: 'failed' },
+      { type: 'result', subtype: 'success', result: 'Done', session_id: 's', total_cost_usd: 0 },
+    ]) yield message as SDKMessage;
+  })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as unknown as typeof query;
+  const events = [];
+  for await (const event of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Continue' })) events.push(event);
+  assert.deepEqual(events.filter(e => e.type === 'compaction'), [
+    { type: 'compaction', phase: 'start' }, { type: 'compaction', phase: 'end' },
+    { type: 'compaction', phase: 'start' }, { type: 'compaction', phase: 'end' },
+  ]);
+});
+
+test('Claude execution confirmation uses SDK init model and leaves unreported effort unknown', async () => {
+  const reports: any[] = [];
+  const fake = (() => Object.assign((async function* () {
+    yield { type: 'system', subtype: 'init', session_id: 'fixture', model: 'reported-model' } as SDKMessage;
+    yield { type: 'result', subtype: 'success', result: 'Done', session_id: 'fixture', total_cost_usd: 0 } as SDKMessage;
+  })(), { close() {}, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as unknown as typeof query;
+  for await (const _ of new ClaudeAgentExecutor({ query: fake }).runStream({ userPrompt: 'Do it', model: 'alias', effort: 'high', onExecutionSettings: r => reports.push(r) })) {}
+  assert.equal(reports[0].settings.model, null);
+  assert.equal(reports.at(-1).settings.model, 'reported-model');
+  assert.equal(reports.at(-1).settings.effort, null);
+  assert.equal(reports.at(-1).evidence, 'system-init');
 });

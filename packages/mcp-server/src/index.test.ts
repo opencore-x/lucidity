@@ -1,3 +1,5 @@
+import { runInNewContext } from 'node:vm';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
@@ -24,7 +26,11 @@ async function connect(
     apiUrl?: string;
     daemonConfig?: string;
     recallConfig?: string;
+    recallRepoId?: string;
     worktrees?: boolean;
+    titleRequestId?: string;
+    summaryRequestId?: string;
+    agentSourceId?: string;
     clientName?: string;
   } = {},
 ) {
@@ -55,7 +61,11 @@ async function connect(
       LUCIDITY_VAULT_PATH: options.memory ? root : '',
       LUCIDITY_DAEMON_CONFIG_PATH: options.daemonConfig ?? '',
       LUCIDITY_RECALL_CONFIG_PATH: options.recallConfig ?? '',
+      LUCIDITY_RECALL_REPO_ID: options.recallRepoId ?? '',
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
+      LUCIDITY_TITLE_REQUEST_ID: options.titleRequestId ?? '',
+      LUCIDITY_SUMMARY_REQUEST_ID: options.summaryRequestId ?? '',
+      LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
     },
     stderr: 'pipe',
   });
@@ -71,7 +81,116 @@ async function connect(
   return { client, root };
 }
 
-test('private recall is opt-in and searches then reads sources through stdio', { timeout: 15000 }, async t => {
+/** Exercise the exact recipe advertised to orchestration callers, using real MCP envelopes. */
+function emitAsAdvertised(description: string, result: unknown) {
+  const recipe = description.match(/`(text\([^`]+)`/)?.[1];
+  assert.ok(recipe, 'the rendered declaration must include the single-payload recipe');
+  const output: string[] = [];
+  runInNewContext(recipe, { result, text: (value: unknown) => output.push(JSON.stringify(value)) }, { timeout: 1000 });
+  assert.equal(output.length, 1);
+  return JSON.parse(output[0]!);
+}
+
+test('agent tools expose bounded inputs and one payload through real MCP stdio', { timeout: 30000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-stdio-'));
+  const sourceId = 'a'.repeat(64), targetId = 'b'.repeat(64);
+  const requestId = '0190bd5e-6c3f-7abc-8def-000000000001';
+  const bodies: any[] = [];
+  let pairedKey = 'luc_test_key_not_a_real_credential';
+  const config = join(root, 'config.json');
+  let port: number;
+  const saveConfig = () => writeFileSync(config, JSON.stringify({ apiKey: pairedKey, apiUrl: 'http://127.0.0.1:1', chatPort: port }));
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString()); bodies.push(body);
+    assert.equal(req.url, '/agents'); assert.equal(req.headers.authorization, 'Bearer local-token');
+    assert.equal(req.headers['x-lucidity-account'], createHash('sha256').update('http://127.0.0.1:1\nluc_test_key_not_a_real_credential').digest('hex'));
+    assert.equal(body.sourceId, sourceId, 'source is supplied by Code wiring, never a tool argument');
+    res.setHeader('Content-Type', 'application/json');
+    if (body.offset === 42) { pairedKey = 'changed'; saveConfig(); }
+    res.end(JSON.stringify(body.action === 'models'
+      ? { provider: body.provider, models: [{ id: 'fixture-model', label: 'Fixture', efforts: ['high'], isDefault: true }], notice: 'No agent started.' }
+      : body.action === 'list'
+      ? { currentAgentId: sourceId, nextRequestId: requestId, agents: [{ id: targetId, repoId: 'repo', title: 'Main checkout', provider: 'claude' }], coverage: 'Existing Code conversations', nextOffset: 10 }
+      : { requestId: body.requestId, sourceId, targetId, status: body.action === 'send' ? 'queued' : 'done',
+          ...(['read', 'await'].includes(body.action) ? { reply: 'Review result', nextOffset: 12000 } : {}), notice: 'Agent statement, not verified truth.' }));
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); port = (server.address() as any).port;
+  t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
+  saveConfig(); writeFileSync(join(root, 'chat-token'), 'local-token');
+  const disabled = await connect(t, { daemonConfig: config });
+  assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'list_agents'), false);
+  const { client } = await connect(t, { daemonConfig: config, agentSourceId: sourceId });
+  const tools = (await client.listTools()).tools;
+  const list = tools.find(tool => tool.name === 'list_agents')!;
+  assert.equal((list.inputSchema.properties!.limit as any).maximum, 20);
+  assert.match(list.description!, /1-20/);
+  const send = tools.find(tool => tool.name === 'send_agent_message')!;
+  assert.equal(send.inputSchema.properties!.source_id, undefined);
+  assert.equal((send.inputSchema.properties!.message as any).maxLength, 6000);
+  assert.match(send.description!, /Only when the user asks/);
+  assert.match(send.description!, /nextRequestId/);
+  assert.equal(send.annotations?.readOnlyHint, false);
+  assert.equal((await client.callTool({ name: 'list_agents', arguments: { limit: 21 } })).isError, true);
+  assert.equal(bodies.length, 0);
+  const listed = await client.callTool({ name: 'list_agents', arguments: {} });
+  assert.equal(listed.structuredContent, undefined); assert.equal((listed.content as any[]).length, 1);
+  const data = JSON.parse((listed.content as any)[0].text);
+  assert.equal(data.agents[0].id, targetId); assert.equal(data.coverage, 'Existing Code conversations'); assert.equal(data.nextOffset, 10);
+  const input = { target_id: targetId, request_id: data.nextRequestId, message: 'Review this change.',
+    context: { taskId: requestId, commentIds: [requestId], baseRevision: '1234567', constraints: ['Read only'], outcome: 'Findings',
+      sources: [{ href: 'lucidity://fixture/source', authority: 'original', coverage: 'Partial' }] } };
+  for (let i = 0; i < 2; i++) {
+    const response = await client.callTool({ name: 'send_agent_message', arguments: input });
+    assert.equal(response.isError, undefined);
+    assert.equal(JSON.parse((response.content as any)[0].text).status, 'queued');
+  }
+  assert.deepEqual(bodies[1], bodies[2], 'retry keeps the same request ID and sender');
+  assert.deepEqual(bodies[1].context, input.context);
+  assert.equal(Object.hasOwn(bodies[1], 'initialSettings'), false, 'old callers preserve defaults');
+  const models = tools.find(tool => tool.name === 'list_agent_models')!;
+  assert.equal(models.annotations?.readOnlyHint, true);
+  assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'list_agent_models'), false);
+  const discovered = await client.callTool({ name: 'list_agent_models', arguments: { provider: 'claude' } });
+  assert.equal(discovered.structuredContent, undefined);
+  assert.equal((discovered.content as any[]).length, 1);
+  assert.equal(JSON.parse((discovered.content as any)[0].text).models[0].id, 'fixture-model');
+  assert.deepEqual(bodies.at(-1), { action: 'models', provider: 'claude', sourceId });
+  const initialSettings = { provider: 'claude', model: 'fixture-model', effort: 'high' };
+  const explicit = { ...input, request_id: '0190bd5e-6c3f-7abc-8def-000000000002', initial_settings: initialSettings };
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await client.callTool({ name: 'send_agent_message', arguments: explicit })).isError, undefined);
+  }
+  assert.deepEqual(bodies.at(-1), bodies.at(-2));
+  assert.deepEqual(bodies.at(-1).initialSettings, initialSettings);
+  const beforeInvalid = bodies.length;
+  for (const initial_settings of [{}, { model: 'fixture-model' }, { provider: 'other' },
+    { provider: 'claude', model: '' }, { provider: 'codex', effort: '' }, { provider: 'claude', unexpected: true }]) {
+    assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...explicit, initial_settings } })).isError, true);
+  }
+  assert.equal((await client.callTool({ name: 'list_agent_models', arguments: { provider: 'other' } })).isError, true);
+  assert.equal(bodies.length, beforeInvalid, 'invalid selection never reaches the daemon');
+  assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...explicit,
+    initial_settings: { provider: 'codex' } } })).isError, undefined);
+  assert.deepEqual(bodies.at(-1).initialSettings, { provider: 'codex' }, 'omitted model and effort stay omitted');
+  const read = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId } });
+  const reply = JSON.parse((read.content as any)[0].text);
+  assert.equal(reply.reply, 'Review result'); assert.equal(reply.requestId, requestId); assert.equal(reply.nextOffset, 12000);
+  const waited = await client.callTool({ name: 'await_agent_message', arguments: { request_id: requestId, timeout_ms: 50 } });
+  assert.equal(waited.structuredContent, undefined);
+  assert.equal((waited.content as any[]).length, 1);
+  assert.equal(JSON.parse((waited.content as any)[0].text).reply, 'Review result');
+  assert.equal(bodies.at(-1).action, 'await');
+  assert.equal(bodies.at(-1).timeoutMs, 50);
+  assert.equal((await client.callTool({ name: 'await_agent_message', arguments: { request_id: requestId, timeout_ms: 50001 } })).isError, true);
+  const changed = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId, offset: 42 } });
+  assert.equal(changed.isError, true); assert.doesNotMatch((changed.content as any)[0].text, /Review result/);
+  const count = bodies.length;
+  assert.equal((await client.callTool({ name: 'list_agents', arguments: {} })).isError, true);
+  assert.equal(bodies.length, count, 'stale-account clients cannot send another request');
+});
+
+test('private recall is opt-in and searches then reads sources through stdio', { timeout: 30000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'recall-stdio-'));
   const bodies: any[] = [];
   const server = createServer(async (req, res) => {
@@ -79,8 +198,10 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     const body = JSON.parse(Buffer.concat(chunks).toString()); bodies.push(body);
     assert.equal(req.url, '/recall'); assert.equal(req.headers.authorization, 'Bearer local-token');
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(body.action === 'search' ? { hits: [{ id: 'original', revision: 'one', excerpt: 'Keep our architecture.' }], coverage: [] }
-      : { status: 'available', document: { id: 'original', text: 'Keep our architecture.' } }));
+    res.end(JSON.stringify(body.action === 'search' ? { hits: [{ id: 'original', revision: 'one', excerpt: 'Keep our architecture.', authority: 'original', speaker: 'user', href: 'lucidity://recall/source?id=original&revision=one' },
+        { id: 'topic', revision: 'two', excerpt: 'Generated navigation.', authority: 'derived' }], nextOffset: 8,
+        coverage: [{ source: 'conversations', status: 'partial', detail: 'Unimported history is excluded.' }] }
+      : { status: 'available', document: { id: 'original', text: 'Keep our architecture.', speaker: 'user' } }));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
@@ -91,11 +212,90 @@ test('private recall is opt-in and searches then reads sources through stdio', {
   assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), false);
   const enabled = await connect(t, { recallConfig: config });
   assert.equal((await enabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), true);
+  const declarations = (await enabled.client.listTools()).tools;
+  for (const name of ['search_conversations', 'search_personal_context', 'recall_project', 'read_memory']) {
+    const tool = declarations.find(tool => tool.name === name)!;
+    const maximum = name === 'read_memory' ? 100 : 20;
+    const limit = tool.inputSchema.properties!.limit as { minimum: number; maximum: number; type: string; description: string };
+    assert.equal(limit.minimum, 1);
+    assert.equal(limit.maximum, maximum);
+    assert.equal(limit.type, 'integer');
+    assert.match(limit.description, new RegExp(`1-${maximum}`));
+    // Some agent declaration renderers retain descriptions but drop JSON Schema bounds.
+    assert.match(tool.description!, new RegExp(`1-${maximum}`));
+    const error = { isError: true, content: [{ type: 'text', text: 'Source unavailable.' }] };
+    assert.deepEqual(emitAsAdvertised(tool.description!, error), { isError: true, data: error.content });
+  }
+  for (const limit of [0, 21, 1.5]) {
+    const rejected = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture', limit } });
+    assert.equal(rejected.isError, true);
+  }
+  assert.equal(bodies.length, 0, 'invalid limits never reach the daemon');
+  for (const name of ['remember', 'correct_memory']) {
+    const tool = declarations.find(tool => tool.name === name)!;
+    const pinned = tool.inputSchema.properties!.pinned as { type: string; description: string };
+    assert.equal(pinned.type, 'boolean');
+    assert.match(pinned.description, /only when asked/);
+    assert.match(tool.description!, /pinned/);
+  }
+
   const search = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture' } });
   assert.equal(search.isError, undefined, JSON.stringify(search));
+  const description = declarations.find(tool => tool.name === 'search_conversations')!.description!;
+  const shown = emitAsAdvertised(description, search);
+  assert.deepEqual(shown, { isError: false, data: search.structuredContent });
+  assert.equal((shown.data as any).hits[0].speaker, 'user');
+  assert.equal(JSON.stringify(shown).split('Keep our architecture.').length - 1, 1);
+  const fallback = emitAsAdvertised(description, { content: search.content });
+  assert.deepEqual(JSON.parse(fallback.data[0].text), search.structuredContent);
   const read = await enabled.client.callTool({ name: 'read_recall_source', arguments: { id: 'original', revision: 'one' } });
   assert.equal(read.isError, undefined, JSON.stringify(read));
+  assert.equal((read.structuredContent as any).document.speaker, 'user');
+  assert.deepEqual(emitAsAdvertised(declarations.find(tool => tool.name === 'read_recall_source')!.description!, read),
+    { isError: false, data: read.structuredContent });
   assert.deepEqual(bodies, [{ action: 'search', query: { query: 'architecture' } }, { action: 'read', id: 'original', revision: 'one' }]);
+  assert.deepEqual((search.structuredContent as any).effectiveScope, { repositories: 'all', defaulted: false });
+  const searchTool = declarations.find(tool => tool.name === 'search_conversations')!;
+  assert.deepEqual((searchTool.inputSchema.properties!.order as any).enum, ['relevance', 'newest']);
+  assert.match(searchTool.description!, /order=newest and messagesOnly=true/);
+  const latest = await enabled.client.callTool({ name: 'search_conversations', arguments: {
+    query: 'billing', repoId: 'fixture/repo', order: 'newest', messagesOnly: true, offset: 3,
+  } });
+  assert.deepEqual(bodies.at(-1), { action: 'search', query: {
+    query: 'billing', repoId: 'fixture/repo', order: 'newest', messagesOnly: true, offset: 3,
+  } });
+  assert.equal((latest.structuredContent as any).searchOrder, 'newest');
+  assert.equal((latest.structuredContent as any).messagesOnly, true);
+  const coding = await connect(t, { recallConfig: config, recallRepoId: 'flowbi/web-services' });
+  const cases = [
+    [{}, { repoId: 'flowbi/web-services' }, true],
+    [{ allRepositories: false }, { repoId: 'flowbi/web-services' }, true],
+    [{ repoId: 'other/repository' }, { repoId: 'other/repository' }, false],
+    [{ allRepositories: true }, {}, false],
+    [{ projectId: 'stable-project-id' }, { projectId: 'stable-project-id' }, false],
+    [{ conversationId: 'saved-conversation' }, { conversationId: 'saved-conversation' }, false],
+  ] as const;
+  for (const [args, filters, defaulted] of cases) {
+    const response = await coding.client.callTool({ name: 'search_conversations', arguments: { query: 'billing', ...args } });
+    assert.deepEqual(bodies.at(-1), { action: 'search', query: { query: 'billing', ...filters } });
+    const payload = response.structuredContent as any;
+    assert.deepEqual(payload.effectiveScope, { repositories: 'repoId' in filters ? 'repository' : 'all', ...filters, defaulted });
+    assert.deepEqual(JSON.parse((response.content as any)[0].text), payload);
+    assert.deepEqual(emitAsAdvertised(description, response), { isError: false, data: payload });
+  }
+  const before = bodies.length;
+  const invalid = await coding.client.callTool({ name: 'search_conversations', arguments: { query: 'billing', repoId: 'other/repository', allRepositories: true } });
+  assert.equal(invalid.isError, true);
+  assert.equal(bodies.length, before);
+  for (const pinned of [true, false]) {
+    await enabled.client.callTool({ name: 'correct_memory', arguments: {
+      id: 'fixture-memory', expectedVersion: 1, fact: 'Keep replies concise.', pinned,
+    } });
+    const received: any = bodies.at(-1);
+    assert.equal(received.action, 'memory');
+    assert.equal(received.command.pinned, pinned);
+    assert.equal(received.command.text, 'Keep replies concise.');
+  }
 });
 
 test(
@@ -766,5 +966,89 @@ test('coding stdio exposes worktree tools only when enabled and forwards lifecyc
   const result = await client.callTool({ name: 'manage_worktree', arguments: args });
   assert.ok(!result.isError);
   assert.match(JSON.stringify(result.content), /waiting/);
-  assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id }]);
+  const create = { repo_id: 'repo', worker_id: '0190bd5e-6c3f-7abc-8def-000000001902', title: 'Doctor' };
+  for (let i = 0; i < 2; i++) assert.ok(!(await client.callTool({ name: 'create_worktree', arguments: create })).isError);
+  assert.deepEqual(bodies, [{ action: 'list' }, { action: 'delete', repoId: args.repo_id, workerId: args.worker_id, id: args.request_id },
+    ...[0, 1].map(() => ({ action: 'create', repoId: create.repo_id, workerId: create.worker_id, title: create.title }))]);
+  assert.ok((await client.callTool({ name: 'create_worktree', arguments: { ...create, worker_id: 'not-an-id' } })).isError);
+  assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'suggest_worktree_title'));
+  const scoped = await connect(t, { daemonConfig: config, worktrees: true, titleRequestId: args.request_id });
+  assert.ok(!(await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Repair billing checks' } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'suggest-title', requestId: args.request_id, title: 'Repair billing checks' });
+  assert.ok((await scoped.client.callTool({ name: 'suggest_worktree_title', arguments: { title: 'Two\nlines' } })).isError);
+  assert.ok(!(await client.listTools()).tools.some(tool => tool.name === 'update_summary'));
+  const summary = await connect(t, { daemonConfig: config, worktrees: true, summaryRequestId: args.request_id });
+  assert.ok(!(await summary.client.callTool({ name: 'get_summary_context', arguments: { offset: 20 } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'summary-context', offset: 20, requestId: args.request_id });
+  const update = { title: 'Delivery', summary: 'You are fixing delivery.', topics: [{ id: null, mergedFrom: [],
+    title: 'Delivery', summary: 'You chose receipts.', sources: ['s0'], decisions: [] }] };
+  assert.ok(!(await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'a'.repeat(64), update } })).isError);
+  assert.deepEqual(bodies.at(-1), { action: 'update-summary', revision: 'a'.repeat(64), update, requestId: args.request_id });
+  assert.ok((await summary.client.callTool({ name: 'update_summary', arguments: { revision: 'invalid', update } })).isError);
+
+
+});
+
+test('read_note exposes a citation for the returned revision over stdio and keeps legacy text', { timeout: 30000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'note-citation-stdio-'));
+  const path = 'Choice.md', content = '# Choice\nKeep the original.\n' + 'Long note. '.repeat(1500);
+  const revision = createHash('sha256').update(content).digest('hex');
+  const id = `live:${encodeURIComponent(JSON.stringify({ kind: 'note', entityId: path }))}`;
+  const href = `lucidity://recall/source?${new URLSearchParams({ id, revision, computer: 'computer', owner: 'owner' })}`;
+  let mode = 'available', calls = 0, vaultPath = '';
+  const server = createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString()); calls++;
+    assert.deepEqual(body, { action: 'note-source', path, revision, vaultPath });
+    res.setHeader('Content-Type', 'application/json');
+    if (mode === 'offline') { res.statusCode = 503; res.end(JSON.stringify({ error: 'Recall unavailable.' })); return; }
+    res.end(JSON.stringify(['changed', 'unavailable'].includes(mode)
+      ? { status: mode, message: `Source ${mode}.` }
+      : { status: 'available', document: { id, revision, href, kind: 'note', authority: 'original', text: mode === 'mismatch' ? 'Other content' : content } }));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
+  const config = join(root, 'config.json');
+  writeFileSync(config, JSON.stringify({ apiKey: 'luc_test_key_not_a_real_credential', apiUrl: 'http://127.0.0.1:1', chatPort: (server.address() as any).port }));
+  writeFileSync(join(root, 'chat-token'), 'local-token');
+  const connected = await connect(t, { notes: true, recallConfig: config });
+  vaultPath = connected.root;
+  writeFileSync(join(vaultPath, path), content);
+  const read = () => connected.client.callTool({ name: 'read_note', arguments: { path } });
+  const result = await read();
+  assert.equal(result.isError, false);
+  const payload = result.structuredContent as any;
+  const description = (await connected.client.listTools()).tools.find(tool => tool.name === 'read_note')!.description!;
+  const shown = emitAsAdvertised(description, result);
+  assert.deepEqual(shown, { isError: false, data: payload });
+  assert.equal(JSON.stringify(shown).split('Keep the original.').length - 1, 1);
+  assert.equal(payload.path, path);
+  assert.equal(payload.content, content);
+  assert.ok(payload.mtime);
+  assert.deepEqual(payload.source, { status: 'available', id, revision, href, kind: 'note', authority: 'original' });
+  const fallback = (result.content as any)[0].text as string;
+  assert.ok(fallback.startsWith(`# Choice\n(${path}, modified `));
+  assert.ok(fallback.includes(content));
+  assert.ok(fallback.includes(`[Source](${href})`));
+  for (const failure of ['changed', 'unavailable', 'mismatch', 'offline']) {
+    mode = failure;
+    const response = await read();
+    const data = response.structuredContent as any;
+    assert.equal(response.isError, false, 'a successful local note read remains compatible');
+    assert.equal(data.content, content);
+    assert.equal(data.source.status, failure === 'mismatch' ? 'changed' : failure === 'offline' ? 'unavailable' : failure);
+    assert.equal(data.source.href, undefined);
+    assert.deepEqual(emitAsAdvertised(description, response), { isError: false, data });
+    assert.ok(!(response.content as any)[0].text.includes(href));
+  }
+  const before = calls;
+  const rejected = await connected.client.callTool({ name: 'read_note', arguments: { path: '../outside.md' } });
+  assert.equal(rejected.isError, true);
+  assert.equal(calls, before, 'invalid local paths never request citation metadata');
+  const standalone = await connect(t, { notes: true });
+  writeFileSync(join(standalone.root, path), content);
+  const local = await standalone.client.callTool({ name: 'read_note', arguments: { path } });
+  assert.equal((local.structuredContent as any).source.status, 'unavailable');
+  assert.equal((local.structuredContent as any).content, content);
+  assert.equal(calls, before);
 });

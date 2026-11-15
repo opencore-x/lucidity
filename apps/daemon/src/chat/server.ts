@@ -13,7 +13,8 @@ import {
   RECALL_GUIDANCE,
   withCurrentContext,
 } from '@lucidity/runtime';
-import { WorktreeLifecycleRequestSchema } from '@lucidity/shared';
+import { WorktreeLifecycleRequestSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, type WorkspaceIOCommand } from '@lucidity/shared';
+import { titleSuggestionRequestSchema } from '../coding/workspaceTitle.js';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import type { DaemonConfig, ChatAgentWiring } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -23,15 +24,20 @@ import { loadAskContext } from '../room/context.js';
 import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
+import type { AgentMessages } from '../coding/agentMessages.js';
+import { uuidv7 } from 'uuidv7';
 
 export interface ChatServerDeps {
-  memoryContext?: () => Promise<string | undefined>;
+  developmentMaintenance?: { command(input: unknown): unknown };
+  agents?: Pick<AgentMessages, 'command'>;
+  memoryContext?: (query?: string) => Promise<string | undefined>;
   recallContext?: (query: string) => Promise<string | undefined>;
   recall?: RecallBackend;
   admission?: WorkAdmission;
   signal?: AbortSignal;
   automations?: AutomationService;
   workspaces?: WorkspaceRegistry;
+  editor?: { computerId: string; read(command: WorkspaceIOCommand): Promise<unknown> };
   config: DaemonConfig;
   executor: AgentExecutor;
   token: string;
@@ -93,7 +99,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     }
     if (
       req.method !== 'POST' ||
-      !['/chat', '/automations', '/recall', '/worktrees'].includes(req.url ?? '')
+      !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/agents', '/maintenance'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -102,6 +108,60 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (req.headers['authorization'] !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.url === '/maintenance') {
+      if (req.headers.origin) { res.writeHead(403); res.end(); return; }
+      if (!deps.developmentMaintenance) { res.writeHead(404); res.end(); return; }
+      res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
+      try { res.end(JSON.stringify(deps.developmentMaintenance.command(JSON.parse(await readBody(req))))); }
+      catch { res.writeHead(409); res.end(JSON.stringify({ error: 'Refresh admission is unavailable or owned by another operation' })); }
+      return;
+    }
+    if (req.url === '/agents') {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      const account = () => createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+      const owner = account();
+      if (req.headers.origin || req.headers['x-lucidity-account'] !== owner) {
+        res.writeHead(403); res.end(JSON.stringify({ error: 'Agent messaging belongs to another account or client.' })); return;
+      }
+      if (!deps.agents) { res.writeHead(503); res.end(JSON.stringify({ error: 'Agent messaging is unavailable on this computer.' })); return; }
+      try {
+        const input = JSON.parse(await readBody(req));
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        const execute = () => {
+          if (owner !== account()) throw new Error('The account changed. Reconnect before sending.');
+          return deps.agents!.command(input, controller.signal);
+        };
+        const result = deps.admission && input.action === 'send' ? await deps.admission.run(execute) : await execute();
+        if (owner !== account()) throw new Error('The account changed. Reconnect before reading the reply.');
+        res.writeHead(200); res.end(JSON.stringify(result));
+      } catch (error) {
+        res.writeHead(400); res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid agent message.' }));
+      }
+      return;
+    }
+    if (req.url === '/editor/read') {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      if (!deps.editor) { res.writeHead(404); res.end('{}'); return; }
+      if (req.headers.origin || req.headers['x-lucidity-computer'] !== deps.editor.computerId) {
+        res.writeHead(403); res.end('{}'); return;
+      }
+      try {
+        const command = WorkspaceIOCommandSchema.parse(JSON.parse(await readBody(req)));
+        if (!WORKSPACE_IO_READ_ACTIONS.has(command.operation.action)) {
+          res.writeHead(403); res.end('{}'); return;
+        }
+        const execute = () => deps.editor!.read(command);
+        const result = deps.admission ? await deps.admission.run(execute) : await execute();
+        res.writeHead(200); res.end(JSON.stringify({ computerId: deps.editor.computerId, result }));
+      } catch (error) {
+        res.writeHead(400);
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Could not read this file.' }));
+      }
       return;
     }
     if (req.url === '/recall') {
@@ -125,11 +185,24 @@ export function createChatServer(deps: ChatServerDeps): Server {
       res.setHeader('Content-Type', 'application/json');
       try {
         if (!deps.workspaces) throw new Error('Worktree management is unavailable on this daemon.');
-        const request = WorktreeLifecycleRequestSchema.parse(JSON.parse(await readBody(req)));
+        const body = JSON.parse(await readBody(req));
+        if (body.action === 'summary-context' || body.action === 'update-summary') {
+          const result = deps.workspaces.summaryMetadata(body);
+          res.writeHead(200); res.end(JSON.stringify(result)); return;
+        }
+        if (body.action === 'suggest-title') {
+          const request = titleSuggestionRequestSchema.parse(body);
+          const result = deps.workspaces.suggestTitle(request.requestId, request.title);
+          res.writeHead(200); res.end(JSON.stringify(result)); return;
+        }
+        const request = WorktreeLifecycleRequestSchema.parse(body);
         const workspaces = deps.workspaces;
         const execute = async () => {
-          const operation = request.action === 'list' ? undefined : workspaces.requestLifecycle(request);
-          return { ...workspaces.snapshot(), locations: workspaces.locations(), operation };
+          const creation = request.action === 'create' ? workspaces.requestCreation(request,
+            work => deps.admission ? deps.admission.run(work) : work()) : undefined;
+          const operation = request.action === 'archive' || request.action === 'delete' ? workspaces.requestLifecycle(request) : undefined;
+          return { ...workspaces.snapshot(), locations: workspaces.locations(), operation, creation,
+            creations: workspaces.creations(), nextWorkerId: uuidv7() };
         };
         const snapshot = deps.admission ? await deps.admission.run(execute) : await execute();
         res.writeHead(200);
@@ -230,7 +303,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
             if (ev.type === 'session')
               send({ type: 'session', sessionId: ev.sessionId });
             else if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
-            else if (ev.type === 'artifact') send(ev);
+            else if (ev.type === 'artifact' || ev.type === 'compaction') send(ev);
             else if (ev.type === 'tool_call')
               send({ type: 'tool_call', name: ev.name, phase: ev.phase });
             else

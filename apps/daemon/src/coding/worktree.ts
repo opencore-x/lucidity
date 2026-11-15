@@ -61,9 +61,10 @@ export function sessionWorktreePath(
     : join(baseDir, slug(repoId));
 }
 
-/** The branch checked out in `repoRoot`, or `HEAD` when detached. */
+/** The branch checked out in `repoRoot`, including before its first commit, or `HEAD` when detached. */
 export async function currentBranch(repoRoot: string): Promise<string> {
-  return (await git(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+  return (await git(repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
+    .catch(() => git(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD']))).trim();
 }
 
 export async function workspaceBranchExists(repoRoot: string, repoId: string, workerId?: string): Promise<boolean> {

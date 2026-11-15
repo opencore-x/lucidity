@@ -1,0 +1,39 @@
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { SignInGate } from './SignInGate';
+import { CodeThemeProvider } from './CodeTheme';
+import { InterfaceFontProvider } from './InterfaceFont';
+import { AuroraPreferencesProvider } from './AuroraPreferences';
+import './styles.css';
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: string }
+> {
+  state = { error: '' };
+  static getDerivedStateFromError(error: Error) {
+    return { error: error.message };
+  }
+  render() {
+    return this.state.error ? (
+      <div className="fatal-error">
+        <h1>Lucidity Code needs to reopen.</h1>
+        <p>Your saved files and recovered drafts are retained.</p>
+        <pre>{this.state.error}</pre>
+        <button onClick={() => location.reload()}>Reopen Lucidity Code</button>
+      </div>
+    ) : (
+      this.props.children
+    );
+  }
+}
+// Load local fonts before Monaco and the terminal measure character widths.
+void Promise.allSettled([
+  document.fonts.load('14px "Geist"'),
+  document.fonts.load('14px "Geist Mono"'),
+]).then(() => {
+  createRoot(document.getElementById('root')!).render(
+    <ErrorBoundary>
+      <InterfaceFontProvider><CodeThemeProvider><AuroraPreferencesProvider><SignInGate /></AuroraPreferencesProvider></CodeThemeProvider></InterfaceFontProvider>
+    </ErrorBoundary>,
+  );
+});

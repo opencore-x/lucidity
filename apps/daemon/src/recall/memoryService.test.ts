@@ -49,6 +49,8 @@ test('summary evidence is rejected and revoked projects cannot expose scoped rec
   const doc: RecallDocument = { id: 'original', revision: 'one', kind: 'topic', authority: 'derived', title: 'Summary', text: 'Claim', location: {} };
   f.change({ status: 'available', document: doc });
   await assert.rejects(f.service.command(remember()), /original user/);
+  f.change({ status: 'available', document: { ...doc, kind: 'message', authority: 'original', speaker: 'assistant' } });
+  await assert.rejects(f.service.command(remember()), /original user/);
   f.change({ status: 'available', document: { ...doc, kind: 'task', authority: 'live', projectId: 'project-a' } });
   await assert.rejects(f.service.command(remember()), /project scope/);
   await f.service.command(remember({ projectId: 'project-a' }));
@@ -99,4 +101,44 @@ test('a later correction cannot silently relearn a forgotten fact through anothe
   const other = (await f.service.command(remember({ key: 'Other', text: 'Different fact', sources: [] }))).memories[0]!;
   await assert.rejects(f.service.command({ action: 'correct', operationId: randomUUID(), id: other.id,
     expectedVersion: other.version, text: old.text, sources: [], certainty: 'explicit' }), /forgotten/);
+});
+
+test('question selection finds old relevant memories beyond the recent cap and retains pinned preferences', async t => {
+  const f = fixture(t);
+  const old = f.store.mutate(remember({ key: 'Billing retry policy', text: 'Retry billing only after reconnecting.', sources: [] }));
+  const pinned = f.store.mutate(remember({ key: 'Reply style', text: 'Keep replies concise.', sources: [], pinned: true }));
+  for (let n = 0; n < 60; n++) f.store.mutate(remember({ key: `Unrelated ${n}`, text: `Garden detail ${n}`, sources: [] }));
+  const packet = JSON.parse((await f.service.context('Was the billing retry fixed?'))!);
+  assert.deepEqual(packet.memories.map((m: any) => m.id), [pinned.id, old.id]);
+  assert.equal(packet.omittedRecords, 60);
+  assert.equal(packet.omittedPinnedRecords, 0);
+  assert.deepEqual(packet.scope, { personal: true });
+  const noMatch = JSON.parse((await f.service.context('Quantum aquarium'))!);
+  assert.equal(noMatch.memories[0].id, pinned.id);
+  assert.equal(noMatch.memories.length, 50);
+});
+
+test('selection matches later words, keeps project scope explicit and rechecks project access', async t => {
+  const f = fixture(t);
+  f.store.mutate(remember({ key: 'Long record', text: Array.from({ length: 35 }, (_, n) => `word${n}`).join(' ') + ' billing', sources: [] }));
+  const project = f.store.mutate(remember({ key: 'Project billing', text: 'Billing belongs to this project.', projectId: 'project-a', sources: [] }));
+  f.store.mutate(remember({ key: 'Other billing', text: 'Private other project', projectId: 'project-b', sources: [], pinned: true }));
+  const personal = JSON.parse((await f.service.context('billing'))!);
+  assert.equal(personal.memories.length, 1);
+  const scoped = JSON.parse((await f.service.context('billing', 'project-a'))!);
+  assert.equal(scoped.memories.length, 2);
+  assert.ok(scoped.memories.some((m: any) => m.id === project.id));
+  assert.equal(scoped.scope.projectId, 'project-a');
+  f.revoke();
+  await assert.rejects(f.service.context('billing', 'project-a'), /Revoked/);
+});
+
+test('slow evidence does not discard a usable pinned preference', async t => {
+  const f = fixture(t);
+  const pinned = f.store.mutate(remember({ key: 'Style', text: 'Keep replies short.', pinned: true, sources: [] }));
+  f.store.mutate(remember());
+  const service = new MemoryService(f.store, { authorize() {}, project: async () => {}, read: async () => new Promise(() => {}) }, f.root, 10);
+  const packet = JSON.parse((await service.context())!);
+  assert.deepEqual(packet.memories.map((m: any) => m.id), [pinned.id]);
+  assert.equal(packet.omittedRecords, 1);
 });

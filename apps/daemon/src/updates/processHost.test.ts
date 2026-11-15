@@ -151,3 +151,11 @@ test('parent disconnect during managed startup waits for initialization and clos
     await host.stop();
   } finally { if (child.exitCode === null) child.kill('SIGKILL'); }
 }));
+
+test('authenticated child readiness carries actual capability and computer identity only for the live process', () => fixture(async host => {
+  assert.equal(host.capabilities, undefined);
+  await host.start('0.10.0');
+  assert.deepEqual(host.capabilities, { computerId: 'fixture-computer', features: ['shell-commands', 'shell-receipts'] });
+  await host.stop();
+  assert.equal(host.capabilities, undefined);
+}, { TEST_CAPABILITIES: '1' }));

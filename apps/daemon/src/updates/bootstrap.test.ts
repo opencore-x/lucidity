@@ -21,7 +21,7 @@ async function fixture(run: (data: {
   config: ReturnType<typeof UpdateBootstrapSchema.parse>; catalog: ReleaseCatalog;
   fetch: typeof fetch; calls: string[];
 }) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), 'lucidity-bootstrap-'));
+  const root = realpathSync(await mkdtemp(join(tmpdir(), 'lucidity-bootstrap-')));
   try {
     const pkg = join(root, 'package');
     await mkdir(join(pkg, 'dist'), { recursive: true }); await mkdir(join(pkg, 'bin'));
@@ -62,13 +62,38 @@ test('bootstrap prepares a real locked package, persists policy, and safely resu
   await access(result.supervisorEntry);
   assert.deepEqual(calls, [config.feedUrl, config.release.archiveUrl, config.feedUrl]);
   assert.deepEqual(await prepareUpdateBootstrap(config, { fetch }), result);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   await assert.rejects(prepareUpdateBootstrap({ ...config, feedUrl: 'https://other.example.com/feed' }, { fetch }), /cannot be overwritten/);
   const journal = new UpdateJournal(join(config.directory, 'journal'), { version: config.release.version, stateEpoch: 1, channel: 'stable' });
   try {
     assert.equal(journal.read().checkpoint?.sequence, 1);
     await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /already running/);
   } finally { journal.close(); }
+}));
+
+test('retrying prepared setup revalidates withdrawal and preserves the existing runtime and configuration', () => fixture(async ({ config, catalog, fetch, calls }) => {
+  const result = await prepareUpdateBootstrap(config, { fetch });
+  const original = await readFile(result.configPath, 'utf8');
+  catalog.sequence++;
+  catalog.withdrawnVersions.push(config.release.version);
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /not approved/);
+  assert.equal(await readFile(result.configPath, 'utf8'), original);
+  await access(result.supervisorEntry);
+  assert.equal(calls.filter(url => url === config.release.archiveUrl).length, 1);
+  const journal = new UpdateJournal(join(config.directory, 'journal'), { version: config.release.version, stateEpoch: 1, channel: 'stable' });
+  try { assert.equal(journal.read().checkpoint?.sequence, 2); assert.equal(journal.allowNewWork(), false); }
+  finally { journal.close(); }
+}));
+
+test('prepared setup cannot bypass offline, expired, paused or forged catalog checks', () => fixture(async ({ config, catalog, fetch }) => {
+  const result = await prepareUpdateBootstrap(config, { fetch });
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch: async () => { throw Error('offline'); } }), /offline/);
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch: async () => new Response('{}') }));
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch, now: () => Date.now() + 7200_000 }), /expired/);
+  catalog.sequence++;
+  catalog.distributionPaused = true;
+  await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /not approved/);
+  await access(result.supervisorEntry);
 }));
 
 test('withdrawal during preparation preserves the restriction and never writes an activation configuration', () => fixture(async ({ config, catalog, fetch }) => {
