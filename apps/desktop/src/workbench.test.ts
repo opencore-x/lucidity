@@ -1607,8 +1607,15 @@ test('accepted agent handoffs stay selected before the new provider emits a sess
 test('late model preference reads cannot overwrite a newly saved model or agent', async () => {
   const f = await fixture();
   try {
+    let finishInitialPreferences: (() => void) | undefined;
+    f.holdModelPreferences(finish => { finishInitialPreferences = finish; });
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
+    await until(() => !!finishInitialPreferences);
+    finishInitialPreferences!();
+    // Loaded history can render before its preferences reply settles. Finish
+    // that refresh so the next one issues the stale read this test must hold.
+    await d.workbench.refresh();
     const workspaceId = d.current().id;
     for (const provider of ['claude', 'codex'] as const) {
       let release: (() => void) | undefined;
