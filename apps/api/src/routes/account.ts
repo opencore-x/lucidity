@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { getAuth } from '@hono/clerk-auth';
 import { sql } from '@lucidity/db';
 import { db } from '../lib/db.js';
@@ -7,6 +7,7 @@ import { activeNativeSession } from '../lib/nativeSession.js';
 import { deletionForIdentity } from '../lib/accountDeletion.js';
 import { closeAccountConnections } from '../room/index.js';
 import { consumeRateLimit, rateLimitRetryAfter } from '../lib/rateLimit.js';
+import { isAppError } from '../lib/errors.js';
 
 const router = new Hono();
 
@@ -26,23 +27,36 @@ router.use('*', async (c, next) => {
   await next();
 });
 
-router.get('/deletion', async (c) => {
+async function accountState(c: Context) {
   const auth = getAuth(c)!;
   const existing = await deletionForIdentity(auth.userId!);
+  if (existing) return { existing, user: null };
+  try {
+    return { existing: null, user: await getCurrentUser(c) };
+  } catch (error) {
+    // Another deletion can commit between the receipt and user lookups.
+    if (isAppError(error) && error.code === 'ACCOUNT_DELETED') {
+      const committed = await deletionForIdentity(auth.userId!);
+      if (committed) return { existing: committed, user: null };
+    }
+    throw error;
+  }
+}
+
+router.get('/deletion', async (c) => {
+  const { existing, user } = await accountState(c);
   if (existing)
     return c.json({ status: 'accepted', userId: existing.userId }, 202);
-  const user = await getCurrentUser(c);
   return c.json({ email: user.email, userId: user.id });
 });
 
 router.post('/deletion', async (c) => {
   const auth = getAuth(c)!;
-  const existing = await deletionForIdentity(auth.userId!);
+  const { existing, user } = await accountState(c);
   if (existing) {
     closeAccountConnections(existing.userId);
     return c.json({ status: 'accepted' }, 202);
   }
-  const user = await getCurrentUser(c);
   if (!consumeRateLimit(`delete-account:${user.id}`, 5, 60_000)) {
     c.header(
       'Retry-After',
