@@ -41,6 +41,13 @@ The 30 October phone report showed earlier progress duplicated below a mid-run i
 
 ## Stop isolated previews after native checks
 
+The 15 November Android Code keyboard run reached Send but threw because its
+synthetic room client lacked the production composer's `snapshot().yielded`
+check. Keep preview service contracts current, including stable client identity.
+After tapping Send, require the transcript message outside the editor and the
+draft's removal in the same accessibility snapshot; finding the draft text alone
+can pass before submission. Preserve the failing accessibility tree for diagnosis.
+
 An idle iOS recall preview accumulated enough Metro connections to exhaust the host's ephemeral TCP ports. Unrelated MCP stdio tests then failed with `EADDRNOTAVAIL` even though their authentication and routing were correct. Terminating the test app let the transport suite pass. Check the failing socket's cause and local `TIME_WAIT` destinations before changing production networking, and stop isolated preview apps after collecting evidence.
 
 ## Let Liquid Glass provide the composer surface
