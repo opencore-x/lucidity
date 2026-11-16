@@ -51,6 +51,7 @@ export class RemoteWorkbench {
   private entries = new Map<string, Conversation>();
   private runOwners = new Map<string, Conversation>();
   private receipts = new Map<string, Receipt>();
+  private stops = new Map<string, { promise: Promise<void>; finish(error?: Error): void }>();
   private deliveries = new Map<string, StoredDelivery>();
   private deliveryBusy = new Set<string>();
   private deliveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -102,6 +103,7 @@ export class RemoteWorkbench {
     this.archiveAttempts.clear(); this.archiving.clear();
     for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
     this.deliveryTimers.clear();
+    for (const stop of this.stops.values()) stop.finish(new Error('The editor closed before Stop was confirmed.'));
     clearInterval(this.poll); clearInterval(this.shellPoll); clearTimeout(this.painting); this.unsubscribe();
     for (const timer of this.refreshes.values()) clearTimeout(timer);
     for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The editor closed. Check saved history before sending again.'));
@@ -130,6 +132,7 @@ export class RemoteWorkbench {
         canSend: this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !this.sending.has(entry) && !this.hasDelivery(entry),
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !this.hasDelivery(entry),
         hasActiveTurn: !!view.activeId,
+        stopping: !!view.activeId && this.stops.has(view.activeId),
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
         canSteerQueued: !!(this.ready && control && entry.workspace.writable && this.steeringAvailable &&
@@ -146,6 +149,7 @@ export class RemoteWorkbench {
           : !control ? 'Viewing. Use on this device to make changes.'
           : !entry.workspace.writable ? 'This checkout is unavailable for changes.'
           : !entry.loaded ? 'Loading saved conversation…'
+          : view.activeId && this.stops.has(view.activeId) ? 'Stopping…'
           : this.sending.has(entry) ? 'Sending…' : undefined,
         historyLoading: !!entry.loading && !entry.loaded };
     });
@@ -161,6 +165,7 @@ export class RemoteWorkbench {
       this.archiveAttempts.clear(); this.archiving.clear();
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
+      for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
       this.epoch++; this.identity = identity; this.entries.clear(); this.runOwners.clear();
       this.historyPreloadQueue = [];
       this.mcp.clear();
@@ -173,6 +178,9 @@ export class RemoteWorkbench {
     const ready = online && view.workReady !== false;
     const cameOnline = ready && !this.ready;
     if (ready !== this.ready) this.mcp.clear();
+    if (!ready || view.presence?.readOnly !== false) {
+      for (const stop of this.stops.values()) stop.finish(new Error('Stop could not be confirmed. Reconnect and take control before trying again.'));
+    }
     if (!ready) {
       this.historyGeneration++;
       this.historyPreloadQueue = [];
@@ -780,9 +788,37 @@ export class RemoteWorkbench {
     entry.runs.set(id, run);
     if (typeof frame.sessionId === 'string') entry.resume = frame.sessionId;
     if (run.terminated) {
+      this.stops.get(id)?.finish();
       this.connection.client?.unwatchTurn(id); this.watches.delete(id); this.scheduleHistory(entry);
     }
     this.publish();
+  }
+  private stopTurn(entry: Conversation, targetId: string): Promise<void> {
+    const pending = this.stops.get(targetId);
+    if (pending) return pending.promise;
+    let resolve!: () => void, reject!: (error: Error) => void;
+    const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+    const started = Date.now();
+    const request = { id: uuidv7(), kind: 'cancel' as const, targetId };
+    const finish = (error?: Error) => {
+      if (!this.stops.delete(targetId)) return;
+      clearInterval(timer);
+      if (error) reject(error); else resolve();
+      this.publish();
+    };
+    const send = () => {
+      if (entry.runs.get(targetId)?.terminated) { finish(); return; }
+      if (Date.now() - started >= 15_000) {
+        finish(new Error('Stop has not been confirmed. The agent may still be stopping. Try again.')); return;
+      }
+      try { this.requireControl(entry); this.connection.client!.send(request); }
+      catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
+    };
+    // Retry only this turn. A lost cancellation or terminal frame must never stop its successor.
+    const timer = setInterval(send, 1000);
+    this.stops.set(targetId, { promise, finish });
+    this.publish(); send();
+    return promise;
   }
   private finishReceipt(id: string, error?: Error): void {
     const receipt = this.receipts.get(id); if (!receipt) return;
@@ -1135,7 +1171,7 @@ export class RemoteWorkbench {
       this.requireControl(entry); const view = this.project(entry);
       const targetId = view.activeId;
       if (!targetId) throw new Error('No running turn. Remove a queued message to cancel it.');
-      this.connection.client!.send({ id: uuidv7(), kind: 'cancel', targetId });
+      await this.stopTurn(entry, targetId);
     } else if (method === 'approve') {
       this.requireControl(entry);
       const view = this.project(entry);

@@ -90,6 +90,7 @@ export interface Workspace {
   canSend?: boolean;
   canArchive?: boolean;
   hasActiveTurn?: boolean;
+  stopping?: boolean;
   preparing?: boolean;
   preparationError?: string;
   lifecycle?: WorktreeOperation;
