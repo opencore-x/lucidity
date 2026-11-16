@@ -21,6 +21,7 @@ import taskOccurrenceRouter from './routes/taskOccurrences.js';
 import reminderDeviceRouter from './routes/reminderDevices.js';
 import taskReminderRouter from './routes/taskReminders.js';
 import userRouter from './routes/users.js';
+import accountDevicesRouter from './routes/accountDevices.js';
 import accountRouter from './routes/account.js';
 import projectRouter from './routes/projects.js';
 import projectMemberRouter from './routes/projectMembers.js';
@@ -140,6 +141,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/journal', journalRouter);
   app.route('/api/proposals', proposalRouter);
   app.route('/api/requests', requestRouter);
+  app.route('/api/devices', accountDevicesRouter);
   app.route('/api/notifications', notificationRouter);
   app.route('/api/standup', standupRouter);
   app.route('/api/day-plans', dayPlanningRouter);

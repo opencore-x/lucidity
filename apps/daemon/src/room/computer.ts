@@ -37,6 +37,7 @@ const unknown: ProviderHealth = { auth: 'unknown', allowance: 'unknown' };
 export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
   return {
     protocol: COMPUTER_PROTOCOL,
+    ...(opts.updateReadiness?.version ? { appVersion: opts.updateReadiness.version } : {}),
     ...(opts.updateReadiness?.managed ? { managedUpdates: 1 as const } : {}),
     features: [
       'ask',

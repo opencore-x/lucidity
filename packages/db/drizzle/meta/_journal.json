@@ -589,6 +589,13 @@
       "when": 1793259854645,
       "tag": "0083_coding_live_activities",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1794854274880,
+      "tag": "0084_account_devices",
+      "breakpoints": true
     }
   ]
 }
