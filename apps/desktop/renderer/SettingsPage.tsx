@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Palette, Cpu, Mic, Clock, Monitor } from 'lucide-react';
+import { DevicesSettings } from './DevicesSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ComputerSettings, type ComputerPage } from './ComputerSettings';
 import { Modal } from './ui';
@@ -7,15 +8,15 @@ import { api } from './api';
 import './settings.css';
 
 const pages = [
-  ['appearance', 'Appearance', Palette], ['models', 'Default models', Cpu],
+  ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['models', 'Default models', Cpu],
   ['voice', 'Voice', Mic], ['schedule', 'Schedule', Clock], ['computer', 'Computer', Monitor],
 ] as const;
 type Page = typeof pages[number][0];
 
-export function SettingsPage({ onClose }: { onClose: () => void }) {
+export function SettingsPage({ onClose, initialPage = 'appearance' }: { onClose: () => void; initialPage?: Page }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null), headingRef = useRef<HTMLHeadingElement>(null);
-  const [page, setPage] = useState<Page>('appearance');
+  const [page, setPage] = useState<Page>(initialPage);
   const [computerPage, setComputerPage] = useState<ComputerPage>('models');
   const [visitedComputer, setVisitedComputer] = useState(false);
   const [pending, setPending] = useState({ dirty: false, busy: false });
@@ -24,7 +25,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
   const close = () => { if (!pending.busy) { if (pending.dirty) setConfirmClose(true); else onClose(); } };
   const select = (next: Page) => {
     setPage(next);
-    if (next !== 'appearance') { setComputerPage(next); setVisitedComputer(true); }
+    if (next !== 'appearance' && next !== 'devices') { setComputerPage(next); setVisitedComputer(true); }
   };
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -64,9 +65,10 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
       <div className="settings-titlebar" />
       <div className="settings-scroll" ref={scrollRef}><section className="settings-content" aria-labelledby="settings-heading">
         <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
-        <p className="settings-intro">{page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+        <p className="settings-intro">{page === 'devices' ? 'Manage access to your Lucidity account.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
         <div hidden={page !== 'appearance'}><AppearanceSettings /></div>
-        {visitedComputer && <div hidden={page === 'appearance'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
+        {page === 'devices' && <DevicesSettings />}
+        {visitedComputer && <div hidden={page === 'appearance' || page === 'devices'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
       </section></div>
     </main>
     {confirmClose && <Modal title="Discard unsaved computer settings?" className="settings-confirm" onClose={() => setConfirmClose(false)}>

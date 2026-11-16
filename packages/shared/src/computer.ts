@@ -29,6 +29,7 @@ export const ProviderHealthSchema = z.object({
 export type ProviderHealth = z.infer<typeof ProviderHealthSchema>;
 export type ComputerProvider = 'claude' | 'codex';
 export const ComputerRuntimeSchema = z.object({
+  appVersion: z.string().trim().min(1).max(120).optional(),
   protocol: z.number().int().positive(),
   managedUpdates: z.literal(1).optional(),
   features: z.array(z.string().max(80)).max(64),

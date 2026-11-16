@@ -77,3 +77,14 @@
   .setting-row { flex-wrap:wrap; }
   .setting-control { max-width:100%; }
 }
+
+.devices-settings > p, .devices-settings section > p { color: var(--muted); line-height: 1.5; }
+.devices-settings section { margin-top: 28px; }
+.account-device-list { padding: 0; margin: 12px 0; list-style: none; }
+.account-device-list > li { display: flex; align-items: center; gap: 14px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.account-device-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 5px; overflow-wrap: anywhere; }
+.account-device-copy span { font-size: 12px; color: var(--muted); }
+.account-device-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.device-alert { padding: 14px; border: 1px solid #c8a44d; border-radius: 10px; background: var(--surface); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.device-alert p { margin: 0; }
+@media (max-width: 760px) { .account-device-list > li { flex-wrap: wrap; } .account-device-actions { margin-left: 36px; width: 100%; } }

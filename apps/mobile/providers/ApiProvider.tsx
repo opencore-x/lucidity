@@ -1,3 +1,4 @@
+import { DeviceRegistration } from '@/components/DeviceRegistration';
 import * as React from 'react';
 import { useAuth } from '@clerk/clerk-expo';
 import { AccountSessionProvider } from '@/lib/auth/AccountSessionProvider';
@@ -15,7 +16,7 @@ export function ApiProvider({ children }: { children: React.ReactNode }) {
       sessionKey={JSON.stringify([userId, sessionId])}
       getToken={getToken}
       resetUi={resetAccountUi}>
-      <TaskSyncProvider accountId={userId}>{children}</TaskSyncProvider>
+      <TaskSyncProvider accountId={userId}>{userId && <DeviceRegistration />}{children}</TaskSyncProvider>
     </AccountSessionProvider>
   );
 }
