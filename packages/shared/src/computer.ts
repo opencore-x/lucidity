@@ -76,6 +76,7 @@ export type ComputerFeature =
   | 'turn-queue'
   | 'provider-handoff'
   | 'provider-fallback'
+  | 'queue-pause'
   | 'queue-control'
   | 'queue-draft'
   | 'day-plan'

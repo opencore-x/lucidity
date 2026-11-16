@@ -54,13 +54,13 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdModelPreferences: ((release: () => void) => void) | undefined;
   let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
-  let repliesAvailable = true;
+  let repliesAvailable = true, queuePauseAvailable = true;
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let cancelHandler: ((targetId: string) => void) | undefined;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -213,7 +213,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           return;
         }
         const finish = (accepted: boolean, message?: string) => {
-          if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
+          if (accepted && (request.action === 'pause' || request.action === 'resume')) {
+            for (const run of runs.values()) if (!run.terminated) {
+              const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
+              append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', paused: request.action === 'pause' });
+            }
+          } else if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
           reply({ kind: 'control', accepted, message });
         };
         if (holdQueueControl) { const hold = holdQueueControl; holdQueueControl = undefined; hold(finish); }
@@ -234,6 +239,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
+    setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
     setReplySourceAvailable(value: boolean) { replySourceAvailable = value; },
     onShell: (callback: typeof shellHandler) => { shellHandler = callback; },
@@ -2237,5 +2243,44 @@ for (const outcome of ['done', 'offline', 'computer'] as const) test(`pending St
     await settled;
     assert.equal(d.current()?.stopping ?? false, false);
     if (outcome === 'done') assert.equal(d.current().messages.at(-1)?.text, 'Finished before Stop');
+  } finally { await f.close(); }
+});
+
+test('queue pause is acknowledged, survives history reload and rejects conflicting actions', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Next work' });
+    await until(() => d.current().queue.length === 1);
+    const queuedId = d.current().queue[0].id;
+    assert.equal(d.current().queueManuallyPaused, false);
+    let finish!: (accepted: boolean, message?: string) => void;
+    f.holdQueueControl(release => { finish = release; });
+    const pausing = d.workbench.call('setQueuePaused', { workspaceId, paused: true });
+    await until(() => !!finish);
+    assert.equal(d.current().queueManuallyPaused, false);
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /action to finish/);
+    await assert.rejects(d.workbench.call('dropQueued', { workspaceId, promptId: queuedId }), /action to finish/);
+    finish(true); await pausing;
+    assert.equal(d.current().queueManuallyPaused, true);
+    assert.equal(d.current().queuePaused, true);
+    assert.equal(d.current().hasActiveTurn, true, 'pause leaves the current turn running');
+    assert.equal(d.current().queue[0].id, queuedId);
+    const observer = f.desktop(); await until(() => !!observer.current() && !observer.current().historyLoading);
+    assert.equal(observer.current().queueManuallyPaused, true, 'fresh clients get the durable state');
+    assert.equal(observer.current().canPauseQueue, false);
+    await assert.rejects(observer.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Use on this device|control/i);
+    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId: queuedId }), /Resume the queue/);
+    f.holdQueueControl(release => release(false, 'Try again'));
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Try again/);
+    assert.equal(d.current().queueManuallyPaused, true);
+    await d.workbench.call('setQueuePaused', { workspaceId, paused: false });
+    assert.equal(d.current().queuePaused, false);
+    f.setQueuePauseAvailable(false);
+    await until(() => !d.current().canPauseQueue);
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /Update Lucidity/);
   } finally { await f.close(); }
 });

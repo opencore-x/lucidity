@@ -76,6 +76,8 @@ export interface Workspace {
   messages: Message[];
   queue: QueuedPrompt[];
   queuePaused: boolean;
+  queueManuallyPaused?: boolean;
+  canPauseQueue?: boolean;
   status: TurnStatus;
   activity?: string;
   error?: string;
@@ -248,6 +250,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     input: { workspaceId: string; approvalId: string; allow: boolean };
     output: Snapshot;
   };
+  setQueuePaused: { input: { workspaceId: string; paused: boolean }; output: Snapshot };
   dropQueued: {
     input: { workspaceId: string; promptId: string };
     output: Snapshot;

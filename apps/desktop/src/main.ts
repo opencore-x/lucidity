@@ -114,6 +114,7 @@ const rendererMethods = new Set([
   'steer',
   'stop',
   'approve',
+  'setQueuePaused',
   'dropQueued',
   'editQueued',
   'steerQueued',

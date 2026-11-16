@@ -1432,6 +1432,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       </div>
                     )}
                     {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
+                      onQueuePaused={async paused => {
+                        const state = await act(() => api.request('setQueuePaused', { workspaceId: ws.id, paused }));
+                        if (state) setSnapshot(state);
+                      }}
                       batchMode={!!ui.batchModes[ws.id]}
                       onBatchMode={async enabled => {
                         if (sending.current || busy) return;

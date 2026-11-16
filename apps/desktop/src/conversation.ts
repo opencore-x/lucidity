@@ -64,11 +64,11 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
-  let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false;
+  let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
-    let failure: string | undefined, progress: string | undefined, blocked = false;
+    let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
     let compacting = false;
     let queueAction: unknown, freshStart = false, interrupted = false;
@@ -99,6 +99,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (frame.type === 'queue_state') {
         state = frame.state === 'running' ? 'running' : 'queued';
         blocked = typeof frame.blockedBy === 'string';
+        paused = frame.paused === true;
         if (typeof frame.message === 'string') progress = frame.message;
       }
       if (frame.type === 'delta' && typeof frame.text === 'string') { text += frame.text; state = 'running'; }
@@ -134,9 +135,10 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     if (run.handoff) messages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at });
     const waiting = state === 'queued' && !run.terminated;
     if (waiting) activity = progress ?? 'Waiting for computer…';
-    if (waiting && (!run.submittedWhileIdle || blocked)) {
+    if (waiting && (!run.submittedWhileIdle || blocked || paused)) {
       if (run.prompt) queue.push({ id: run.requestId, replyTo: run.replyTo, text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
-      queuePaused ||= blocked;
+      queuePaused ||= blocked || paused;
+      queueManuallyPaused ||= paused;
     } else {
       if (run.prompt) messages.push({ id: `${run.requestId}:user`, role: 'user', canReply: run.terminated, replyTo: run.replyTo, ...userContent(run, run.requestId), ...(run.agentHandoff ? { text: run.agentHandoff.message, agentHandoff: run.agentHandoff } : {}), at });
       messages.push(...segments);
@@ -155,5 +157,5 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     }
   }
   if (queue.length && !activeId && !queuePaused) status = 'running';
-  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused };
+  return { messages, queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused };
 }

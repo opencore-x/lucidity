@@ -104,11 +104,19 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'queue-control') {
     queueActions.push(request.action);
     const run = queuedRuns.find(run => run.requestId === request.targetId);
+    if (request.action === 'pause' || request.action === 'resume') {
+      for (const pending of queuedRuns.filter(item => !item.terminated)) {
+        const state = pending.frames.at(-1)?.state ?? 'queued';
+        const frame = { requestId: pending.requestId, seq: pending.frames.length + 1, type: 'queue_state', state, paused: request.action === 'pause' };
+        pending.frames.push(frame); receive({ type: 'frame', frame });
+      }
+      return { kind: 'control', accepted: true };
+    }
     if (request.action === 'draft') return { kind: 'control', accepted: true, queuedDraft: { text: run.prompt, images: queuedImages } };
     await new Promise(resolve => { finishWithdrawal = resolve; });
     if (rejectWithdrawal) return { kind: 'control', accepted: false, message: 'Fixture withdrawal rejected' };
     run.terminated = true;
-    const frame = { requestId: run.requestId, seq: 2, type: 'cancelled', queueAction: 'cancel' };
+    const frame = { requestId: run.requestId, seq: run.frames.length + 1, type: 'cancelled', queueAction: 'cancel' };
     run.frames.push(frame); receive({ type: 'frame', frame });
     return { kind: 'control', accepted: true };
   }
@@ -621,7 +629,7 @@ try {
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'steer', 'steer-images'],
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'queue-pause', 'steer', 'steer-images'],
     permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
       claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
     } };
@@ -634,6 +642,16 @@ try {
   await workbench.refresh();
   await until(() => evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`));
   assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true, 'running turns still use a send arrow');
+  await evaluate(`document.querySelector('[aria-label="Pause queue"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('[aria-label="Resume queue"]:not(:disabled)')`));
+  assert.equal(await evaluate(`document.querySelector('.queue-heading').textContent.includes('Paused queue')`), true);
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), true, 'pausing leaves the active turn running');
+  assert.equal(await evaluate(`!!document.querySelector('.queue-header-controls [role="switch"]') && !!document.querySelector('.queue-header-controls .lucide-play')`), true);
+  await writeFile(path.join(output, 'queue-paused.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await evaluate(`document.querySelector('[aria-label="Resume queue"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('[aria-label="Pause queue"]:not(:disabled)')`));
+  assert.equal(await evaluate(`document.querySelector('.queue-heading').textContent.includes('Up next')`), true);
+  console.log('PASS: queue pause/resume sits beside Batch, reflects confirmed state and leaves the active turn running.');
   await evaluate(`document.querySelector('.composer-editor').focus()`);
   await call('Input.insertText', { text: 'Keep my existing draft' });
   assert.equal(await evaluate(`${edit}.disabled`), true);
@@ -658,7 +676,7 @@ try {
   assert.equal((await measure()).focused, true);
   assert.equal(await evaluate(`document.querySelector('.composer-image > span').textContent`), 'Image 1');
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 0);
-  assert.deepEqual(queueActions, ['draft', 'cancel', 'draft', 'cancel']);
+  assert.deepEqual(queueActions, ['pause', 'resume', 'draft', 'cancel', 'draft', 'cancel']);
   assert.equal(sent.length, beforeQueueEdits, 'editing cannot submit a turn');
   const enter = async (modifiers = 0) => {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
