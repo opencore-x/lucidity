@@ -57,6 +57,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let repliesAvailable = true;
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
+  let cancelHandler: ((targetId: string) => void) | undefined;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
     runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
@@ -193,7 +194,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'pull') for (const frame of runs.get(request.targetId)?.frames ?? []) {
         if (Number(frame.seq) > request.sinceSeq) socket.send(JSON.stringify(frame));
       }
-      if (request.kind === 'cancel') append(request.targetId, { type: 'cancelled' });
+      if (request.kind === 'cancel') {
+        if (cancelHandler) cancelHandler(request.targetId);
+        else append(request.targetId, { type: 'cancelled' });
+      }
       if (request.kind === 'permission') {
         append(request.targetId, { type: 'approval_resolved', id: request.approvalId }); reply({ kind: 'control', accepted: true });
       }
@@ -229,6 +233,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
     setReplySourceAvailable(value: boolean) { replySourceAvailable = value; },
     onShell: (callback: typeof shellHandler) => { shellHandler = callback; },
@@ -2188,5 +2193,49 @@ test('replies persist their source through sending and history and reject unsupp
     f.append(String(sent.id), { type: 'done', text: 'Explained' });
     await d.workbench.refresh();
     assert.deepEqual(d.current().messages.find(message => message.text === input.text)?.replyTo, result.source);
+  } finally { await f.close(); }
+});
+
+
+test('Stop gives immediate feedback, retries lost delivery and shares repeated clicks until confirmation', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    let attempts = 0;
+    f.onCancel(id => { if (++attempts === 2) f.append(id, { type: 'cancelled' }); });
+    const stop = d.workbench.call('stop', { workspaceId: d.current().id });
+    assert.equal(d.current().stopping, true);
+    assert.equal(d.current().composerNotice, 'Stopping…');
+    assert.equal(d.current().hasActiveTurn, true, 'must not claim stopped before confirmation');
+    const again = d.workbench.call('stop', { workspaceId: d.current().id });
+    await Promise.all([stop, again]);
+    assert.equal(attempts, 2, 'one initial send and one automatic retry');
+    const cancels = f.requests.filter(r => r.kind === 'cancel');
+    assert.equal(cancels[0]!.id, cancels[1]!.id);
+    assert.equal(cancels[0]!.targetId, cancels[1]!.targetId);
+    assert.equal(d.current().stopping, false);
+    assert.equal(d.current().hasActiveTurn, false);
+  } finally { await f.close(); }
+});
+
+for (const outcome of ['done', 'offline', 'computer'] as const) test(`pending Stop settles on ${outcome} without claiming a different result`, async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    f.onCancel(() => {});
+    const stop = d.workbench.call('stop', { workspaceId: d.current().id });
+    const settled = outcome === 'done' ? stop : assert.rejects(stop, /confirmed|changed/);
+    await until(() => f.requests.some(r => r.kind === 'cancel'));
+    const target = String(f.requests.find(r => r.kind === 'cancel')!.targetId);
+    if (outcome === 'done') f.append(target, { type: 'done', text: 'Finished before Stop' });
+    else if (outcome === 'offline') f.daemonOffline();
+    else f.switchComputer();
+    await settled;
+    assert.equal(d.current()?.stopping ?? false, false);
+    if (outcome === 'done') assert.equal(d.current().messages.at(-1)?.text, 'Finished before Stop');
   } finally { await f.close(); }
 });

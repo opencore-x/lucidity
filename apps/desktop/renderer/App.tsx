@@ -1536,8 +1536,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton
-                            label="Stop agent"
-                            disabled={!ws.writable}
+                            label={ws.stopping ? 'Stopping…' : 'Stop agent'}
+                            disabled={!ws.writable || ws.stopping}
                             onClick={() =>
                               void act(async () =>
                                 setSnapshot(

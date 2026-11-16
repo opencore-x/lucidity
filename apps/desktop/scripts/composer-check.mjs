@@ -58,7 +58,19 @@ let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdraw
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
 let rejectSteer = false;
+const stopRequests = [];
+let confirmStop;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
+  if (request.kind === 'cancel') {
+    stopRequests.push(request);
+    confirmStop = () => {
+      const run = queuedRuns.find(run => run.requestId === request.targetId);
+      run.terminated = true;
+      const frame = { requestId: request.targetId, seq: 2, type: 'cancelled' };
+      run.frames.push(frame); receive({ type: 'frame', frame });
+    };
+    return;
+  }
   attempted.push(request);
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
@@ -1150,6 +1162,22 @@ try {
   receive({ type: 'frame', frame: { requestId: queuedPasteId, seq: 2, type: 'cancelled', queueAction: 'cancel' } });
   await workbench.refresh();
   console.log('PASS: large paste preview, expand/collapse, deletion/undo and full UTF-8 delivery through file attachments.');
+  const stoppingId = '01900000-0000-7000-8000-000000000098';
+  queuedRuns.push({ requestId: stoppingId, prompt: 'Stop this running turn', terminated: false,
+    frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
+  await workbench.refresh();
+  await until(() => evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`));
+  await evaluate(`document.querySelector('[aria-label="Stop agent"]').click()`);
+  await until(() => evaluate(`document.querySelector('[aria-label="Stopping…"]')?.disabled === true`));
+  assert.equal(await evaluate(`document.querySelector('.composer-footnote').textContent.includes('Stopping…')`), true);
+  await evaluate(`document.querySelector('[aria-label="Stopping…"]').click()`);
+  assert.equal(stopRequests.length, 1);
+  assert.equal(stopRequests[0].targetId, stoppingId);
+  confirmStop();
+  await until(() => evaluate(`!document.querySelector('[aria-label="Stopping…"]') && !document.querySelector('[aria-label="Stop agent"]')`));
+  queuedRuns = queuedRuns.filter(run => run.requestId !== stoppingId);
+  console.log('PASS: one Stop press immediately shows pending feedback, disables repeats and waits for terminal confirmation.');
+
   const beforeDoctor = sent.length;
   let repair;
   let phase = 'preparing';
