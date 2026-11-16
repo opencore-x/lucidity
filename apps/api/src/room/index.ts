@@ -189,12 +189,23 @@ export function createRoomHandler(
     if (authenticate === defaultAuthenticate) {
       try {
         const { db } = await import('../lib/db.js');
-        const { accountDevices, eq, and, isNull } = await import('@lucidity/db');
+        const { accountDevices, eq } = await import('@lucidity/db');
         const { deviceConnected } = await import('./deviceSockets.js');
-        const rows = await db.select().from(accountDevices).where(and(eq(accountDevices.userId, userId), isNull(accountDevices.revokedAt)));
-        const host = rows.find(row => row.role === 'computer' && row.installationId === computer?.id);
+        const rows = await db.select().from(accountDevices).where(eq(accountDevices.userId, userId));
+        const active = rows.filter(row => !row.revokedAt).sort((a, b) => a.lastSeenAt.getTime() - b.lastSeenAt.getTime());
+        const hosts = active.filter(row => row.role === 'computer' && row.installationId === computer?.id);
+        const host = hosts.find(row => deviceConnected(row.principal)) ?? hosts.at(-1);
         if (host && computer) computer = { ...computer, name: host.name };
-        savedDevices = rows.filter(row => row.role === 'access').map(row => ({ id: row.installationId, name: row.name, kind: row.kind, connected: deviceConnected(row.principal) }));
+        else if (computer && rows.some(row => row.role === 'computer' && row.installationId === computer?.id && row.revokedAt)) computer = null;
+        // Several sign-ins can share an installation. Prefer the connected sign-in,
+        // then the most recently seen one, instead of depending on database row order.
+        const access = new Map<string, { id: string; name: string; kind: string; connected: boolean }>();
+        for (const row of active.filter(row => row.role === 'access')) {
+          const connected = deviceConnected(row.principal);
+          if (!access.get(row.installationId)?.connected || connected)
+            access.set(row.installationId, { id: row.installationId, name: row.name, kind: row.kind, connected });
+        }
+        savedDevices = [...access.values()];
       } catch { /* Preserve live presence when the saved roster cannot be read. */ }
     }
     const phones = registry.phones(userId);

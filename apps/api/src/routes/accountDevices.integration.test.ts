@@ -76,6 +76,10 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
       server = serve({ fetch: instance.app.fetch, hostname: '127.0.0.1', port: 0 }, info => resolve(info.port));
       instance.injectWebSocket(server);
     });
+    let latestPresence: any;
+    const phone = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=phone&device=phone-observer&deviceName=iPhone&deviceKind=phone`, { headers: { Authorization: `Bearer ${keys[0]}` } });
+    phone.on('message', data => { const message = JSON.parse(String(data)); if (message.type === 'presence') latestPresence = message; });
+    await new Promise<void>((resolve, reject) => { phone.once('open', resolve); phone.once('error', reject); });
     const socket = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=daemon&machine=Mac%20mini`, { headers: { Authorization: `Bearer ${ALICE.key}` } });
     try {
       await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
@@ -92,15 +96,42 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
       assert.equal(device?.role, 'computer');
       assert.equal(device?.appVersion, '0.9.6');
       assert.equal(device?.connected, true);
+      for (let i = 0; i < 80 && latestPresence?.computer?.id !== 'daemon-install'; i++) await new Promise(resolve => setTimeout(resolve, 25));
+      assert.equal(latestPresence?.computer?.id, 'daemon-install');
       const closed = new Promise(resolve => socket.once('close', resolve));
       assert.equal((await request(keys[0]!, 'DELETE', `/${device.id}`)).status, 204);
       await closed;
+      for (let i = 0; i < 80 && latestPresence?.computer !== null; i++) await new Promise(resolve => setTimeout(resolve, 25));
+      assert.equal(latestPresence?.computer, null, 'removed computer must disappear from the control header');
       assert.equal((await request(ALICE.key, 'PUT', '/current', { name: 'Computer', kind: 'desktop', installationId: 'other' })).status, 401);
-    } finally { socket.terminate(); server!.close(); }
+    } finally { phone.terminate(); socket.terminate(); server!.close(); }
   });
   test('concurrent registration allocates distinct readable names', async () => {
     const results = await Promise.all(keys.slice(0, 2).map((key, index) => request(key, 'PUT', '/current', { name: 'iPhone', kind: 'phone', installationId: `phone-${index}` })));
     assert.deepEqual(results.map(result => result.body.name).sort(), ['iPhone', 'iPhone 2']);
+  });
+  test('control presence prefers the connected sign-in when two sign-ins share an installation', async () => {
+    const { serve } = await import('@hono/node-server');
+    const { WebSocket } = await import('ws');
+    const { refreshDevicePresence } = await import('../room/index.js');
+    await request(keys[0]!, 'PUT', '/current', { name: 'Old phone', kind: 'phone', installationId: 'same-phone' });
+    const instance = (await import('../app.js')).createApp();
+    let server: ReturnType<typeof serve>;
+    const port = await new Promise<number>(resolve => {
+      server = serve({ fetch: instance.app.fetch, hostname: '127.0.0.1', port: 0 }, info => resolve(info.port));
+      instance.injectWebSocket(server);
+    });
+    let latest: any;
+    const phone = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=phone&device=same-phone&deviceName=Current%20phone&deviceKind=phone`, { headers: { Authorization: `Bearer ${keys[1]}` } });
+    phone.on('message', data => { const message = JSON.parse(String(data)); if (message.type === 'presence') latest = message; });
+    try {
+      await new Promise<void>((resolve, reject) => { phone.once('open', resolve); phone.once('error', reject); });
+      await request(keys[0]!, 'PUT', '/current', { name: 'Old phone', kind: 'phone', installationId: 'same-phone' });
+      latest = undefined;
+      await refreshDevicePresence(ALICE.id);
+      for (let i = 0; i < 80 && !latest; i++) await new Promise(resolve => setTimeout(resolve, 25));
+      assert.deepEqual(latest.devices.filter((device: any) => device.id === 'same-phone'), [{ id: 'same-phone', name: 'Current phone', kind: 'phone', connected: true }]);
+    } finally { phone.terminate(); server!.close(); }
   });
   test('legacy API keys cannot manage account devices', async () => {
     assert.equal((await request(ALICE.key, 'GET', '/')).status, 401);
