@@ -442,7 +442,7 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
   targetId: z.uuidv7(),
-  action: z.enum(['cancel', 'steer', 'draft']),
+  action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume']),
   /** Only return document bytes to clients that explicitly support restoring them. */
   includeFiles: z.boolean().optional(),
   activeId: z.uuidv7().optional(),
@@ -888,6 +888,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),
     state: z.enum(['queued', 'running']),
+    paused: z.boolean().optional(),
     blockedBy: z.uuidv7().optional(),
     message: z.string().optional(),
   }),
