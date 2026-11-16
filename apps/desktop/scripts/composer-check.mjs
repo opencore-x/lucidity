@@ -115,6 +115,13 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
         ? { status: 'unavailable', message: 'Original message is no longer available.' }
         : { status: 'available', source, role: source.kind === 'reply' ? 'assistant' : 'user', text: 'Original saved message' } } };
     }
+    if (request.command.action === 'pasted-text') {
+      const original = sent.find(item => item.id === request.command.requestId);
+      const text = Buffer.from(original.files[request.command.fileIndex].dataBase64, 'base64').toString('utf8');
+      const start = request.command.textOffset ?? 0;
+      const end = Math.min(text.length, start + (request.command.textLimit ?? 2000));
+      return { kind: 'workspaces', snapshot: { workers: [], pastedText: { text: text.slice(start, end), ...(end < text.length ? { nextOffset: end } : {}) } } };
+    }
     if (request.command.action === 'message-image') {
       imageReads++;
       assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
@@ -1110,6 +1117,17 @@ try {
   assert.equal(Buffer.from(sent.at(-1).files[0].dataBase64, 'base64').toString('utf8'), pasted);
   assert.ok(sent.at(-1).prompt.length < 8000);
   await until(async () => (await measure()).draft === '');
+  const pastedMessage = `[data-message-id="${sent.at(-1).id}:user"]`;
+  await evaluate(`document.querySelector('${pastedMessage}').scrollIntoView({ block: 'center' })`);
+  await until(() => evaluate(`document.querySelector('${pastedMessage} .message-preview:not(.message-measure)')?.textContent.startsWith('Pasted line')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${pastedMessage} .message-preview')).webkitLineClamp`), '10');
+  assert.equal(await evaluate(`document.querySelector('${pastedMessage} .message-document')`), null);
+  assert.equal(await evaluate(`document.querySelector('${pastedMessage}').textContent.includes('Please read my full message')`), false);
+  await writeFile(path.join(output, 'sent-paste.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`document.querySelector('${pastedMessage} .message-expand').click()`);
+  await until(() => evaluate(`document.querySelector('${pastedMessage} .pasted-message-text')?.textContent === ${JSON.stringify(pasted)}`));
+  await evaluate(`document.querySelector('${pastedMessage} .message-expand').click()`);
+  assert.equal(await evaluate(`document.querySelector('${pastedMessage} .message-expand').getAttribute('aria-expanded')`), 'false');
   console.log('PASS: large paste preview, expand/collapse, deletion/undo and full UTF-8 delivery through file attachments.');
   const beforeDoctor = sent.length;
   let repair;

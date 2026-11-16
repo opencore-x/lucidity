@@ -238,6 +238,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     };
     output: Snapshot;
   };
+  pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
   send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
   steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };

@@ -202,3 +202,11 @@ and Lucidity tasks #550/#557 for verified evidence and remaining acceptance.
 
 Monaco is pinned to 0.55.1 with the existing cancellation workaround. A VS Code
 extension host and full project LSP are outside this implementation.
+
+Sent generated pastes appear as their original text, folded to ten lines with
+Read more. Generic attachment prompts and generated filenames are hidden for
+these pastes; ordinary documents retain their file chips. The desktop can preview
+new sends from its local run data. Reopened history uses the paired computer's
+`pasted-text-previews` reader, fetching bounded text chunks only when needed.
+This requires the updated desktop main process, daemon and relay schema; older
+paired computers show an update notice for historical pastes.

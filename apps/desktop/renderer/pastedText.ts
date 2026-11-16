@@ -2,6 +2,7 @@ import { FILE_MAX_BYTES } from '@lucidity/shared';
 import type { ComposerFile } from './composerFiles';
 
 export const INLINE_TEXT_LIMIT = 8000;
+export const isPastedTextName = (name: string) => /^Pasted text \(\d+ characters\)\.txt$/.test(name);
 
 export function pastedTextFile(text: string): ComposerFile {
   const bytes = new TextEncoder().encode(text);
@@ -14,7 +15,7 @@ export function pastedTextFile(text: string): ComposerFile {
 }
 
 export function readPastedText(file: ComposerFile): string | undefined {
-  if (file.mediaType !== 'text/plain' || !/^Pasted text \(\d+ characters\)\.txt$/.test(file.name)) return;
+  if (file.mediaType !== 'text/plain' || !isPastedTextName(file.name)) return;
   try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(file.dataBase64), c => c.charCodeAt(0))); }
   catch { return; }
 }

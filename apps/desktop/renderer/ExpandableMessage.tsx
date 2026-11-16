@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 /** Keep long prompts readable without hiding the original from copy or expansion. */
-export function ExpandableMessage({ text, children }: { text: string; children: ReactNode }) {
+export function ExpandableMessage({ text, children, hasMore = false, onExpand }: {
+  text: string; children: ReactNode; hasMore?: boolean; onExpand?: () => void;
+}) {
   const preview = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
@@ -14,10 +16,10 @@ export function ExpandableMessage({ text, children }: { text: string; children: 
     observer.observe(node);
     return () => observer.disconnect();
   }, [text]);
-  return <div className={`expandable-message${overflowing || expanded ? ' message-long' : ''}`}>
+  return <div className={`expandable-message${overflowing || expanded || hasMore ? ' message-long' : ''}`}>
     <div ref={preview} className="message-preview message-measure" aria-hidden="true" data-preview-text={text} />
-    {expanded || !overflowing ? children : <div className="message-preview">{text}</div>}
-    {(overflowing || expanded) && <button type="button" className="message-expand" aria-expanded={expanded}
-      onClick={() => setExpanded(value => !value)}>{expanded ? 'Show less' : 'Read more'}</button>}
+    {expanded || (!overflowing && !hasMore) ? children : <div className="message-preview">{text}</div>}
+    {(overflowing || expanded || hasMore) && <button type="button" className="message-expand" aria-expanded={expanded}
+      onClick={() => { if (!expanded) onExpand?.(); setExpanded(value => !value); }}>{expanded ? 'Show less' : 'Read more'}</button>}
   </div>;
 }
