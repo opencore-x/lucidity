@@ -105,6 +105,7 @@ const rendererMethods = new Set([
   'read',
   'imagePreview',
   'messageImage',
+  'pastedText',
   'save',
   'changes',
   'diff',

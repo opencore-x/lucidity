@@ -1303,7 +1303,7 @@ kbd {
 .queue-message:focus-within {
   background: #ffffff08;
 }
-.queue-message > span {
+.queue-message-preview {
   flex: 1;
   min-width: 0;
   display: -webkit-box;
@@ -2221,3 +2221,10 @@ kbd {
 .announcement-recipient small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .announcement-status { color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+.pasted-message { min-width: 0; width: 100%; }
+.pasted-message + .pasted-message { margin-top: 12px; }
+.pasted-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pasted-message-status { color: var(--muted); font-size: 13px; }
+
+.queued-pasted-text { display: inline; white-space: pre-wrap; }

@@ -87,3 +87,16 @@ test('batch toggle is off by default, serializes changes and waits for acknowled
     assert.equal(toggle().props.disabled, false, 'can finish the batch when queued messages return');
   } finally { await act(async () => renderer?.unmount()); }
 });
+
+
+test('generated pasted text is a queue preview, not a file label or synthetic prompt', () => {
+  const workspace = { id: 'one', queue: [{ id: 'paste', text: 'Please read the attached files.',
+    fileNames: ['Pasted text (12097 characters).txt'] }] } as Workspace;
+  const markup = renderToStaticMarkup(createElement(QueuedMessages, {
+    workspace, onAction: async () => {}, batchMode: false, onBatchMode: async () => {},
+  }));
+  assert.ok(markup.includes('queued-pasted-text'));
+  assert.ok(!markup.includes('Please read the attached files.'));
+  assert.ok(!markup.includes('12097 characters'));
+  assert.ok(!markup.includes('queue-attachments'));
+});

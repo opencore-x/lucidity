@@ -5,15 +5,18 @@ import type { QueuedPrompt, Workspace } from '../src/protocol';
 import { IconButton } from './ui';
 import { BATCH_OFF } from './batchMode';
 import { AgentMessageLabel } from './AgentMessageLabel';
+import { PastedMessage } from './PastedMessage';
+import { isPastedTextName } from './pastedText';
 
 type QueueAction = 'dropQueued' | 'steerQueued' | 'editQueued';
 
 function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
-  const pdfs = prompt.fileNames?.filter(name => /\.pdf$/i.test(name)).length ?? 0;
+  const fileNames = prompt.fileNames?.filter(name => !isPastedTextName(name));
+  const pdfs = fileNames?.filter(name => /\.pdf$/i.test(name)).length ?? 0;
   const groups = [
     { Icon: FileImage, count: prompt.imageCount ?? 0, singular: 'image', plural: 'images' },
     { Icon: FileText, count: pdfs, singular: 'PDF', plural: 'PDFs' },
-    { Icon: File, count: (prompt.fileNames?.length ?? 0) - pdfs, singular: 'file', plural: 'files' },
+    { Icon: File, count: (fileNames?.length ?? 0) - pdfs, singular: 'file', plural: 'files' },
   ].filter(group => group.count > 0);
   if (!groups.length) return null;
   return <span className="queue-attachments">{groups.map(({ Icon, count, singular, plural }) => {
@@ -83,7 +86,11 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     </div>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <span>{prompt.agentHandoff && <AgentMessageLabel sender={prompt.agentHandoff.sender} />}<QueueAttachments prompt={prompt} />{prompt.text}</span>
+      <div className="queue-message-preview">{prompt.agentHandoff && <AgentMessageLabel sender={prompt.agentHandoff.sender} />}<QueueAttachments prompt={prompt} />
+        {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(prompt.text) ? null : prompt.text}
+        {prompt.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage key={`${prompt.id}:${index}`}
+          workspaceId={workspace.id} requestId={prompt.id} index={index} name={name} compact /> : null)}
+      </div>
       <div className="queue-actions">
         <span className="queue-edit">
           <IconButton label="Edit queued message"

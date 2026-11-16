@@ -4,6 +4,7 @@ import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
 
 export interface ConversationRun extends WorkspaceRun {
+  files?: import('@lucidity/shared').HarnessFile[];
   images?: HarnessImage[];
   steering?: (NonNullable<WorkspaceRun['steering']>[number] & { images?: HarnessImage[] })[];
   submittedWhileIdle?: boolean;

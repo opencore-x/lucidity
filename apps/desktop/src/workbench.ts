@@ -227,7 +227,7 @@ export class RemoteWorkbench {
       }
       const { request } = item;
       const message = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt, replyTo: request.replyTo,
-        images: request.images, imageOnly: request.imageOnly, fileNames: request.files?.map(file => file.name),
+        files: request.files, images: request.images, imageOnly: request.imageOnly, fileNames: request.files?.map(file => file.name),
         frames: [], terminated: false, submittedWhileIdle: true }], [], entry.workspace.provider).messages[0];
       if (message) view.messages.push({ ...message, delivery: { id: request.id, retryable: !!item.error,
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
@@ -349,7 +349,7 @@ export class RemoteWorkbench {
       entry.workspace.opened = true;
       if (isShellDelivery(item)) { this.scheduleDelivery(item); continue; }
       entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, replyTo: item.request.replyTo, frames: [], terminated: false,
-        images: item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name), submittedWhileIdle: true });
+        files: item.request.files, images: item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name), submittedWhileIdle: true });
       this.runOwners.set(item.request.id, entry);
       this.scheduleDelivery(item);
     }
@@ -883,7 +883,7 @@ export class RemoteWorkbench {
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
     entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle: !previous,
-      ...(files ? { fileNames: files.map(file => file.name) } : {}),
+      ...(files ? { files, fileNames: files.map(file => file.name) } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
     if (this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
@@ -996,6 +996,25 @@ export class RemoteWorkbench {
         source: args.source as Requests['overviewSource']['input']['source'] });
       if (!result.sourceResult) throw new Error('This original message is unavailable.');
       return result.sourceResult;
+    }
+    else if (method === 'pastedText') {
+      const index = Number(args.index), offset = Number(args.offset ?? 0), limit = Number(args.limit ?? 2000);
+      if (!Number.isInteger(index) || index < 0 || index > 5 || !Number.isInteger(offset) || offset < 0 ||
+          !Number.isInteger(limit) || limit < 1 || limit > 32_000) throw new Error('Invalid pasted text range.');
+      const file = entry.runs.get(String(args.requestId))?.files?.[index];
+      if (file?.mediaType === 'text/plain' && /^Pasted text \(\d+ characters\)\.txt$/.test(file.name)) {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(file.dataBase64, 'base64'));
+        if (offset > text.length) throw new Error('Invalid pasted text range.');
+        const end = Math.min(text.length, offset + limit);
+        return { text: text.slice(offset, end), ...(end < text.length ? { nextOffset: end } : {}) };
+      }
+      if (!this.connection.view.presence?.runtime?.features.includes('pasted-text-previews'))
+        throw new Error('Update the paired computer to preview saved pasted text.');
+      const result = await this.command({ action: 'pasted-text', ...this.scope(entry), requestId: String(args.requestId),
+        fileIndex: Number(args.index), textOffset: args.offset === undefined ? undefined : Number(args.offset),
+        textLimit: args.limit === undefined ? undefined : Number(args.limit) });
+      if (!result.pastedText) throw new Error('Update the paired computer to preview saved pasted text.');
+      return result.pastedText;
     }
     else if (method === 'messageImage') {
       const result = await this.command({ action: 'message-image', ...this.scope(entry), requestId: String(args.requestId),

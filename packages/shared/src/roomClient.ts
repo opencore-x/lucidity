@@ -17,10 +17,10 @@ function requestContext(input: HarnessRequestInput): { operation: string; readOn
   if (input.kind === 'workspaces') {
     const action = input.command.action;
     const labels: Record<string, string> = { list: 'workspace list', history: 'conversation history', settings: 'workspace settings',
-      'model-settings': 'model settings', 'message-source': 'original message', 'message-image': 'image preview', 'save-model-settings': 'model settings change',
+      'model-settings': 'model settings', 'message-source': 'original message', 'message-image': 'image preview', 'pasted-text': 'pasted text', 'save-model-settings': 'model settings change',
       create: 'worktree creation', archive: 'worktree archive', delete: 'worktree deletion', 'clear-history': 'history deletion' };
     return { operation: labels[action] ?? action.replaceAll('-', ' '),
-      readOnly: ['list', 'settings', 'model-settings', 'message-source', 'message-image', 'delivery-status'].includes(action) || (action === 'history' && !input.command.open) };
+      readOnly: ['list', 'settings', 'model-settings', 'message-source', 'message-image', 'pasted-text', 'delivery-status'].includes(action) || (action === 'history' && !input.command.open) };
   }
   return { operation: input.kind.replaceAll('-', ' '), readOnly: false };
 }

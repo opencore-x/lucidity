@@ -6,8 +6,9 @@ import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { PastedMessage } from './PastedMessage';
 import { ExpandableMessage } from './ExpandableMessage';
-import { INLINE_TEXT_LIMIT, pastedTextFile } from './pastedText';
+import { INLINE_TEXT_LIMIT, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
@@ -1348,8 +1349,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                             setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
                           })}>Remove</button>
                           </> : undefined} />}
-                        {(!!message.images?.length || !!message.fileNames?.length) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames} />}
-                        {message.text || (message.live && message.role === 'assistant') ? (
+                        {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
+                        {message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
+                          key={`${ws.id}:${message.id}:${index}`} workspaceId={ws.id} requestId={message.id.split(':')[0]}
+                          index={index} name={name} /> : null)}
+                        {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(message.text) ? null :
+                        message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                           </ExpandableMessage> : <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
