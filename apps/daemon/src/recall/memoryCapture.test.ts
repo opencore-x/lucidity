@@ -133,3 +133,21 @@ test('interrupted capture keeps its original across restart, then deletion revok
   assert.equal((await f.service().read(source.id, source.revision)).status, 'unavailable');
   assert.equal(await f.service().memoryContext('Acme'), undefined);
 });
+
+test('fresh personal history lookup searches authorized conversations outside the code checkout', async t => {
+  const { recallContext } = await import('./context.js');
+  const { codeRecallRepository } = await import('./query.js');
+  const a = fixture(t), service = a.service(), request = a.start(`Remember that ${fact}`);
+  await service.memory(remember(), request.id);
+  a.store.append(request.id, { type: 'done', text: 'Saved.' });
+  const query = "How many machines did we do in yesterday's visit to Acme?";
+  const scope = codeRecallRepository(query, 'unrelated/code');
+  const packet = JSON.parse((await recallContext(a.service(), query, scope, () => {}))!);
+  assert.deepEqual(packet.scope, { repositories: 'all' });
+  assert.ok(packet.evidence.some((e: any) => e.speaker === 'user' && e.excerpt.includes(fact) && e.href));
+  const b = fixture(t), freshB = b.service('user-b');
+  const empty = JSON.parse((await recallContext(freshB, query, scope, () => {}))!);
+  assert.deepEqual(empty.evidence, []);
+  assert.equal(await freshB.memoryContext(query), undefined);
+  assert.doesNotMatch(JSON.stringify(empty), /seven/);
+});
