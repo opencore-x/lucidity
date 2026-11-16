@@ -121,6 +121,25 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
       await assert.rejects(assertDeviceAllowed(auth.principal), /removed/);
     } finally { globalThis.fetch = previous; }
   });
+  test('a removed Clerk session cannot mint a replacement API key', async () => {
+    const { Hono } = await import('hono');
+    const { accountDevices } = await import('@lucidity/db');
+    const { db } = await import('../lib/db.js');
+    const { isAppError } = await import('../lib/errors.js');
+    const router = (await import('./apiKey.js')).default;
+    const issuer = 'https://fixture.clerk.test', sessionId = 'sess_removed';
+    await db.insert(accountDevices).values({ id: uuidv7(), userId: ALICE.id, principal: hash(`${issuer}:${sessionId}`), authKind: 'clerk', sessionId, installationId: 'removed', name: 'Phone', kind: 'phone', role: 'access', revokedAt: new Date() });
+    const fixture = new Hono();
+    fixture.use('*', async (c, next) => {
+      c.set('clerkAuth' as never, (() => ({ userId: 'fixture', sessionId, sessionClaims: { iss: issuer } })) as never);
+      await next();
+    });
+    fixture.onError((error, c) => isAppError(error) ? c.json({ code: error.code }, error.statusCode) : c.json({ error: 'unexpected' }, 500));
+    fixture.route('/key', router);
+    const response = await fixture.request('/key', { method: 'POST' });
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).code, 'DEVICE_REVOKED');
+  });
   test('Clerk session revocation uses the saved issuer and keeps a tombstone against unexpired tokens', async () => {
     const { registerDevice, removeAccountDevice, assertDeviceAllowed } = await import('../lib/accountDevices.js');
     const principal = { principal: hash('issuer:session'), authKind: 'clerk' as const, sessionId: 'sess_test', legacy: false };
