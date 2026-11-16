@@ -203,6 +203,7 @@ and Lucidity tasks #550/#557 for verified evidence and remaining acceptance.
 Monaco is pinned to 0.55.1 with the existing cancellation workaround. A VS Code
 extension host and full project LSP are outside this implementation.
 
+Queued generated pastes show the original text in the normal two-line preview.
 Sent generated pastes appear as their original text, folded to ten lines with
 Read more. Generic attachment prompts and generated filenames are hidden for
 these pastes; ordinary documents retain their file chips. The desktop can preview

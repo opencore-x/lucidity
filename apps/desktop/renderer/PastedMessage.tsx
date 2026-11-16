@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, errorText } from './api';
+import { errorText } from '../src/errorText';
+import type { Requests } from '../src/protocol';
 import { ExpandableMessage } from './ExpandableMessage';
 
-export function PastedMessage({ workspaceId, requestId, index, name }: {
-  workspaceId: string; requestId: string; index: number; name: string;
+async function readText(input: Requests['pastedText']['input']) {
+  const { api } = await import('./api');
+  return api.request('pastedText', input);
+}
+
+export function PastedMessage({ workspaceId, requestId, index, name, compact = false }: {
+  workspaceId: string; requestId: string; index: number; name: string; compact?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<{ text: string; nextOffset?: number }>();
@@ -17,7 +23,7 @@ export function PastedMessage({ workspaceId, requestId, index, name }: {
     const observer = new IntersectionObserver(entries => {
       if (started || !entries.some(entry => entry.isIntersecting)) return;
       started = true; observer.disconnect(); setError(''); setLoading(true);
-      void api.request('pastedText', { workspaceId, requestId, index })
+      void readText({ workspaceId, requestId, index })
         .then(value => { if (!stale) setPage(value); })
         .catch(cause => { if (!stale) setError(errorText(cause)); })
         .finally(() => { if (!stale) setLoading(false); });
@@ -32,7 +38,7 @@ export function PastedMessage({ workspaceId, requestId, index, name }: {
     let next = page;
     try {
       while (next.nextOffset !== undefined) {
-        const chunk = await api.request('pastedText', { workspaceId, requestId, index, offset: next.nextOffset, limit: 32_000 });
+        const chunk = await readText({ workspaceId, requestId, index, offset: next.nextOffset, limit: 32_000 });
         if (!alive.current) return;
         if (chunk.nextOffset !== undefined && chunk.nextOffset <= next.nextOffset) throw new Error('Could not load the rest of this text.');
         next = { text: next.text + chunk.text, nextOffset: chunk.nextOffset };
@@ -41,6 +47,10 @@ export function PastedMessage({ workspaceId, requestId, index, name }: {
     } catch (cause) { if (alive.current) setError(errorText(cause)); }
     finally { if (alive.current) setLoading(false); }
   };
+
+  if (compact) return <div ref={root} className="queued-pasted-text">
+    {page?.text ?? (error ? 'Pasted text preview unavailable' : 'Loading pasted text…')}
+  </div>;
 
   return <div ref={root} className="pasted-message">
     {page ? <ExpandableMessage text={page.text} hasMore={page.nextOffset !== undefined} onExpand={() => void expand()}>
