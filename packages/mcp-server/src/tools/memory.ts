@@ -19,6 +19,7 @@ const scope = { projectId: z.string().optional() };
 const MemorySourceSchema = z.object({ id: z.string().min(1).max(4000), revision: z.string().min(1).max(100) });
 const operation = { operationId: z.string().uuid().optional(), ...scope };
 const value = { fact: z.string().trim().min(1).max(4000), certainty: z.enum(['explicit', 'inferred']).default('explicit'),
+  currentSourceQuote: z.string().trim().min(1).max(4000).optional().describe('Exact supporting quote from the current user message when paraphrasing it. The daemon resolves its original ID. For earlier messages or notes, supply their sources instead. Omit for a verbatim current-message fact.'),
   sources: z.array(MemorySourceSchema).max(8).default([]),
   pinned: z.boolean().optional().describe('Prioritize this memory in every private context for its scope. Set only when asked to always retain it; false unpins it. Omission preserves the current setting.') };
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };

@@ -5,6 +5,7 @@ import { MemoryStore } from './memories.js';
 import { selectMemories } from './memorySelection.js';
 
 type Sources = { read: (id: string, revision: string) => Promise<RecallReadResult>;
+  current?: (requestId: string) => RecallDocument[];
   authorize: () => void; project: (id: string) => Promise<void> };
 const notice = 'Private memories on this computer. Unknown provenance is not verified evidence. Forget removes learned memory and suppresses its retained sources in recall; it does not erase original chats or context already sent to a provider. Start a fresh chat after forgetting previously supplied context.';
 
@@ -34,7 +35,7 @@ export class MemoryService {
       ? { ...memory, text: '', history: [], evidenceStatus: status }
       : { ...memory, evidenceStatus: status };
   }
-  async command(input: unknown): Promise<MemoryResult> {
+  async command(input: unknown, requestId?: string): Promise<MemoryResult> {
     const command = MemoryCommandSchema.parse(input);
     this.sources.authorize();
     if (command.projectId) await this.sources.project(command.projectId);
@@ -48,6 +49,17 @@ export class MemoryService {
       }
     }
     if (command.action !== 'list' && command.action !== 'forget') {
+      if (!command.sources.length && requestId && this.sources.current) {
+        const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
+        const quote = command.currentSourceQuote;
+        const candidates = this.sources.current(requestId).filter(doc => doc.authority === 'original' && doc.speaker === 'user' &&
+          (quote ? doc.text.includes(quote) : normalize(doc.text.replace(/^(?:please\s+)?remember(?:\s+that)?[\s:,]+/i, '')) === normalize(command.text)));
+        // An explicit quote selects an original, but is not a semantic proof of the model's paraphrase.
+        // Never attach a generic latest request (such as "remember that") to an earlier fact.
+        if (candidates.length === 1) command.sources = [{ id: candidates[0]!.id, revision: candidates[0]!.revision }];
+      }
+      if (command.currentSourceQuote && !command.sources.length)
+        throw new Error('The supporting quote was not found uniquely in this active user turn. Use an original earlier source or a current exact quote.');
       for (const source of command.sources) {
         const result = await this.sources.read(source.id, source.revision);
         if (result.status !== 'available') throw new Error('A supporting source changed or is unavailable. Retrieve its current revision before saving.');
