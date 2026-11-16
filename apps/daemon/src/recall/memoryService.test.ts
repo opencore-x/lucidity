@@ -159,3 +159,16 @@ test('selected memory carries the verified original, never a generated paraphras
   assert.equal(long.excerpt.length, 700);
   assert.equal(long.excerptTruncated, true);
 });
+
+test('explicit note evidence is kept without substituting the current prompt', async t => {
+  const f = fixture(t);
+  const doc: RecallDocument = { id: 'note', revision: 'note-v1', kind: 'note', authority: 'original',
+    title: 'Visit record', text: 'Acme: seven machines.', location: { path: 'Visits/Acme.md' } };
+  const service = new MemoryService(f.store, { authorize() {}, project: async () => {},
+    read: async () => ({ status: 'available', document: doc }),
+    current: () => { throw new Error('Must not substitute current turn for explicit note evidence'); } }, f.root);
+  const saved = (await service.command(remember({ text: doc.text, sources: [{ id: doc.id, revision: doc.revision }] }), 'current-turn')).memories[0]!;
+  assert.deepEqual(saved.sources, [{ id: doc.id, revision: doc.revision }]);
+  const source = JSON.parse((await service.context('Acme'))!).memories[0].sources[0];
+  assert.equal(source.kind, 'note'); assert.equal(source.excerpt, doc.text);
+});

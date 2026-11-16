@@ -58,8 +58,8 @@ export class MemoryService {
         // Never attach a generic latest request (such as "remember that") to an earlier fact.
         if (candidates.length === 1) command.sources = [{ id: candidates[0]!.id, revision: candidates[0]!.revision }];
       }
-      if (command.currentSourceQuote && !command.sources.length)
-        throw new Error('The supporting quote was not found uniquely in this active user turn. Use an original earlier source or a current exact quote.');
+      if (!command.sources.length && (command.currentSourceQuote || (requestId && this.sources.current)))
+        throw new Error('No unique supporting original was found in this active user turn. Supply currentSourceQuote with an exact supporting quote, or retrieve the original earlier source.');
       for (const source of command.sources) {
         const result = await this.sources.read(source.id, source.revision);
         if (result.status !== 'available') throw new Error('A supporting source changed or is unavailable. Retrieve its current revision before saving.');

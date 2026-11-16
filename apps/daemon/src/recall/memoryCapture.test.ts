@@ -62,10 +62,9 @@ test('current-turn capture survives completion and fresh service without guessin
 test('generic requests, agent messages and guessed body IDs never become supporting user evidence', async t => {
   const f = fixture(t), service = f.service();
   for (const request of [f.start('Remember what I told you earlier.'), f.start(fact, { senderKind: 'agent' })]) {
-    const result = await service.memory(remember({ key: request.id }), request.id);
-    assert.deepEqual(result.memories[0]!.sources, []);
-    assert.equal(result.memories[0]!.evidenceStatus, 'unknown');
+    await assert.rejects(service.memory(remember({ key: request.id }), request.id), /supporting original/);
   }
+  assert.equal(await service.memoryContext('Acme'), undefined);
   const current = f.start();
   const result = await recallCommand(service, { action: 'memory', requestId: current.id,
     command: remember({ key: 'Guessed', requestId: current.id }) });
