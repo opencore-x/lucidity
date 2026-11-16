@@ -142,3 +142,20 @@ test('slow evidence does not discard a usable pinned preference', async t => {
   assert.deepEqual(packet.memories.map((m: any) => m.id), [pinned.id]);
   assert.equal(packet.omittedRecords, 1);
 });
+
+test('selected memory carries the verified original, never a generated paraphrase as evidence', async t => {
+  const f = fixture(t);
+  f.change({ status: 'available', document: { id: 'original', revision: 'one',
+    kind: 'message', authority: 'original', speaker: 'user', title: 'Visit',
+    text: 'Yesterday at Acme we serviced seven machines.', location: {}, repoId: 'visits/log' } });
+  await f.service.command(remember({ text: 'Acme visit: seven machines' }));
+  const packet = JSON.parse((await f.service.context('How many machines at Acme?'))!);
+  assert.deepEqual(packet.memories[0].sources, [{ id: 'original', revision: 'one',
+    authority: 'original', kind: 'message', speaker: 'user', repoId: 'visits/log',
+    excerpt: 'Yesterday at Acme we serviced seven machines.', excerptTruncated: false }]);
+  f.change({ status: 'available', document: { id: 'original', revision: 'one', kind: 'note',
+    authority: 'original', title: 'Long note', text: 'x'.repeat(701), location: {} } });
+  const long = JSON.parse((await f.service.context())!).memories[0].sources[0];
+  assert.equal(long.excerpt.length, 700);
+  assert.equal(long.excerptTruncated, true);
+});
