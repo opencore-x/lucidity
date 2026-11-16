@@ -40,6 +40,7 @@ export function registerJournalTools(server: McpServer) {
   server.tool(
     'search_journal',
     "Search the user's spoken journal across all dates for past visits, activities, meetings, and events. " +
+      'This searches Journal captures, not Code conversations. For a chat-reported event or a supplied memory without sources, search_conversations with distinctive memory terms is the better starting point. ' +
       'Search a distinctive name or phrase (e.g. "Jaquar"), not a whole question. ' +
       'Matches are literal and case-insensitive, using corrected transcripts when available. ' +
       'Returns dated excerpts, newest first; continue with nextOffset when present. ' +
