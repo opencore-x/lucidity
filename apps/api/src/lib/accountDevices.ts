@@ -1,4 +1,4 @@
-import { accountDevices, users, computerCredentials, apiKeys, quickCaptureCredentials, watchCaptureCredentials, eq, and, isNull, sql } from '@lucidity/db';
+import { accountDevices, users, computerCredentials, apiKeys, quickCaptureCredentials, watchCaptureCredentials, codingActivities, reminderDevices, eq, and, isNull, sql } from '@lucidity/db';
 import { uuidv7 } from 'uuidv7';
 import { availableDeviceName, type RegisterDevice } from '@lucidity/shared';
 import { db, withDatabaseTransaction } from './db.js';
@@ -15,6 +15,9 @@ export async function registerDevice(userId: string, auth: DevicePrincipal, prof
   return withDatabaseTransaction(async () => {
     // Serialize registration and removal, including first registration of the same identity.
     await db.execute(sql`SELECT id FROM ${users} WHERE id = ${userId} FOR UPDATE`);
+    const { reminderDeviceId, ...storedProfile } = profile;
+    if (reminderDeviceId) await db.update(reminderDevices).set({ sessionPrincipal: auth.principal })
+      .where(and(eq(reminderDevices.userId, userId), eq(reminderDevices.id, reminderDeviceId)));
     const rows = await db.select().from(accountDevices).where(eq(accountDevices.userId, userId));
     const current = rows.find(row => row.principal === auth.principal);
     if (current?.revokedAt) throw createError('DEVICE_REVOKED', 'This device was removed. Sign in again.', 401);
@@ -26,7 +29,7 @@ export async function registerDevice(userId: string, auth: DevicePrincipal, prof
     }
     if (rows.filter(row => !row.revokedAt).length >= 100) throw createError('DEVICE_LIMIT', 'Remove an unused device before adding another.', 409);
     const name = availableDeviceName(profile.name, rows.filter(row => !row.revokedAt).map(row => row.name));
-    const [created] = await db.insert(accountDevices).values({ id: uuidv7(), userId, ...auth, ...profile, name, role }).returning();
+    const [created] = await db.insert(accountDevices).values({ id: uuidv7(), userId, ...auth, ...storedProfile, name, role }).returning();
     return created!;
   });
 }
@@ -60,7 +63,10 @@ export async function removeAccountDevice(userId: string, id: string) {
     await db.execute(sql`SELECT id FROM ${users} WHERE id = ${userId} FOR UPDATE`);
     await db.update(accountDevices).set({ revokedAt: row.revokedAt ?? new Date() })
       .where(and(eq(accountDevices.userId, userId), eq(accountDevices.id, id)));
+    await db.update(reminderDevices).set({ disabled: true, updatedAt: new Date() })
+      .where(and(eq(reminderDevices.userId, userId), eq(reminderDevices.sessionPrincipal, row.principal)));
     if (row.sessionId) {
+      await db.delete(codingActivities).where(and(eq(codingActivities.userId, userId), eq(codingActivities.sessionId, row.sessionId)));
       await db.delete(quickCaptureCredentials).where(and(eq(quickCaptureCredentials.userId, userId), eq(quickCaptureCredentials.sessionId, row.sessionId)));
       await db.delete(watchCaptureCredentials).where(and(eq(watchCaptureCredentials.userId, userId), eq(watchCaptureCredentials.sessionId, row.sessionId)));
     }

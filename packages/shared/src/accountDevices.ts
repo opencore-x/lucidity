@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ControlDeviceProfileSchema } from './computer.js';
 
 export const RegisterDeviceSchema = ControlDeviceProfileSchema.extend({
+  reminderDeviceId: z.string().uuid().optional(),
   installationId: z.string().min(1).max(128),
   appVersion: z.string().trim().min(1).max(120).optional(),
 }).strict();

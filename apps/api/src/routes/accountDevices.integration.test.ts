@@ -121,6 +121,49 @@ describe('account devices', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
       await assert.rejects(assertDeviceAllowed(auth.principal), /removed/);
     } finally { globalThis.fetch = previous; }
   });
+  test('removal disables linked pushes and Live Activities while preserving another device', async () => {
+    const { db } = await import('../lib/db.js');
+    const { reminderDevices, codingActivities, eq } = await import('@lucidity/db');
+    const { registerDevice, removeAccountDevice } = await import('../lib/accountDevices.js');
+    const reminderId = uuidv7(), otherId = uuidv7();
+    await db.insert(reminderDevices).values([
+      { id: reminderId, userId: ALICE.id, pushToken: 'ExponentPushToken[removed]', appId: 'com.lucidity.app' },
+      { id: otherId, userId: ALICE.id, pushToken: 'ExponentPushToken[kept]', appId: 'com.lucidity.app' },
+    ]);
+    const auth = { principal: hash('push-session'), authKind: 'clerk' as const, sessionId: 'sess_push', legacy: false };
+    const device = await registerDevice(ALICE.id, auth, { name: 'Phone', kind: 'phone', installationId: 'push', reminderDeviceId: reminderId });
+    await db.insert(codingActivities).values({ id: uuidv7(), userId: ALICE.id, clerkUserId: 'user_test', sessionId: 'sess_push', computerId: 'computer', appId: 'com.lucidity.app', environment: 'sandbox', keyHash: hash('activity'), expiresAt: new Date(Date.now() + 60000) });
+    const previous = globalThis.fetch;
+    globalThis.fetch = async () => Response.json({});
+    try { await removeAccountDevice(ALICE.id, device.id); } finally { globalThis.fetch = previous; }
+    const rows = await db.select().from(reminderDevices).where(eq(reminderDevices.userId, ALICE.id));
+    assert.equal(rows.find(row => row.id === reminderId)?.disabled, true);
+    assert.equal(rows.find(row => row.id === otherId)?.disabled, false);
+    assert.equal((await db.select().from(codingActivities).where(eq(codingActivities.userId, ALICE.id))).length, 0);
+  });
+  test('removing an old sign-in preserves a newer notification owner and cannot link another account’s device', async () => {
+    const { db } = await import('../lib/db.js');
+    const { reminderDevices, eq } = await import('@lucidity/db');
+    const { registerDevice, removeAccountDevice } = await import('../lib/accountDevices.js');
+    const reminderId = uuidv7(), bobId = uuidv7();
+    await db.insert(reminderDevices).values([
+      { id: reminderId, userId: ALICE.id, pushToken: 'ExponentPushToken[newowner]', appId: 'com.lucidity.app' },
+      { id: bobId, userId: BOB.id, pushToken: 'ExponentPushToken[bob]', appId: 'com.lucidity.app' },
+    ]);
+    const oldAuth = { principal: hash(keys[0]!), authKind: 'credential' as const, legacy: false };
+    const newAuth = { principal: hash(keys[1]!), authKind: 'credential' as const, legacy: false };
+    const old = await registerDevice(ALICE.id, oldAuth, { name: 'Phone', kind: 'phone', installationId: 'same-phone', reminderDeviceId: reminderId });
+    await registerDevice(ALICE.id, newAuth, { name: 'Phone', kind: 'phone', installationId: 'same-phone', reminderDeviceId: reminderId });
+    await registerDevice(ALICE.id, oldAuth, { name: 'Phone', kind: 'phone', installationId: 'same-phone', reminderDeviceId: bobId });
+    await removeAccountDevice(ALICE.id, old.id);
+    await assert.rejects(registerDevice(ALICE.id, oldAuth, { name: 'Phone', kind: 'phone', installationId: 'same-phone', reminderDeviceId: reminderId }), /removed/);
+    const [saved] = await db.select().from(reminderDevices).where(eq(reminderDevices.id, reminderId));
+    assert.equal(saved?.disabled, false);
+    assert.equal(saved?.sessionPrincipal, newAuth.principal);
+    const [bob] = await db.select().from(reminderDevices).where(eq(reminderDevices.id, bobId));
+    assert.equal(bob?.disabled, false);
+    assert.equal(bob?.sessionPrincipal, null);
+  });
   test('a removed Clerk session cannot mint a replacement API key', async () => {
     const { Hono } = await import('hono');
     const { accountDevices } = await import('@lucidity/db');
