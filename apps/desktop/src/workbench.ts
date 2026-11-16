@@ -133,6 +133,8 @@ export class RemoteWorkbench {
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !this.hasDelivery(entry),
         hasActiveTurn: !!view.activeId,
         stopping: !!view.activeId && this.stops.has(view.activeId),
+        canPauseQueue: !!(this.ready && control && entry.workspace.writable && !this.archiving.has(entry) &&
+          connection.presence?.runtime?.features.includes('queue-pause')),
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
         canSteerQueued: !!(this.ready && control && entry.workspace.writable && this.steeringAvailable &&
@@ -1179,6 +1181,20 @@ export class RemoteWorkbench {
       const response = await this.request({ id: uuidv7(), kind: 'permission', targetId: view.activeId, approvalId: String(args.approvalId), decision: args.allow === true ? 'allow' : 'deny' });
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
       await this.history(entry);
+    } else if (method === 'setQueuePaused') {
+      this.requireControl(entry);
+      if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-pause'))
+        throw new Error('Update Lucidity on your computer to pause queued messages.');
+      if (typeof args.paused !== 'boolean') throw new Error('Choose whether to pause or resume the queue.');
+      if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
+      const target = this.project(entry).queue.find(prompt => !this.receipts.has(prompt.id));
+      if (!target) throw new Error('No received messages are waiting in the queue.');
+      this.queueControls.add(entry);
+      try {
+        const response = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: target.id, action: args.paused ? 'pause' : 'resume' });
+        if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
+        await this.history(entry);
+      } finally { this.queueControls.delete(entry); }
     } else if (method === 'dropQueued' || method === 'steerQueued' || method === 'editQueued') {
       this.requireControl(entry);
       if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
@@ -1187,6 +1203,7 @@ export class RemoteWorkbench {
       if (this.receipts.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
       if (method === 'steerQueued') {
         if (!this.ready || !this.steeringAvailable) throw new Error('Steering is unavailable on your paired computer.');
+        if (view.queueManuallyPaused) throw new Error('Resume the queue before sending this message to the current turn.');
         if (view.queuePaused || view.reviewRequestId) throw new Error('Review the interrupted turn before using this follow-up.');
         if (!view.activeId) throw new Error('This conversation has no running turn. The message is still queued.');
       }

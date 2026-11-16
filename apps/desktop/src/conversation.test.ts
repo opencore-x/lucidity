@@ -265,3 +265,19 @@ test('saved message reply actions and references survive projection without trea
   assert.ok(live.messages.every(message => !message.canReply));
   assert.deepEqual(conversationView('workspace', [{ ...run([]), replyTo }]).queue[0]?.replyTo, replyTo);
 });
+
+test('manual queue pause projects from history and stays separate from interruption holds', () => {
+  const paused = { ...run([{ seq: 1, type: 'queue_state', state: 'queued', paused: true }]), submittedWhileIdle: true };
+  const view = conversationView('workspace', [paused]);
+  assert.equal(view.queueManuallyPaused, true);
+  assert.equal(view.queuePaused, true);
+  assert.equal(view.status, 'idle');
+  assert.equal(view.queue[0]?.id, first);
+  assert.equal(view.messages.length, 0);
+  const resumed = mergeRun(paused, run([{ seq: 2, type: 'queue_state', state: 'queued', paused: false, blockedBy: second }]));
+  const held = conversationView('workspace', [resumed]);
+  assert.equal(held.queueManuallyPaused, false);
+  assert.equal(held.queuePaused, true);
+  const released = mergeRun(resumed, run([{ seq: 3, type: 'queue_state', state: 'running' }]));
+  assert.equal(conversationView('workspace', [released]).queuePaused, false);
+});
