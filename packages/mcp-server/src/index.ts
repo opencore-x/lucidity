@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { registerArtifactTools } from './tools/artifacts.js';
 import { registerAgentTools } from './tools/agents.js';
+import { RECALL_LOOKUP_GUIDANCE } from '@lucidity/runtime';
 
 import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -33,7 +34,7 @@ const server = new McpServer(
   {
     instructions:
       'Lucidity tasks, projects, milestones, comments, notes and journal. ' +
-      'Use search_journal for past events/visits; read_journal_day for context. ' +
+      RECALL_LOOKUP_GUIDANCE + ' ' +
       'Resolve IDs with list/search then get_task; paginate list_tasks. ' +
       'complete_task sets a desired state; repeats require occurrence_id from get_task. ' +
       'Note paths are vault-relative; private structured memory requires the paired computer. ' +
