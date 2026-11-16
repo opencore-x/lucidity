@@ -512,6 +512,29 @@ try {
   await quickOpenKey('Backspace', 'Backspace', 8);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
 
+  const pasted = 'Pasted line 🌿\n'.repeat(800) + 'Final pasted line';
+  await evaluate(`(() => {
+    const input = document.querySelector('.composer-editor'); input.focus();
+    const clipboard = new DataTransfer(); clipboard.setData('text/plain', ${JSON.stringify(pasted)});
+    input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }));
+  })()`);
+  await until(() => evaluate(`!!document.querySelector('.composer-pasted-text')`));
+  assert.equal(await evaluate(`document.querySelector('.pasted-text-preview').textContent`), pasted);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.pasted-text-preview')).webkitLineClamp`), '4');
+  assert.ok((await measure()).draft.length < 8000, 'large paste uses the existing document transport');
+  await evaluate(`document.querySelector('.composer-pasted-text .message-expand').click()`);
+  assert.equal(await evaluate(`document.querySelector('.composer-pasted-text .message-expand').getAttribute('aria-expanded')`), 'true');
+  await evaluate(`document.querySelector('.composer-pasted-text .message-expand').click()`);
+  await writeFile(path.join(output, 'large-paste.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await quickOpenKey('Backspace', 'Backspace', 8);
+  await until(() => evaluate(`!document.querySelector('.composer-pasted-text')`));
+  await quickOpenKey('z', 'KeyZ', 90, 4);
+  await until(() => evaluate(`document.querySelector('.pasted-text-preview')?.textContent === ${JSON.stringify(pasted)}`));
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await quickOpenKey('Backspace', 'Backspace', 8);
+  await until(() => evaluate(`!document.querySelector('.composer-pasted-text')`));
+
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
   // Keep both a history response and acceptance outstanding: Enter must still
   // publish the pending message, without acknowledging delivery or resending it.
@@ -900,6 +923,18 @@ try {
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
+  const longHandoff = Array.from({ length: 30 }, (_, i) => `Handoff line ${i + 1}`).join('\n');
+  handoffRun.agentHandoff.message = longHandoff;
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .message-expand')?.textContent === 'Read more'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message.agent-handoff .message-preview')).webkitLineClamp`), '10');
+  await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
+  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .message-expand').getAttribute('aria-expanded')`), 'true');
+  assert.ok(await evaluate(`document.querySelector('.message.agent-handoff').innerText.includes('Handoff line 30')`));
+  await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
+  handoffRun.agentHandoff.message = 'Please review the handoff styling.';
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('.message.agent-handoff .message-expand')`));
   // Hover actions stay inside their message, close to assistant text, and below the composer.
   for (const role of ['user', 'assistant']) {
     const selector = `.message.${role} [aria-label="Tag this message"]`;
@@ -1052,12 +1087,37 @@ try {
   await writeFile(path.join(output, 'message-tag.png'), Buffer.from(tagShot.data, 'base64'));
   console.log('PASS: message tags use attachment chips in the main editor, preserve drafts/images, recover failed sends, reject commands and missing sources, and preview original images.');
   await evaluate(`document.querySelector('[aria-label="Remove tagged message"]').click()`);
+  connection.view.presence.runtime = { ...connection.view.presence.runtime,
+    features: [...(connection.view.presence.runtime?.features ?? []), 'file-attachments'] };
+  workbench.reconcile();
+  await workbench.refresh();
+  await evaluate(`document.querySelector('[aria-label="Remove tagged message"]')?.click()`);
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await call('Input.insertText', { text: pasted });
+  await until(async () => (await measure()).draft === pasted);
+  await until(async () => !(await measure()).disabled).catch(async error => {
+    console.error('Long send readiness', workbench.snapshot.workspaces.map(({ id, canSend, writable, composerNotice }) => ({ id, canSend, writable, composerNotice })),
+      await evaluate(`({tag: document.querySelector('.composer-message-tag')?.textContent, readonly: document.querySelector('.composer-editor').getAttribute('aria-readonly'), buttons: [...document.querySelectorAll('.composer button')].map(b => ({label:b.getAttribute('aria-label'), disabled:b.disabled}))})`));
+    throw error;
+  });
+  const beforeLongSend = sent.length;
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => sent.length > beforeLongSend).catch(async error => {
+    const { draft, ...state } = await measure();
+    console.error('Large text send state:', { ...state, draftLength: draft.length }, await evaluate(`[...document.querySelectorAll('.error-toast')].map(node => node.textContent)`));
+    throw error;
+  });
+  assert.equal(Buffer.from(sent.at(-1).files[0].dataBase64, 'base64').toString('utf8'), pasted);
+  assert.ok(sent.at(-1).prompt.length < 8000);
+  await until(async () => (await measure()).draft === '');
+  console.log('PASS: large paste preview, expand/collapse, deletion/undo and full UTF-8 delivery through file attachments.');
   const beforeDoctor = sent.length;
   let repair;
   let phase = 'preparing';
   connection.ensureCapability = request => { repair = request; };
   connection.doctorProgress = () => ({ ...repair, phase });
   await mentionDraft('!git status');
+  await until(async () => !(await measure()).disabled);
   await enter();
   await until(() => !!repair);
   await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Preparing your computer to run this command')`));

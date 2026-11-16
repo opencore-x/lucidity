@@ -6,6 +6,8 @@ import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { ExpandableMessage } from './ExpandableMessage';
+import { INLINE_TEXT_LIMIT, pastedTextFile } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
@@ -786,11 +788,22 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     const text = attached
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
       : draft;
+    let sentText = text;
+    const sentFiles = [...attachedFiles];
+    if (shellCommand === undefined && text.length > INLINE_TEXT_LIMIT) {
+      if (text.trimStart().startsWith('/')) { setError('Slash commands must fit in 8,000 characters. Send long text as a normal message.'); return; }
+      if (sentFiles.length + attachedImages.length >= MAX_COMPOSER_IMAGES) {
+        setError('Long text needs an attachment slot. Remove one attachment and send again.'); return;
+      }
+      try { sentFiles.push(pastedTextFile(text)); }
+      catch (cause) { setError(errorText(cause)); return; }
+      sentText = 'Please read my full message in the attached text file.';
+    }
     followChat.current = true;
     sending.current = true;
     setBusy(true);
-    const input = { workspaceId: id, text, replyTo: tag?.source,
-      files: attachedFiles.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
+    const input = { workspaceId: id, text: sentText, replyTo: tag?.source,
+      files: sentFiles.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
       images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
     // The workbench publishes the pending turn before the computer acknowledges it.
     // Move this draft out of the editor now; keep the captured payload for rollback.
@@ -1337,7 +1350,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           </> : undefined} />}
                         {(!!message.images?.length || !!message.fileNames?.length) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames} />}
                         {message.text || (message.live && message.role === 'assistant') ? (
-                          <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                          message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
+                            <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                          </ExpandableMessage> : <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}
