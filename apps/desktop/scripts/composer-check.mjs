@@ -1155,6 +1155,7 @@ try {
   assert.equal(openedLinks.length, 1, 'file citations never reach the system browser');
   await clickLink('Other worktree');
   await until(() => evaluate(`document.querySelector('.notification-stack .error-toast')?.textContent.includes('outside the current worktree')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.notification-stack .error-toast')).borderTopColor`), 'rgb(230, 185, 74)');
   for (const width of [230, 440]) {
     await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'; document.querySelector('.workbench').style.setProperty('--explorer-width', '${width}px')`);
     assert.equal(await evaluate(`(() => {const n=document.querySelector('.error-toast'), s=getComputedStyle(n), r=n.getBoundingClientRect(), p=n.parentElement.getBoundingClientRect(); return r.left>=p.left && r.right<=p.right && n.scrollWidth<=n.clientWidth && s.borderRadius==='2px' && s.boxShadow==='none';})()`), true);

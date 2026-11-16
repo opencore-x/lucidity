@@ -840,6 +840,8 @@ kbd {
   text-align: left;
 }
 .inline-notice > svg { flex-shrink: 0; margin-top: 2px; color: var(--muted); }
+.inline-notice.error-toast { border-color: #e6b94a; }
+.inline-notice.error-toast > svg { color: #e6b94a; }
 .inline-notice-content { flex: 1; min-width: 0; }
 .inline-notice-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .inline-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
