@@ -9,6 +9,7 @@ import type { ComputerSettingsRequests } from './computerSettings.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string; avatarUrl?: string | null };
+  newDevices?: import('@lucidity/shared').AccountDevice[];
   approvalCode?: string;
   connected: boolean;
   workReady?: boolean;
@@ -169,6 +170,10 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
+  listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
+  renameAccountDevice: { input: { id: string; name: string }; output: void };
+  removeAccountDevice: { input: { id: string }; output: void };
+  reviewDevices: { input: { through: string }; output: void };
   renameDevice: { input: { name: string }; output: ConnectionView };
   commit: {
     input: { workspaceId: string; message: string; files: string[] };

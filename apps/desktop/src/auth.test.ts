@@ -189,3 +189,18 @@ test('sign out waits for an in-flight encrypted write and prevents late sign in'
     await assert.rejects(readFile(path.join(f.directory, 'desktop-account.enc')), { code: 'ENOENT' });
   } finally { release(); await f.close(); }
 });
+
+
+test('confirmed remote revocation clears only the matching saved sign-in', async () => {
+  const f = await fixture();
+  try {
+    const auth = f.make();
+    await auth.load(); await auth.begin(); f.approve(); await auth.checkApproval();
+    const key = auth.credential!;
+    await auth.forgetRevoked('another-account-key');
+    assert.equal(auth.credential, key);
+    await auth.forgetRevoked(key);
+    assert.equal(auth.credential, undefined);
+    await assert.rejects(readFile(path.join(f.directory, 'desktop-account.enc')), { code: 'ENOENT' });
+  } finally { await f.close(); }
+});

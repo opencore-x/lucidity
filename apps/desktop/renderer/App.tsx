@@ -4,6 +4,7 @@ import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
+import { DeviceSignInNotice } from './DeviceSignInNotice';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
 import { PastedMessage } from './PastedMessage';
@@ -293,7 +294,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [quickQuery, setQuickQuery] = useState('');
   const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
-    'settings' | 'appearance' | 'repositories' | null
+    'settings' | 'appearance' | 'devices' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
   const [creatingRepository, setCreatingRepository] = useState<string>();
@@ -1736,6 +1737,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         )}
       </div>
       {active && <aside ref={setNotificationTarget} className={`notification-stack${ui.right && ws ? ' notification-stack-in-sidebar' : ''}`} aria-label="Notifications">
+        <DeviceSignInNotice onReview={() => setModal('devices')} />
         {errors.map(notice => <InlineNotice key={notice.id} className="error-toast" text={notice.message} onDismiss={() => dismissError(notice.id)} />)}
         {recovery && <InlineNotice className="undo-toast" text={`Deleted ${recovery.path}`}
           onDismiss={() => setRecovery(undefined)} dismissLabel="Dismiss deletion notice"
@@ -1832,7 +1834,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
-      {modal === 'appearance' && <SettingsPage onClose={() => setModal(null)} />}
+      {(modal === 'appearance' || modal === 'devices') && <SettingsPage initialPage={modal} onClose={() => setModal(null)} />}
       {modal === 'settings' && ws && (
         <SettingsModal
           key={ws.id}
