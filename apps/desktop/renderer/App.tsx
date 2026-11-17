@@ -1337,10 +1337,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
                         className={`message ${message.role}${message.agentHandoff ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
-                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff.sender) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
-                        {message.agentHandoff && <AgentMessageLabel sender={message.agentHandoff.sender} />}
+                        {message.agentHandoff && <AgentMessageLabel handoff={message.agentHandoff} />}
                         {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
                           pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
                           <button onClick={() => void act(async () => {

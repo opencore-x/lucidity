@@ -19,6 +19,7 @@ import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
+import { PeopleService } from './peopleService.js';
 import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
 import { applyWindowAppearance } from './appearance.js';
@@ -54,6 +55,7 @@ let window: BrowserWindow | undefined;
 let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
 let tasks: TaskService;
+let people: PeopleService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
 let quitting = false;
@@ -276,6 +278,7 @@ app.whenReady().then(async () => {
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
+      if (method === 'personProfile') return people.profile(input);
       if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
       if (typeof method === 'string' && computerSettingsMethods.has(method)) {
         const result = await computerSettings.call(method, input);
@@ -324,6 +327,13 @@ app.whenReady().then(async () => {
       },
     });
     await connection.start();
+    people = new PeopleService({
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      session: () => {
+        const accountId = connection.view.account?.id, credential = connection.auth.credential;
+        return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
+      },
+    });
     notes = new NotesService({
       directory: app.getPath('userData'), account: () => connection.view.auth === 'signed-in' ? connection.view.account?.id : undefined,
       chooseDirectory: async () => (await dialog.showOpenDialog(window!, { title: 'Open your Lucidity Notes vault', properties: ['openDirectory'] })).filePaths[0],

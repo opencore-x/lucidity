@@ -1,14 +1,16 @@
-import { MessageSquare } from 'lucide-react';
+import { Bot } from 'lucide-react';
+import type { AgentHandoff } from '@lucidity/shared';
+import { PersonButton } from './PersonButton';
 
-export function agentMessageLabel(sender: string): string {
-  const name = sender.trim();
-  return name && name.toLowerCase() !== 'another agent'
-    ? `Message from another agent · ${name}` : 'Message from another agent';
+export function agentMessageLabel(handoff: AgentHandoff): string {
+  return handoff.owner ? `${handoff.owner.name}’s agent · ${handoff.sender}` : `Agent message · ${handoff.sender}`;
 }
 
-export function AgentMessageLabel({ sender }: { sender: string }) {
-  return <span className="agent-handoff-label">
-    <MessageSquare size={14} aria-hidden="true" />
-    <span>{agentMessageLabel(sender)}</span>
-  </span>;
+export function AgentMessageLabel({ handoff }: { handoff: AgentHandoff }) {
+  return <div className="agent-handoff-label">
+    {handoff.owner ? <PersonButton person={handoff.owner} /> : null}
+    <span className="agent-handoff-origin"><Bot size={14} aria-hidden="true" />
+      <span>{handoff.owner ? 'Agent' : 'Agent message'} · {handoff.sender}</span>
+    </span>
+  </div>;
 }

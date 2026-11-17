@@ -6,6 +6,7 @@ import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
 import type { ComputerSettingsRequests } from './computerSettings.js';
+import type { PeopleRequests } from './peopleService.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string; avatarUrl?: string | null };
@@ -156,7 +157,7 @@ export interface FileDiff {
 export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
-export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
+export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests {
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
   messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
