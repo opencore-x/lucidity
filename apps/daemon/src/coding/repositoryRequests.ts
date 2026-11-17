@@ -76,13 +76,16 @@ export class RepositoryRequestWorker {
       }
       this.guard(account); this.target(approved);
       if (approved.status === 'delivered') continue;
-      this.deps.enqueue({ id: approved.id, kind: 'code', repoId: approved.repoId, mode: approved.target!.mode,
+      try { this.deps.enqueue({ id: approved.id, kind: 'code', repoId: approved.repoId, mode: approved.target!.mode,
         workerId: approved.target!.workerId, expectedBranch: approved.target!.expectedBranch,
         expectedConversationRevision: approved.target!.conversationRevision, stream: true, queue: true, senderKind: 'agent',
         ...(this.deps.store.unfinished(target.conversationId) ? { afterRequestId: target.lastRequestId } : {}),
         teamRequest: approved, prompt: approvedRequestPrompt(approved),
         ...(approved.prompt.length >= 6000 ? { files: [{ name: `Pasted text (${approved.prompt.length} characters).txt`, mediaType: 'text/plain', dataBase64: Buffer.from(approved.prompt).toString('base64') }] } : {}),
-      });
+      }); } catch {
+        this.guard(account);
+        continue; // A full or temporarily unavailable queue must not block other repositories.
+      }
       await client.act(approved, 'queued');
     }
   }

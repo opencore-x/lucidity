@@ -53,7 +53,7 @@ test('approved requests survive queue pause, remain immutable, and execute exact
   await worker.tick(); assert.deepEqual(calls, [row.id]);
 });
 
-test('delivery claims retry a full queue and do not enqueue after an account switch', async t => {
+test('a full queue retries without blocking another request or crossing an account switch', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'repository-claim-'));
   const logs = new TurnLogStore({ dir }), controller = new AbortController();
   t.after(() => { controller.abort(); logs.runtime.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -61,24 +61,27 @@ test('delivery claims retry a full queue and do not enqueue after an account swi
   const target = { workerId: uuidv7(), mode: 'worktree' as const, expectedBranch: 'feature/test', conversationRevision: '0' };
   let row: RepositoryRequest = { id: uuidv7(), destinationId: uuidv7(), prompt: 'Review this project', digest: 'a'.repeat(64), status: 'approved', sender: person, recipient: { ...person, id: uuidv7() }, repoId: 'app', projectName: 'Project', computerId: 'mac', createdAt: new Date().toISOString(), target };
   let account = { apiUrl: 'https://fixture.invalid', apiKey: 'alice' }, full = true, switchDuringClaim = false, enqueued = 0;
+  const otherId = uuidv7();
   const worker = new RepositoryRequestWorker({ account: () => account, computerId: 'mac', store: logs.runtime, signal: controller.signal,
     workspaces: { agentConversations: () => [{ repoId: 'app', workerId: target.workerId, mode: 'worktree', path: '/fixture', revision: '0', title: 'Worktree', started: true, conversationId: 'fixture', status: 'idle', lastRequestId: undefined, provider: undefined }] },
     allowInPlace: () => false, branch: async () => 'feature/test', enqueue: request => {
-      if (full) throw Error('Queue is full');
+      if (full && request.id === row.id) throw Error('Queue is full');
       logs.runtime.accept(HarnessRequestSchema.parse(request)); enqueued++;
     },
-    api: () => ({ pending: async () => [row], act: async (_request, status) => {
-      row = { ...row, status };
+    api: () => ({ pending: async () => [row, { ...row, id: otherId }], act: async (request, status) => {
+      if (request.id === row.id) row = { ...row, status };
       if (switchDuringClaim) account = { ...account, apiKey: 'bob' };
-      return row;
+      return { ...request, status };
     } }),
   });
-  await assert.rejects(worker.tick(), /Queue is full/);
-  assert.equal(row.status, 'delivering'); assert.equal(enqueued, 0);
+  await worker.tick();
+  assert.equal(row.status, 'delivering'); assert.equal(enqueued, 1);
+  assert.equal(logs.runtime.command(row.id), undefined);
+  assert.ok(logs.runtime.command(otherId));
   full = false;
   await worker.tick(); await worker.tick();
-  assert.equal(row.status, 'queued'); assert.equal(enqueued, 1);
+  assert.equal(row.status, 'queued'); assert.equal(enqueued, 2);
   row = { ...row, id: uuidv7(), status: 'approved' }; switchDuringClaim = true;
   await assert.rejects(worker.tick(), /account changed/);
-  assert.equal(enqueued, 1);
+  assert.equal(enqueued, 2);
 });
