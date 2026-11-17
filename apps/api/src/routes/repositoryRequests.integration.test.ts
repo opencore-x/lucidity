@@ -37,7 +37,7 @@ describe('repository requests', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () 
     assert.equal((await call(keys[2]!, 'POST', '', { id: uuidv7(), destinationId, prompt: 'Uninvited' })).status, 403);
     const row = await send('A long prompt\n'.repeat(1000));
     assert.equal(row.sender.id, BOB.id); assert.equal(row.recipient.id, ALICE.id);
-    assert.equal(row.prompt.length, 'A long prompt\n'.repeat(1000).trim().length);
+    assert.equal(row.prompt, 'A long prompt\n'.repeat(1000));
     assert.equal('email' in row.sender, false);
     assert.equal((await call(keys[2]!, 'GET')).body.requests.length, 0);
     assert.equal((await call(keys[1]!, 'POST', '', { id: uuidv7(), destinationId, prompt: 'Forged', senderId: ALICE.id })).status, 400);

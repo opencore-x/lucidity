@@ -9,7 +9,7 @@ export const RepositoryDestinationSchema = RepositoryDestinationInputSchema.exte
   owner: ParticipantIdentitySchema, projectName: z.string(),
 });
 export const RepositoryRequestInputSchema = z.object({
-  id: z.uuidv7(), destinationId: z.uuidv7(), prompt: z.string().trim().min(1).max(100_000),
+  id: z.uuidv7(), destinationId: z.uuidv7(), prompt: z.string().min(1).max(100_000).refine(value => !!value.trim(), 'Write a prompt first.'),
 }).strict();
 export const RepositoryRequestTargetSchema = z.object({
   workerId: z.uuidv7().optional(), mode: z.enum(['in-place', 'worktree']),
