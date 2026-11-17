@@ -57,6 +57,12 @@ async function present(rows: Array<typeof requests.$inferSelect>, viewer: string
       computerId: d.destination.computerId, createdAt: row.createdAt.toISOString(), target: viewer === row.recipientId ? row.target : null }] : [];
   });
 }
+router.get('/pending', async c => {
+  const user = await getCurrentUser(c);
+  const [row] = await db.select({ pending: sql<number>`count(*)::int` }).from(requests)
+    .where(and(eq(requests.recipientId, user.id), eq(requests.status, 'pending')));
+  return c.json({ pending: row?.pending ?? 0 });
+});
 router.get('/', async c => {
   const user = await getCurrentUser(c);
   const ids = await accessibleProjectIds(user.id, 'read');

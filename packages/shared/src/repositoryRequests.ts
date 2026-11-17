@@ -32,6 +32,7 @@ export type RepositoryDestination = z.infer<typeof RepositoryDestinationSchema>;
 export type RepositoryRequest = z.infer<typeof RepositoryRequestSchema>;
 export type RepositoryInbox = z.infer<typeof RepositoryInboxSchema>;
 export type RepositoryRequestTarget = z.infer<typeof RepositoryRequestTargetSchema>;
+export const RepositoryPendingCountSchema = z.object({ pending: z.number().int().nonnegative() });
 export const repositoryRequestStatus = {
   pending: 'Awaiting approval', approved: 'Waiting for computer', delivering: 'Adding to queue', queued: 'Queued', delivered: 'Delivered to agent',
   declined: 'Declined', cancelled: 'Cancelled', unavailable: 'Unavailable',
