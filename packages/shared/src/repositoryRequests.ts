@@ -19,7 +19,7 @@ export const RepositoryRequestApprovalSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/), target: RepositoryRequestTargetSchema,
 }).strict();
 export const RepositoryRequestSchema = RepositoryRequestInputSchema.extend({
-  digest: z.string(), status: z.enum(['pending', 'approved', 'queued', 'delivered', 'declined', 'cancelled', 'unavailable']),
+  digest: z.string(), status: z.enum(['pending', 'approved', 'delivering', 'queued', 'delivered', 'declined', 'cancelled', 'unavailable']),
   sender: ParticipantIdentitySchema, recipient: ParticipantIdentitySchema,
   repoId: z.string(), projectName: z.string(), computerId: z.string(),
   createdAt: z.string(), target: RepositoryRequestTargetSchema.nullable(),
@@ -33,6 +33,6 @@ export type RepositoryRequest = z.infer<typeof RepositoryRequestSchema>;
 export type RepositoryInbox = z.infer<typeof RepositoryInboxSchema>;
 export type RepositoryRequestTarget = z.infer<typeof RepositoryRequestTargetSchema>;
 export const repositoryRequestStatus = {
-  pending: 'Awaiting approval', approved: 'Waiting for computer', queued: 'Queued', delivered: 'Delivered to agent',
+  pending: 'Awaiting approval', approved: 'Waiting for computer', delivering: 'Adding to queue', queued: 'Queued', delivered: 'Delivered to agent',
   declined: 'Declined', cancelled: 'Cancelled', unavailable: 'Unavailable',
 } satisfies Record<RepositoryRequest['status'], string>;

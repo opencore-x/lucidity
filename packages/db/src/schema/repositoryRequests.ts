@@ -19,6 +19,6 @@ export const repositoryRequests = pgTable('repository_requests', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => [index('repository_requests_recipient').on(t.recipientId, t.status), index('repository_requests_sender').on(t.senderId, t.createdAt),
-  check('repository_requests_status', sql`${t.status} IN ('pending', 'approved', 'queued', 'delivered', 'declined', 'cancelled', 'unavailable')`),
-  check('repository_requests_approval', sql`${t.status} NOT IN ('approved', 'queued', 'delivered') OR ${t.target} IS NOT NULL`),
+  check('repository_requests_status', sql`${t.status} IN ('pending', 'approved', 'delivering', 'queued', 'delivered', 'declined', 'cancelled', 'unavailable')`),
+  check('repository_requests_approval', sql`${t.status} NOT IN ('approved', 'delivering', 'queued', 'delivered') OR ${t.target} IS NOT NULL`),
 ]);

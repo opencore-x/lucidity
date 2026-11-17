@@ -54,14 +54,19 @@ describe('repository requests', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () 
     assert.equal((await call(keys[1]!, 'GET')).body.requests[0].target, null);
     assert.deepEqual((await call(BOB.key, 'GET', '/delivery?computerId=alice-mac')).body, []);
     assert.equal((await call(ALICE.key, 'POST', `/${row.id}/delivery`, { computerId: 'wrong', digest: row.digest, status: 'queued' })).status, 404);
-    for (const status of ['queued', 'queued', 'delivered', 'delivered']) assert.equal((await call(ALICE.key, 'POST', `/${row.id}/delivery`, { computerId: 'alice-mac', digest: row.digest, status })).status, 200);
+    for (const status of ['delivering', 'queued', 'delivering', 'queued', 'delivered', 'delivered']) {
+      const result = await call(ALICE.key, 'POST', `/${row.id}/delivery`, { computerId: 'alice-mac', digest: row.digest, status });
+      assert.equal(result.status, 200);
+      if (status === 'queued') assert.equal(result.body.status, 'queued');
+      if (status === 'delivering') assert.ok(['delivering', 'queued'].includes(result.body.status));
+    }
     assert.equal((await call(keys[1]!, 'GET')).body.requests[0].status, 'delivered');
     assert.deepEqual((await call(ALICE.key, 'GET', '/delivery?computerId=alice-mac')).body, []);
   });
   test('cancellation and delivery race commits one outcome, never both', async () => {
     const row = await send();
     await call(keys[0]!, 'POST', `/${row.id}/approve`, { digest: row.digest, target: target() });
-    const results = await Promise.all([call(keys[1]!, 'POST', `/${row.id}/close`), call(ALICE.key, 'POST', `/${row.id}/delivery`, { computerId: 'alice-mac', digest: row.digest, status: 'queued' })]);
+    const results = await Promise.all([call(keys[1]!, 'POST', `/${row.id}/close`), call(ALICE.key, 'POST', `/${row.id}/delivery`, { computerId: 'alice-mac', digest: row.digest, status: 'delivering' })]);
     assert.equal(results.filter(result => result.status < 300).length, 1);
     assert.equal(results.filter(result => result.status === 409).length, 1);
   });

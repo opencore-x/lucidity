@@ -73,8 +73,8 @@ router.get('/', async c => {
   }
   // Active requests cannot be pushed out of the inbox by a long completed history.
   const rows = await db.select().from(requests).where(and(or(eq(requests.senderId, user.id), eq(requests.recipientId, user.id)),
-    or(inArray(requests.status, ['pending', 'approved', 'queued']), sql`${requests.updatedAt} > now() - interval '30 days'`)))
-    .orderBy(sql`case when ${requests.status} in ('pending', 'approved', 'queued') then 0 else 1 end`, desc(requests.createdAt)).limit(200);
+    or(inArray(requests.status, ['pending', 'approved', 'delivering', 'queued']), sql`${requests.updatedAt} > now() - interval '30 days'`)))
+    .orderBy(sql`case when ${requests.status} in ('pending', 'approved', 'delivering', 'queued') then 0 else 1 end`, desc(requests.createdAt)).limit(200);
   return c.json({ requests: await present(rows, user.id), destinations: visible, projects: projectRows });
 });
 router.put('/destinations', async c => {
@@ -130,17 +130,18 @@ router.post('/:id/close', async c => {
 router.get('/delivery', async c => {
   const user = await getCurrentUser(c), computerId = c.req.query('computerId');
   const rows = await db.select({ request: requests }).from(requests).innerJoin(destinations, eq(destinations.id, requests.destinationId))
-    .where(and(eq(requests.recipientId, user.id), eq(destinations.computerId, computerId ?? ''), inArray(requests.status, ['approved', 'queued']))).orderBy(requests.createdAt).limit(100);
+    .where(and(eq(requests.recipientId, user.id), eq(destinations.computerId, computerId ?? ''), inArray(requests.status, ['approved', 'delivering', 'queued']))).orderBy(requests.createdAt).limit(100);
   return c.json(await present(rows.map(row => row.request), user.id));
 });
 router.post('/:id/delivery', async c => {
-  const user = await getCurrentUser(c), input = parse(z.object({ computerId: z.string(), digest: z.string(), status: z.enum(['queued', 'delivered', 'unavailable']) }).strict(), await c.req.json());
+  const user = await getCurrentUser(c), input = parse(z.object({ computerId: z.string(), digest: z.string(), status: z.enum(['delivering', 'queued', 'delivered', 'unavailable']) }).strict(), await c.req.json());
   const row = await requestRow(c.req.param('id'), user.id), d = await destination(row.destinationId);
   if (row.recipientId !== user.id || d.computerId !== input.computerId) throw notFoundError('Request is unavailable.');
   if (row.digest !== input.digest || !row.target) throw conflict('Approval does not match this request.');
-  if (!['approved', 'queued', 'delivered'].includes(row.status)) throw conflict('This request is no longer approved.');
+  if (!['approved', 'delivering', 'queued', 'delivered'].includes(row.status)) throw conflict('This request is no longer approved.');
   if (input.status !== 'unavailable') await eligible(d, row.senderId);
-  if (input.status === 'delivered' && row.status === 'approved') throw conflict('Queue the request before delivery.');
+  if (input.status === 'delivered' && !['queued', 'delivered'].includes(row.status)) throw conflict('Queue the request before delivery.');
+  if (input.status === 'delivering' && row.status === 'queued') return c.json((await present([row], user.id))[0]);
   if (row.status !== 'delivered') await db.update(requests).set({ status: input.status, updatedAt: new Date() }).where(eq(requests.id, row.id));
   return c.json((await present([{ ...row, status: row.status === 'delivered' ? row.status : input.status }], user.id))[0]);
 });
