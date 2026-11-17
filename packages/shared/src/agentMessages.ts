@@ -1,7 +1,16 @@
 import { z } from 'zod';
 
+/** Snapshot from the authenticated account, never supplied by a sending agent. */
+export const ParticipantIdentitySchema = z.object({
+  id: z.uuid(), name: z.string().max(255), handle: z.string().max(30).nullable(),
+  avatarUrl: z.string().url().nullable(),
+});
+export type ParticipantIdentity = z.infer<typeof ParticipantIdentitySchema>;
+
 /** Display attribution only. The execution prompt and its scope stay on the daemon. */
-export const AgentHandoffSchema = z.object({ sender: z.string(), message: z.string() });
+export const AgentHandoffSchema = z.object({
+  sender: z.string(), message: z.string(), owner: ParticipantIdentitySchema.optional(),
+});
 export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
 
 const agentId = z.string().regex(/^[a-f0-9]{64}$/);
@@ -48,6 +57,7 @@ export const AgentMessageSchema = z.object({
   /** Daemon-owned admission snapshot, never accepted from send callers. */
   dispatch: z.object({
     at: z.string(),
+    owner: ParticipantIdentitySchema.optional(),
     source: z.object({ title: z.string(), conversationId: z.string() }),
     target: z.object({ title: z.string(), conversationId: z.string(), revision: z.string() }),
     resolved: AgentExecutionSettingsSchema.nullable(),

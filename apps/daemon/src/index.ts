@@ -491,6 +491,8 @@ async function main(): Promise<void> {
   });
   const agents = new AgentMessages({ store: turnLogs.runtime, workspaces,
     account: () => recall.binding(),
+    identity: () => createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey })
+      .request<import('@lucidity/shared').ParticipantIdentity>('/api/users/me', { signal: AbortSignal.timeout(5000), redirect: 'error' }),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
     models: async provider => {
