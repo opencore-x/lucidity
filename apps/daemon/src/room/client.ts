@@ -105,6 +105,7 @@ export type CodeHandler = (
   req: {
     senderKind?: 'human' | 'agent';
     agentMessage?: import('@lucidity/shared').AgentMessage;
+    teamRequest?: import('@lucidity/shared').RepositoryRequest;
     replyTo?: import('@lucidity/shared').ConversationSource;
     recoveryOf?: string;
     id: string;
@@ -917,6 +918,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
           {
             id: req.id,
             ...(req.agentMessage ? { agentMessage: req.agentMessage, senderKind: req.senderKind } : {}),
+            ...(req.teamRequest ? { teamRequest: req.teamRequest, senderKind: req.senderKind } : {}),
             repoId: req.repoId,
             prompt: req.prompt,
             ...(req.replyTo ? { replyTo: req.replyTo } : {}),
@@ -1567,7 +1569,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   return { stop, push: sendRaw, pushRepos, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
     const parsed = HarnessRequestSchema.parse(request);
-    if (parsed.kind !== 'code' || !parsed.agentMessage || parsed.senderKind !== 'agent')
+    if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
   }, async drain() {
