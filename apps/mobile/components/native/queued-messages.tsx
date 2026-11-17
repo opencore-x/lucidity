@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import * as React from 'react';
 import {
   VStack,
@@ -96,13 +97,14 @@ export function QueueStrip({
             return (
               <VStack key={message.id} spacing={4} modifiers={message.agentHandoff ? [padding({ all: 6 }), strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 10, style: { lineWidth: 1 } })] : []}>
                 {index > 0 ? <Divider /> : null}
+                {message.agentHandoff ? <AgentIdentity handoff={message.agentHandoff} /> : null}
                 <HStack spacing={0} modifiers={[frame({ maxWidth: Infinity, minHeight: 44 })]}>
                   <VStack
                     alignment="leading"
                     spacing={3}
                     modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
                     <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
-                      {`${message.agentHandoff ? `Agent handoff · ${message.agentHandoff.sender}\n` : ''}${promptFor(messages, message.id)}`}
+                      {promptFor(messages, message.id)}
                     </Text>
                     {message.blockedBy ? (
                       <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>
@@ -138,7 +140,7 @@ export function QueueStrip({
                           )}
                         </HStack>
                       }>
-                      {onEdit ? (
+                      {onEdit && message.agentHandoff?.kind !== 'team-request' ? (
                         <Button
                           label="Edit"
                           systemImage="pencil"

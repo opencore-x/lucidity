@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import * as React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
@@ -73,7 +74,7 @@ export function QueueStrip({
             const canSend = !!running && !running.observed && textOnly && pending === null;
             const canChange = pending === null && message.state === 'queued';
             const actions: MenuAction[] = [
-              ...(onEdit
+              ...(onEdit && message.agentHandoff?.kind !== 'team-request'
                 ? [
                     {
                       id: 'edit',
@@ -115,12 +116,13 @@ export function QueueStrip({
                     }}
                   />
                 ) : null}
+                {message.agentHandoff ? <AgentIdentity handoff={message.agentHandoff} /> : null}
                 <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 0 }}>
                   <View style={{ flex: 1, gap: 3 }}>
                     <Text
                       numberOfLines={2}
                       style={{ fontSize: 14, color: COLORS[scheme].foreground }}>
-                      {`${message.agentHandoff ? `Agent handoff · ${message.agentHandoff.sender}\n` : ''}${promptFor(messages, message.id)}`}
+                      {promptFor(messages, message.id)}
                     </Text>
                     {message.blockedBy ? (
                       <Text style={{ fontSize: 12, color: muted }}>
