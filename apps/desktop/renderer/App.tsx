@@ -1,5 +1,6 @@
 import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
+import { RepositoryRequests } from './RepositoryRequests';
 import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
@@ -262,6 +263,7 @@ function FileTree({
 export function App({ active = true, modeSwitcher, personalContent, onActivateCode }: { active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void } = {}) {
   const activateCode = useRef(onActivateCode); activateCode.current = onActivateCode;
   const [snapshot, commitSnapshot] = useState<Snapshot>();
+  const [requestRepository, setRequestRepository] = useState<string>();
   const setSnapshot = (next: Snapshot) =>
     commitSnapshot((current) =>
       !current || (next.revision || 0) >= (current.revision || 0)
@@ -885,6 +887,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
           <aside className="sidebar">
+            <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} />
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
@@ -901,6 +904,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onNew={item => void createWorktree(item)}
               onBrowse={() => void openRepo()}
               onAnnounce={() => setAnnouncing(true)}
+              onRequests={setRequestRepository}
             />
             <footer className="sidebar-footer">
               <ConnectionBar profile onSettings={() => setModal('appearance')} />
@@ -1351,7 +1355,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           })}>Remove</button>
                           </> : undefined} />}
                         {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
-                        {message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
+                        {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
                           key={`${ws.id}:${message.id}:${index}`} workspaceId={ws.id} requestId={message.id.split(':')[0]}
                           index={index} name={name} /> : null)}
                         {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(message.text) ? null :

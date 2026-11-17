@@ -6,6 +6,10 @@ I caught these mistakes while reviewing the recovery and saved-workflow screens 
 
 The 17 November Devices settings review found that a list loaded into component state could remain visible after sign-out. Clear the list, open rename/removal dialogs and pending state when the account changes; ignore late responses from the previous account or an unmounted screen. The [desktop device check](../apps/desktop/scripts/devices-check.mjs) now signs out after loading the real settings component and verifies that its old device rows disappear. Mobile uses the existing account-keyed provider to replace the query cache and consumer tree. The browser check does not establish native mobile acceptance.
 
+## Clamp the message body separately from its identity
+
+The 17 November repository-request review found that a two-line queue clamp also clipped the avatar and sender row. Keep identity above the clamped prompt, and suppress an internal pasted-text preview when the approved message already supplies the complete text. The [request browser check](../apps/desktop/scripts/repository-requests-check.mjs) measures the two-line body below its identity and checks that approved prompts cannot be edited. Mobile layout previews must load the app fonts and clearly identify any native-control stand-ins; they do not establish native touch, keyboard or accessibility acceptance.
+
 ## Match parsed Markdown blocks to native renderers
 
 The 11 November mobile report showed an entire table missing between two visible
