@@ -230,6 +230,7 @@ try {
   await button('Review & share…'); await text('[aria-label="Reply to share"]', 'Only the summary I choose to share.'); await button('Post to conversation');
   await until(() => chat.shares === 1); await until(() => evaluate(`document.querySelector('dialog[open]') === null`));
   assert.equal(chat.history.some(row => row.content.startsWith('Private synthesis:')), false);
+  await until(() => evaluate(`document.querySelector('.chat-history').textContent.includes('Only the summary I choose to share.') && !document.querySelector('.chat-history-more').disabled`));
   await evaluate(`document.querySelector('.chat-history').scrollTop = 0`);
   await until(() => evaluate(`document.querySelector('.chat-history').scrollTop === 0 && !document.querySelector('.chat-history-more').disabled`));
   const historyAnchor = await evaluate(`(() => { const first = document.querySelector('.chat-message'); return { id: first.dataset.messageId, top: first.getBoundingClientRect().top, count: document.querySelectorAll('.chat-message').length }; })()`);

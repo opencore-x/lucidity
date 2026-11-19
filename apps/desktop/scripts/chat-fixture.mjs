@@ -39,7 +39,7 @@ export function chatFixture(accountId, emit) {
     if (path === '/api/users/me') return Response.json(account);
     if (path === '/api/conversations') {
       if (method === 'POST') return Response.json({ id: body.handle === bob.handle ? thread : second, otherUser: people.find(person => person.handle === body.handle), existing: true });
-      return Response.json([thread, second].map((id, index) => ({ id, createdAt: new Date().toISOString(), otherUser: index ? carol : account.id === me.id ? bob : me,
+      return Response.json([thread, second].map((id, index) => ({ id, otherUser: index ? carol : account.id === me.id ? bob : me,
         unreadCount: unread.get(id) ?? 0, lastMessage: history.filter(row => row.conversationId === id).at(-1) ?? null })));
     }
     if (path.startsWith('/api/conversations/')) {

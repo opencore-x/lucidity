@@ -7,6 +7,24 @@ const alice = uuidv7(), bob = uuidv7(), conversationId = uuidv7();
 const message = (id: string, content = 'Hello') => ({ id, conversationId, senderUserId: alice, senderKind: 'human', content,
   createdAt: new Date().toISOString(), authorName: 'Alice', authorHandle: 'alice', authorAvatarUrl: null });
 
+test('conversation lists accept the API response without a conversation creation time', async () => {
+  const createdAt = '2026-11-19T12:00:00.000Z';
+  const otherUser = { id: bob, handle: 'bob', name: 'Bob', avatarUrl: null };
+  const rows = [
+    { id: conversationId, otherUser, unreadCount: 2,
+      lastMessage: { content: 'Hello', senderUserId: bob, senderKind: 'human', createdAt } },
+    { id: uuidv7(), otherUser, unreadCount: 0, lastMessage: null },
+    { id: uuidv7(), otherUser, unreadCount: 0, lastMessage: null, createdAt },
+  ];
+  const service = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: alice, credential: 'fixture-only' }),
+    fetch: async url => { assert.equal(new URL(String(url)).pathname, '/api/conversations'); return Response.json(rows); } });
+  const result = await service.call('chatList', undefined);
+  assert.deepEqual(result, rows.map(row => ({ ...row,
+    ...(row.createdAt ? { createdAt: new Date(row.createdAt) } : {}),
+    lastMessage: row.lastMessage ? { ...row.lastMessage, createdAt: new Date(createdAt) } : null,
+  })));
+});
+
 test('lost send response retries the same ID and payload, without a second message', async () => {
   const saved = new Map(); const payloads: unknown[] = []; let lose = true;
   const service = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: alice, credential: 'alice-only' }),
