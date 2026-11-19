@@ -23,6 +23,7 @@ const commands = [];
 let overviewUpdating = true;
 let activityRecovery;
 let failActivityRead = false;
+let pauseAdmission = false;
 let finishActivityRetry;
 let finishNameRefresh;
 let rejectNameRefresh = false;
@@ -42,6 +43,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
+  if (pauseAdmission && request.kind === 'repos') throw Object.assign(new Error('Computer update in progress; new work is paused'), { code: 'daemon_updating' });
   if (request.kind === 'repos') return { kind: 'repos', repos: repos.map(id => ({id, branch: 'main', allowInPlace: true,
     htmlUrl: id === repos[0] ? 'https://github.com/example-owner/lucidity' : undefined })) };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude' } };
@@ -321,7 +323,7 @@ try {
   await hover(row);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
   assert.equal(await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`), before);
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity']);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Requests for lucidity', 'Close lucidity', 'New worktree in lucidity']);
   await hover(action('New worktree in lucidity'));
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('${row}')).backgroundColor`), 'rgba(0, 0, 0, 0)', 'plus shares the full row hover');
   for (const [width, zoom] of [[1280, 1], [1000, 1.3]]) {
@@ -337,7 +339,7 @@ try {
   await evaluate(`document.querySelector('${row} .repository-toggle').focus()`);
   await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
   await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
-  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Close lucidity');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Requests for lucidity');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
   const image = await call('Page.captureScreenshot', {format:'png'});
   await writeFile(path.join(output, 'repository-hover.png'), Buffer.from(image.data, 'base64'));
@@ -566,7 +568,7 @@ try {
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Couldn’t update the summary. Showing the last saved version.')`));
   assert.ok(await evaluate(`Math.abs(document.querySelector('.activity-notice .inline-notice-actions button').getBoundingClientRect().left - document.querySelector('.activity-notice .inline-notice-text').getBoundingClientRect().left) < 1`), 'retry action aligns with the message text');
-  const notify = message => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'hostError', message })}\n\n`); };
+  const notify = (message, extra = {}) => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'hostError', message, ...extra })}\n\n`); };
   notify('Couldn’t open the file. Try again.');
   notify('Couldn’t connect to your computer.');
   notify('Couldn’t open the file. Try again.');
@@ -610,15 +612,34 @@ try {
   await until(() => evaluate(`document.querySelector('.activity-notice .inline-notice-actions button')?.disabled === false`));
   failActivityRead = true;
   await click('.activity-notice .inline-notice-actions button');
-  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('computer connection')`));
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Retrying automatically')`));
   assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack').textContent`), /SECRET/);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
   const retries = commands.filter(command => command.action === 'overview' && command.retry).length;
   failActivityRead = false; activityRecovery = undefined;
-  await click('.activity-notice .inline-notice-actions button');
-  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  // Recovery is a read, without a second click or another generation request.
+  for (let n = 0; n < 400 && await evaluate(`Boolean(document.querySelector('.activity-notice'))`); n++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice'))`), false);
   assert.equal(commands.filter(command => command.action === 'overview' && command.retry).length, retries);
   console.log('PASS: Bottom notification stack preserves scrolling, clears resolved summary failures, polls safely and redacts transport failures.');
+  pauseAdmission = true;
+  for (const workspace of workbench.snapshot.workspaces) notify('Computer update in progress; new work is paused', { code: 'daemon_updating', workspaceId: workspace.id });
+  await until(() => evaluate(`document.querySelectorAll('.error-toast').length === 1`));
+  notify('An unsaved file could not be written. Keep this draft open and retry the save.');
+  await until(() => evaluate(`document.querySelectorAll('.error-toast').length === 2`));
+  const firstNotice = await evaluate(`document.querySelector('.error-toast').textContent`);
+  notify('Computer update in progress; new work is paused');
+  assert.equal(await evaluate(`document.querySelector('.error-toast').textContent`), firstNotice, 'repeat does not reorder cards');
+  await call('Emulation.setDeviceMetricsOverride', { width: 1080, height: 620, deviceScaleFactor: 1, mobile: false });
+  await writeFile(path.join(output, 'notification-update.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  assert.ok(await evaluate(`(() => { const stack = document.querySelector('.notification-stack'); return stack.scrollWidth <= stack.clientWidth && [...stack.querySelectorAll('button')].every(b => b.getBoundingClientRect().width >= 20); })()`), 'narrow stack keeps text and dismissal controls inside');
+  pauseAdmission = false;
+  for (let n = 0; n < 1000 && await evaluate(`document.querySelector('.notification-stack').textContent.includes('Computer update in progress')`); n++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(await evaluate(`document.querySelectorAll('.error-toast').length`), 1, 'only the recovered condition clears');
+  assert.match(await evaluate(`document.querySelector('.error-toast').textContent`), /unsaved file/);
+  await writeFile(path.join(output, 'notification-recovered.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.error-toast .notice-dismiss');
+  console.log('PASS: computer-wide update warnings coalesce across worktrees, keep order and recover without hiding unrelated failures.');
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

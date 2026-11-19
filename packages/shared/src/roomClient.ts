@@ -26,6 +26,11 @@ function requestContext(input: HarnessRequestInput): { operation: string; readOn
   return { operation: input.kind.replaceAll('-', ' '), readOnly: false };
 }
 
+/** Preserve the daemon's stable failure identity alongside its human message. */
+export class RoomRequestError extends Error {
+  constructor(message: string, readonly code?: string) { super(message); this.name = 'RoomRequestError'; }
+}
+
 /** A missing response is not proof that a mutation failed. Keep its identity for diagnostics. */
 export class RoomRequestTimeoutError extends Error {
   readonly requestId: string;
@@ -307,7 +312,7 @@ export class RoomClient {
     }
     if (frame.t === 'kb') return;
     const id = typeof frame.requestId === 'string' ? frame.requestId : undefined;
-    if (id && frame.type === 'error' && typeof frame.message === 'string') this.finish(id, new Error(frame.message));
+    if (id && frame.type === 'error' && typeof frame.message === 'string') this.finish(id, new RoomRequestError(frame.message, typeof frame.code === 'string' ? frame.code : undefined));
     else if (id && this.pending.has(id)) {
       const parsed = HarnessResponseSchema.safeParse(frame);
       if (parsed.success) this.finish(id, parsed.data);

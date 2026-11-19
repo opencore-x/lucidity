@@ -117,6 +117,8 @@ interface UIState {
   closedRepositories: string[];
   activeWorkspace?: string;
 }
+const checkNotificationHealth = () => api.request('notificationHealth', undefined);
+
 const defaultUI: UIState = {
   tabs: {},
   selected: {},
@@ -295,7 +297,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [ui, setUI] = useState<UIState>(readUI);
-  const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError] = useWorkbenchError();
+  const [errors, setError, updateErrorConnection, updateErrorSnapshot, dismissError, notices] = useWorkbenchError(checkNotificationHealth);
   const [notificationTarget, setNotificationTarget] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!notificationTarget) return;
@@ -448,7 +450,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         if (event.connection.auth !== 'signed-in') clearFileResources();
       }
       if (event.type === 'snapshot') setSnapshot(event.snapshot);
-      if (event.type === 'hostError') setError(event.message, event.workspaceId);
+      if (event.type === 'hostError') setError(event.message, event.workspaceId, { background: true, code: event.code });
       if (event.type === 'prepareClose')
         void (async () => {
           try {
@@ -1679,7 +1681,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 {ws.toolsAvailable && view === 'files' && fileError && <p className="sidebar-empty" role="status">{fileError}{fileStatus === 'ready' ? ' Showing the last received files.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
                 <div hidden={view !== 'activity'} className={`activity-viewport${view === 'activity' && automaticActivity ? ' activity-reveal' : ''}`}>
-                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notificationTarget={notificationTarget} />
+                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notices={notices} />
                 </div>
                 {view === 'activity' ? null
                 : !ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
@@ -1764,7 +1766,14 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       </div>
       {active && <aside ref={setNotificationTarget} className={`notification-stack${ui.right && ws ? ' notification-stack-in-sidebar' : ''}`} aria-label="Notifications">
         <DeviceSignInNotice onReview={() => setModal('devices')} />
-        {errors.map(notice => <InlineNotice key={notice.id} className="error-toast" text={notice.message} onDismiss={() => dismissError(notice.id)} />)}
+        {errors.filter(notice => (!notice.kind.startsWith('activity-') || notice.workspaceId === wsId) &&
+          !(notice.kind === 'activity-update' && errors.some(item => item.kind === 'activity-read' && item.workspaceId === notice.workspaceId)) &&
+          !(notice.kind === 'activity-read' && errors.some(item => item.kind === 'computer-update' || item.kind === 'computer-offline')) &&
+          !(notice.kind === 'computer-offline' && errors.some(item => item.kind === 'computer-update'))).map(notice => <InlineNotice key={notice.id}
+          className={notice.kind.startsWith('activity-') ? 'activity-notice' : 'error-toast'} text={notice.message}
+          pending={notice.kind === 'computer-offline'} onDismiss={() => dismissError(notice.id)}
+          dismissLabel={notice.kind.startsWith('activity-') ? 'Dismiss summary notice' : 'Dismiss message'}
+          actions={notice.action && <button disabled={notice.action.disabled} onClick={notice.action.run}>{notice.action.label}</button>} />)}
         {recovery && <InlineNotice className="undo-toast" text={`Deleted ${recovery.path}`}
           onDismiss={() => setRecovery(undefined)} dismissLabel="Dismiss deletion notice"
           actions={<button onClick={() => void act(async () => {
