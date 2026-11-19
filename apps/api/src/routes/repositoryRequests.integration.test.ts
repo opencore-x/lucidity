@@ -73,6 +73,30 @@ describe('repository requests', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () 
     assert.equal(results.filter(result => result.status < 300).length, 1);
     assert.equal(results.filter(result => result.status === 409).length, 1);
   });
+  test('competing approvals keep one immutable destination and reject later retargeting', async () => {
+    const row = await send(), selections = [target(), target()];
+    const results = await Promise.all(selections.map(selection => call(keys[0]!, 'POST', `/${row.id}/approve`, { digest: row.digest, target: selection })));
+    assert.deepEqual(results.map(result => result.status).sort(), [204, 409]);
+    const chosen = selections[results.findIndex(result => result.status === 204)];
+    const delivered = (await call(ALICE.key, 'GET', '/delivery?computerId=alice-mac')).body[0];
+    assert.deepEqual(delivered.target, chosen);
+    assert.equal((await call(keys[0]!, 'POST', `/${row.id}/approve`, { digest: row.digest, target: chosen })).status, 204);
+    assert.equal((await call(keys[0]!, 'POST', `/${row.id}/approve`, { digest: row.digest, target: target() })).status, 409);
+  });
+  test('a block after approval prevents execution and hides discovery without exposing worktree details', async () => {
+    const row = await send();
+    assert.equal((await call(keys[0]!, 'POST', `/${row.id}/approve`, { digest: row.digest, target: target() })).status, 204);
+    const { db } = await import('../lib/db.js');
+    const { userBlocks } = await import('@lucidity/db');
+    await db.insert(userBlocks).values({ id: uuidv7(), userId: BOB.id, blockedUserId: ALICE.id });
+    assert.equal((await call(ALICE.key, 'POST', `/${row.id}/delivery`, { computerId: 'alice-mac', digest: row.digest, status: 'delivering' })).status, 403);
+    const sent = (await call(keys[1]!, 'GET')).body;
+    assert.deepEqual(sent.destinations, []);
+    assert.equal(sent.requests[0].target, null);
+    assert.equal((await call(BOB.key, 'POST', `/${row.id}/delivery`, { computerId: 'alice-mac', digest: row.digest, status: 'queued' })).status, 404);
+    assert.equal((await call(keys[2]!, 'POST', `/${row.id}/close`)).status, 404);
+    assert.equal((await call(keys[1]!, 'PUT', '/destinations', { id: destinationId, projectId, computerId: 'alice-mac', repoId: 'opencore/lucidity', enabled: false })).status, 409);
+  });
   test('removed membership and disabled repository prevent delivery of an earlier approval', async () => {
     const row = await send();
     await call(keys[0]!, 'POST', `/${row.id}/approve`, { digest: row.digest, target: target() });
