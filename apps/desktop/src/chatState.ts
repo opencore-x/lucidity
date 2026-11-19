@@ -21,6 +21,7 @@ export class ChatStateStore {
   private listeners = new Set<() => void>();
   private disposed = false;
   private listRequest?: Promise<void>;
+  private listAgain = false;
   private requests = new Set<string>();
   private refreshAgain = new Set<string>();
   private typingAt = new Map<string, number>();
@@ -79,11 +80,11 @@ export class ChatStateStore {
   dispose() { this.disposed = true; this.unsubscribe?.(); clearInterval(this.timer); }
   refresh = (): Promise<void> => {
     if (this.disposed) return Promise.resolve();
-    if (this.listRequest) return this.listRequest;
+    if (this.listRequest) { this.listAgain = true; return this.listRequest; }
     this.listRequest = Promise.all([this.bridge.request('chatList', undefined), this.bridge.request('chatMe', undefined)])
       .then(([conversations, me]) => { this.update({ conversations, me, error: undefined }); })
       .catch(cause => this.update({ error: errorText(cause) }))
-      .finally(() => { this.listRequest = undefined; });
+      .finally(() => { this.listRequest = undefined; if (this.listAgain) { this.listAgain = false; return this.refresh(); } });
     return this.listRequest;
   };
   async load(id: string, before?: string) {
@@ -91,8 +92,10 @@ export class ChatStateStore {
     if (this.requests.has(id)) { if (!before) this.refreshAgain.add(id); return; }
     this.requests.add(id); this.thread(id, { loading: true });
     try {
-      const conversation = this.state.conversations?.find(row => row.id === id);
-      if (!conversation) { await this.refresh(); return; }
+      let conversation = this.state.conversations?.find(row => row.id === id);
+      if (!conversation) { await this.refresh(); conversation = this.state.conversations?.find(row => row.id === id); }
+      if (this.disposed) return;
+      if (!conversation) throw Error('This conversation is no longer available. Refresh your conversations.');
       const safety = await this.bridge.request('chatSafety', { id: conversation.otherUser.id });
       if (this.disposed) return;
       if (!safety.canMessage) { this.thread(id, { safety, messages: [], receipts: [], loaded: true, error: undefined, typingUntil: 0 }); return; }

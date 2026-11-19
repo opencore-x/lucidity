@@ -63,10 +63,28 @@ test('blocked access clears loaded content and disables sending', async () => {
 test('account replacement clears private state and late responses cannot repopulate it', async () => {
   const f = fixture(); f.store.start(); await f.store.refresh(); await f.store.load(thread);
   f.store.draft(thread, { text: 'Private draft' });
+  const original = f.bridge.request; let release!: () => void;
+  f.bridge.request = (async (method: string, input: unknown) => {
+    if (method === 'chatMessages') await new Promise<void>(resolve => { release = resolve; });
+    return original(method as never, input as never);
+  }) as DesktopBridge['request'];
+  const late = f.store.load(thread); await settled();
   f.emit({ type: 'connection', connection: { auth: 'signed-in', account: { id: bob, name: 'Bob', email: 'bob@example.test' }, connected: true, presence: null } });
-  await settled(); assert.deepEqual(f.store.getSnapshot().drafts, {}); assert.deepEqual(f.store.getSnapshot().threads, {});
+  release(); await late; assert.deepEqual(f.store.getSnapshot().drafts, {}); assert.deepEqual(f.store.getSnapshot().threads, {});
 });
 test('message reconciliation preserves history, updates revisions and deduplicates', () => {
   const first = message('Old'), second = message('New');
   assert.deepEqual(mergeMessages([first, second], [{ ...second, content: 'Updated' }]).map(row => row.content), ['Old', 'Updated']);
+});
+
+test('an event during a list fetch queues a fresh list before resolving', async () => {
+  const f = fixture(); const original = f.bridge.request; let release!: () => void, lists = 0;
+  f.bridge.request = (async (method: string, input: unknown) => {
+    const result = await original(method as never, input as never);
+    if (method === 'chatList' && ++lists === 1) await new Promise<void>(resolve => { release = resolve; });
+    return result;
+  }) as DesktopBridge['request'];
+  f.store.start(); await settled();
+  const pending = f.store.refresh(); release(); await pending;
+  assert.equal(lists, 2); f.store.dispose();
 });
