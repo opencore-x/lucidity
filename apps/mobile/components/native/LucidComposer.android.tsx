@@ -374,6 +374,7 @@ export const LucidComposer = React.forwardRef<
 
   const addImages = (picked: ComposerImage[]) => {
     if (!picked.length) return;
+    getSharedRoomClient()?.activity('input');
     const next = [...images, ...picked].slice(0, MAX_IMAGES);
     setImages(next);
     const store = useComputerDraftStore.getState();
@@ -684,6 +685,7 @@ export const LucidComposer = React.forwardRef<
             underlineColorAndroid="transparent"
             editable={!disabled}
             onChangeText={(t) => {
+              getSharedRoomClient()?.activity('input');
               valueRef.current = t;
               setValue(t);
               setHasText(t.trim().length > 0);

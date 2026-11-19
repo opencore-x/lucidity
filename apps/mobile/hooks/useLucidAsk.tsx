@@ -4,7 +4,7 @@ import { restoreVideoDraft } from '@/lib/videoDraft';
 import { withArtifact, type Artifact } from '@lucidity/shared';
 import { compactDiff, compactDiffs, type DiffChanges } from '@/lib/diffChanges';
 import { perf } from '@/lib/perfMeter';
-import { observeTurn } from '@/lib/observedTurn';
+import { observeChatTurn } from '@/lib/observedTurn';
 import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, createSendingTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
@@ -382,11 +382,14 @@ function useLucidAskState() {
       url,
       getToken: () => getTokenRef.current(),
       recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
-      onObservedEvent: (event, seq) =>
-        setSessions((previous) => ({
-          ...previous,
-          [CHAT_SESSION]: observeTurn(previous[CHAT_SESSION] ?? [], event, seq),
-        })),
+      onObservedEvent: (event, seq, scope) => {
+        // Code history owns these receipts and subscribes to their saved output.
+        setSessions((previous) => {
+          const messages = previous[CHAT_SESSION] ?? [];
+          const next = observeChatTurn(messages, event, seq, scope);
+          return next === messages ? previous : { ...previous, [CHAT_SESSION]: next };
+        });
+      },
       onComputer: (presence) => useComputerStore.getState().receive(accountId, presence),
       onStatus: (s) => {
         useComputerStore.getState().connection(accountId, s);
@@ -415,6 +418,7 @@ function useLucidAskState() {
     });
     // An account switch may recreate the client after a rename, without reloading the provider.
     client.setDeviceProfile(currentControlDevice());
+    client.activity(AppState.currentState === 'active' ? 'foreground' : 'background');
     clientRef.current = client;
     // Publish for out-of-provider screens (Settings → Daemon Settings). Cleared on
     // teardown so a stale client is never handed out.
@@ -1463,6 +1467,11 @@ function useLucidAskState() {
     mainLoads.current.set(key, pendingLoad);
     return pendingLoad;
   }, []);
+
+  React.useEffect(() => clientRef.current?.subscribeCodeHistory(scope => {
+    if (scope.repoId && !scope.workerId && scope.mode === 'in-place')
+      void refreshMainHistory(scope.repoId).catch(() => {});
+  }), [status, refreshMainHistory]);
 
   const prepareMainCheckout = React.useCallback(async (repoId: string) => {
     if (modeFor(repoId) === 'in-place') return refreshMainHistory(repoId);

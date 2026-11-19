@@ -42,8 +42,54 @@ test('the AI handshake carries the same immutable release identity used by updat
   const url = new URL(roomWsUrl('https://example.com/', 'iphone', 'ios-build-42'));
   assert.equal(url.protocol, 'wss:');
   assert.equal(url.searchParams.get('device'), 'iphone');
+  assert.equal(url.searchParams.get('control'), 'automatic');
   assert.equal(url.searchParams.get('release'), 'ios-build-42');
   assert.equal(new URL(roomWsUrl('https://example.com', 'dev', null)).searchParams.has('release'), false);
+});
+
+test('automatic activity preserves the socket, refreshes passively and sends the first action once', async t => {
+  const yields: unknown[] = [];
+  const { client, socket, sockets } = await makeClient({ onYield: value => yields.push(value) });
+  t.after(() => client.close()); socket().open();
+  const current = client.getComputerPresence()!;
+  socket().message({ ...current, automaticControl: 1, controlRevision: 2, deviceId: 'phone', controllerId: 'mac', readOnly: false });
+  assert.deepEqual(JSON.parse(socket().sent.at(-1)!), { type: 'client_activity', state: 'foreground' });
+  const list = client.workspaces({ action: 'list' });
+  const read = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(read.kind, 'workspaces'); assert.equal(read.type, undefined);
+  client.activity('input');
+  await client.useHereForSend(new AbortController().signal);
+  socket().message({ ...current, automaticControl: 1, controlRevision: 3, deviceId: 'phone', controllerId: 'phone', readOnly: false });
+  socket().message({ kind: 'workspaces', requestId: read.id, snapshot: { workers: [], operations: [] } });
+  assert.deepEqual((await list).workers, []);
+  const requestId = client.ask('Hello', NOOP);
+  const send = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(send.type, 'client_command'); assert.equal(send.computerId, current.computer!.id);
+  assert.equal(send.request.id, requestId); assert.equal(send.revision, 3);
+  client.noteBackground(); client.resumeForeground();
+  assert.equal(sockets.length, 1); assert.equal(yields.at(-1), null);
+  assert.equal(socket().sent.filter(frame => JSON.parse(frame).request?.id === requestId).length, 1);
+});
+
+test('remote Code receipts target their history and live replay does not lose intervening text', async t => {
+  const observed: unknown[] = [];
+  const { client, socket } = await makeClient({ onObservedEvent: (event, seq, scope) => observed.push({ event, scope }) });
+  t.after(() => client.close()); socket().open();
+  const scopes: unknown[] = [];
+  const stop = client.subscribeCodeHistory(scope => scopes.push(scope));
+  const requestId = '01900000-0000-7000-8000-000000000077';
+  const scope = { kind: 'code', repoId: 'repo', workerId: 'worker', mode: 'worktree' };
+  socket().message({ type: 'accepted', requestId, scope, seq: 1 });
+  socket().message({ type: 'delta', requestId, text: 'Between receipt and history', seq: 2 });
+  assert.deepEqual(scopes, [scope]);
+  assert.deepEqual((observed.at(-1) as { scope: unknown }).scope, scope);
+  const text: string[] = [];
+  client.pull(requestId, 1, { ...NOOP, onDelta: value => text.push(value) });
+  socket().message({ type: 'delta', requestId, text: 'Between receipt and history', seq: 2 });
+  socket().message({ type: 'delta', requestId, text: ' live', seq: 3 });
+  socket().message({ type: 'done', requestId, text: 'Finished', seq: 4 });
+  assert.deepEqual(text, ['Between receipt and history', ' live']);
+  assert.deepEqual(scopes, [scope], 'a subscribed turn does not need another history fetch'); stop();
 });
 
 test('device metadata is encoded and a rename does not interrupt the current socket', async t => {
@@ -221,6 +267,7 @@ async function makeClient(
     onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
     onReposPush?: (repos: unknown[]) => void;
     onYield?: (outcome: DeviceYield | null) => void;
+    onObservedEvent?: ConstructorParameters<typeof LucidRoomClient>[0]['onObservedEvent'];
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
@@ -236,6 +283,7 @@ async function makeClient(
     onAttentionBoard: opts.onAttentionBoard,
     onReposPush: opts.onReposPush,
     onYield: opts.onYield,
+    onObservedEvent: opts.onObservedEvent,
     socketFactory: (url) => {
       urls.push(url);
       const s = new FakeSocket();

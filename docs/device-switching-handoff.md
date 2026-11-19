@@ -16,7 +16,11 @@ Checkpoint: 19 November 2026. The owner approved implementation in this conversa
 
 Relay/shared protocol complete: activity arbitration, simultaneous observers, bound command envelopes, legacy fallback and real WebSocket regression tests (59 passing). Shared/API type checks passed.
 
-Desktop and mobile integration are being validated in this checkout. Remaining: focused client commits, build/type/lint checks, and final history-routing verification. Mobile Code receipts must stay in their worktree or Main conversation rather than general Ask.
+Desktop integration complete in `a895fbd7`, following relay protocol `5396d605`. Trusted typing/paste and foreground changes update attention; mutations use the live command envelope. The connection menu uses neutral “Active” labels and no takeover animation. The first-click worktree regression passes while another device has attention. Shared/desktop types and the desktop production build passed.
+
+Mobile integration complete locally: foreground catch-up and passive workspace/history reads work without takeover; typing/paste and attachments report intent. Remote Code receipts load their worktree or Main history, then subscribe through durable pull. General Ask only accepts identified Ask output. Late replies cannot cross clients/computers or resurrect a worktree removed by a newer catalog. No draft clearing or uncertain mutation replay was added.
+
+Validation: 59 relay tests, 5 shared transport/protocol tests, desktop connection/workbench coverage (90 existing checks plus the new first-click check), and 112 mobile transport/history checks passed. Mobile types, changed-file lint (zero errors, existing warnings) and Android twin checks passed. Desktop production build and both development mobile bundles passed. Bundle exports use an isolated local API URL and are validation artifacts, not releases; physical-device acceptance remains pending.
 
 ## Release acceptance
 
