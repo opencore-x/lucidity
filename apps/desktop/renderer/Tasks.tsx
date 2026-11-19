@@ -121,7 +121,7 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
 const editsSchema = z.object({ title: z.string(), description: z.string(), projectId: z.string().nullable(), milestoneId: z.string().nullable(),
   dueDate: z.string(), recurringFrequency: z.enum(['daily', 'weekly', 'monthly', 'yearly']).nullable(), priority: z.number() });
 const taskDraftSchema = editsSchema.extend({ base: editsSchema });
-function TaskDetail({ accountId, id, projects, onClose, onChange, onSelect }: { accountId: string; id: string; projects: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void }) {
+export function TaskDetail({ accountId, id, projects, onClose, onChange, onSelect }: { accountId: string; id: string; projects: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void }) {
   const [task, setTask] = useState<Task>(), [error, setError] = useState('');
   useEffect(() => { let stale = false; void api.request('taskGet', { id }).then(t => { if (!stale) setTask(t); }, e => { if (!stale) setError(errorText(e)); }); return () => { stale = true; }; }, [id]);
   return <aside className="task-detail personal-scroll"><div className="personal-toolbar"><span>{task?.taskNumber ? `Task #${task.taskNumber}` : 'Task'}</span><button aria-label="Close task" onClick={onClose}><X size={16} /></button></div>{error ? <p role="alert" className="personal-error">{error}</p> : task ? <TaskEditor key={id} {...{ accountId, task, projects, onClose, onChange, onSelect }} onTask={setTask} /> : <p className="personal-empty">Loading task…</p>}</aside>;

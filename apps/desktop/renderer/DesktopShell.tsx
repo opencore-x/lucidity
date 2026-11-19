@@ -1,16 +1,18 @@
 import { useState } from 'react';
-import { Code2, EllipsisVertical, ListTodo, Settings2 } from 'lucide-react';
+import { Code2, EllipsisVertical, ListTodo, MessageCircle, Settings2 } from 'lucide-react';
 import { App } from './App';
+import { Chat } from './Chat';
 import { Tasks } from './Tasks';
 import { Popover } from './Popover';
 import './desktopShell.css';
 
-type Mode = 'code' | 'tasks';
-const modes = [['code', 'Code', Code2], ['tasks', 'Tasks', ListTodo]] as const;
+type Mode = 'code' | 'tasks' | 'chat';
+const modes = [['code', 'Code', Code2], ['tasks', 'Tasks', ListTodo], ['chat', 'Chat', MessageCircle]] as const;
 export function DesktopShell({ accountId }: { accountId: string }) {
   const [mode, setMode] = useState<Mode>(() => {
-    try { const saved = localStorage.getItem(`desktop-mode:${accountId}`); return saved === 'tasks' ? saved : 'code'; } catch { return 'code'; }
+    try { const saved = localStorage.getItem(`desktop-mode:${accountId}`); return saved === 'tasks' || saved === 'chat' ? saved : 'code'; } catch { return 'code'; }
   });
+  const [unread, setUnread] = useState(0);
   const [visited, setVisited] = useState<Set<Mode>>(() => new Set([mode]));
   const select = (next: Mode) => {
     setMode(next); setVisited(current => new Set([...current, next]));
@@ -19,12 +21,13 @@ export function DesktopShell({ accountId }: { accountId: string }) {
   return <App active={mode === 'code'} onActivateCode={() => select('code')}
     modeSwitcher={openSettings => <div className="mode-navigation">
       <nav className="mode-switcher" aria-label="Workspace mode">{modes.map(([key, label, Icon]) =>
-        <button key={key} aria-pressed={mode === key} onClick={() => select(key)}><Icon size={15} /><span>{label}</span></button>)}</nav>
+        <button key={key} aria-pressed={mode === key} onClick={() => select(key)}><Icon size={15} /><span>{label}</span>{key === 'chat' && unread > 0 && <span className="chat-mode-unread" aria-label={`${unread} unread messages`}>{unread > 99 ? '99+' : unread}</span>}</button>)}</nav>
       <Popover label="More options" className="mode-more" trigger={<EllipsisVertical size={17} />}>
         {close => <button className="mode-menu-item" onClick={() => { close(); openSettings(); }}><Settings2 size={15} /><span>Settings</span></button>}
       </Popover>
     </div>}
     personalContent={<>
+      <section className="personal-mode" hidden={mode !== 'chat'} aria-label="Chat workspace"><Chat key={accountId} accountId={accountId} active={mode === 'chat'} onCode={() => select('code')} onUnread={setUnread} /></section>
       {visited.has('tasks') && <section className="personal-mode" hidden={mode !== 'tasks'} aria-label="Tasks workspace"><Tasks accountId={accountId} active={mode === 'tasks'} /></section>}
     </>}
   />;
