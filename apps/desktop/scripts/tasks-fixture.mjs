@@ -150,7 +150,10 @@ let failCreate = false,
 const completions = [];
 const taskService = new TaskService({
   apiUrl: 'https://fixture.invalid',
-  session: () => ({ accountId: owner, credential: 'fixture-only' }),
+  session: () =>
+    connection.auth === 'signed-in'
+      ? { accountId: connection.account.id, credential: 'fixture-only' }
+      : undefined,
   fetch: async (url, init) => {
     const u = new URL(url),
       body = init.body ? JSON.parse(init.body) : undefined,
@@ -264,6 +267,7 @@ const taskService = new TaskService({
 });
 
 let window, server;
+let sidebarComparisons = 0;
 const output = path.resolve(root, '../../.context/tasks-check');
 const connection = {
   auth: 'signed-in',
@@ -276,6 +280,13 @@ const connection = {
   },
 };
 const chat = chatFixture(owner, () => {});
+chat.history.push({
+  ...chat.history[0],
+  id: uuidv7(),
+  content: 'Review the linked task',
+  taskId: rows[0].id,
+  createdAt: now,
+});
 const evaluate = (expression) =>
   window.webContents.executeJavaScript(expression, true);
 const until = async (expression) => {
@@ -301,7 +312,7 @@ const menu = (id) => {
 };
 const mode = (name) =>
   evaluate(
-    `[...document.querySelectorAll('.mode-switcher button')].find(b=>b.textContent===${JSON.stringify(name)}).click()`,
+    `[...document.querySelectorAll('.mode-switcher button')].find(b=>b.querySelector('span')?.textContent===${JSON.stringify(name)}).click()`,
   );
 const screenshot = async (name) => {
   await new Promise((r) => setTimeout(r, 400));
@@ -394,6 +405,19 @@ async function run() {
     ]) {
       await resize(width, height, zoom);
       await screenshot(`${width}-${height}-${zoom}`);
+      if (phase !== 'before') {
+        const bounds = await evaluate(
+          `(()=>{const footer=document.querySelector('.tasks-editor-footer').getBoundingClientRect(), close=document.querySelector('[aria-label="Close task"]').getBoundingClientRect(), content=document.querySelector('.tasks-detail-content');return {footer:footer.bottom,top:close.top,right:close.right,width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth,contentOverflow:content.scrollWidth>content.clientWidth};})()`,
+        );
+        assert.equal(bounds.overflow, false);
+        assert.equal(bounds.contentOverflow, false);
+        assert.ok(
+          bounds.footer <= bounds.height + 1 &&
+            bounds.top >= 0 &&
+            bounds.right <= bounds.width + 1,
+          JSON.stringify(bounds),
+        );
+      }
       const sidebar = await evaluate(
         `(()=>{const e=document.querySelector('.personal-sidebar'),r=e.getBoundingClientRect();return {html:e.innerHTML,rect:{x:r.x,y:r.y,width:r.width,height:r.height},styles:[e,...e.querySelectorAll('*')].map(e=>{const s=getComputedStyle(e);return [s.font,s.color,s.backgroundColor,s.padding,s.margin,s.border,s.width,s.height]})};})()`,
       );
@@ -406,6 +430,7 @@ async function run() {
         } catch {
           continue;
         }
+        sidebarComparisons++;
         assert.deepEqual(
           sidebar,
           JSON.parse(await readFile(path.join(output, name), 'utf8')),
@@ -486,9 +511,375 @@ async function run() {
     await click('[aria-label="Close task"]');
     await button('Studio');
     await until(`document.querySelectorAll('.task-row').length===8`);
+    await evaluate(
+      `(()=>{const e=document.querySelector('[aria-label="Milestone"]');e.value=${JSON.stringify(milestoneId)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
+    await until(
+      `document.querySelector('.tasks-count').textContent==='12 tasks'`,
+    );
+    await evaluate(
+      `(()=>{const e=document.querySelector('[aria-label="Milestone"]');e.value='';e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
+    await until(
+      `document.querySelector('.tasks-count').textContent==='13 tasks'`,
+    );
     await screenshot('list');
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value === ${JSON.stringify(rows[0].title)}`,
+    );
+    assert.equal(
+      await evaluate(`document.activeElement?.getAttribute('aria-label')`),
+      'Close task',
+    );
+    const originalTitle = rows[0].title;
+    await text('[aria-label="Task title"]', 'A retained task draft');
+    await text('[aria-label="New comment"]', 'A retained comment');
+    await text('[aria-label="New subtask"]', 'A retained subtask');
+    await mode('Code');
+    await mode('Tasks');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').value`,
+      ),
+      'A retained task draft',
+    );
+    await click('[aria-label="Close task"]');
+    assert.equal(
+      await evaluate(`document.activeElement?.className`),
+      'task-row-body',
+    );
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='A retained task draft'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="New comment"]').value`,
+      ),
+      'A retained comment',
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="New subtask"]').value`,
+      ),
+      'A retained subtask',
+    );
+    await button('Save changes');
+    await until(
+      `document.querySelector('.tasks-save-state')?.textContent==='No unsaved changes'`,
+    );
+    assert.equal(rows[0].title, 'A retained task draft');
+    await text('[aria-label="Task title"]', 'Discard this change');
+    await button('Reset changes');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').value`,
+      ),
+      rows[0].title,
+    );
+    await button('Post comment');
+    await until(
+      `document.querySelector('[aria-label="New comment"]').value===''`,
+    );
+    assert.equal(
+      comments.filter((c) => c.content === 'A retained comment').length,
+      1,
+    );
+    await evaluate(
+      `document.querySelector('[aria-label="New subtask"]').form.requestSubmit()`,
+    );
+    await until(
+      `document.querySelector('[aria-label="New subtask"]').value===''`,
+    );
+    assert.equal(
+      rows.filter(
+        (t) =>
+          t.title === 'A retained subtask' && t.parentTaskId === rows[0].id,
+      ).length,
+      1,
+    );
+    await click('.subtask-link');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Check the compact layout'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.personal-fields select').disabled`,
+      ),
+      true,
+      'child project cannot change',
+    );
+    await button('Open parent task');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='A retained task draft'`,
+    );
+    // Status changes save immediately, while field edits remain an explicit save.
+    await evaluate(
+      `(()=>{const e=document.querySelector('[aria-label="Task status"]');e.value='blocked';e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
+    await until(
+      `document.querySelector('[aria-label="Task status"]').value==='blocked'`,
+    );
+    assert.equal(rows[0].status, 'blocked');
+    await evaluate(
+      `(()=>{const e=document.querySelector('[aria-label="Task status"]');e.value='pending';e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
+    await until(
+      `document.querySelector('[aria-label="Task status"]').value==='pending'`,
+    );
+    // The same field edited elsewhere must keep the local draft and show the conflict.
+    await text('[aria-label="Task title"]', 'Local conflicting title');
+    await click('[aria-label="Close task"]');
+    rows[0].title = 'Updated by a teammate';
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Local conflicting title'`,
+    );
+    await button('Save changes');
+    await until(
+      `document.querySelector('.task-detail .personal-error')?.textContent.includes('changed since the draft')`,
+    );
+    assert.equal(rows[0].title, 'Updated by a teammate');
+    await evaluate(
+      `document.querySelector('.tasks-detail-content').scrollTop=100000`,
+    );
+    await button('Action failed. View error');
+    assert.equal(
+      await evaluate(`document.activeElement?.className`),
+      'personal-error',
+    );
+    await button('Reset changes');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').value`,
+      ),
+      'Updated by a teammate',
+    );
+    await text('[aria-label="Task title"]', originalTitle);
+    await evaluate(
+      `document.querySelector('[aria-label="Task title"]').focus()`,
+    );
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    await until(
+      `document.querySelector('.tasks-save-state')?.textContent==='No unsaved changes'`,
+    );
+    assert.equal(rows[0].title, originalTitle, 'Enter still saves the title');
+    // Search and close commands return to a visible list at narrow native zoom.
+    await resize(1000, 650, 1.3);
+    menu('search');
+    await until(
+      `document.activeElement?.getAttribute('aria-label')==='Search all tasks'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.task-list-panel').getBoundingClientRect().width>0`,
+      ),
+      true,
+    );
+    await screenshot('narrow-list');
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await evaluate(
+      `document.querySelector('.tasks-detail-content').scrollTop=100000`,
+    );
+    await until(`document.querySelector('.tasks-detail-content').scrollTop>0`);
+    await screenshot('narrow-comments');
+    const footer = await evaluate(
+      `(()=>{const r=document.querySelector('.tasks-editor-footer').getBoundingClientRect();return {bottom:r.bottom,height:innerHeight};})()`,
+    );
+    assert.ok(footer.bottom <= footer.height + 1);
+    menu('closeTab');
+    await until(`!document.querySelector('.task-detail')`);
+    assert.equal(
+      await evaluate(`document.activeElement?.className`),
+      'task-row-body',
+    );
+    // Failed reads can retry without dismissing the panel.
+    failGet = true;
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('.tasks-detail-error')?.textContent.includes('Could not load')`,
+    );
+    failGet = false;
+    await button('Retry task');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await click('[aria-label="Close task"]');
+    await resize(1480, 960, 1);
+    await button('Load more');
+    await until(`document.querySelectorAll('.task-row').length===13`);
+    await evaluate(
+      `[...document.querySelectorAll('.task-row-body')].find(b=>b.textContent.includes('Weekly release review')).click()`,
+    );
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Weekly release review'`,
+    );
+    await button('Complete occurrence');
+    await until(
+      `document.querySelector('.task-detail').textContent.includes('Reopen task')`,
+    );
+    assert.equal(
+      completions.at(-1).occurrenceId,
+      recurring.currentOccurrenceId,
+    );
+    await click('[aria-label="Close task"]');
+    await button('Reference library');
+    await until(
+      `document.querySelector('.task-row')?.textContent.includes('Shared research')`,
+    );
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('.tasks-save-state')?.textContent==='Read-only'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').matches(':disabled')`,
+      ),
+      true,
+    );
+    assert.equal(
+      await evaluate(`!!document.querySelector('[aria-label="New comment"]')`),
+      false,
+    );
+    // New project/milestone workflows remain reachable, including while details were open.
+    await resize(1000, 650, 1.3);
+    await click('[aria-label="New project"]');
+    await until(
+      `document.querySelector('[aria-label="New project name"]')?.getBoundingClientRect().width>0`,
+    );
+    await text('[aria-label="New project name"]', 'Small experiments');
+    await button('Create');
+    await until(
+      `document.querySelector('.tasks-heading')?.textContent.includes('Small experiments')`,
+    );
+    await click('[aria-label="New milestone"]');
+    await text('[aria-label="New milestone name"]', 'Iteration one');
+    await button('Create');
+    await until(`!document.querySelector('[aria-label="New milestone name"]')`);
+    await button('Inbox');
+    await until(
+      `document.querySelector('.task-row')?.textContent.includes('Draft retained after failed creation')`,
+    );
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await button('Complete task');
+    await until(
+      `document.querySelector('.task-detail').textContent.includes('Reopen task')`,
+    );
+    await click('[aria-label="Close task"]');
+    await until(`document.querySelectorAll('.task-row').length===0`);
+    await click('.tasks-list-filters input[type=checkbox]');
+    await until(`document.querySelectorAll('.task-row').length===1`);
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await button('Move to Trash…');
+    await button('Cancel');
+    assert.equal(
+      rows.some((t) => t.title === 'Draft retained after failed creation'),
+      true,
+    );
+    await button('Move to Trash…');
+    await button('Move to Trash');
+    await until(`!document.querySelector('.task-detail')`);
+    assert.equal(
+      rows.some((t) => t.title === 'Draft retained after failed creation'),
+      false,
+    );
+    await click('.tasks-list-filters input[type=checkbox]');
+    // Account changes remount Tasks and keep the previous account's draft private.
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await text('[aria-label="Task title"]', 'Private draft for Alex');
+    connection.auth = 'signed-out';
+    connection.account = undefined;
+    window.webContents.send('code:event', { type: 'connection', connection });
+    await until(`!document.querySelector('.tasks-mode')`);
+    connection.auth = 'signed-in';
+    connection.account = { id: uuidv7(), name: 'Jordan' };
+    window.webContents.send('code:event', { type: 'connection', connection });
+    await until(`!!document.querySelector('.mode-switcher')`);
+    await mode('Tasks');
+    await until(
+      `document.querySelector('.personal-sidebar')?.textContent.includes('Studio')`,
+    );
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').value`,
+      ),
+      rows[0].title,
+    );
+    connection.account = { id: owner, name: 'Alex' };
+    window.webContents.send('code:event', { type: 'connection', connection });
+    await until(`!!document.querySelector('.personal-sidebar')`);
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Private draft for Alex'`,
+    );
+    await button('Reset changes');
+
+    // The same task can be mounted in Tasks and in Chat; each save targets its own form.
+    await mode('Chat');
+    await until(`!!document.querySelector('.chat-conversation')`);
+    await click('.chat-conversation');
+    await until(`!!document.querySelector('.chat-task-link')`);
+    await click('.chat-task-link');
+    await until(
+      `!!document.querySelector('.chat-task-dialog [aria-label="Task title"]')`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.chat-task-dialog [aria-label="Task title"]').tagName`,
+      ),
+      'INPUT',
+      'embedded editor keeps its existing presentation',
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.chat-task-dialog form').id !== document.querySelector('.tasks-mode .task-detail form').id`,
+      ),
+      true,
+    );
+    await text(
+      '.chat-task-dialog [aria-label="Task title"]',
+      'Edited from the linked task',
+    );
+    await evaluate(
+      `[...document.querySelectorAll('.chat-task-dialog button')].find(b=>b.textContent==='Save changes').click()`,
+    );
+    await until(
+      `document.querySelector('.chat-task-dialog [aria-label="Task title"]').value==='Edited from the linked task' && document.querySelector('.chat-task-dialog .primary').disabled`,
+    );
+    assert.equal(rows[0].title, 'Edited from the linked task');
+    await click('.chat-task-dialog [aria-label="Close dialog"]');
+    await writeFile(
+      path.join(output, 'result.json'),
+      JSON.stringify(
+        {
+          passed: true,
+          sidebarComparisons,
+          nativeZoom: [1, 1.3],
+          windows: [
+            [1480, 960],
+            [1000, 650],
+            [1280, 560],
+          ],
+          syntheticAccounts: 2,
+        },
+        null,
+        2,
+      ),
+    );
     console.log(
-      'PASS: Tasks native layout matrix, available baseline sidebar comparisons, list scanning, search, pagination, read-only access, empty/error recovery and retained creation drafts.',
+      'PASS: Tasks native layout matrix, available baseline sidebar comparisons, list scanning, search, pagination, read-only access, empty/error recovery retained creation drafts, save/reset/conflicts, native keyboard/focus, comments/subtasks, recurrence IDs, project/milestone creation and account-scoped drafts.',
     );
   } catch (error) {
     console.error(error);
