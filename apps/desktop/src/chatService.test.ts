@@ -25,6 +25,22 @@ test('conversation lists accept the API response without a conversation creation
   })));
 });
 
+test('invalid Chat responses fail with readable errors while message dates stay required', async () => {
+  const summary = { id: conversationId, otherUser: { id: bob, handle: 'bob', name: 'Bob', avatarUrl: null }, unreadCount: 0, lastMessage: null };
+  const cases = [
+    { method: 'chatList', input: undefined, response: [{ ...summary, createdAt: 'invalid' }] },
+    { method: 'chatList', input: undefined, response: [{ ...summary, lastMessage: { content: 'Hello', senderUserId: bob, senderKind: 'human' } }] },
+    { method: 'chatMessages', input: { id: conversationId }, response: [{ ...message(uuidv7()), createdAt: 'invalid' }] },
+    { method: 'chatProfile', input: { handle: 'bob', id: bob }, response: { id: bob, handle: 'bob' } },
+    { method: 'chatSend', input: { conversationId, id: uuidv7(), content: '@lucid hello' }, response: {} },
+  ];
+  for (const { method, input, response } of cases) {
+    const service = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: alice, credential: 'fixture-only' }),
+      fetch: async () => Response.json(response) });
+    await assert.rejects(service.call(method, input), { message: 'Chat received an unexpected response. Try again.' }, method);
+  }
+});
+
 test('lost send response retries the same ID and payload, without a second message', async () => {
   const saved = new Map(); const payloads: unknown[] = []; let lose = true;
   const service = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: alice, credential: 'alice-only' }),

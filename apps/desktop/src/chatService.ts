@@ -62,6 +62,12 @@ export const ChatEventSchema = z.discriminatedUnion('type', [
 ]);
 export type ChatEvent = z.infer<typeof ChatEventSchema>;
 
+function parseChatResponse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw Error('Chat received an unexpected response. Try again.');
+  return parsed.data;
+}
+
 /** Account credentials, URL selection and response validation stay outside the renderer. */
 export class ChatService {
   constructor(private readonly options: {
@@ -116,7 +122,7 @@ export class ChatService {
         const { conversationId, ...body } = input;
         let invokeLucid = false;
         if (hasLucidMention(String(input.content))) {
-          const identity = z.object({ available: z.boolean() }).parse(await request('/api/lucid/identity'));
+          const identity = parseChatResponse(z.object({ available: z.boolean() }), await request('/api/lucid/identity'));
           if (!identity.available) throw Error('Lucid is not available in chat yet. Your message has not been sent. Try again later.');
           invokeLucid = true;
         }
@@ -132,7 +138,7 @@ export class ChatService {
       case 'chatRemove': result = await request(`/api/connections/${input.id}`, 'DELETE'); break;
       case 'chatProfile': {
         result = await request(person);
-        if (input.id && PublicProfileSchema.parse(result).id !== input.id) throw Error('This handle now belongs to someone else.');
+        if (input.id && parseChatResponse(PublicProfileSchema, result).id !== input.id) throw Error('This handle now belongs to someone else.');
         break;
       }
       case 'chatProjects': result = await request(`${person}/shared-projects`); break;
@@ -147,6 +153,6 @@ export class ChatService {
       case 'chatStopLucid': result = await request(`/api/lucid/invocations/${input.id}`, 'POST', { action: 'stop' }); break;
       case 'chatShareReply': result = await request(`/api/lucid/invocations/${input.id}`, 'POST', { action: 'share', content: input.content }); break;
     }
-    return contract.output.parse(result);
+    return parseChatResponse<unknown>(contract.output, result);
   }
 }
