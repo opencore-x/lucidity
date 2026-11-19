@@ -98,16 +98,16 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
               <RepositoryAvatar repoUrl={main.repoHtmlUrl} />
               <span className="repository-name">{name}{duplicate && <small>{id.slice(0, -(name.length + 1))}</small>}</span>
             </button>
-            {main.repoId && onRequests && <button className={`repository-inbox-button${requestCount > 0 ? ' has-pending' : ''}`}
-              title={`Requests for ${name}${requestCount > 0 ? ` · ${requestCount} awaiting approval` : ''}`}
-              aria-label={`Requests for ${name}${requestCount > 0 ? `, ${requestCount} awaiting approval` : ''}`}
-              onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
             <div className="sidebar-row-actions">
               <IconButton label={`Close ${name}`} title={`Close ${name} in this sidebar. Saved work is kept.`} disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>
               <IconButton label={`New worktree in ${name}`} disabled={!!creatingRepository || pending} onClick={() => onNew(main)}>
                 {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
               </IconButton>
             </div>
+            {main.repoId && onRequests && <button className={`repository-inbox-button${requestCount > 0 ? ' has-pending' : ''}`}
+              title={`Requests for ${name}${requestCount > 0 ? ` · ${requestCount} awaiting approval` : ''}`}
+              aria-label={`Requests for ${name}${requestCount > 0 ? `, ${requestCount} awaiting approval` : ''}`}
+              onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
           {expanded && <div className="repository-worktrees">
             {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item =>
