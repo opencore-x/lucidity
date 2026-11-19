@@ -392,6 +392,8 @@ test(
       'discovery guidance must fit the documented preview',
     );
     assert.match(instructions, /complete_task sets a desired state/);
+    assert.match(instructions, /follow supplied sources first/);
+    assert.match(instructions, /search_conversations for chats, search_journal for Journal/);
 
     const { tools } = await client.listTools();
     assert.equal(tools.length, 45);

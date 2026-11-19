@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { registerArtifactTools } from './tools/artifacts.js';
 import { registerAgentTools } from './tools/agents.js';
-import { RECALL_LOOKUP_GUIDANCE } from '@lucidity/runtime';
 
 import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -33,12 +32,12 @@ const server = new McpServer(
   { name: 'lucidity', version },
   {
     instructions:
-      'Lucidity tasks, projects, milestones, comments, notes and journal. ' +
-      RECALL_LOOKUP_GUIDANCE + ' ' +
-      'Resolve IDs with list/search then get_task; paginate list_tasks. ' +
-      'complete_task sets a desired state; repeats require occurrence_id from get_task. ' +
-      'Note paths are vault-relative; private structured memory requires the paired computer. ' +
-      'AI comments use source="claude" plus agent_provider; set agent_model and agent_client only when known. Never infer a model from its host.',
+      'Lucidity tasks, projects, Notes and Journal. ' +
+      'History: follow supplied sources first; search_conversations for chats, search_journal for Journal. ' +
+      'Resolve IDs via list/search then get_task; paginate list_tasks. ' +
+      'complete_task sets a desired state; repeats need occurrence_id from get_task. ' +
+      'Note paths are vault-relative; private memory needs the paired computer. ' +
+      'AI comments: source="claude" plus agent_provider; set agent_model and agent_client only when known. Never infer model from host.',
   },
 );
 
