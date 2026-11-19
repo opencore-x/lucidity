@@ -84,7 +84,7 @@ export function QueueStrip({
                     },
                   ]
                 : []),
-              ...(onSteer
+              ...(onSteer && message.agentHandoff?.kind !== 'team-request'
                 ? [
                     {
                       id: 'send',

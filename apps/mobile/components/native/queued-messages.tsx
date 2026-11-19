@@ -151,7 +151,7 @@ export function QueueStrip({
                           ]}
                         />
                       ) : null}
-                      {onSteer ? (
+                      {onSteer && message.agentHandoff?.kind !== 'team-request' ? (
                         <Button
                           label="Send to current turn"
                           systemImage="arrow.up"
