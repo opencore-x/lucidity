@@ -325,7 +325,7 @@ try {
   await hover(row);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
   assert.equal(await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`), before);
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Requests for lucidity', 'Close lucidity', 'New worktree in lucidity']);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .repository-inbox-button, ${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity', 'Requests for lucidity']);
   await hover(action('New worktree in lucidity'));
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('${row}')).backgroundColor`), 'rgba(0, 0, 0, 0)', 'plus shares the full row hover');
   for (const [width, zoom] of [[1280, 1], [1000, 1.3]]) {
@@ -341,7 +341,7 @@ try {
   await evaluate(`document.querySelector('${row} .repository-toggle').focus()`);
   await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
   await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
-  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Requests for lucidity');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Close lucidity');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
   const image = await call('Page.captureScreenshot', {format:'png'});
   await writeFile(path.join(output, 'repository-hover.png'), Buffer.from(image.data, 'base64'));
