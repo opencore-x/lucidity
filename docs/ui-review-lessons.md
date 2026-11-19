@@ -555,3 +555,7 @@ The 12 November turn-timer review found both chat clients starting their clocks 
 ## Bound desktop capture checks and render a Windows window
 
 On 13 November, the packaged Windows app answered renderer and IPC checks while its hidden test window left `Page.captureScreenshot` pending indefinitely. A visible isolated test window captured successfully through both SSH and an interactive scheduled task. Show the Windows smoke window, bound DevTools connection/command waits and local HTTP requests, and retain logs on failure. A responsive DOM does not prove screenshot capture completed; keep both assertions. These functional captures do not establish interactive frame pacing.
+
+## Keep persistent row controls at the edge and decisions below scrolling content
+
+The 19 November repository-request review found the yellow inbox badge floating inward because invisible hover actions still reserved space after it. Place persistent controls last in the row and keep their position stable when hover actions appear. Approval and decline belong in a separate modal footer so long prompts and short windows cannot push them out of view. The repository request browser fixture checks the resting and hovered badge position, wide/narrow/short-window footer visibility, selection, failed-action retry and opener focus restoration. Its screenshots use synthetic accounts, not live delivery.

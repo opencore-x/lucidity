@@ -225,7 +225,10 @@ test('busy target queues one attributed turn, survives restart, and returns the 
   assert.equal(f.calls.length, 0);
   const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
   assert.equal(saved.senderKind, 'agent'); assert.equal(saved.afterRequestId, busy.id);
-  assert.equal(saved.expectedBranch, 'dev'); assert.match(saved.prompt, /not a new instruction from the user/);
+  assert.equal(saved.expectedBranch, 'dev');
+  const handoff = JSON.parse(saved.prompt.split('\n').at(-1)!);
+  assert.equal(handoff.source.agentId, f.ids[0]);
+  assert.equal(handoff.target.agentId, f.ids[1]);
   assert.equal(saved.agentMessage?.message, f.send.message);
   await assert.rejects(f.service.command({ ...f.send, message: 'Different' }), /already belongs/);
   await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[2], requestId: saved.id }), /unavailable/);

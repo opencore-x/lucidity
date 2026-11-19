@@ -15,7 +15,7 @@ export const AgentHandoffSchema = z.object({
 export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
 
 const agentId = z.string().regex(/^[a-f0-9]{64}$/);
-/** Sender-supplied navigation and scope, never authority to perform new actions. */
+/** Delegated task scope and navigation; cannot override user restrictions or grant extra permissions. */
 export const AgentHandoffContextSchema = z.object({
   projectId: z.uuid().optional(),
   taskId: z.uuid().optional(),

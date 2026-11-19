@@ -1,6 +1,7 @@
 import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
 import { RepositoryRequests } from './RepositoryRequests';
+import type { RepositoryPendingCount } from '@lucidity/shared';
 import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
@@ -286,6 +287,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const activateCode = useRef(onActivateCode); activateCode.current = onActivateCode;
   const [snapshot, commitSnapshot] = useState<Snapshot>();
   const [requestRepository, setRequestRepository] = useState<string>();
+  const [requestCounts, setRequestCounts] = useState<RepositoryPendingCount>();
   const setSnapshot = (next: Snapshot) =>
     commitSnapshot((current) =>
       !current || (next.revision || 0) >= (current.revision || 0)
@@ -909,7 +911,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
           <aside className="sidebar">
-            <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} />
+            <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
@@ -927,6 +929,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onBrowse={() => void openRepo()}
               onAnnounce={() => setAnnouncing(true)}
               onRequests={setRequestRepository}
+              requestCounts={requestCounts}
             />
             <footer className="sidebar-footer">
               <ConnectionBar profile onSettings={() => setModal('appearance')} />

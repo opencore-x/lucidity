@@ -59,9 +59,11 @@ async function present(rows: Array<typeof requests.$inferSelect>, viewer: string
 }
 router.get('/pending', async c => {
   const user = await getCurrentUser(c);
-  const [row] = await db.select({ pending: sql<number>`count(*)::int` }).from(requests)
-    .where(and(eq(requests.recipientId, user.id), eq(requests.status, 'pending')));
-  return c.json({ pending: row?.pending ?? 0 });
+  const repositories = await db.select({ repoId: destinations.repoId, pending: sql<number>`count(*)::int` }).from(requests)
+    .innerJoin(destinations, eq(requests.destinationId, destinations.id))
+    .where(and(eq(requests.recipientId, user.id), eq(requests.status, 'pending')))
+    .groupBy(destinations.repoId).orderBy(destinations.repoId);
+  return c.json({ pending: repositories.reduce((total, row) => total + row.pending, 0), repositories });
 });
 router.get('/', async c => {
   const user = await getCurrentUser(c);
