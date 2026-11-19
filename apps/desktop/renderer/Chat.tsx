@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ArrowDown, ArrowUp, Plus, RefreshCw, Reply, Search, X } from 'lucide-react';
 import type { ConversationSummary, MessageWithAuthor, ParticipantIdentity } from '@lucidity/shared';
 import { MESSAGE_MAX_LENGTH } from '@lucidity/shared';
@@ -82,6 +82,10 @@ function ChatThread({ conversation, state, store, active, tip, onCode, onBack, o
     if (previousHeight.current !== undefined && !thread?.loading) { element.scrollTop = previousHeight.current.top + element.scrollHeight - previousHeight.current.height; previousHeight.current = undefined; }
     else if (pinned.current) element.scrollTop = element.scrollHeight;
   }, [messages, outgoing.length, active, thread?.loading, draft.text]);
+  const privateReplyChanged = useCallback(() => {
+    const element = scroll.current;
+    if (active && element && pinned.current && previousHeight.current === undefined) element.scrollTop = element.scrollHeight;
+  }, [active]);
   useEffect(() => {
     if (!active || !last || !thread?.safety?.canMessage || thread.error) return;
     const mark = () => {
@@ -122,11 +126,11 @@ function ChatThread({ conversation, state, store, active, tip, onCode, onBack, o
             <div className="chat-message-actions"><button onClick={() => reply(message)} aria-label={`Reply to ${message.authorName}`}><Reply size={13} /> Reply</button>
               {message.senderUserId !== state.me?.id && <button onClick={() => setReport(message)}>Report</button>}
               {message.senderUserId === state.me?.id && message.senderKind === 'human' && <small>{thread?.receipts.some(row => row.messageId === message.id && row.readAt) ? 'Read' : thread?.receipts.some(row => row.messageId === message.id && row.deliveredAt) ? 'Delivered' : 'Sent'}</small>}</div>
-            {message.lucidInvocation && <ChatLucidStatus accountId={store.accountId} onCode={onCode} message={message} myId={state.me?.id} onOpen={openReference} onRefresh={() => void store.load(id)} />}
           </article>
+          {message.lucidInvocation && <ChatLucidStatus key={`${store.accountId}:${message.lucidInvocation.id}`} accountId={store.accountId} active={active} recipient={conversation.otherUser.name} onCode={onCode} message={message} myId={state.me?.id} onLayout={privateReplyChanged} onRefresh={() => void store.load(id)} />}
         </div>)}
         {outgoing.map(row => <article key={row.id} className="chat-message mine chat-outgoing" data-outgoing-id={row.id}><div className="chat-bubble"><p>{row.content}</p></div>
-          <div role={row.error ? 'alert' : 'status'} className="chat-send-status">{row.sending ? 'Sending…' : row.error}{!row.sending && <button onClick={() => void store.retry(row.id)}>Retry send</button>}</div></article>)}
+          {!row.sending && row.error && <div role="alert" className="chat-send-status">{row.error}<button onClick={() => void store.retry(row.id)}>Retry send</button></div>}</article>)}
         <div ref={end} className="chat-end" />
       </div>
     </div>

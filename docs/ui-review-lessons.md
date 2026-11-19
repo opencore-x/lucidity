@@ -4,6 +4,8 @@ I caught these mistakes while reviewing the recovery and saved-workflow screens 
 
 ## Clear account settings when authentication changes
 
+The 20 November Chat simplification moves private replies into the requester's transcript and shares them only through an explicit action. Inline placement must not turn a private read into a shared message. Keep the response in account-scoped component memory, ignore late reads after navigation/sign-out, and retain the server's idempotent share identity when a response is lost. The browser fixture now checks delayed optimistic sends without warning text, inline private answers, lost-share retries, recipient visibility and a private read finishing after account switching. Routine computer status stays out of the conversation; failures and choices that need input remain available.
+
 The 17 November Devices settings review found that a list loaded into component state could remain visible after sign-out. Clear the list, open rename/removal dialogs and pending state when the account changes; ignore late responses from the previous account or an unmounted screen. The [desktop device check](../apps/desktop/scripts/devices-check.mjs) now signs out after loading the real settings component and verifies that its old device rows disappear. Mobile uses the existing account-keyed provider to replace the query cache and consumer tree. The browser check does not establish native mobile acceptance.
 
 ## Clamp the message body separately from its identity
