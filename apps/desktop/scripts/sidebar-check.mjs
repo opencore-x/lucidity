@@ -25,6 +25,7 @@ let activityRecovery;
 let failActivityRead = false;
 let pauseAdmission = false;
 let finishActivityRetry;
+let holdActivityRead = false, finishHeldActivityRead;
 let finishNameRefresh;
 let rejectNameRefresh = false;
 let interceptedDrag;
@@ -50,6 +51,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   if (request.kind === 'workspaces') {
     const command = request.command; commands.push(command);
     if (command.action === 'overview') {
+      if (holdActivityRead) await new Promise(resolve => { finishHeldActivityRead = resolve; });
       if (failActivityRead) throw new Error('SECRET provider raw output');
       if (command.retry) await new Promise(resolve => { finishActivityRetry = resolve; });
       if (activityRecovery) return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status: 'error', overview, recovery: activityRecovery } } };
@@ -615,6 +617,14 @@ try {
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Retrying automatically')`));
   assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack').textContent`), /SECRET/);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  holdActivityRead = true;
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => finishHeldActivityRead);
+  assert.equal(await evaluate(`document.querySelector('.activity-notice button:not(.notice-dismiss)')?.disabled`), true, 'old Activity handlers cannot be used during remount');
+  holdActivityRead = false; finishHeldActivityRead(); finishHeldActivityRead = undefined;
+  await until(() => evaluate(`document.querySelector('.activity-notice button:not(.notice-dismiss)')?.disabled === false`));
   const retries = commands.filter(command => command.action === 'overview' && command.retry).length;
   failActivityRead = false; activityRecovery = undefined;
   // Recovery is a read, without a second click or another generation request.

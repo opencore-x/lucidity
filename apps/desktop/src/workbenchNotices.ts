@@ -84,6 +84,11 @@ export class WorkbenchNotices {
     this.upsert({ key, kind, workspaceId, message, condition: true, failedAction: false, action,
       visibleAt: this.now() + (kind === 'activity-read' ? NOTICE_GRACE_MS : 0) }, occurrence);
   };
+  pauseActivity = (workspaceId: string) => {
+    for (const item of this.items) if (item.workspaceId === workspaceId && item.kind.startsWith('activity-') && item.action)
+      item.action = { ...item.action, disabled: true };
+    this.publish();
+  };
   resolve = (kind: NoticeKind, workspaceId?: string) => {
     for (const item of this.items) if (item.kind === kind && item.workspaceId === workspaceId && item.condition) {
       this.diagnostics.event(item.id, 'recoveredAt');

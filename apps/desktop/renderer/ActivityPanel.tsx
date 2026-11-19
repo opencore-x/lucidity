@@ -11,6 +11,10 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retry = useRef(false);
+  useEffect(() => {
+    if (!enabled) notices.pauseActivity(workspace.id);
+    return () => notices.pauseActivity(workspace.id);
+  }, [enabled, workspace.id, notices]);
   const lastReply = [...workspace.messages].reverse().find(message => message.role === 'assistant' && !message.live);
   useEffect(() => {
     if (!enabled) return;

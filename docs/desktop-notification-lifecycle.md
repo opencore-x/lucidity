@@ -26,7 +26,9 @@ bottom stack, stable order, individual dismiss controls and polite status roles.
 - Activity read failures retry reads at 2, 4, 8, 16, then 30 seconds and on return
   to the foreground/reconnection. Only a successful Activity read clears that
   read failure. Automatic retries never ask for summary regeneration. The manual
-  retry action for a summary-generation failure remains explicit.
+  retry action for a summary-generation failure remains explicit. Hidden Activity
+  scopes do not show notices; retry controls stay disabled across remount until
+  a fresh read rebinds them to the current panel.
 - Computer conditions take precedence over dependent Activity-read notices;
   Activity-read failures take precedence over an older summary-update notice.
   Suppressed notices retain their state until their own recovery evidence arrives.

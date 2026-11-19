@@ -147,3 +147,14 @@ test('offline background errors coalesce, but uncertain interrupted actions stay
   store.recovered(store.probeToken()); advance(NOTICE_RECOVERY_MS);
   assert.equal(store.snapshot()[0].message, 'Connection interrupted.');
 });
+
+test('Activity remount disables stale callbacks without losing its incident or dismissal', () => {
+  const { store, advance } = fixture(); let retried = 0;
+  store.condition('activity-read', 'one', 'read', 'Retrying', { label: 'Try again', run: () => { retried++; } });
+  advance(NOTICE_GRACE_MS); const id = store.snapshot()[0].id;
+  store.pauseActivity('one'); assert.equal(store.snapshot()[0].action?.disabled, true);
+  store.condition('activity-read', 'one', 'read', 'Retrying', { label: 'Try again', run: () => { retried += 10; } });
+  assert.equal(store.snapshot()[0].id, id); store.snapshot()[0].action!.run(); assert.equal(retried, 10);
+  store.dismiss(id); store.pauseActivity('one');
+  store.condition('activity-read', 'one', 'read', 'Retrying'); assert.equal(store.snapshot().length, 0);
+});
