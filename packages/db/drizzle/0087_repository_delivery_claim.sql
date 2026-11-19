@@ -1,0 +1,4 @@
+ALTER TABLE "repository_requests" DROP CONSTRAINT "repository_requests_status";--> statement-breakpoint
+ALTER TABLE "repository_requests" DROP CONSTRAINT "repository_requests_approval";--> statement-breakpoint
+ALTER TABLE "repository_requests" ADD CONSTRAINT "repository_requests_status" CHECK ("repository_requests"."status" IN ('pending', 'approved', 'delivering', 'queued', 'delivered', 'declined', 'cancelled', 'unavailable'));--> statement-breakpoint
+ALTER TABLE "repository_requests" ADD CONSTRAINT "repository_requests_approval" CHECK ("repository_requests"."status" NOT IN ('approved', 'delivering', 'queued', 'delivered') OR "repository_requests"."target" IS NOT NULL);

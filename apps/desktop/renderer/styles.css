@@ -1304,9 +1304,11 @@ kbd {
 .queue-message:focus-within {
   background: #ffffff08;
 }
-.queue-message-preview {
+.queue-message-content {
   flex: 1;
   min-width: 0;
+}
+.queue-message-preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

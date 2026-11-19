@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { FileStore } from './files/store.js';
 import { AgentMessages } from './coding/agentMessages.js';
+import { RepositoryRequestWorker } from './coding/repositoryRequests.js';
 import { CodingProgressChecks } from './coding/progress.js';
 import { VideoStore } from './video/store.js';
 import { videoContext } from './video/context.js';
@@ -491,6 +492,8 @@ async function main(): Promise<void> {
   });
   const agents = new AgentMessages({ store: turnLogs.runtime, workspaces,
     account: () => recall.binding(),
+    identity: () => createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey })
+      .request<import('@lucidity/shared').ParticipantIdentity>('/api/users/me', { signal: AbortSignal.timeout(5000), redirect: 'error' }),
     allowInPlace: () => config.allowInPlace,
     enqueue: request => roomClient.enqueueCode(request),
     models: async provider => {
@@ -507,6 +510,9 @@ async function main(): Promise<void> {
         modelPreferences: workspaces.modelPreferences({ ...request, resume }, config.codeProvider ?? 'claude') });
     },
   });
+  const repositoryRequests = new RepositoryRequestWorker({ account: () => ({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+    computerId: computerId(), store: turnLogs.runtime, workspaces, allowInPlace: () => config.allowInPlace,
+    enqueue: request => roomClient.enqueueCode(request), signal: roomController.signal });
   const chatServer = createChatServer({
     developmentMaintenance: development,
     agents,
@@ -614,6 +620,7 @@ async function main(): Promise<void> {
     codeHandler:
       config.repos.length || config.repoRoots.length
         ? async (request, ctx) => {
+            await repositoryRequests.validate({ ...request, kind: 'code' });
             const initial = await agents.prepareExecution({ ...request, kind: 'code' });
             if (initial) workspaces.initializeAgentSettings(request, initial);
             return runCodeTurn(request, {
@@ -680,6 +687,7 @@ async function main(): Promise<void> {
   // Now that the socket exists, the publisher wired into the jobs above can actually reach the
   // phone. A board composed before this point is logged and dropped rather than queued (#320).
   attention.attach(roomClient.push);
+  repositoryRequests.start();
 
   // Live branch in the phone's header (#121 follow-up): watch each in-place repo's HEAD and push a
   // fresh `repos` the instant the Mac's checkout moves, so the header doesn't wait for the phone's
@@ -757,6 +765,7 @@ async function main(): Promise<void> {
         stoppedAutomations,
         roomClient.drain(),
         lucidInvocations.drain(),
+        repositoryRequests.drain(),
         ...Object.values(providers).map((provider) => provider.dispose()),
       ]);
       await queue.drain();

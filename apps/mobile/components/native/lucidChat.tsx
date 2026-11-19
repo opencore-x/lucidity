@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
@@ -455,6 +456,7 @@ const UserBubble = React.memo(function UserBubble({
       alignment="leading"
       spacing={6}
       modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+      {handoff ? <AgentIdentity handoff={handoff} /> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -480,9 +482,6 @@ const UserBubble = React.memo(function UserBubble({
             glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
             ...(handoff ? [strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 20, style: { lineWidth: 1 } })] : []),
           ]}>
-            {handoff ? <UIText modifiers={[font({ size: 12, weight: 'semibold' }), foregroundStyle(BUBBLE_FG[scheme])]}>
-              {`Agent handoff · ${handoff.sender}`}
-            </UIText> : null}
             <UIText modifiers={[foregroundStyle(BUBBLE_FG[scheme]), font({ size: 16 })]}>{text}</UIText>
           </VStack>
         </CopyContextMenu>

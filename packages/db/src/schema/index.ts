@@ -46,3 +46,5 @@ export * from './lucidFollowups.js';
 export * from './codingActivities.js';
 
 export * from './accountDevices.js';
+
+export * from './repositoryRequests.js';

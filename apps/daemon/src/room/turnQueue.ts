@@ -336,6 +336,8 @@ export class DurableTurnQueue {
   }
   draft(id: string, includeFiles = false) {
     const entry = this.entries.get(id);
+    if (entry?.request.kind === 'code' && entry.request.teamRequest)
+      throw new Error('Approved teammate requests cannot be edited. Cancel it and ask for a new request.');
     if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))
       throw new Error('This message has already started or left the queue.');
     if (entry.request.kind === 'code' && entry.request.replyTo)
@@ -370,6 +372,8 @@ export class DurableTurnQueue {
     if (entry.state !== 'queued' && entry.state !== 'held')
       throw new Error('This message has already started or left the queue.');
     if (action === 'steer') {
+      if (entry.request.kind === 'code' && entry.request.teamRequest)
+        throw new Error('Approved teammate requests must run as a separate turn.');
       if (this.paused(entry.request)) throw new Error('Resume the queue before sending this message to the current turn.');
       if (entry.request.kind === 'code' && entry.request.replyTo)
         throw new Error('Replies to earlier messages must run as a separate turn.');
