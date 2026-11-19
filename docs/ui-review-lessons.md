@@ -616,3 +616,21 @@ The 19 November repository-request review found the yellow inbox badge floating 
 ## Retain attention styling when adding row metadata
 
 The 20 November Main branch-label check caught a new label wrapper dropping the shared worktree-title class, which also carries approval, failure and interruption emphasis. Preserve the existing state hooks when changing label markup. Verify the live state matrix as well as alignment, truncation and keyboard actions; a correct resting screenshot alone misses this regression.
+
+## Keep task actions reachable without changing navigation
+
+The 20 November Tasks review found Save/Reset and completion below the fold in
+short windows at 130% zoom. Put the editor's primary actions outside its scrolling
+content, let titles and descriptions grow with their content, and keep a visible
+link to failed-action details when the user has scrolled away. When a narrow
+layout replaces the list with details, search must reveal and focus the list;
+closing details should restore the opening row. Check these paths with native
+zoom and keyboard events, not just CSS scaling. The Tasks Electron fixture covers
+wide/narrow/short windows, drafts, conflicts, permissions and account switching.
+Its optional baseline comparison checks unchanged sidebar markup, computed styles
+and bounds; rendered captures remain synthetic-account evidence.
+
+The integration review also caught sidebar navigation updating an invisible list
+while the previous task remained selected. Every sidebar destination must dismiss
+the detail panel; test a project change and Inbox at narrow native zoom, then
+reopen the original task to confirm its task and comment drafts survived.
