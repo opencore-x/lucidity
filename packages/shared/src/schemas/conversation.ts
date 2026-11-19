@@ -65,7 +65,8 @@ export const MessageWithAuthorSchema = MessageSchema.extend({
 // you opened a DM and haven't said anything yet.
 export const ConversationSummarySchema = z.object({
   id: z.uuidv7(),
-  createdAt: z.coerce.date(),
+  // The list endpoint omits the conversation date; message dates remain required.
+  createdAt: z.coerce.date().optional(),
   otherUser: z.object({
     id: z.uuidv7(),
     handle: z.string().nullable(),

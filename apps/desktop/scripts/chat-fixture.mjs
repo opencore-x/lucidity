@@ -8,7 +8,7 @@ export function chatFixture(accountId, emit) {
   const carol = { id: uuidv7(), name: 'Taylor Chen', handle: 'taylor', avatarUrl: null };
   const dana = { id: uuidv7(), name: 'Jordan Lee', handle: 'jordan', avatarUrl: null };
   const people = [me, bob, carol, dana], thread = uuidv7(), second = uuidv7();
-  let account = me, blocked = false, fail = false, lost = false, privateReads = 0, shares = 0, reads = 0;
+  let account = me, blocked = false, fail = false, invalidList = false, lost = false, privateReads = 0, shares = 0, reads = 0;
   const calls = [], unread = new Map([[thread, 2], [second, 1]]), receipts = [];
   const make = (person, content, extra = {}) => ({ id: uuidv7(), conversationId: thread, senderUserId: person.id, senderKind: 'human', content,
     createdAt: new Date().toISOString(), authorHandle: person.handle, authorName: person.name, authorAvatarUrl: person.avatarUrl, ...extra });
@@ -39,7 +39,8 @@ export function chatFixture(accountId, emit) {
     if (path === '/api/users/me') return Response.json(account);
     if (path === '/api/conversations') {
       if (method === 'POST') return Response.json({ id: body.handle === bob.handle ? thread : second, otherUser: people.find(person => person.handle === body.handle), existing: true });
-      return Response.json([thread, second].map((id, index) => ({ id, createdAt: new Date().toISOString(), otherUser: index ? carol : account.id === me.id ? bob : me,
+      if (invalidList) return Response.json([{ id: thread }]);
+      return Response.json([thread, second].map((id, index) => ({ id, otherUser: index ? carol : account.id === me.id ? bob : me,
         unreadCount: unread.get(id) ?? 0, lastMessage: history.filter(row => row.conversationId === id).at(-1) ?? null })));
     }
     if (path.startsWith('/api/conversations/')) {
@@ -100,7 +101,7 @@ export function chatFixture(accountId, emit) {
   } });
   return { service, me, bob, carol, dana, thread, second, quoted, invocation, followupId, routingId, history, calls, connections,
     get reads() { return reads; }, get privateReads() { return privateReads; }, get shares() { return shares; },
-    lose() { lost = true; }, fail(value) { fail = value; }, switchAccount() { account = bob; },
+    lose() { lost = true; }, fail(value) { fail = value; }, invalidList(value) { invalidList = value; }, switchAccount() { account = bob; },
     incoming(content) { const row = make(bob, content); history.push(row); unread.set(thread, (unread.get(thread) ?? 0) + 1); events({ type: 'message', conversationId: thread, message: row }); return row; },
     typing() { events({ type: 'typing', conversationId: thread, userId: bob.id, handle: bob.handle }); },
     read(messageId) { receipts.push({ messageId, userId: bob.id, deliveredAt: new Date().toISOString(), readAt: new Date().toISOString() }); events({ type: 'read', conversationId: thread, byUserId: bob.id, messageIds: [messageId], at: new Date().toISOString() }); },

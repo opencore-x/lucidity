@@ -230,6 +230,7 @@ try {
   await button('Review & share…'); await text('[aria-label="Reply to share"]', 'Only the summary I choose to share.'); await button('Post to conversation');
   await until(() => chat.shares === 1); await until(() => evaluate(`document.querySelector('dialog[open]') === null`));
   assert.equal(chat.history.some(row => row.content.startsWith('Private synthesis:')), false);
+  await until(() => evaluate(`document.querySelector('.chat-history').textContent.includes('Only the summary I choose to share.') && !document.querySelector('.chat-history-more').disabled`));
   await evaluate(`document.querySelector('.chat-history').scrollTop = 0`);
   await until(() => evaluate(`document.querySelector('.chat-history').scrollTop === 0 && !document.querySelector('.chat-history-more').disabled`));
   const historyAnchor = await evaluate(`(() => { const first = document.querySelector('.chat-message'); return { id: first.dataset.messageId, top: first.getBoundingClientRect().top, count: document.querySelectorAll('.chat-message').length }; })()`);
@@ -274,6 +275,13 @@ try {
   await click('.chat-conversation'); await until(() => evaluate(`document.querySelector('.chat-composer textarea').value === 'Saved for later'`));
   chat.fail(true); await click('[aria-label="Refresh conversations"]'); await until(() => evaluate(`document.querySelector('.chat-sidebar .chat-error')?.textContent.includes('interrupted')`));
   chat.fail(false); await click('[aria-label="Refresh conversations"]'); await until(() => evaluate(`!document.querySelector('.chat-sidebar .chat-error')`));
+  await click('[aria-label="Back to conversations"]');
+  chat.invalidList(true); await click('[aria-label="Refresh conversations"]');
+  await until(() => evaluate(`document.querySelector('.chat-sidebar .chat-error')?.textContent.includes('Chat received an unexpected response. Try again.')`));
+  assert.equal(await evaluate(`document.querySelector('.chat-sidebar .chat-error').textContent.includes('invalid_type')`), false);
+  await screenshot('chat-response-error');
+  chat.invalidList(false); await click('.chat-sidebar .chat-error button');
+  await until(() => evaluate(`!document.querySelector('.chat-sidebar .chat-error') && document.querySelectorAll('.chat-conversation').length === 2`));
   connection.view = { ...connection.view, auth: 'signed-out', account: undefined };
   for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`);
   await until(() => evaluate(`!document.querySelector('.chat-workspace')`));
