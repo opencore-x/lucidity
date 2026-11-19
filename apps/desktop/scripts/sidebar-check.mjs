@@ -640,6 +640,20 @@ try {
   await writeFile(path.join(output, 'notification-recovered.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await click('.error-toast .notice-dismiss');
   console.log('PASS: computer-wide update warnings coalesce across worktrees, keep order and recover without hiding unrelated failures.');
+  for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'command', command: 'settings' })}\n\n`);
+  await until(() => evaluate(`Boolean(document.querySelector('.settings-page[open]'))`));
+  await click('.settings-sidebar nav > div:last-child button');
+  await until(() => evaluate(`Boolean(document.querySelector('.notification-health textarea'))`));
+  const health = await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value)`);
+  assert.ok(health.incidents.some(item => item.type === 'computer-update' && item.occurrences > 1 && item.recoveredAt !== undefined));
+  assert.doesNotMatch(JSON.stringify(health), /SECRET|fixture-computer|fixture\/lucidity|unsaved file/);
+  assert.ok(await evaluate(`document.querySelector('.settings-main').scrollWidth <= document.querySelector('.settings-main').clientWidth`));
+  await writeFile(path.join(output, 'notification-health.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.notification-health-actions button:last-child');
+  assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 0);
+  await click('.settings-back');
+  console.log('PASS: bounded notification health report is inspectable, excludes payloads and clears on request.');
+
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

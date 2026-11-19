@@ -1869,7 +1869,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
-      {(modal === 'appearance' || modal === 'devices') && <SettingsPage initialPage={modal} onClose={() => setModal(null)} />}
+      {(modal === 'appearance' || modal === 'devices') && <SettingsPage diagnostics={notices.diagnostics} initialPage={modal} onClose={() => setModal(null)} />}
       {modal === 'settings' && ws && (
         <SettingsModal
           key={ws.id}

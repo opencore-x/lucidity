@@ -555,3 +555,15 @@ The 12 November turn-timer review found both chat clients starting their clocks 
 ## Bound desktop capture checks and render a Windows window
 
 On 13 November, the packaged Windows app answered renderer and IPC checks while its hidden test window left `Page.captureScreenshot` pending indefinitely. A visible isolated test window captured successfully through both SSH and an interactive scheduled task. Show the Windows smoke window, bound DevTools connection/command waits and local HTTP requests, and retain logs on failure. A responsive DOM does not prove screenshot capture completed; keep both assertions. These functional captures do not establish interactive frame pacing.
+
+## Resolve the condition, not just the connection
+
+The 19 November desktop notification review found a computer update represented
+once per worktree and an Activity read failure that stopped polling. Use stable
+issue identity and computer/worktree scope, preserve dismissal through repeated
+failures, and require a successful relevant read before clearing a condition.
+Reconnection is not evidence that a rejected user action succeeded. Exercise a
+failed Activity read alongside an older summary warning: the actionable read
+notice must remain reachable without creating another independent portal stack.
+The sidebar browser fixture covers these states; it does not establish installed
+Electron or physical-device acceptance.

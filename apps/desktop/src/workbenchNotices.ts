@@ -1,5 +1,6 @@
 import type { ConnectionView, Snapshot } from './protocol';
 import { errorText } from './errorText';
+import { NoticeDiagnostics } from './noticeDiagnostics';
 
 export type NoticeKind = 'computer-update' | 'computer-offline' | 'control' | 'activity-read' | 'activity-update' | 'action' | 'background';
 export interface Notice {
@@ -36,14 +37,15 @@ export class WorkbenchNotices {
   private failures = 0;
   private listeners = new Set<() => void>();
   private visible: Notice[] = [];
-  constructor(private now = Date.now) {}
+  readonly diagnostics: NoticeDiagnostics;
+  constructor(private now = Date.now) { this.diagnostics = new NoticeDiagnostics(now); }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.visible;
   private publish() {
     this.visible = this.items.filter(item => !item.dismissed && item.visibleAt <= this.now());
     for (const listener of this.listeners) listener();
   }
-  private upsert(input: Omit<Notice, 'id' | 'dismissed'>) {
+  private upsert(input: Omit<Notice, 'id' | 'dismissed'>, occurrence = false) {
     const existing = this.items.find(item => item.key === input.key);
     if (existing) {
       Object.assign(existing, input, { visibleAt: Math.min(existing.visibleAt, input.visibleAt),
@@ -51,11 +53,13 @@ export class WorkbenchNotices {
     } else this.items.push({ ...input, id: ++this.nextId, dismissed: false });
     if (existing?.failedAction && existing.condition && existing.kind === 'computer-update') existing.message = `${updateMessage}. The requested action was not sent; try it again when ready.`;
     else if (!existing && input.failedAction && input.kind === 'computer-update') this.items[this.items.length - 1].message += '. The requested action was not sent; try it again when ready.';
+    const item = existing ?? this.items[this.items.length - 1];
+    if (!existing || occurrence) this.diagnostics.occurrence(item.id, item.kind, item.workspaceId ? 'worktree' : computerKinds.has(item.kind) || item.kind === 'control' ? 'computer' : 'app');
     this.publish();
   }
   report = (error: unknown, workspaceId?: string, options: { background?: boolean; code?: string } = {}) => {
     const message = errorText(error);
-    if (!message) { this.items = []; this.publish(); return; }
+    if (!message) { for (const item of this.items) this.diagnostics.event(item.id, 'dismissedAt'); this.items = []; this.publish(); return; }
     if (workspaceId && this.workspaces && !this.workspaces.has(workspaceId)) return;
     const kind = computerIssue(error, options.code) ?? (options.background && ['Connection interrupted.', 'Could not connect to Lucidity.', 'Connection timed out.'].includes(message)
       ? 'computer-offline' : options.background ? 'background' : 'action');
@@ -67,17 +71,22 @@ export class WorkbenchNotices {
         : kind === 'computer-update' ? updateMessage : kind === 'computer-offline' && options.background ? 'Reconnecting to your computer…' : message,
       workspaceId: computer ? undefined : workspaceId,
       condition: computer && !(kind === 'control' && this.controlling), failedAction,
-      visibleAt: this.now() + (options.background && computer ? NOTICE_GRACE_MS : 0) });
+      visibleAt: this.now() + (options.background && computer ? NOTICE_GRACE_MS : 0) }, true);
   };
   condition = (kind: 'activity-read' | 'activity-update', workspaceId: string, episode: string, message: string,
-    action?: Notice['action']) => {
+    action?: Notice['action'], occurrence = false) => {
     const key = JSON.stringify([kind, workspaceId, episode]);
-    this.items = this.items.filter(item => item.kind !== kind || item.workspaceId !== workspaceId || item.key === key);
+    this.items = this.items.filter(item => {
+      const keep = item.kind !== kind || item.workspaceId !== workspaceId || item.key === key;
+      if (!keep) this.diagnostics.event(item.id, 'scopeEndedAt');
+      return keep;
+    });
     this.upsert({ key, kind, workspaceId, message, condition: true, failedAction: false, action,
-      visibleAt: this.now() + (kind === 'activity-read' ? NOTICE_GRACE_MS : 0) });
+      visibleAt: this.now() + (kind === 'activity-read' ? NOTICE_GRACE_MS : 0) }, occurrence);
   };
   resolve = (kind: NoticeKind, workspaceId?: string) => {
     for (const item of this.items) if (item.kind === kind && item.workspaceId === workspaceId && item.condition) {
+      this.diagnostics.event(item.id, 'recoveredAt');
       // Background recovery never confirms a rejected user action.
       if (item.failedAction) {
         item.condition = false; item.recoveredAt = undefined; item.key = `blocked-action:${item.id}`; item.kind = 'action';
@@ -89,6 +98,7 @@ export class WorkbenchNotices {
   dismiss = (id: number) => {
     const item = this.items.find(item => item.id === id);
     if (!item) return;
+    this.diagnostics.event(item.id, 'dismissedAt');
     if (item.condition || item.kind === 'background') item.dismissed = true;
     else this.items = this.items.filter(other => other !== item);
     this.publish();
@@ -97,12 +107,17 @@ export class WorkbenchNotices {
     const account = view.auth === 'signed-in' ? view.account?.id : undefined;
     const identity = account && view.presence?.computer?.id ? JSON.stringify([account, view.presence.computer.id]) : undefined;
     if (view.auth !== 'signed-in' || (this.account && account !== this.account) || (identity && this.identity && identity !== this.identity)) {
+      this.diagnostics.clear();
       this.items = []; this.workspaces = undefined; this.generation++; this.wasOnline = false;
     }
     this.account = account;
     if (identity) this.identity = identity;
     const online = view.auth === 'signed-in' && view.connected && !!view.presence?.daemonConnected && view.workReady !== false;
-    if (online !== this.online) { this.generation++; this.online = online; }
+    if (online !== this.online) {
+      this.generation++; this.online = online;
+      const incident = this.items.find(item => item.kind === 'computer-offline');
+      if (!online && incident) this.diagnostics.occurrence(incident.id, incident.kind, 'computer');
+    }
     if (!online) this.probeFailed(this.probeToken());
     if (!online && this.wasOnline && !this.items.some(item => item.kind === 'computer-offline')) {
       this.upsert({ key: 'computer-offline', kind: 'computer-offline', message: 'Reconnecting to your computer…',
@@ -115,7 +130,11 @@ export class WorkbenchNotices {
   };
   updateSnapshot = (snapshot: Snapshot) => {
     this.workspaces = new Set(snapshot.workspaces.map(workspace => workspace.id));
-    this.items = this.items.filter(item => !item.workspaceId || this.workspaces!.has(item.workspaceId));
+    this.items = this.items.filter(item => {
+      const keep = !item.workspaceId || this.workspaces!.has(item.workspaceId);
+      if (!keep) this.diagnostics.event(item.id, 'scopeEndedAt');
+      return keep;
+    });
     this.publish();
   };
   /** Captured before a real read, rejected after a later failure/identity change. */
