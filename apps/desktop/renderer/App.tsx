@@ -63,6 +63,7 @@ import { SettingsModal } from './SettingsModal';
 import type { FileDiff, Snapshot, Workspace } from '../src/protocol';
 import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
+import { ComposerFrame } from './ComposerFrame';
 import { ComposerModel } from './ComposerModel';
 import { ComposerMcp } from './ComposerMcp';
 import { Problems, useProblems } from './Problems';
@@ -1521,7 +1522,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         });
                       }} />}
                   </div>}
-                  <div className={`composer${dropTarget === ws.id ? ' composer-drop-target' : ''}`}
+                  <ComposerFrame className={dropTarget === ws.id ? 'composer-drop-target' : ''}
+                    announceFootnote footnote={<span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span>}
                     onDragOver={event => {
                       if (!event.dataTransfer.types.includes('Files')) return;
                       event.preventDefault();
@@ -1537,7 +1539,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       setDropTarget(undefined);
                       void attachFiles(Array.from(event.dataTransfer.files));
                     }}>
-                    <div className="composer-input">
                       {shellDraft && <div className="composer-shell-hint"><TerminalSquare size={13} />Shell command · runs directly in this worktree</div>}
                       {attachment && (
                         <div className="attachment">
@@ -1606,11 +1607,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           <ArrowUp size={17} />
                         </button>
                       </div>
-                    </div>
-                    <div className="composer-footnote" role="status">
-                      <span>{preparingImages[ws.id] ? 'Preparing attachments…' : ws.composerNotice ?? ''}</span>
-                    </div>
-                  </div>
+                  </ComposerFrame>
                 </div>
               </section>
               {ui.terminal && (

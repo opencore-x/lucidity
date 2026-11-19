@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, ArrowDown, ArrowUp, MessageCircle, Plus, RefreshCw, Reply, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowDown, ArrowUp, Plus, RefreshCw, Reply, Search, X } from 'lucide-react';
 import type { ConversationSummary, MessageWithAuthor, ParticipantIdentity } from '@lucidity/shared';
 import { MESSAGE_MAX_LENGTH } from '@lucidity/shared';
 import { ChatStateStore, type ChatState } from '../src/chatState';
@@ -9,6 +9,8 @@ import { Modal, IconButton } from './ui';
 import { useDesktopCommands } from './useDesktopCommands';
 import { ChatContacts, ChatProfile, ChatReport } from './ChatPeople';
 import { ChatLucidStatus, ChatTask } from './ChatMessageDetails';
+import { ComposerFrame } from './ComposerFrame';
+import { useChatComposerTip } from './useChatComposerTip';
 import './chat.css';
 
 export const chatTime = (value: Date | string) => new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -30,34 +32,35 @@ export function Chat({ accountId, active, onCode, onUnread }: { accountId: strin
     return false;
   });
   const conversation = state.conversations?.find(row => row.id === selected);
+  const tip = useChatComposerTip(active && !!conversation && !state.drafts[selected]?.text && !contacts && !person &&
+    !!state.threads[selected]?.safety?.canMessage && !state.threads[selected]?.error);
   const select = (row: ConversationSummary) => { setSelected(row.id); void store.load(row.id); };
   const opened = async (id: string) => { await store.refresh(); setSelected(id); void store.load(id); setContacts(false); setPerson(undefined); };
   const rows = state.conversations?.filter(row => `${row.otherUser.name} ${row.otherUser.handle ?? ''}`.toLowerCase().includes(query.toLowerCase()));
   return <div className={`chat-workspace ${conversation ? 'has-thread' : ''}`}>
     <aside className="chat-sidebar" aria-label="Conversations">
-      <header><h1>Chat</h1><div><IconButton label="Refresh conversations" onClick={() => void store.refresh()}><RefreshCw size={15} /></IconButton>
-        <IconButton label="New chat" onClick={() => setContacts(true)}><Plus size={18} /></IconButton></div></header>
-      <label className="chat-search"><Search size={15} /><input ref={search} aria-label="Search conversations" placeholder="Search conversations" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <div className="file-filter chat-search"><Search size={14} aria-hidden="true" /><input ref={search} aria-label="Search conversations" placeholder="Search conversations" value={query} onChange={event => setQuery(event.target.value)} />
+        <IconButton label="Refresh conversations" onClick={() => void store.refresh()}><RefreshCw size={14} /></IconButton>
+        <IconButton label="New chat" onClick={() => setContacts(true)}><Plus size={15} /></IconButton></div>
       {state.error && <div className="chat-error" role="alert">{state.error}<button onClick={() => void store.refresh()}>Try again</button></div>}
       {!state.conversations && !state.error && <p className="social-empty" role="status">Loading conversations…</p>}
       {rows?.length === 0 && <div className="social-empty"><p>{query ? 'No matching conversations.' : 'Your conversations start here.'}</p>{!query && <button onClick={() => setContacts(true)}>Find a colleague</button>}</div>}
       <div className="chat-conversations">{rows?.map(row => <button key={row.id} className={`chat-conversation ${row.id === selected ? 'selected' : ''}`} onClick={() => select(row)} aria-current={row.id === selected ? 'true' : undefined}>
         <PersonAvatar person={row.otherUser} /><span className="chat-conversation-copy"><span className="chat-conversation-heading"><strong>{row.otherUser.name}</strong><time>{row.lastMessage ? listTime(row.lastMessage.createdAt) : ''}</time></span>
-          <span className="chat-handle">{row.otherUser.handle ? `@${row.otherUser.handle}` : 'No handle yet'}</span>
-          <span className="chat-preview">{row.lastMessage?.senderKind === 'agent' ? 'AI · ' : row.lastMessage?.senderUserId === state.me?.id ? 'You: ' : ''}{row.lastMessage?.content ?? 'Say hello'}</span></span>
-        {row.unreadCount > 0 && <span className="chat-unread" aria-label={`${row.unreadCount} unread messages`}>{row.unreadCount > 99 ? '99+' : row.unreadCount}</span>}
+          <span className="chat-preview-row"><span className="chat-preview">{row.lastMessage?.senderKind === 'agent' ? 'AI · ' : row.lastMessage?.senderUserId === state.me?.id ? 'You: ' : ''}{row.lastMessage?.content ?? 'Say hello'}</span>
+            {row.unreadCount > 0 && <span className="chat-unread" aria-label={`${row.unreadCount} unread messages`}>{row.unreadCount > 99 ? '99+' : row.unreadCount}</span>}</span></span>
       </button>)}</div>
       <footer><button onClick={() => setContacts(true)}>Contacts & requests</button></footer>
     </aside>
-    {conversation ? <ChatThread key={conversation.id} conversation={conversation} state={state} store={store} active={active} onCode={onCode} onBack={() => setSelected('')} onProfile={() => setPerson(conversation.otherUser)} />
-      : <main className="chat-welcome"><MessageCircle size={32} strokeWidth={1.2} /><h2>A conversation, close to your work.</h2><p>Message a colleague or pick up where you left off.</p><button onClick={() => setContacts(true)}>New chat</button></main>}
+    {conversation ? <ChatThread key={conversation.id} conversation={conversation} state={state} store={store} active={active} tip={tip} onCode={onCode} onBack={() => setSelected('')} onProfile={() => setPerson(conversation.otherUser)} />
+      : <main className="chat-welcome"><button onClick={() => setContacts(true)}><Plus size={15} aria-hidden="true" />New chat</button></main>}
     {contacts && <ChatContacts onClose={() => setContacts(false)} onOpen={opened} onProfile={value => { setContacts(false); setPerson(value); }} />}
     {person && <ChatProfile person={person} onClose={() => setPerson(undefined)} onOpen={opened} onChanged={() => { void store.refresh(); if (selected) void store.load(selected); }} />}
   </div>;
 }
 
-function ChatThread({ conversation, state, store, active, onCode, onBack, onProfile }: {
-  conversation: ConversationSummary; state: ChatState; store: ChatStateStore; active: boolean; onCode: () => void; onBack: () => void; onProfile: () => void;
+function ChatThread({ conversation, state, store, active, tip, onCode, onBack, onProfile }: {
+  conversation: ConversationSummary; state: ChatState; store: ChatStateStore; active: boolean; tip: string; onCode: () => void; onBack: () => void; onProfile: () => void;
 }) {
   const id = conversation.id, thread = state.threads[id], draft = state.drafts[id] ?? { text: '' };
   const scroll = useRef<HTMLDivElement>(null), end = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
@@ -67,13 +70,18 @@ function ChatThread({ conversation, state, store, active, onCode, onBack, onProf
   const [now, setNow] = useState(Date.now());
   const messages = thread?.messages ?? [], outgoing = state.outgoing.filter(row => row.conversationId === id);
   const last = messages.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (!input.current || !active) return;
+    input.current.style.height = 'auto';
+    input.current.style.height = `${input.current.scrollHeight}px`;
+  }, [draft.text, active]);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
   useLayoutEffect(() => {
     const element = scroll.current;
     if (!element || !active) return;
     if (previousHeight.current !== undefined && !thread?.loading) { element.scrollTop = previousHeight.current.top + element.scrollHeight - previousHeight.current.height; previousHeight.current = undefined; }
     else if (pinned.current) element.scrollTop = element.scrollHeight;
-  }, [messages, outgoing.length, active, thread?.loading]);
+  }, [messages, outgoing.length, active, thread?.loading, draft.text]);
   useEffect(() => {
     if (!active || !last || !thread?.safety?.canMessage || thread.error) return;
     const mark = () => {
@@ -122,20 +130,19 @@ function ChatThread({ conversation, state, store, active, onCode, onBack, onProf
         <div ref={end} className="chat-end" />
       </div>
     </div>
-    {!atBottom && <button className="chat-jump" onClick={() => { pinned.current = true; scroll.current?.scrollTo({ top: scroll.current.scrollHeight }); }}><ArrowDown size={14} /> Latest messages</button>}
     <div className="chat-compose-wrap">
+      {!atBottom && <button className="chat-jump" onClick={() => { pinned.current = true; scroll.current?.scrollTo({ top: scroll.current.scrollHeight }); }}><ArrowDown size={14} /> Latest messages</button>}
       {thread?.error && <div className="chat-error" role="alert">{thread.error}<button onClick={() => void store.load(id)}>Retry messages</button></div>}
       {referenceError && <div className="chat-error" role="alert">{referenceError}<button onClick={() => setReferenceError('')}>Dismiss</button></div>}
       {thread?.safety && !thread.safety.canMessage && <div className="chat-error">{thread.safety.blockedByMe ? 'You blocked this person. Unblock them in Profile to reconnect.' : 'Messaging is unavailable for this conversation.'}<button onClick={onProfile}>Profile</button></div>}
       {state.storageError && <p role="alert">{state.storageError}</p>}
-      <div className="chat-composer">
+      <ComposerFrame surfaceClassName="chat-composer" footnote={<><span className="chat-typing" role="status">{(thread?.typingUntil ?? 0) > now ? `${conversation.otherUser.name} is typing…` : ''}</span><span className="chat-composer-tip">{(thread?.typingUntil ?? 0) > now ? '' : tip}</span></>}>
         {draft.reply && <div className="chat-reply-draft"><Reply size={14} /><span>Replying to {draft.reply.authorName}<small>{draft.reply.content}</small></span><IconButton label="Cancel reply" onClick={() => store.draft(id, { text: draft.text })}><X size={14} /></IconButton></div>}
-        <textarea ref={input} aria-label={`Message ${conversation.otherUser.name}`} placeholder={`Message ${conversation.otherUser.name}…`} maxLength={MESSAGE_MAX_LENGTH} value={draft.text}
+        <textarea ref={input} className="composer-text-input" rows={1} aria-label={`Message ${conversation.otherUser.name}`} placeholder={`Message ${conversation.otherUser.name}…`} maxLength={MESSAGE_MAX_LENGTH} value={draft.text}
           onChange={event => { store.draft(id, { ...draft, text: event.target.value }); if (thread?.safety?.canMessage) store.typing(id); }}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />
-        <div className="chat-composer-toolbar"><small>@lucid for a private AI reply · Shift+Enter for a new line</small><IconButton label="Send message" disabled={!draft.text.trim() || !thread?.safety?.canMessage || !!thread.error} onClick={send}><ArrowUp size={18} /></IconButton></div>
-      </div>
-      <div className="chat-typing" role="status">{(thread?.typingUntil ?? 0) > now ? `${conversation.otherUser.name} is typing…` : ''}</div>
+        <div className="composer-actions chat-composer-toolbar"><button className="send-button" title="Send message · Enter" aria-label="Send message" disabled={!draft.text.trim() || !thread?.safety?.canMessage || !!thread.error} onClick={send}><ArrowUp size={17} /></button></div>
+      </ComposerFrame>
     </div>
     {reference && <Modal title="Referenced message" onClose={() => setReference(undefined)} className="chat-dialog"><p className="chat-muted">{reference.authorName} · {new Date(reference.createdAt).toLocaleString()}</p><p className="chat-reference-text">{reference.content}</p><button onClick={() => { reply(reference); setReference(undefined); }}>Reply to this message</button></Modal>}
     {report && <ChatReport message={report} onClose={() => setReport(undefined)} />}
