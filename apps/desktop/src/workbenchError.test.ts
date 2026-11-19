@@ -71,6 +71,40 @@ test('brief disconnects stay quiet and flapping does not reset dismissal', () =>
   assert.equal(store.needsProbe(), true);
 });
 
+for (const first of ['computer-update', 'computer-offline'] as const) {
+  test(`a newer computer failure cancels pending ${first} recovery`, () => {
+    const { store, advance } = fixture();
+    const report = (kind: typeof first) => store.report(kind, undefined, {
+      background: true, code: kind === 'computer-update' ? 'daemon_updating' : 'computer_offline',
+    });
+    report(first); advance(3000);
+    const stale = store.probeToken(); store.recovered(stale);
+    advance(1000); report(first === 'computer-update' ? 'computer-offline' : 'computer-update');
+    store.recovered(stale); advance(4000);
+    assert.equal(store.snapshot().length, 2, 'online presence and an older success cannot resolve either failure');
+    assert.ok(store.diagnostics.report().incidents.every(item => item.recoveredAt === undefined));
+    store.recovered(store.probeToken()); advance(NOTICE_RECOVERY_MS - 1);
+    assert.equal(store.snapshot().length, 2, 'fresh evidence starts a full settling window');
+    advance(1); assert.equal(store.snapshot().length, 0);
+    assert.ok(store.diagnostics.report().incidents.every(item => item.recoveredAt === 13_000));
+  });
+}
+
+test('a cross-kind failure restores a notice hidden during early recovery without undoing dismissal', () => {
+  const { store, advance } = fixture();
+  store.report(update, undefined, { background: true }); advance(500);
+  store.recovered(store.probeToken()); advance(500);
+  store.report('offline', undefined, { background: true, code: 'computer_offline' });
+  advance(NOTICE_GRACE_MS);
+  assert.deepEqual(store.snapshot().map(item => item.kind), ['computer-update', 'computer-offline']);
+  store.dismiss(store.snapshot()[0].id);
+  store.recovered(store.probeToken()); advance(1000);
+  store.report('offline', undefined, { background: true, code: 'computer_offline' });
+  advance(NOTICE_RECOVERY_MS);
+  assert.deepEqual(store.snapshot().map(item => item.kind), ['computer-offline']);
+  assert.ok(store.diagnostics.report().incidents.every(item => item.recoveredAt === undefined));
+});
+
 test('failed actions survive recovery and unknown errors never expire', () => {
   const { store, advance } = fixture();
   store.report(update); store.report('Could not preserve drafts. Save your files.');

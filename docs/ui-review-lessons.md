@@ -567,3 +567,10 @@ failed Activity read alongside an older summary warning: the actionable read
 notice must remain reachable without creating another independent portal stack.
 The sidebar browser fixture covers these states; it does not establish installed
 Electron or physical-device acceptance.
+
+A recovery probe can cover several computer conditions. A later failure of any
+covered kind must invalidate all their pending recovery timestamps, including
+notices hidden during a brief interruption. Test an update followed by an
+offline failure while presence stays online, and the reverse order. Neither
+the notices nor their diagnostics should record recovery until a fresh probe
+survives the full settling window.

@@ -64,7 +64,7 @@ export class WorkbenchNotices {
     const kind = computerIssue(error, options.code) ?? (options.background && ['Connection interrupted.', 'Could not connect to Lucidity.', 'Connection timed out.'].includes(message)
       ? 'computer-offline' : options.background ? 'background' : 'action');
     const computer = computerKinds.has(kind) || kind === 'control';
-    if (computer) this.failures++;
+    if (computer) { this.failures++; this.invalidateComputerRecovery(); }
     const failedAction = !options.background;
     this.upsert({ key: computer ? kind : JSON.stringify([kind, workspaceId, message]), kind,
       message: kind === 'control' && this.controlling ? 'The request was blocked before reaching your computer. Please try again.'
@@ -147,12 +147,15 @@ export class WorkbenchNotices {
   needsProbe = () => this.online && this.items.some(item => computerKinds.has(item.kind) && item.condition);
   probeFailed = (token: string) => {
     if (token !== this.probeToken()) return;
+    this.invalidateComputerRecovery();
+    this.publish();
+  };
+  private invalidateComputerRecovery() {
     for (const item of this.items) if (computerKinds.has(item.kind)) {
       item.recoveredAt = undefined;
       if (item.visibleAt === Infinity) item.visibleAt = this.now() + NOTICE_GRACE_MS;
     }
-    this.publish();
-  };
+  }
   recovered = (token: string) => {
     if (!this.online || token !== this.probeToken()) return;
     for (const item of this.items) if (computerKinds.has(item.kind) && item.condition) {
