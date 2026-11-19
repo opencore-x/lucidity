@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Check, CircleAlert, Clock3, LockKeyhole, Sparkles } from 'lucide-react';
 import type { Comment, MessageWithAuthor, Project } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { Modal } from './ui';
@@ -13,14 +14,17 @@ export function ChatLucidStatus({ message, myId, accountId, onCode, onOpen, onRe
   const sourceId = run.source.kind === 'message' ? run.source.messageId : run.source.commentId;
   const isReply = message.id === (run.sharedReplyId ?? run.replyId);
   const title = { queued: 'Lucid is waiting', running: 'Lucid is working', completed: run.hasPrivateReply ? 'Private reply ready' : 'Lucid finished', stopped: 'Lucid stopped', failed: 'Lucid couldn’t reply', invalidated: 'Lucid couldn’t continue' }[run.status];
-  return <div className="chat-lucid-status">
-    {!isReply && <><span>{title}</span>{run.detail && <p>{run.detail}</p>}</>}
-    <div>{['queued', 'running'].includes(run.status) && <button disabled={busy} onClick={() => { if (busy) return; setBusy(true); setError(''); void api.request('chatStopLucid', { id: run.id }).then(onRefresh).catch(cause => setError(errorText(cause))).finally(() => setBusy(false)); }}>{busy ? 'Stopping…' : run.status === 'queued' ? 'Cancel request' : 'Stop Lucid'}</button>}
-      {run.hasPrivateReply && <button onClick={() => setOpen(true)}>View private reply</button>}
+  const privateReady = run.status === 'completed' && run.hasPrivateReply;
+  const StatusIcon = privateReady ? LockKeyhole : ['failed', 'invalidated'].includes(run.status) ? CircleAlert : run.status === 'completed' ? Check : run.status === 'queued' ? Clock3 : Sparkles;
+  return <div className={`chat-lucid-status${isReply ? ' chat-lucid-reference' : ''}`}>
+    {!isReply && <div className="chat-lucid-heading"><StatusIcon size={15} aria-hidden="true" /><div><strong>{title}</strong>
+      <p>{privateReady ? 'Only you can see this reply' : run.detail || 'Lucid'}</p></div></div>}
+    <div className="chat-lucid-actions">{['queued', 'running'].includes(run.status) && <button disabled={busy} onClick={() => { if (busy) return; setBusy(true); setError(''); void api.request('chatStopLucid', { id: run.id }).then(onRefresh).catch(cause => setError(errorText(cause))).finally(() => setBusy(false)); }}>{busy ? 'Stopping…' : run.status === 'queued' ? 'Cancel request' : 'Stop Lucid'}</button>}
+      {run.hasPrivateReply && <button className="chat-private-reply" aria-label="View private reply" onClick={() => setOpen(true)}>View reply<ArrowUpRight size={13} aria-hidden="true" /></button>}
       {isReply ? <button onClick={() => void onOpen(sourceId)}>View request</button> : run.status === 'completed' && !run.hasPrivateReply && !run.hasFollowup && (!run.routingState || run.routingState === 'general') && <button onClick={() => void onOpen(run.replyId)}>View reply</button>}
-    </div>
     {run.hasFollowup && <button onClick={() => setFollowup(true)}>Private follow-up</button>}
     {run.routingState && run.routingState !== 'general' && <button onClick={() => setRouting(true)}>Repository and worktree</button>}
+    </div>
     {followup && <ChatFollowup id={run.id} myId={myId!} accountId={accountId} onClose={() => setFollowup(false)} />}
     {routing && <ChatRouting id={run.id} myId={myId!} onCode={onCode} onClose={() => setRouting(false)} />}
     {error && <p role="alert">{error}</p>}

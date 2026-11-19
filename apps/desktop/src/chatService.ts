@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  ConversationSummarySchema, MessageWithAuthorSchema, CreateMessageSchema,
+  ConversationSummarySchema, MessageSchema, MessageWithAuthorSchema, CreateMessageSchema,
   PublicUserSchema, PublicProfileSchema, HandleSchema, ConnectionWithUserSchema,
   SharedProjectSchema, UserOrganizationSchema, MessageReportSchema, ContentReportSchema,
   LucidInvocationSchema, LucidFollowupSchema, SaveLucidFollowupSchema, LucidSourceSchema, InvocationRoutingSchema, ROUTING_CONSENT_VERSION, hasLucidMention,
@@ -28,7 +28,8 @@ const contracts = {
   chatList: { input: z.void(), output: z.array(ConversationSummarySchema) },
   chatOpen: { input: handle, output: z.object({ id, otherUser: PublicUserSchema, existing: z.boolean() }) },
   chatMessages: { input: z.object({ id, before: id.optional(), at: id.optional() }).strict(), output: z.array(MessageWithAuthorSchema) },
-  chatSend: { input: CreateMessageSchema.omit({ invokeLucid: true }).extend({ conversationId: id, id: z.uuidv7() }).strict(), output: MessageWithAuthorSchema },
+  // POST returns the saved row (also on an idempotent retry); GET joins author details.
+  chatSend: { input: CreateMessageSchema.omit({ invokeLucid: true }).extend({ conversationId: id, id: z.uuidv7() }).strict(), output: MessageSchema },
   chatRead: { input: z.object({ id, upTo: id }).strict(), output: z.object({ read: z.number() }) },
   chatTyping: { input: identifier, output: z.object({ notified: z.number() }) },
   chatReceipts: { input: identifier, output: z.array(receipt) },

@@ -1156,7 +1156,8 @@ kbd {
 .file-mentions p { margin: 8px 10px; color: var(--muted); font-size: 13px; }
 .file-mentions p button { color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
 .file-mentions .file-mentions-hint { font-size: 11px; }
-.composer-editor {
+.composer-editor,
+.composer-text-input {
   width: 100%;
   overflow-y: auto;
   white-space: pre-wrap;

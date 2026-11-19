@@ -22,7 +22,8 @@ function fixture() {
       let row = rows.find(row => row.id === input.id);
       if (!row) { row = { ...message(input.content, alice), id: input.id }; rows.push(row); }
       if (lose) { lose = false; throw Error('Response lost'); }
-      return row;
+      const { authorName, authorHandle, authorAvatarUrl, ...saved } = row;
+      return saved;
     }
     throw Error(`Unexpected ${method}`);
   } } as DesktopBridge;
@@ -31,6 +32,16 @@ function fixture() {
   return { store, bridge, disk, rows, calls, emit: (event: HostEvent) => listener(event), block: () => { blocked = true; }, lose: () => { lose = true; } };
 }
 const settled = () => new Promise(resolve => setTimeout(resolve, 20));
+test('a saved message is shown immediately with the current author before any history refresh', async () => {
+  const f = fixture(); await f.store.refresh(); await f.store.load(thread);
+  f.store.draft(thread, { text: 'Saved on first try' }); await f.store.send(thread);
+  const state = f.store.getSnapshot();
+  assert.equal(state.outgoing.length, 0);
+  assert.deepEqual(state.threads[thread].messages.at(-1), f.rows.at(-1));
+  assert.equal(f.calls.filter(call => call.method === 'chatSend').length, 1);
+  assert.equal(f.calls.filter(call => call.method === 'chatMessages').length, 1);
+  f.store.dispose();
+});
 test('refreshes and incoming frames never mark unread messages as read', async () => {
   const f = fixture(); f.store.start(); await f.store.refresh(); await f.store.load(thread);
   f.rows.push(message('Incoming'));

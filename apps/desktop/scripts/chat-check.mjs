@@ -167,13 +167,27 @@ try {
   assert.equal(chat.reads, 0, 'hidden Chat does not clear unread');
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
   await text('.composer-editor', 'Keep this Code draft');
+  const composerStyle = `(() => { const style = getComputedStyle(document.querySelector('.composer-input')); return [style.borderRadius, style.backgroundImage, style.boxShadow]; })()`;
+  const codeComposerStyle = await evaluate(composerStyle);
   await mode('Tasks'); await waitFor('.task-row'); await text('[aria-label="New task"]', 'Keep this task draft');
-  await mode('Chat'); await click('.chat-conversation'); await waitFor('.chat-message');
+  await mode('Chat');
+  assert.equal(await evaluate(`document.querySelector('.chat-welcome').textContent`), 'New chat');
+  await screenshot('chat-empty');
+  await click('.chat-welcome button'); await waitFor('dialog'); await click('dialog [aria-label="Close dialog"]');
+  await click('.chat-conversation'); await waitFor('.chat-message');
   await until(() => chat.reads > 0);
   await until(() => evaluate(`!document.querySelector('.chat-thread .chat-error')`));
   assert.equal(await evaluate(`document.querySelectorAll('.chat-message').length`), 50);
   assert.equal(chat.privateReads, 0, 'private answer is never prefetched into shared thread');
+  assert.deepEqual(await evaluate(`(() => { const style = getComputedStyle(document.querySelector('.chat-composer')); return [style.borderRadius, style.backgroundImage, style.boxShadow]; })()`), codeComposerStyle, 'Chat shares the Code composer surface');
+  assert.equal(await evaluate(`document.querySelector('.chat-search').contains(document.querySelector('[aria-label="New chat"]')) && document.querySelector('.chat-search').contains(document.querySelector('[aria-label="Refresh conversations"]'))`), true);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.chat-conversation.selected')).boxShadow`), 'none');
+  assert.equal(await evaluate(`!!document.querySelector('.chat-sidebar h1, .chat-handle')`), false);
+  assert.equal(await evaluate(`document.querySelector('[data-message-id="${chat.invocation.source.messageId}"] .chat-lucid-status').textContent.includes('Your private reply is ready.')`), false);
+  await until(() => evaluate(`document.querySelector('.chat-composer-tip').textContent === '@lucid for a private AI reply'`));
+  assert.equal(await evaluate(`document.querySelector('.chat-composer').contains(document.querySelector('.chat-composer-tip'))`), false, 'tip sits below the composer');
   await screenshot('chat-wide');
+  await until(() => evaluate(`document.querySelector('.chat-composer-tip').textContent === ''`));
   await button('Open comment'); await waitFor('.chat-focused-comment');
   assert.equal(await evaluate(`document.querySelector('.chat-focused-comment').textContent.includes('A linked task discussion.')`), true);
   await click('.chat-task-dialog [aria-label="Close dialog"]');
@@ -193,6 +207,7 @@ try {
   assert.ok(chat.calls.some(call => call.path.endsWith('/reports') && call.body.messageId === chat.quoted.id));
 
   await text('.chat-composer textarea', 'Keep this conversation draft');
+  assert.equal(await evaluate(`document.querySelector('.chat-composer-tip').textContent`), '', 'typing hides optional tips immediately');
   await mode('Tasks'); assert.equal(await evaluate(`document.querySelector('[aria-label="New task"]').value`), 'Keep this task draft');
   await mode('Code'); assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft');
   await mode('Chat'); assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), 'Keep this conversation draft');
@@ -208,6 +223,9 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await until(() => chat.history.some(row => row.content === 'Keyboard message'));
+  await until(() => evaluate(`!document.querySelector('.chat-outgoing')`));
+  assert.equal(await evaluate(`document.querySelector('.chat-history').textContent.includes('unexpected response')`), false);
+  assert.equal(chat.calls.filter(call => call.method === 'POST' && call.path.endsWith('/messages') && call.body.content === 'Keyboard message').length, 1);
   assert.equal(await evaluate(`document.activeElement === document.querySelector('.chat-composer textarea')`), true);
   chat.lose(); await text('.chat-composer textarea', 'A reliable message'); await click('[aria-label="Send message"]');
   await until(() => evaluate(`document.querySelector('.chat-send-status')?.textContent.includes('Response lost')`));
@@ -225,7 +243,7 @@ try {
   await click('.chat-quote'); await waitFor('.chat-reference-text');
   assert.equal(await evaluate(`document.querySelector('.chat-reference-text').textContent`), chat.quoted.content);
   await click('dialog[open] [aria-label="Close dialog"]');
-  await button('View private reply'); await waitFor('.chat-reference-text');
+  await click('[aria-label="View private reply"]'); await waitFor('.chat-reference-text');
   assert.equal(chat.privateReads, 1); assert.equal(chat.shares, 0);
   await button('Review & share…'); await text('[aria-label="Reply to share"]', 'Only the summary I choose to share.'); await button('Post to conversation');
   await until(() => chat.shares === 1); await until(() => evaluate(`document.querySelector('dialog[open]') === null`));
@@ -271,6 +289,10 @@ try {
     await screenshot(name);
     assert.equal(bounds.overflow, false, name); assert.ok(bounds.bottom <= height + 1 && bounds.right <= width + 1 && bounds.sendBottom <= height + 1 && bounds.sendRight <= width + 1, `${name}: ${JSON.stringify(bounds)}`);
   }
+  await text('.chat-composer textarea', Array.from({ length: 24 }, (_, index) => `Draft line ${index + 1}`).join('\n'));
+  const multiline = await evaluate(`(() => { const input = document.querySelector('.chat-composer textarea'), send = document.querySelector('.chat-composer [aria-label="Send message"]'), history = document.querySelector('.chat-history'); return {scrolls:input.scrollHeight > input.clientHeight, sendBottom:send.getBoundingClientRect().bottom, height:innerHeight, historyHeight:history.clientHeight}; })()`);
+  assert.ok(multiline.scrolls && multiline.sendBottom <= multiline.height && multiline.historyHeight > 100, JSON.stringify(multiline));
+  await text('.chat-composer textarea', 'Saved for later');
   await click('[aria-label="Back to conversations"]'); await screenshot('chat-narrow-list');
   await click('.chat-conversation'); await until(() => evaluate(`document.querySelector('.chat-composer textarea').value === 'Saved for later'`));
   chat.fail(true); await click('[aria-label="Refresh conversations"]'); await until(() => evaluate(`document.querySelector('.chat-sidebar .chat-error')?.textContent.includes('interrupted')`));
@@ -289,7 +311,7 @@ try {
   for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'connection', connection: connection.view })}\n\n`);
   await waitFor('.mode-switcher'); await mode('Chat'); await waitFor('.chat-conversation'); await click('.chat-conversation'); await waitFor('.chat-message');
   assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), '');
-  assert.equal(await evaluate(`document.querySelector('.chat-thread').textContent.includes('View private reply')`), false);
+  assert.equal(await evaluate(`!!document.querySelector('.chat-thread [aria-label="View private reply"]')`), false);
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ passed: true, accounts: 2, privateReads: chat.privateReads, explicitShares: chat.shares, checks: ['Code/Tasks drafts', 'conversation drafts and restart', 'lost-response deduplication', 'incoming and read receipts', 'typing expiry', 'quoted replies', 'keyboard send and newline', 'linked task/comment', 'private follow-up save/resolve', 'repository choice/consent', 'message reporting', 'private visibility and explicit sharing', 'history anchoring', 'unread only when visible at bottom', 'profile context', 'block/unblock/connect/accept', 'narrow navigation', 'wide/narrow layouts and viewport equivalent to 130% native zoom', 'errors/retry', 'sign-out/account switch'] }, null, 2));
   console.log(`Chat acceptance passed: ${output}`);
 } finally {

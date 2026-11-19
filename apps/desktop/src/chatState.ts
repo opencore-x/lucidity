@@ -128,9 +128,13 @@ export class ChatStateStore {
     if (!row || row.sending || this.disposed) return;
     this.update({ outgoing: this.state.outgoing.map(item => item.id === id ? { ...item, sending: true, error: undefined } : item) }); this.persist();
     try {
+      // A restored outgoing message may be retried before the first list refresh.
+      const me = this.state.me ?? await this.bridge.request('chatMe', undefined);
+      if (this.disposed) return;
       const message = await this.bridge.request('chatSend', { id: row.id, conversationId: row.conversationId, content: row.content,
         replyToId: row.replyToId, invocationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-      this.thread(row.conversationId, { messages: mergeMessages(this.state.threads[row.conversationId]?.messages ?? [], [message]) });
+      this.thread(row.conversationId, { messages: mergeMessages(this.state.threads[row.conversationId]?.messages ?? [], [{ ...message,
+        authorName: me.name, authorHandle: me.handle, authorAvatarUrl: me.avatarUrl }]) });
       this.update({ outgoing: this.state.outgoing.filter(item => item.id !== id) }); void this.refresh();
     } catch (cause) {
       this.update({ outgoing: this.state.outgoing.map(item => item.id === id ? { ...item, sending: false, error: errorText(cause) } : item) });
