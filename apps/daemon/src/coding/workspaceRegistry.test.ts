@@ -45,8 +45,9 @@ test('history carries agent attribution without classifying human text as a hand
     f.store.accept({ ...base, id: humanId, senderKind: 'human' });
     const runs = (await f.registry.command({ action: 'history', repoId: 'repo', checkout: true })).runs!;
     assert.deepEqual(runs.find(run => run.requestId === agentId)?.agentHandoff,
-      { sender: 'Main checkout', message: 'Review the change.' });
+      { sender: 'Main checkout', message: 'Review the change.', sourceConversationId: 'source' });
     assert.equal(runs.find(run => run.requestId === oldId)?.agentHandoff?.sender, 'Another agent');
+    assert.equal(runs.find(run => run.requestId === oldId)?.agentHandoff?.sourceConversationId, undefined);
     assert.equal(runs.find(run => run.requestId === humanId)?.agentHandoff, undefined);
     assert.equal(runs.find(run => run.requestId === agentId)?.prompt, base.prompt);
     assert.equal(f.store.command(agentId)?.kind, 'code');

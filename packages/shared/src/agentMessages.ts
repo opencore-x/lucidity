@@ -10,6 +10,7 @@ export type ParticipantIdentity = z.infer<typeof ParticipantIdentitySchema>;
 /** Display attribution only. The execution prompt and its scope stay on the daemon. */
 export const AgentHandoffSchema = z.object({
   sender: z.string(), message: z.string(), owner: ParticipantIdentitySchema.optional(),
+  sourceConversationId: z.string().optional(),
   kind: z.literal('team-request').optional(), approvedBy: ParticipantIdentitySchema.optional(),
 });
 export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
