@@ -45,7 +45,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
 };
 connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   if (pauseAdmission && request.kind === 'repos') throw Object.assign(new Error('Computer update in progress; new work is paused'), { code: 'daemon_updating' });
-  if (request.kind === 'repos') return { kind: 'repos', repos: repos.map(id => ({id, branch: 'main', allowInPlace: true,
+  if (request.kind === 'repos') return { kind: 'repos', repos: repos.map((id, index) => ({id, branch: index === 0 ? 'dev' : 'feature/a-long-working-branch-name', allowInPlace: true,
     htmlUrl: id === repos[0] ? 'https://github.com/example-owner/lucidity' : undefined })) };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude' } };
   if (request.kind === 'workspaces') {
@@ -237,6 +237,10 @@ try {
   const row = '.repository-group:first-child .repository-row';
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.main-branch > span')].map(node => node.textContent)`), ['dev', 'feature/a-long-working-branch-name'], 'Main labels use each repository branch');
+  assert.ok(await evaluate(`(() => { const request = document.querySelector('.repository-requests-entry > svg').getBoundingClientRect(), heading = document.querySelector('.repository-heading > svg').getBoundingClientRect(); return Math.abs(request.left - heading.left) < 1 && request.width === heading.width; })()`), 'Requests and Repositories share the same icon column');
+  assert.ok(await evaluate(`(() => { const request=document.querySelector('.repository-requests-entry').getBoundingClientRect(), heading=document.querySelector('.repository-heading').getBoundingClientRect(); return heading.top - request.bottom >= 0 && heading.top - request.bottom <= 4; })()`), 'Requests and Repositories read as adjacent rows');
+  await writeFile(path.join(output, 'sidebar-rows.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await until(() => evaluate(`document.querySelector('.repository-avatar img')?.naturalWidth > 0`));
   assert.equal(avatarRequests[0].url, 'https://github.com/example-owner.png?size=40', 'avatar follows the actual remote owner, not the configured repository label');
   assert.equal(avatarRequests.some(request => Object.keys(request.headers).some(key => key.toLowerCase() === 'referer')), false, 'avatar requests do not disclose the app or repository URL');
@@ -333,6 +337,9 @@ try {
     await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.workbench').style.setProperty('--sidebar-width', '180px')`);
     await hover(row);
     assert.equal(await evaluate(`(() => { const list=document.querySelector('.workspace-list'); return list.scrollWidth <= list.clientWidth; })()`), true, 'sidebar never overflows');
+    assert.ok(await evaluate(`(() => { const heading=document.querySelector('.repository-heading'); return heading.scrollWidth <= heading.clientWidth; })()`), 'Repositories controls fit the narrow sidebar');
+    assert.ok(await evaluate(`(() => { const branch=document.querySelector('.repository-group:nth-child(2) .main-branch > span'); return branch.scrollWidth > branch.clientWidth && branch.getBoundingClientRect().width > 8; })()`), 'long branches truncate without hiding Main');
+    assert.ok(await evaluate(`document.querySelector('.repository-group:nth-child(2) .workspace-select').title.includes('feature/a-long-working-branch-name')`), 'the complete branch remains available in the tooltip');
     assert.equal(await evaluate(`(() => { const row=document.querySelector('${row}').getBoundingClientRect(); return [...document.querySelectorAll('${row} button')].every(button => {const box=button.getBoundingClientRect(); return box.x>=row.x && box.right<=row.right+1 && box.width>20;}); })()`), true);
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -394,7 +401,7 @@ try {
   await click(archive);
   await until(() => !!finishArchive);
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(archive)}).disabled`), true);
-  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Main');
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"] .main-worktree-label > span').textContent`), 'Main');
   assert.equal(await evaluate(`document.querySelector('.chat-aurora')?.dataset.variant ?? null`), null, 'background archive does not glow on Main');
   finishArchive(); finishArchive = undefined;
   await until(() => evaluate(`Boolean(document.querySelector('.error-toast'))`));

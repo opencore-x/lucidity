@@ -2031,7 +2031,16 @@ kbd {
 .sign-in-card .connection-bar button { min-height: 36px; }
 .sign-in-card .connection-bar > .primary-button { width: 100%; justify-content: center; }
 
-.repository-heading { height: 42px; min-height: 42px; display: flex; align-items: center; padding: 0 14px; color: var(--muted); font-size: 13px; }
+.repository-heading { min-height: 36px; display: flex; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 0 8px; color: var(--muted); font-size: 14px; }
+.repository-heading > svg { flex-shrink: 0; }
+.repository-heading > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-heading > .icon-button { flex-shrink: 0; margin-left: -4px; }
+.main-worktree-label { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; white-space: nowrap; }
+.main-worktree-label > span:first-child, .main-branch-separator { flex-shrink: 0; }
+.main-branch-separator, .main-branch { color: var(--muted); }
+.main-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; }
+.main-branch > svg { flex-shrink: 0; }
+.main-branch > span { overflow: hidden; text-overflow: ellipsis; }
 .repository-group { position: relative; margin-bottom: 16px; }
 .repository-group[data-sidebar-dragging], .repository-group:has(> .repository-row > .repository-toggle:active),
 .workspace-motion[data-sidebar-dragging] { background: #ffffff10; border-radius: 7px; box-shadow: inset 0 0 0 1px #ffffff18; }

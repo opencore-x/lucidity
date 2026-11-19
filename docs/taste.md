@@ -170,6 +170,8 @@ The follow-up discussion approved neutral charcoal surfaces: the conversation/ed
 
 Group opened coding work into repository accordions. Use short repository names once, then Main and human-readable worktree titles underneath. Full repository identifiers and branches belong in details or tooltips, with an organization label when names collide. Avoid listing every configured repository as a Main conversation. The transcript should omit repeated You/provider labels and visible timestamps, while keeping provider changes and important notices understandable. Give the composer a clear boundary and a compact model/effort row. A native frosted left sidebar is welcome where supported, with a solid accessible fallback. Keeping a composer in file views and changing terminal placement remain proposals.
 
+The 20 November sidebar refinement makes Repositories a row with a leading icon, aligned with Requests. Main now shows its actual branch inline after a middle dot and branch icon, for example `Main · ⎇ dev`; truncate long branch names while keeping Main visible and the full branch in its tooltip. This supersedes the tooltip-only branch guidance for Main.
+
 After trying the app, the owner requested a floating composer with conversation text scrolling behind it, preferably frosted. Loading and follow-up hints must not move the input. Reduce the header mark and let more of the native material show through the left sidebar by lightening its dark tint. Preserve the solid Reduce Transparency/high contrast fallback.
 
 The 10 November refinement asks for a visibly frosted composer like the sidebar. Use a more translucent charcoal fill with soft surface highlights, keeping the text readable over scrolling content and retaining the solid accessibility fallback.
