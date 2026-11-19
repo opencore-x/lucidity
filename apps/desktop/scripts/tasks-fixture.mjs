@@ -666,6 +666,48 @@ async function run() {
       `document.querySelector('.tasks-save-state')?.textContent==='No unsaved changes'`,
     );
     assert.equal(rows[0].title, originalTitle, 'Enter still saves the title');
+    // Sidebar navigation must reveal its destination even when narrow details replace the list.
+    await resize(1000, 650, 1.3);
+    await text(
+      '[aria-label="Task title"]',
+      'Draft retained across sidebar navigation',
+    );
+    await text(
+      '[aria-label="New comment"]',
+      'Comment retained across sidebar navigation',
+    );
+    await button('Reference library');
+    await until(
+      `!document.querySelector('.task-detail') && document.querySelector('.task-list-panel').getBoundingClientRect().width>0`,
+    );
+    await until(
+      `document.querySelector('.tasks-heading').textContent.includes('Reference library') && document.querySelector('.task-row')?.textContent.includes('Shared research notes')`,
+    );
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Shared research notes'`,
+    );
+    await button('Inbox');
+    await until(
+      `!document.querySelector('.task-detail') && document.querySelector('.task-list-panel').getBoundingClientRect().width>0`,
+    );
+    await until(
+      `document.querySelector('.tasks-heading').textContent.includes('Inbox') && document.querySelector('.task-row')?.textContent.includes('Draft retained after failed creation')`,
+    );
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Draft retained across sidebar navigation'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="New comment"]').value`,
+      ),
+      'Comment retained across sidebar navigation',
+    );
+    await button('Reset changes');
+    await text('[aria-label="New comment"]', '');
     // Search and close commands return to a visible list at narrow native zoom.
     await resize(1000, 650, 1.3);
     menu('search');

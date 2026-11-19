@@ -85,7 +85,7 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
     try { await action(); refreshList(); } catch (cause) { setError(errorText(cause)); }
     finally { mutation.current = false; setBusy(false); }
   }
-  const navigate = (next: string) => { setView(next); setMilestone(''); setQuery(''); setSearch(''); setPage({ tasks: [], total: 0, hasMore: false }); };
+  const navigate = (next: string) => { setSelected(''); setView(next); setMilestone(''); setQuery(''); setSearch(''); setPage({ tasks: [], total: 0, hasMore: false }); };
   return <div className="personal-layout tasks-mode">
     <aside className="personal-sidebar">
       <div className="personal-section-label">Tasks</div>

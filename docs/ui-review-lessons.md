@@ -629,3 +629,8 @@ zoom and keyboard events, not just CSS scaling. The Tasks Electron fixture cover
 wide/narrow/short windows, drafts, conflicts, permissions and account switching.
 Its optional baseline comparison checks unchanged sidebar markup, computed styles
 and bounds; rendered captures remain synthetic-account evidence.
+
+The integration review also caught sidebar navigation updating an invisible list
+while the previous task remained selected. Every sidebar destination must dismiss
+the detail panel; test a project change and Inbox at narrow native zoom, then
+reopen the original task to confirm its task and comment drafts survived.
