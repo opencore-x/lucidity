@@ -37,13 +37,28 @@ describe('repository requests', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () 
     assert.equal((await call(keys[2]!, 'POST', '', { id: uuidv7(), destinationId, prompt: 'Uninvited' })).status, 403);
     const row = await send('A long prompt\n'.repeat(1000));
     assert.equal(row.sender.id, BOB.id); assert.equal(row.recipient.id, ALICE.id);
-    assert.deepEqual((await call(keys[0]!, 'GET', '/pending')).body, { pending: 1 });
-    assert.deepEqual((await call(keys[1]!, 'GET', '/pending')).body, { pending: 0 });
-    assert.deepEqual((await call(keys[2]!, 'GET', '/pending')).body, { pending: 0 });
+    assert.deepEqual((await call(keys[0]!, 'GET', '/pending')).body, { pending: 1, repositories: [{ repoId: 'opencore/lucidity', pending: 1 }] });
+    assert.deepEqual((await call(keys[1]!, 'GET', '/pending')).body, { pending: 0, repositories: [] });
+    assert.deepEqual((await call(keys[2]!, 'GET', '/pending')).body, { pending: 0, repositories: [] });
     assert.equal(row.prompt, 'A long prompt\n'.repeat(1000));
     assert.equal('email' in row.sender, false);
     assert.equal((await call(keys[2]!, 'GET')).body.requests.length, 0);
     assert.equal((await call(keys[1]!, 'POST', '', { id: uuidv7(), destinationId, prompt: 'Forged', senderId: ALICE.id })).status, 400);
+  });
+  test('pending counts group by repository and clear only after a confirmed decision', async () => {
+    const first = await send(), second = await send();
+    destinationId = uuidv7();
+    await call(keys[0]!, 'PUT', '/destinations', { id: destinationId, projectId, computerId: 'alice-mac', repoId: 'opencore/tools', enabled: true });
+    await send();
+    const counts = async () => (await call(keys[0]!, 'GET', '/pending')).body;
+    const before = { pending: 3, repositories: [{ repoId: 'opencore/lucidity', pending: 2 }, { repoId: 'opencore/tools', pending: 1 }] };
+    assert.deepEqual(await counts(), before);
+    await call(keys[0]!, 'GET'); // Reading an inbox is not a decision.
+    await call(keys[0]!, 'POST', `/${first.id}/approve`, { digest: '0'.repeat(64), target: target() });
+    assert.deepEqual(await counts(), before);
+    assert.equal((await call(keys[0]!, 'POST', `/${first.id}/approve`, { digest: first.digest, target: target() })).status, 204);
+    assert.equal((await call(keys[0]!, 'POST', `/${second.id}/close`)).status, 204);
+    assert.deepEqual(await counts(), { pending: 1, repositories: [{ repoId: 'opencore/tools', pending: 1 }] });
   });
   test('exact prompt approval, account separation, idempotent submission, delivery and private worktree details', async () => {
     const row = await send(), selection = target();

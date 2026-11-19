@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { RepositoryInboxSchema, RepositoryRequestInputSchema, RepositoryDestinationInputSchema, RepositoryRequestApprovalSchema, RepositoryPendingCountSchema, type RepositoryInbox } from '@lucidity/shared';
+import { RepositoryInboxSchema, RepositoryRequestInputSchema, RepositoryDestinationInputSchema, RepositoryRequestApprovalSchema, RepositoryPendingCountSchema, type RepositoryInbox, type RepositoryPendingCount } from '@lucidity/shared';
 export interface RepositoryRequestMethods {
   repositoryInbox: { input: undefined; output: RepositoryInbox };
-  repositoryPendingCount: { input: undefined; output: { pending: number } };
+  repositoryPendingCount: { input: undefined; output: RepositoryPendingCount };
   repositoryRequestAction: { input: RepositoryRequestAction; output: void };
 }
 const ActionSchema = z.discriminatedUnion('action', [
