@@ -899,6 +899,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     // Durable receipt written before execution; recovery only pulls saved output.
     type: z.literal('accepted'),
     requestId: z.uuidv7(),
+    scope: z.object({ kind: z.string(), repoId: z.string().optional(),
+      workerId: z.string().optional(), mode: z.string().optional() }).optional(),
   }),
   z.object({
     type: z.literal('session'),

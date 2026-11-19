@@ -261,6 +261,28 @@ function FileTree({
 }
 
 export function App({ active = true, modeSwitcher, personalContent, onActivateCode }: { active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void } = {}) {
+  useEffect(() => {
+    let lastInput = -Infinity;
+    const report = (state: 'input' | 'foreground' | 'background') => {
+      if (state === 'input') {
+        if (Date.now() - lastInput < 1000) return;
+        lastInput = Date.now();
+      }
+      void api.request('deviceActivity', { state }).catch(() => {});
+    };
+    const focus = () => report('foreground');
+    const blur = () => report('background');
+    const input = (event: Event) => { if (event.isTrusted) report('input'); };
+    window.addEventListener('focus', focus);
+    window.addEventListener('blur', blur);
+    document.addEventListener('beforeinput', input);
+    document.addEventListener('paste', input);
+    report(document.hasFocus() ? 'foreground' : 'background');
+    return () => {
+      window.removeEventListener('focus', focus); window.removeEventListener('blur', blur);
+      document.removeEventListener('beforeinput', input); document.removeEventListener('paste', input);
+    };
+  }, []);
   const activateCode = useRef(onActivateCode); activateCode.current = onActivateCode;
   const [snapshot, commitSnapshot] = useState<Snapshot>();
   const [requestRepository, setRequestRepository] = useState<string>();

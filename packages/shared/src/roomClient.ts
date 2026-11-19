@@ -2,6 +2,7 @@ import { ComputerPresenceSchema, ControlDeviceProfileSchema, type ComputerPresen
 import { HarnessRequestSchema, HarnessResponseSchema } from './schemas/harness.js';
 import type { HarnessRequestInput, HarnessResponse } from './types.js';
 import { WORKSPACE_IO_READ_ACTIONS } from './workspaceIO.js';
+import { interactiveRoomRequest, type DeviceActivity } from './deviceInteraction.js';
 
 function requestContext(input: HarnessRequestInput): { operation: string; readOnly: boolean } {
   if (input.kind === 'repos') return { operation: 'repository list', readOnly: true };
@@ -72,6 +73,7 @@ export interface RoomClientOptions {
   deviceId: string;
   deviceProfile?: ControlDeviceProfile;
   explicitControl?: boolean;
+  automaticControl?: boolean;
   release?: string;
   socket(url: string): ClientSocket;
   requestId(): string;
@@ -83,6 +85,19 @@ export interface RoomClientOptions {
  * reconnection replays output only. The caller reloads workspace history on a
  * presence event, including after a computer identity change. */
 export class RoomClient {
+  private foreground = true;
+  private lastInputAt = -Infinity;
+  private activityAnnounced = false;
+
+  activity(state: DeviceActivity): void {
+    if (state !== 'input') this.foreground = state === 'foreground';
+    if (!this.connected || !this.presence?.automaticControl) return;
+    if (state === 'input') {
+      if (Date.now() - this.lastInputAt < 1000) return;
+      this.lastInputAt = Date.now();
+    }
+    this.socket!.send(JSON.stringify({ type: 'client_activity', state }));
+  }
   presence: ComputerPresence | null = null;
   private socket?: ClientSocket;
   private stopped = true;
@@ -112,6 +127,7 @@ export class RoomClient {
   }
 
   takeControl(): void {
+    if (this.connected && this.presence?.automaticControl) { this.activity('input'); return; }
     this.disconnect('Switching control. Check saved history before retrying an operation.');
     this.stopped = false;
     this.connect(true);
@@ -137,7 +153,7 @@ export class RoomClient {
     const request = HarnessRequestSchema.parse(input);
     if (!this.connected || !this.presence?.daemonConnected)
       throw new Error('Your computer is unavailable. Your request has not been sent.');
-    this.socket!.send(JSON.stringify(request));
+    this.socket!.send(JSON.stringify(interactiveRoomRequest(request, this.presence)));
   }
 
   /** Buffered queries and controls return the correlated response. Nothing is
@@ -220,6 +236,7 @@ export class RoomClient {
     }
     url.searchParams.set('observe', '1');
     if (this.options.explicitControl) url.searchParams.set('control', 'explicit');
+    if (this.options.automaticControl) url.searchParams.set('control', 'automatic');
     url.searchParams.delete('takeover');
     if (takeover) url.searchParams.set('takeover', '1');
     if (this.options.release) url.searchParams.set('release', this.options.release);
@@ -227,6 +244,8 @@ export class RoomClient {
     try { socket = this.options.socket(url.toString()); }
     catch { this.reconnect('Could not connect to Lucidity.'); return; }
     this.socket = socket;
+    this.activityAnnounced = false;
+    this.lastInputAt = -Infinity;
     this.opening = setTimeout(() => this.reconnect('Connection timed out.'), 15_000);
     socket.onopen = () => {
       if (this.socket !== socket) return;
@@ -276,6 +295,10 @@ export class RoomClient {
       if (id) this.computerId = id;
       const wasOnline = this.presence?.daemonConnected;
       this.presence = parsed.data;
+      if (!this.activityAnnounced && this.presence.automaticControl) {
+        this.activityAnnounced = true;
+        this.activity(this.foreground ? 'foreground' : 'background');
+      }
       this.retries = 0;
       this.emit({ type: 'connection', connected: true, presence: this.presence });
       if (this.presence.daemonConnected && !wasOnline)

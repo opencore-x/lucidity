@@ -89,7 +89,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     const takeover = new URL(request.url!, 'http://fixture').searchParams.get('takeover') === '1';
     socket.send(JSON.stringify(presence(!takeover)));
     socket.on('message', (raw) => {
-      const request = JSON.parse(raw.toString()); requests.push(request);
+      const envelope = JSON.parse(raw.toString());
+      if (envelope.type === 'client_activity') return;
+      const request = envelope.type === 'client_command' ? envelope.request : envelope; requests.push(request);
       const reply = (body: RoomFrame) => { if (socket.readyState === 1) socket.send(JSON.stringify({ requestId: request.id, ...body })); };
       if (request.t === 'ka') { reply({ t: 'kb' }); return; }
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
@@ -238,6 +240,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
     setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
@@ -426,6 +429,83 @@ test('initial history loads visibly but refreshing saved history keeps the compo
   } finally { await f.close(); }
 });
 
+test('loaded conversations stay sendable while reconnect history is slow or fails', async () => {
+  for (const interruption of ['daemon', 'compatibility', 'socket'] as const) {
+    const f = await fixture(true);
+    try {
+      const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+      f.automaticControl(); await until(() => !!d.current().canSend);
+      await d.workbench.refresh();
+      let release: ((error?: string) => void) | undefined;
+      f.onHistory((_command, finish) => { release = finish; });
+      if (interruption === 'daemon') f.daemonOffline();
+      else if (interruption === 'compatibility') d.setWorkReady(false);
+      else d.client.close();
+      await until(() => !d.workbench.snapshot.workReady);
+      assert.equal(d.current().canSend, false, 'offline clients still cannot send');
+      assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+      if (interruption === 'daemon') f.daemonOnline();
+      else if (interruption === 'compatibility') d.setWorkReady(true);
+      else {
+        d.client.start(); await until(() => d.client.connected && !!d.client.presence);
+        f.automaticControl();
+      }
+      await until(() => !!release && d.client.presence?.readOnly === false);
+      assert.equal(d.current().historyLoading, false);
+      assert.equal(d.current().composerNotice, undefined);
+      assert.equal(d.current().canSend, true);
+      const text = `Continue after ${interruption}`;
+      await d.workbench.call('send', { workspaceId: d.current().id, text });
+      assert.equal(f.requests.filter(request => request.kind === 'code' && request.prompt === text).length, 1);
+      f.onHistory((_command, finish) => finish('History unavailable'));
+      release!('History unavailable');
+      await until(() => !(d.workbench as any).listing);
+      assert.equal(d.current().canSend, true);
+      assert.equal(d.current().composerNotice, undefined);
+      assert.equal(d.current().messages.some(message => message.text === 'Saved answer from mobile'), true);
+    } finally { await f.close(); }
+  }
+});
+
+test('loaded history reaches the renderer before optional settings finish loading', async () => {
+  const f = await fixture(true);
+  let releaseHistory: (() => void) | undefined, releaseSettings: (() => void) | undefined;
+  try {
+    f.holdHistory(finish => { releaseHistory = finish; });
+    f.holdModelPreferences(finish => { releaseSettings = finish; });
+    const d = f.desktop(); await until(() => !!releaseHistory);
+    f.automaticControl(); await until(() => d.client.presence?.readOnly === false);
+    await until(() => d.events.some(event => event.type === 'snapshot' && event.snapshot.workspaces[0]?.historyLoading));
+    assert.equal(d.current().canSend, false, 'the first saved transcript is still required');
+    releaseHistory!(); await until(() => !!releaseSettings);
+    await until(() => d.events.some(event => event.type === 'snapshot' && event.snapshot.workspaces[0]?.canSend));
+    const view = d.events.filter((event): event is Extract<HostEvent, { type: 'snapshot' }> => event.type === 'snapshot').at(-1)!.snapshot.workspaces[0]!;
+    assert.equal(view.messages.at(-1)?.text, 'Saved answer from mobile');
+    assert.equal(view.historyLoading, false);
+    assert.equal(view.composerNotice, undefined);
+  } finally { releaseHistory?.(); releaseSettings?.(); await f.close(); }
+});
+
+test('sending during reconnect still checks the saved conversation revision', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    f.holdHistory(finish => { release = finish; });
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => !!release);
+    f.onDeliveryCheck(finish => finish('missing', 'reset-on-phone'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this draft' });
+    await until(() => !!d.current().messages.find(message => message.text === 'Keep this draft')?.delivery?.retryable);
+    assert.equal(f.requests.some(request => request.kind === 'code'), false, 'a reset conversation must not receive a stale message');
+    const message = d.current().messages.find(message => message.text === 'Keep this draft')!;
+    assert.equal(message.text, 'Keep this draft');
+    assert.match(message.delivery!.label, /conversation changed/);
+  } finally { release?.(); await f.close(); }
+});
+
 const preloadId = (i: number) => `01900000-0000-7000-8000-${String(i).padStart(12, '0')}`;
 function preloadWorkers(f: Awaited<ReturnType<typeof fixture>>, count = 4) {
   for (let i = 0; i < count; i++) f.workers.push({ workerId: preloadId(i), repoId: 'repo',
@@ -569,6 +649,52 @@ test('reconnecting history ignores late preloads and loads focus before starting
   } finally { await f.close(); }
 });
 
+test('reconnect refreshes previously loaded tabs even when an older refresh finishes late', async () => {
+  const f = await fixture(true); preloadWorkers(f, 1);
+  const held: Array<() => void> = [];
+  try {
+    const d = f.desktop();
+    await until(() => historyRequests(f).some(command => command.workerId === preloadId(0)));
+    await until(() => (d.workbench as any).historyPreloads.size === 0 && !(d.workbench as any).listing);
+    f.onHistory((_command, release) => held.push(release));
+    const refreshing = d.workbench.refresh();
+    await until(() => held.length === 1);
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => !!d.workbench.snapshot.workReady);
+    held.shift()!(); await refreshing;
+    await until(() => held.length === 1);
+    assert.equal(historyRequests(f).filter(command => !command.workerId).length, 3, 'the old refresh cannot satisfy the new connection');
+    held.shift()!();
+    await until(() => held.length === 1);
+    assert.equal(historyRequests(f).filter(command => command.workerId === preloadId(0)).length, 2, 'loaded background tabs also catch up');
+    held.shift()!();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+  } finally { for (const release of held) release(); await f.close(); }
+});
+
+test('a failed history read from the previous connection cannot abort reconnect catch-up', async () => {
+  const f = await fixture(true);
+  const held: Array<(error?: string) => void> = [];
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    await d.workbench.refresh();
+    const historyCount = historyRequests(f).filter(command => !command.workerId).length;
+    f.onHistory((_command, release) => held.push(release));
+    const selecting = d.workbench.call('activate', { workspaceId: d.current().id }).catch(error => error);
+    await until(() => held.length === 1);
+    const listCount = () => f.requests.filter(request => request.kind === 'workspaces' && (request.command as any).action === 'list').length;
+    const before = listCount();
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => listCount() > before);
+    held.shift()!('Old connection lost'); await selecting;
+    await until(() => held.length === 1);
+    held.shift()!(); await d.workbench.refresh();
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().composerNotice, undefined);
+    assert.equal(historyRequests(f).filter(command => !command.workerId).length, historyCount + 2);
+  } finally { for (const release of held) release(); await f.close(); }
+});
+
 test('history preloads skip removed and preparing worktrees before starting the next read', async () => {
   const f = await fixture(true); preloadWorkers(f);
   f.workers[3]!.state = 'creating';
@@ -650,7 +776,7 @@ test('composer notices distinguish a lost connection from another device owning 
     assert.equal(d.current().canSend, false);
     assert.equal(d.current().composerNotice, 'Checking computer compatibility…');
     d.setWorkReady(true);
-    assert.equal(d.current().canSend, false, 'reconnecting must refresh saved history before sending');
+    assert.equal(d.current().canSend, true, 'loaded conversations can send while saved history refreshes');
     await until(() => !!d.current().canSend);
     f.daemonOffline();
     await until(() => !d.current().canSend);
@@ -690,6 +816,20 @@ test('navigation separates saved work from the repository catalog, including old
       assert.equal(f.requests.some(r => r.kind === 'code'), false, 'navigation never executes a prompt');
     } finally { await f.close(); }
   }
+});
+
+test('an automatic desktop creates on the first click while another device has attention', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => d.client.presence?.automaticControl === 1);
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().composerNotice, undefined);
+    await d.workbench.call('newTask', { workspaceId: d.current().id });
+    assert.equal(f.requests.filter(r => r.kind === 'workspaces' && (r.command as any).action === 'create').length, 1);
+    assert.equal(d.client.connected, true);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+  } finally { await f.close(); }
 });
 
 test('new worktrees use the paired computer sequence and preserve Main without running a prompt', async () => {
@@ -1117,7 +1257,7 @@ test('sends wait for reconnect, then automatically inspect an interrupted run', 
     f.holdHistory(value => { release = value; });
     d.setWorkReady(true);
     await until(() => !!release);
-    await assert.rejects(d.workbench.call('send', input), /reconnect/);
+    assert.equal(d.current().canSend, true, 'the reconnected chat stays usable during catch-up');
     release!(); await until(() => !!d.current().canSend);
     const interrupted = uuidv7();
     f.accept({ id: interrupted, prompt: 'Interrupted elsewhere' });

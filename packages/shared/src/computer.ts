@@ -53,6 +53,8 @@ export const ComputerHelloSchema = z.object({
 export const ComputerPresenceSchema = z.object({
   type: z.literal('presence'),
   readOnly: z.boolean().optional(),
+  automaticControl: z.literal(1).optional(),
+  controlRevision: z.number().int().nonnegative().optional(),
   daemonConnected: z.boolean(),
   machine: z.string().nullable().optional(),
   // Undefined means an older relay or failed lookup; null means verified never paired.

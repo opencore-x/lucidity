@@ -172,6 +172,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
+  deviceActivity: { input: { state: import('@lucidity/shared').DeviceActivity }; output: void };
   listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
   renameAccountDevice: { input: { id: string; name: string }; output: void };
   removeAccountDevice: { input: { id: string }; output: void };

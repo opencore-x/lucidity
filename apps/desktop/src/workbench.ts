@@ -27,6 +27,9 @@ interface Conversation {
   providerChoice?: Provider;
   preferencesRevision?: number;
   loading?: Promise<void>;
+  loadingGeneration?: number;
+  historyGeneration?: number;
+  /** A saved conversation has been received, independently of refresh freshness. */
   loaded: boolean;
   shell?: ShellCommand[];
   shellLoading?: Promise<void>;
@@ -184,9 +187,9 @@ export class RemoteWorkbench {
       for (const stop of this.stops.values()) stop.finish(new Error('Stop could not be confirmed. Reconnect and take control before trying again.'));
     }
     if (!ready) {
+      // A disconnect expires freshness, not the transcript already on screen.
       this.historyGeneration++;
       this.historyPreloadQueue = [];
-      for (const entry of this.entries.values()) entry.loaded = false;
     }
     this.ready = ready;
     this.online = online;
@@ -567,7 +570,7 @@ export class RemoteWorkbench {
     while (this.ready && !this.closed && this.historyPreloads.size < 2 && this.historyPreloadQueue.length) {
       const entry = this.historyPreloadQueue.shift()!;
       if (this.entries.get(entry.workspace.id) !== entry || entry.workspace.id === this.activeId ||
-          !entry.workspace.opened || entry.loaded || entry.loading || entry.workspace.preparing ||
+          !entry.workspace.opened || entry.historyGeneration === this.historyGeneration || entry.loading || entry.workspace.preparing ||
           entry.workspace.preparationError || this.archiving.has(entry)) continue;
       this.historyPreloads.add(entry);
       // Background failures leave the conversation available for an explicit retry.
@@ -652,13 +655,14 @@ export class RemoteWorkbench {
   }
   private async history(entry: Conversation, older = false, open = false): Promise<void> {
     if (!this.ready || this.closed) return;
-    if (entry.loading) {
+    while (entry.loading) {
       const preloading = this.historyPreloads.has(entry);
+      const generation = entry.loadingGeneration;
       try {
         await entry.loading;
-        if (!older && entry.loaded && (!open || preloading)) return;
+        if (!older && entry.historyGeneration === this.historyGeneration && (!open || preloading)) return;
       } catch (error) {
-        if (!open || !preloading) throw error;
+        if (generation === this.historyGeneration && (!open || !preloading)) throw error;
       }
     }
     if (!this.ready || this.closed) return;
@@ -669,7 +673,7 @@ export class RemoteWorkbench {
       // Keep mutation failures on their own request paths visible.
       if (this.entries.get(entry.workspace.id) === entry) throw error;
     });
-    entry.loading = operation; this.publish();
+    entry.loading = operation; entry.loadingGeneration = this.historyGeneration; this.publish();
     try { await operation; } finally {
       if (entry.loading === operation) entry.loading = undefined;
       this.publish(); this.preloadHistory();
@@ -699,6 +703,8 @@ export class RemoteWorkbench {
     }
     if (older || !entry.loaded) entry.workspace.nextBefore = saved.nextBefore;
     entry.loaded = true;
+    if (!older) entry.historyGeneration = generation;
+    this.watchActive(); this.publish();
     if (!older && !entry.workspace.preparing) await this.readShell(entry);
     if (!current()) return;
     if (!entry.workspace.preparing && this.connection.view.presence?.runtime?.features.includes('workspace-io')) {
@@ -720,7 +726,6 @@ export class RemoteWorkbench {
         entry.workspace.effort = provider === this.config?.codeProvider ? this.config.codeEffort : retained?.effort ?? 'auto';
       }
     }
-    this.watchActive();
   }
   private watchActive(): void {
     const wanted = new Set<string>();

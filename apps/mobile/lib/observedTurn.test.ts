@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { observeTurn } from './observedTurn';
+import { observeChatTurn, observeTurn } from './observedTurn';
+
+test('Code and unidentified output cannot enter general chat', () => {
+  const messages: Parameters<typeof observeChatTurn>[0] = [];
+  const event = { type: 'delta' as const, requestId: 'remote', text: 'Answer' };
+  assert.equal(observeChatTurn(messages, event, 2, { kind: 'code' }), messages);
+  assert.equal(observeChatTurn(messages, event, 2), messages);
+  assert.equal(observeChatTurn(messages, event, 2, { kind: 'ask' })[0]?.text, 'Answer');
+});
 
 test('an attachment-only reply from another device survives replay and completion', () => {
   const artifact = { id: 'a'.repeat(64), path: 'Artifacts/output.pdf', name: 'output.pdf', size: 20, mediaType: 'application/pdf' };
