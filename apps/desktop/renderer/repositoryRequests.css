@@ -1,4 +1,5 @@
-.repository-requests-entry { display:flex; align-items:center; gap:8px; color:var(--muted); background:transparent; border:0; margin:4px 10px 2px; padding:8px; text-align:left; border-radius:6px; }
+.repository-requests-entry { display:flex; flex-shrink:0; align-items:center; min-height:32px; gap:8px; color:var(--muted); background:transparent; border:0; margin:4px 10px 0; padding:0 2px 0 8px; text-align:left; border-radius:6px; }
+.repository-requests-entry > svg { flex-shrink:0; }
 .repository-requests-entry:hover { background:var(--surface-raised); color:var(--text); }
 .modal.repository-inbox { width:min(1100px, calc(100vw - 40px)); --accent:#e6b94a; --accent-soft:#e6b94a14; --accent-border:#e6b94a66; }
 .modal.repository-inbox[open] { display:flex; flex-direction:column; overflow:hidden; }
@@ -17,7 +18,8 @@
 .request-row:hover { background:var(--surface-raised); }
 .request-row-top { display:flex; justify-content:space-between; gap:12px; }
 .request-row-identity { display:flex; align-items:center; gap:8px; color:var(--text); }
-.request-count { margin-left:auto; border-radius:5px; background:#e6b94a18; color:#e6b94a; padding:1px 5px; font-size:12px; font-variant-numeric:tabular-nums; }
+.request-count { display:grid; place-items:center; flex-shrink:0; min-width:28px; height:28px; box-sizing:border-box; margin-left:auto; border-radius:5px; background:#ffffff08; color:var(--muted); padding:0 4px; font-size:12px; font-variant-numeric:tabular-nums; }
+.request-count.has-pending { background:#e6b94a18; color:#e6b94a; }
 .repository-inbox-button { display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; gap:5px; min-width:28px; height:28px; padding:4px 6px; border:0; border-radius:5px; color:var(--muted); background:transparent; opacity:0; pointer-events:none; }
 .repository-inbox-button.has-pending { color:#e6b94a; background:#e6b94a18; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
 .repository-inbox-button.has-pending, .repository-row:hover > .repository-inbox-button, .repository-row:focus-within > .repository-inbox-button { opacity:1; pointer-events:auto; }
