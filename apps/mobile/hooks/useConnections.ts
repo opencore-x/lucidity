@@ -41,7 +41,7 @@ export function usePendingRequestCount(): number {
  */
 export function useHandleLookup(handle: string | null, expectedUserId?: string) {
   return useQuery({
-    queryKey: ['handleLookup', handle, expectedUserId],
+    queryKey: expectedUserId ? ['handleLookup', handle, expectedUserId] : ['handleLookup', handle],
     queryFn: async () => {
       const person = await handlesApi.byHandle(handle!);
       if (expectedUserId && person.id !== expectedUserId) throw Error('This handle now belongs to someone else.');
