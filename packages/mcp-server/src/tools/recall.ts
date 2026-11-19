@@ -22,7 +22,8 @@ export async function recallRequest(body: unknown, request = fetch) {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
     headers: { 'Content-Type': 'application/json',
       Authorization: `Bearer ${readFileSync(join(dirname(path), 'chat-token'), 'utf8').trim()}`,
-      'X-Lucidity-Account': createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex') },
+      'X-Lucidity-Account': createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex'),
+      ...(process.env.LUCIDITY_MEMORY_REQUEST_ID ? { 'X-Lucidity-Memory-Turn': process.env.LUCIDITY_MEMORY_REQUEST_ID } : {}) },
     body: JSON.stringify(body),
   }).catch(() => { throw new Error('Recall is unavailable. Connect the computer running Lucidity; unavailable history does not mean no matching history exists.'); });
   const result = await response.json() as { error?: string };

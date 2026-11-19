@@ -327,6 +327,46 @@ export class WorkspaceRegistry {
         }
       }
     }
+    // A memory may be saved before its turn finishes. Keep only the turn identity;
+    // derive text from the original command so clearing/deletion still revokes it.
+    const indexed = new Set(documents.map(doc => doc.id));
+    for (const { requestId } of this.store.list<{ requestId: string }>('memory-source-turns')) {
+      for (const doc of this.turnMemoryDocuments(requestId)) {
+        if (!indexed.has(doc.id)) { documents.push(doc); indexed.add(doc.id); }
+      }
+    }
+    return documents;
+  }
+
+  private turnMemoryDocuments(requestId: string): RecallDocument[] {
+    const request = this.store.command(requestId);
+    if (request?.kind !== 'code' || (!request.workerId && request.mode !== 'in-place') ||
+        !resolveRepo(request.repoId, this.repos())) return [];
+    const worker = request.workerId ? this.store.get<SavedWorker>('workers', request.workerId) : undefined;
+    if (request.workerId && (!worker || worker.repoId !== request.repoId)) return [];
+    const conversation = worker?.conversationId ?? conversationKey(request);
+    const checkout = worker ? undefined : this.store.get<SavedCheckout>('checkout-conversations', conversation);
+    if (checkout?.clearedThrough && request.id <= checkout.clearedThrough) return [];
+    const key = worker ? conversation : `${conversation}:${checkout?.revision ?? '0'}`;
+    const entries: OverviewEntry[] = request.senderKind === 'agent' ? [] : [overviewEntry({ conversationId: key,
+      requestId, messageId: requestId, kind: 'prompt' }, 'user', request.prompt)];
+    const times = this.store.get<Record<string, string>>('overview-steering-times', requestId) ?? {};
+    for (const [id, text] of Object.entries(this.store.get<Record<string, string>>('overview-steering', requestId) ?? {}))
+      entries.push(overviewEntry({ conversationId: key, requestId, messageId: id, kind: 'steering',
+        ...(times[id] ? { recordedAt: times[id] } : {}) }, 'user', text));
+    return entries.map(entry => ({ id: recallMessageId(entry.source), revision: entry.source.revision,
+      kind: 'message', authority: 'original', speaker: 'user', text: entry.text,
+      title: `${request.repoId} / ${worker?.title ?? 'Main'} / user`, repoId: request.repoId,
+      conversationId: key, recordedAt: entry.source.recordedAt,
+      location: { repoId: request.repoId, workerId: request.workerId, source: entry.source } }));
+  }
+
+  /** Called only with the current turn binding supplied by the scoped MCP transport. */
+  memoryTurnSources(requestId: string): RecallDocument[] {
+    const request = this.store.command(requestId);
+    if (!request || this.store.status(requestId).terminated) return [];
+    const documents = this.turnMemoryDocuments(requestId);
+    if (documents.length) this.store.set('memory-source-turns', requestId, { requestId });
     return documents;
   }
 

@@ -581,3 +581,7 @@ copyable reports when the computer changes. Check the mounted panel without
 reopening or refreshing it, including an old clipboard promise completing after
 the switch. Use a fixed clock in the regression so timestamp equality cannot
 hide a missing reset signal.
+
+## Keep persistent row controls at the edge and decisions below scrolling content
+
+The 19 November repository-request review found the yellow inbox badge floating inward because invisible hover actions still reserved space after it. Place persistent controls last in the row and keep their position stable when hover actions appear. Approval and decline belong in a separate modal footer so long prompts and short windows cannot push them out of view. The repository request browser fixture checks the resting and hovered badge position, wide/narrow/short-window footer visibility, selection, failed-action retry and opener focus restoration. Its screenshots use synthetic accounts, not live delivery.

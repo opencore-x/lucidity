@@ -30,6 +30,7 @@ async function connect(
     worktrees?: boolean;
     titleRequestId?: string;
     summaryRequestId?: string;
+    memoryRequestId?: string;
     agentSourceId?: string;
     clientName?: string;
   } = {},
@@ -65,6 +66,7 @@ async function connect(
       LUCIDITY_WORKTREE_TOOLS: options.worktrees ? '1' : '',
       LUCIDITY_TITLE_REQUEST_ID: options.titleRequestId ?? '',
       LUCIDITY_SUMMARY_REQUEST_ID: options.summaryRequestId ?? '',
+      LUCIDITY_MEMORY_REQUEST_ID: options.memoryRequestId ?? '',
       LUCIDITY_AGENT_SOURCE_ID: options.agentSourceId ?? '',
     },
     stderr: 'pipe',
@@ -197,6 +199,7 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString()); bodies.push(body);
     assert.equal(req.url, '/recall'); assert.equal(req.headers.authorization, 'Bearer local-token');
+    if (body.action === 'memory') assert.equal(req.headers['x-lucidity-memory-turn'], 'trusted-turn');
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(body.action === 'search' ? { hits: [{ id: 'original', revision: 'one', excerpt: 'Keep our architecture.', authority: 'original', speaker: 'user', href: 'lucidity://recall/source?id=original&revision=one' },
         { id: 'topic', revision: 'two', excerpt: 'Generated navigation.', authority: 'derived' }], nextOffset: 8,
@@ -210,7 +213,7 @@ test('private recall is opt-in and searches then reads sources through stdio', {
   writeFileSync(join(root, 'chat-token'), 'local-token');
   const disabled = await connect(t);
   assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), false);
-  const enabled = await connect(t, { recallConfig: config });
+  const enabled = await connect(t, { recallConfig: config, memoryRequestId: 'trusted-turn' });
   assert.equal((await enabled.client.listTools()).tools.some(tool => tool.name === 'search_conversations'), true);
   const declarations = (await enabled.client.listTools()).tools;
   for (const name of ['search_conversations', 'search_personal_context', 'recall_project', 'read_memory']) {
@@ -238,6 +241,14 @@ test('private recall is opt-in and searches then reads sources through stdio', {
     assert.match(pinned.description, /only when asked/);
     assert.match(tool.description!, /pinned/);
   }
+
+  const remembered = await enabled.client.callTool({ name: 'remember', arguments: {
+    key: 'Architecture', fact: 'Keep our architecture.', currentSourceQuote: 'Keep our architecture.', requestId: 'guessed-turn' } });
+  assert.ok(!remembered.isError);
+  assert.equal(bodies.at(-1).command.currentSourceQuote, 'Keep our architecture.');
+  assert.equal(bodies.at(-1).command.requestId, undefined);
+  assert.equal(bodies.at(-1).requestId, undefined);
+  bodies.length = 0;
 
   const search = await enabled.client.callTool({ name: 'search_conversations', arguments: { query: 'architecture' } });
   assert.equal(search.isError, undefined, JSON.stringify(search));
@@ -381,6 +392,8 @@ test(
       'discovery guidance must fit the documented preview',
     );
     assert.match(instructions, /complete_task sets a desired state/);
+    assert.match(instructions, /follow supplied sources first/);
+    assert.match(instructions, /search_conversations for chats, search_journal for Journal/);
 
     const { tools } = await client.listTools();
     assert.equal(tools.length, 45);

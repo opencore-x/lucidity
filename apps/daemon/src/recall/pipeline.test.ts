@@ -113,3 +113,28 @@ test('changes, deletion, forgetting and account revocation invalidate the recent
   assert.match(unavailable!, /unavailable, not empty/);
   assert.doesNotMatch(unavailable!, /old-report|dropdown|correction/);
 });
+
+test('a fresh session receives a complete original and openable citation with its memory', async t => {
+  const f = fixture(t);
+  const original = f.service.search({ query: 'dropdown', conversationId: 'dropdown' }).hits[0]!;
+  await f.service.memory({ action: 'remember', operationId: randomUUID(), key: 'Dropdown decision',
+    text: 'The dropdown was completed, billing was not verified.', certainty: 'explicit',
+    sources: [{ id: original.id, revision: original.revision }] });
+  const harness = createLucidHarness({ persona: 'Fixture', executor: { name: 'fixture', run: async input => {
+    const { data } = JSON.parse(input.userPrompt.split('\n')[1]!);
+    assert.ok(data.memory.length <= 2000);
+    const memory = JSON.parse(data.memory).memories[0];
+    assert.equal(memory.sources[0].excerpt, original.excerpt);
+    assert.equal(memory.sources[0].excerptTruncated, false);
+    assert.equal(memory.sources[0].speaker, 'user');
+    const url = new URL(memory.sources[0].href);
+    const result = await recallCommand(f.service, { action: 'read', id: url.searchParams.get('id'),
+      revision: url.searchParams.get('revision'), owner: url.searchParams.get('owner') });
+    assert.ok('document' in result && result.document.text === original.excerpt);
+    return { text: 'The dropdown was completed.' };
+  } } });
+  await harness.ask({ user: { name: 'Fixture' }, prompt: 'What was completed?',
+    memory: await f.service.memoryContext('dropdown') });
+  f.switchAccount();
+  await assert.rejects(f.service.memoryContext('dropdown'), /another pairing/);
+});
