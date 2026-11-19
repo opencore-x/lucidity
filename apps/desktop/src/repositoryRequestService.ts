@@ -21,14 +21,32 @@ export class RepositoryRequestService {
       method, signal: AbortSignal.timeout(15_000), redirect: 'error', headers: { Authorization: `Bearer ${session.credential}`, 'Content-Type': 'application/json' },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    const value = response.status === 204 ? undefined : await response.json();
+    // Older APIs and proxies can return plain text (for example, "404 Not Found").
+    // Keep those bodies out of the UI, but retain structured application errors.
+    let value: unknown;
+    if (response.status !== 204) {
+      try { value = await response.json(); }
+      catch { /* The status below supplies a useful error even without JSON. */ }
+    }
     const current = this.options.session();
     if (current?.accountId !== session.accountId || current?.credential !== session.credential) throw Error('Your account changed. Reopen requests.');
-    if (!response.ok) throw Error(typeof value?.error === 'string' ? value.error : 'Requests are unavailable. Update the API and try again.');
+    if (!response.ok) {
+      const failure = z.object({ error: z.string() }).safeParse(value);
+      if (failure.success) throw Error(failure.data.error);
+      if (response.status === 401) throw Error('Sign in again to use repository requests.');
+      if (response.status === 404) throw Error('Repository requests are not available on this server yet. Update the Lucidity API, then try again.');
+      throw Error('Couldn’t load repository requests. Try again in a moment.');
+    }
+    if (response.status !== 204 && value === undefined) throw Error('The server returned an unreadable response. Try again in a moment.');
     return value;
   }
-  async inbox() { return RepositoryInboxSchema.parse(await this.request()); }
-  async pendingCount() { return RepositoryPendingCountSchema.parse(await this.request('/pending')); }
+  private async read<T>(schema: z.ZodType<T>, path = ''): Promise<T> {
+    const result = schema.safeParse(await this.request(path));
+    if (!result.success) throw Error('Repository requests need a compatible Lucidity app and API. Update them, then try again.');
+    return result.data;
+  }
+  async inbox() { return this.read(RepositoryInboxSchema); }
+  async pendingCount() { return this.read(RepositoryPendingCountSchema, '/pending'); }
   async act(value: unknown) {
     const action = ActionSchema.parse(value);
     if (action.action === 'send') await this.request('', 'POST', action.input);

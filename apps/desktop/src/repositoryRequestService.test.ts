@@ -32,3 +32,27 @@ test('inbox responses are discarded when authentication changes while reading th
   await assert.rejects(service.inbox(), /account changed/);
   await assert.rejects(service.inbox(), /Sign in/);
 });
+
+test('plain-text and malformed responses show actionable errors instead of JSON parser output', async () => {
+  for (const [status, body, expected] of [
+    [404, '404 Not Found', /not available on this server yet/],
+    [502, '<html>Bad gateway</html>', /Try again in a moment/],
+    [401, 'Unauthorized', /Sign in again/],
+    [200, '404 Not Found', /unreadable response/],
+    [200, '{"requests":null}', /compatible Lucidity app and API/],
+  ] as const) {
+    const service = new RepositoryRequestService({ apiUrl: 'https://api.example.test',
+      session: () => ({ accountId: 'owner', credential: 'secret' }),
+      fetch: async () => new Response(body, { status }),
+    });
+    await assert.rejects(service.inbox(), expected);
+  }
+});
+
+test('request conflicts retain their useful server message', async () => {
+  const service = new RepositoryRequestService({ apiUrl: 'https://api.example.test',
+    session: () => ({ accountId: 'owner', credential: 'secret' }),
+    fetch: async () => Response.json({ error: 'This request has already been handled.' }, { status: 409 }),
+  });
+  await assert.rejects(service.act({ action: 'close', id }), /already been handled/);
+});
