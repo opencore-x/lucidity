@@ -39,10 +39,14 @@ export function usePendingRequestCount(): number {
  * stopped typing, since this endpoint is rate-limited (60/min) and a per-keystroke
  * call would burn that in a few seconds of typing.
  */
-export function useHandleLookup(handle: string | null) {
+export function useHandleLookup(handle: string | null, expectedUserId?: string) {
   return useQuery({
-    queryKey: ['handleLookup', handle],
-    queryFn: () => handlesApi.byHandle(handle!),
+    queryKey: expectedUserId ? ['handleLookup', handle, expectedUserId] : ['handleLookup', handle],
+    queryFn: async () => {
+      const person = await handlesApi.byHandle(handle!);
+      if (expectedUserId && person.id !== expectedUserId) throw Error('This handle now belongs to someone else.');
+      return person;
+    },
     enabled: Boolean(handle && handle.length >= 3),
     retry: false, // a 404 is the answer, not a failure worth retrying
   });

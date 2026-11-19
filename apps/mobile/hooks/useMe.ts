@@ -61,9 +61,9 @@ export function useUpdateProfile() {
     onSuccess: (updated) => {
       queryClient.setQueryData<Me>(meKey, updated);
       if (updated.handle) {
-        queryClient.setQueryData<PublicProfile>(
-          ['handleLookup', updated.handle],
-          (old) => (old ? { ...old, name: updated.name, bio: updated.bio } : old),
+        queryClient.setQueriesData<PublicProfile>(
+          { queryKey: ['handleLookup', updated.handle] },
+          (old) => (old?.id === updated.id ? { ...old, name: updated.name, bio: updated.bio } : old),
         );
       }
     },

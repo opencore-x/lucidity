@@ -18,6 +18,7 @@ let rejectSend = false;
 let holdAcceptance = false, confirmSend;
 let holdStartup = false, startSend;
 const sent = [], attempted = [];
+const savedPastes = new Map();
 const modelRequests = [], modelPreferences = new Map();
 const mcpRequests = [];
 let fileReads = 0;
@@ -57,7 +58,19 @@ let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdraw
 const queueActions = [], steers = [];
 let holdSteer = false, confirmSteer;
 let rejectSteer = false;
+const stopRequests = [];
+let confirmStop;
 connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
+  if (request.kind === 'cancel') {
+    stopRequests.push(request);
+    confirmStop = () => {
+      const run = queuedRuns.find(run => run.requestId === request.targetId);
+      run.terminated = true;
+      const frame = { requestId: request.targetId, seq: 2, type: 'cancelled' };
+      run.frames.push(frame); receive({ type: 'frame', frame });
+    };
+    return;
+  }
   attempted.push(request);
   if (rejectSend) throw Error('Fixture rejected this message');
   sent.push(request);
@@ -91,11 +104,19 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
   if (request.kind === 'queue-control') {
     queueActions.push(request.action);
     const run = queuedRuns.find(run => run.requestId === request.targetId);
+    if (request.action === 'pause' || request.action === 'resume') {
+      for (const pending of queuedRuns.filter(item => !item.terminated)) {
+        const state = pending.frames.at(-1)?.state ?? 'queued';
+        const frame = { requestId: pending.requestId, seq: pending.frames.length + 1, type: 'queue_state', state, paused: request.action === 'pause' };
+        pending.frames.push(frame); receive({ type: 'frame', frame });
+      }
+      return { kind: 'control', accepted: true };
+    }
     if (request.action === 'draft') return { kind: 'control', accepted: true, queuedDraft: { text: run.prompt, images: queuedImages } };
     await new Promise(resolve => { finishWithdrawal = resolve; });
     if (rejectWithdrawal) return { kind: 'control', accepted: false, message: 'Fixture withdrawal rejected' };
     run.terminated = true;
-    const frame = { requestId: run.requestId, seq: 2, type: 'cancelled', queueAction: 'cancel' };
+    const frame = { requestId: run.requestId, seq: run.frames.length + 1, type: 'cancelled', queueAction: 'cancel' };
     run.frames.push(frame); receive({ type: 'frame', frame });
     return { kind: 'control', accepted: true };
   }
@@ -114,6 +135,13 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       return { kind: 'workspaces', snapshot: { workers: [], sourceResult: replySourceMissing
         ? { status: 'unavailable', message: 'Original message is no longer available.' }
         : { status: 'available', source, role: source.kind === 'reply' ? 'assistant' : 'user', text: 'Original saved message' } } };
+    }
+    if (request.command.action === 'pasted-text') {
+      const original = sent.find(item => item.id === request.command.requestId) ?? savedPastes.get(request.command.requestId);
+      const text = Buffer.from(original.files[request.command.fileIndex].dataBase64, 'base64').toString('utf8');
+      const start = request.command.textOffset ?? 0;
+      const end = Math.min(text.length, start + (request.command.textLimit ?? 2000));
+      return { kind: 'workspaces', snapshot: { workers: [], pastedText: { text: text.slice(start, end), ...(end < text.length ? { nextOffset: end } : {}) } } };
     }
     if (request.command.action === 'message-image') {
       imageReads++;
@@ -512,6 +540,29 @@ try {
   await quickOpenKey('Backspace', 'Backspace', 8);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
 
+  const pasted = 'Pasted line 🌿\n'.repeat(800) + 'Final pasted line';
+  await evaluate(`(() => {
+    const input = document.querySelector('.composer-editor'); input.focus();
+    const clipboard = new DataTransfer(); clipboard.setData('text/plain', ${JSON.stringify(pasted)});
+    input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }));
+  })()`);
+  await until(() => evaluate(`!!document.querySelector('.composer-pasted-text')`));
+  assert.equal(await evaluate(`document.querySelector('.pasted-text-preview').textContent`), pasted);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.pasted-text-preview')).webkitLineClamp`), '4');
+  assert.ok((await measure()).draft.length < 8000, 'large paste uses the existing document transport');
+  await evaluate(`document.querySelector('.composer-pasted-text .message-expand').click()`);
+  assert.equal(await evaluate(`document.querySelector('.composer-pasted-text .message-expand').getAttribute('aria-expanded')`), 'true');
+  await evaluate(`document.querySelector('.composer-pasted-text .message-expand').click()`);
+  await writeFile(path.join(output, 'large-paste.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await quickOpenKey('Backspace', 'Backspace', 8);
+  await until(() => evaluate(`!document.querySelector('.composer-pasted-text')`));
+  await quickOpenKey('z', 'KeyZ', 90, 4);
+  await until(() => evaluate(`document.querySelector('.pasted-text-preview')?.textContent === ${JSON.stringify(pasted)}`));
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await quickOpenKey('Backspace', 'Backspace', 8);
+  await until(() => evaluate(`!document.querySelector('.composer-pasted-text')`));
+
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 0);
   // Keep both a history response and acceptance outstanding: Enter must still
   // publish the pending message, without acknowledging delivery or resending it.
@@ -578,7 +629,7 @@ try {
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
-  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'steer', 'steer-images'],
+  connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'queue-pause', 'steer', 'steer-images'],
     permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
       claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' },
     } };
@@ -591,6 +642,16 @@ try {
   await workbench.refresh();
   await until(() => evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`));
   assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true, 'running turns still use a send arrow');
+  await evaluate(`document.querySelector('[aria-label="Pause queue"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('[aria-label="Resume queue"]:not(:disabled)')`));
+  assert.equal(await evaluate(`document.querySelector('.queue-heading').textContent.includes('Paused queue')`), true);
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), true, 'pausing leaves the active turn running');
+  assert.equal(await evaluate(`!!document.querySelector('.queue-header-controls [role="switch"]') && !!document.querySelector('.queue-header-controls .lucide-play')`), true);
+  await writeFile(path.join(output, 'queue-paused.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await evaluate(`document.querySelector('[aria-label="Resume queue"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('[aria-label="Pause queue"]:not(:disabled)')`));
+  assert.equal(await evaluate(`document.querySelector('.queue-heading').textContent.includes('Up next')`), true);
+  console.log('PASS: queue pause/resume sits beside Batch, reflects confirmed state and leaves the active turn running.');
   await evaluate(`document.querySelector('.composer-editor').focus()`);
   await call('Input.insertText', { text: 'Keep my existing draft' });
   assert.equal(await evaluate(`${edit}.disabled`), true);
@@ -615,7 +676,7 @@ try {
   assert.equal((await measure()).focused, true);
   assert.equal(await evaluate(`document.querySelector('.composer-image > span').textContent`), 'Image 1');
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 0);
-  assert.deepEqual(queueActions, ['draft', 'cancel', 'draft', 'cancel']);
+  assert.deepEqual(queueActions, ['pause', 'resume', 'draft', 'cancel', 'draft', 'cancel']);
   assert.equal(sent.length, beforeQueueEdits, 'editing cannot submit a turn');
   const enter = async (modifiers = 0) => {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
@@ -824,12 +885,16 @@ try {
   const burst = Array.from({ length: 16 }, (_, i) => `Paragraph ${i}: Words arrive together but should become readable in smaller groups.`).join('\n\n');
   stream({ type: 'delta', text: burst });
   await until(() => evaluate(`document.querySelectorAll('.message-streaming p').length === 16 && document.querySelector('.message-streaming p:last-of-type').textContent.endsWith('groups.')`));
-  assert.ok(await evaluate(`new Set(window.streamSamples.filter(Boolean)).size >= 3`), 'a network burst is spread across several visible updates');
+  assert.ok(await evaluate(`window.streamSamples.some(Boolean) && window.streamSamples.filter(Boolean).every(sample => ${JSON.stringify(burst.replaceAll('\n\n', '|'))}.startsWith(sample))`), 'streamed updates preserve received text without corrupting it');
+  await evaluate(`Promise.all(document.querySelector('.message-streaming p').getAnimations().map(animation => animation.finished))`);
+  await evaluate(`window.firstStreamParagraph = document.querySelector('.message-streaming p'); window.repeatedEntrances = 0; window.firstStreamParagraph.addEventListener('animationstart', () => window.repeatedEntrances++);`);
   await until(() => evaluate(`(() => { const e = document.querySelector('.messages'); return e.scrollHeight-e.scrollTop-e.clientHeight < 2; })()`));
   assert.ok(await evaluate(`new Set(window.streamScroll).size >= 3`), 'following new lines eases across multiple frames');
   await evaluate(`(() => { const e = document.querySelector('.messages'); e.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 })); e.scrollTop = 0; })()`);
   stream({ type: 'delta', text: '\n\nMore text while reading older history.' });
   await until(() => evaluate(`document.querySelector('.message-streaming').textContent.includes('older history.')`));
+  assert.equal(await evaluate(`window.firstStreamParagraph === document.querySelector('.message-streaming p')`), true, 'new streamed text preserves already visible blocks');
+  assert.equal(await evaluate(`window.repeatedEntrances`), 0, 'existing blocks must not replay their entrance animation');
   assert.equal(await evaluate(`document.querySelector('.messages').scrollTop`), 0, 'streaming must not pull the reader back down');
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   const final = burst + '\n\nMore text while reading older history.\n\nFinal **formatted** answer.';
@@ -870,7 +935,7 @@ try {
     frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
   queuedRuns.push(handoffRun);
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Message from another agent')`));
+  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent message · Desktop Distribution Implementation')`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
   await workbench.refresh();
@@ -885,17 +950,29 @@ try {
     return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-label').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
-  assert.equal(handoffStyle.label, 'Message from another agent · Desktop Distribution Implementation');
+  assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation');
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
-  assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-message-square'))`), true);
+  assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-bot'))`), true);
   handoffRun.agentHandoff.sender = 'Another agent';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent === 'Message from another agent'`));
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent === 'Agent message · Another agent'`));
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
+  const longHandoff = Array.from({ length: 30 }, (_, i) => `Handoff line ${i + 1}`).join('\n');
+  handoffRun.agentHandoff.message = longHandoff;
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .message-expand')?.textContent === 'Read more'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message.agent-handoff .message-preview')).webkitLineClamp`), '10');
+  await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
+  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .message-expand').getAttribute('aria-expanded')`), 'true');
+  assert.ok(await evaluate(`document.querySelector('.message.agent-handoff').innerText.includes('Handoff line 30')`));
+  await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
+  handoffRun.agentHandoff.message = 'Please review the handoff styling.';
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('.message.agent-handoff .message-expand')`));
   // Hover actions stay inside their message, close to assistant text, and below the composer.
   for (const role of ['user', 'assistant']) {
     const selector = `.message.${role} [aria-label="Tag this message"]`;
@@ -1048,12 +1125,85 @@ try {
   await writeFile(path.join(output, 'message-tag.png'), Buffer.from(tagShot.data, 'base64'));
   console.log('PASS: message tags use attachment chips in the main editor, preserve drafts/images, recover failed sends, reject commands and missing sources, and preview original images.');
   await evaluate(`document.querySelector('[aria-label="Remove tagged message"]').click()`);
+  connection.view.presence.runtime = { ...connection.view.presence.runtime,
+    features: [...(connection.view.presence.runtime?.features ?? []), 'file-attachments'] };
+  workbench.reconcile();
+  await workbench.refresh();
+  await evaluate(`document.querySelector('[aria-label="Remove tagged message"]')?.click()`);
+  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+  await call('Input.insertText', { text: pasted });
+  await until(async () => (await measure()).draft === pasted);
+  await until(async () => !(await measure()).disabled).catch(async error => {
+    console.error('Long send readiness', workbench.snapshot.workspaces.map(({ id, canSend, writable, composerNotice }) => ({ id, canSend, writable, composerNotice })),
+      await evaluate(`({tag: document.querySelector('.composer-message-tag')?.textContent, readonly: document.querySelector('.composer-editor').getAttribute('aria-readonly'), buttons: [...document.querySelectorAll('.composer button')].map(b => ({label:b.getAttribute('aria-label'), disabled:b.disabled}))})`));
+    throw error;
+  });
+  const beforeLongSend = sent.length;
+  await evaluate(`document.querySelector('.send-button').click()`);
+  await until(() => sent.length > beforeLongSend).catch(async error => {
+    const { draft, ...state } = await measure();
+    console.error('Large text send state:', { ...state, draftLength: draft.length }, await evaluate(`[...document.querySelectorAll('.error-toast')].map(node => node.textContent)`));
+    throw error;
+  });
+  assert.equal(Buffer.from(sent.at(-1).files[0].dataBase64, 'base64').toString('utf8'), pasted);
+  assert.ok(sent.at(-1).prompt.length < 8000);
+  await until(async () => (await measure()).draft === '');
+  const pastedMessage = `[data-message-id="${sent.at(-1).id}:user"]`;
+  await until(() => evaluate(`Boolean(document.querySelector('${pastedMessage}'))`));
+  await evaluate(`document.querySelector('${pastedMessage}').scrollIntoView({ block: 'center' })`);
+  await until(() => evaluate(`document.querySelector('${pastedMessage} .message-preview:not(.message-measure)')?.textContent.startsWith('Pasted line')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${pastedMessage} .message-preview')).webkitLineClamp`), '10');
+  assert.equal(await evaluate(`document.querySelector('${pastedMessage} .message-document')`), null);
+  assert.equal(await evaluate(`document.querySelector('${pastedMessage}').textContent.includes('Please read my full message')`), false);
+  await writeFile(path.join(output, 'sent-paste.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`document.querySelector('${pastedMessage} .message-expand').click()`);
+  await until(() => evaluate(`document.querySelector('${pastedMessage} .pasted-message-text')?.textContent === ${JSON.stringify(pasted)}`));
+  await evaluate(`document.querySelector('${pastedMessage} .message-expand').click()`);
+  assert.equal(await evaluate(`document.querySelector('${pastedMessage} .message-expand').getAttribute('aria-expanded')`), 'false');
+  const queuedPasteId = '01900000-0000-7000-8000-000000000099';
+  savedPastes.set(queuedPasteId, sent.at(-1));
+  connection.view.presence.runtime.features.push('pasted-text-previews');
+  queuedRuns.push({ requestId: queuedPasteId, prompt: 'Please read the attached files.',
+    fileNames: sent.at(-1).files.map(file => file.name), terminated: false,
+    frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] });
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('.queued-pasted-text')?.textContent.startsWith('Pasted line')`));
+  const queuedPaste = await evaluate(`(() => { const text = document.querySelector('.queued-pasted-text');
+    const row = text.closest('.queue-message'); return { text: row.textContent,
+      clamp: getComputedStyle(row.querySelector('.queue-message-preview')).webkitLineClamp,
+      files: row.querySelectorAll('.queue-attachments').length }; })()`);
+  assert.equal(queuedPaste.clamp, '2');
+  assert.equal(queuedPaste.files, 0);
+  assert.ok(!queuedPaste.text.includes('Please read the attached files.'));
+  assert.ok(!queuedPaste.text.includes('Pasted text ('));
+  await writeFile(path.join(output, 'queued-paste.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  queuedRuns = queuedRuns.filter(run => run.requestId !== queuedPasteId);
+  receive({ type: 'frame', frame: { requestId: queuedPasteId, seq: 2, type: 'cancelled', queueAction: 'cancel' } });
+  await workbench.refresh();
+  console.log('PASS: large paste preview, expand/collapse, deletion/undo and full UTF-8 delivery through file attachments.');
+  const stoppingId = '01900000-0000-7000-8000-000000000098';
+  queuedRuns.push({ requestId: stoppingId, prompt: 'Stop this running turn', terminated: false,
+    frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
+  await workbench.refresh();
+  await until(() => evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`));
+  await evaluate(`document.querySelector('[aria-label="Stop agent"]').click()`);
+  await until(() => evaluate(`document.querySelector('[aria-label="Stopping…"]')?.disabled === true`));
+  assert.equal(await evaluate(`document.querySelector('.composer-footnote').textContent.includes('Stopping…')`), true);
+  await evaluate(`document.querySelector('[aria-label="Stopping…"]').click()`);
+  assert.equal(stopRequests.length, 1);
+  assert.equal(stopRequests[0].targetId, stoppingId);
+  confirmStop();
+  await until(() => evaluate(`!document.querySelector('[aria-label="Stopping…"]') && !document.querySelector('[aria-label="Stop agent"]')`));
+  queuedRuns = queuedRuns.filter(run => run.requestId !== stoppingId);
+  console.log('PASS: one Stop press immediately shows pending feedback, disables repeats and waits for terminal confirmation.');
+
   const beforeDoctor = sent.length;
   let repair;
   let phase = 'preparing';
   connection.ensureCapability = request => { repair = request; };
   connection.doctorProgress = () => ({ ...repair, phase });
   await mentionDraft('!git status');
+  await until(async () => !(await measure()).disabled);
   await enter();
   await until(() => !!repair);
   await until(() => evaluate(`document.querySelector('.message-delivery')?.textContent.includes('Preparing your computer to run this command')`));
@@ -1151,6 +1301,7 @@ try {
   assert.equal(openedLinks.length, 1, 'file citations never reach the system browser');
   await clickLink('Other worktree');
   await until(() => evaluate(`document.querySelector('.notification-stack .error-toast')?.textContent.includes('outside the current worktree')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.notification-stack .error-toast')).borderTopColor`), 'rgb(230, 185, 74)');
   for (const width of [230, 440]) {
     await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'; document.querySelector('.workbench').style.setProperty('--explorer-width', '${width}px')`);
     assert.equal(await evaluate(`(() => {const n=document.querySelector('.error-toast'), s=getComputedStyle(n), r=n.getBoundingClientRect(), p=n.parentElement.getBoundingClientRect(); return r.left>=p.left && r.right<=p.right && n.scrollWidth<=n.clientWidth && s.borderRadius==='2px' && s.boxShadow==='none';})()`), true);
@@ -1176,10 +1327,11 @@ try {
   connection.view.presence.runtime.features.push('mcp-status'); workbench.reconcile();
   await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
   await until(() => mcpRequests.length === 1);
+  await until(() => evaluate(`!!document.querySelector('.composer-mcp-loading canvas')`));
   assert.equal(await evaluate(`document.querySelector('.composer-mcp-loading canvas').getBoundingClientRect().width`), 160);
   assert.equal(mcpRequests[0].request.context.repoId, 'fixture/repo');
-  await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
-  assert.equal(mcpRequests.length, 1, 'refresh cannot duplicate pending discovery');
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('.composer-mcp-popover')`), true, 'loading keeps keyboard focus on the stable dialog');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Refresh MCP connections"]')`), false, 'the globe is the only initial loading indicator');
   const mcpClip = await evaluate(`(() => {const r=document.querySelector('.composer-mcp-popover').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
   const loadingShot = await call('Page.captureScreenshot', { format: 'png', clip: mcpClip });
   await writeFile(path.join(output, 'mcp-loading.png'), Buffer.from(loadingShot.data, 'base64'));
@@ -1191,22 +1343,47 @@ try {
   await quickOpenKey('Escape', 'Escape', 27);
   await until(() => evaluate(`!document.querySelector('.composer-mcp-popover') && document.activeElement===document.querySelector('[aria-label="MCP connections"]')`));
   await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-content')?.textContent.includes('48 tools')`));
+  assert.equal(mcpRequests.length, 1, 'reopening a fresh inventory avoids another request');
+  assert.equal(await evaluate(`!!document.querySelector('.composer-mcp-loading')`), false);
+  await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
   await until(() => mcpRequests.length === 2);
+  await until(() => evaluate(`!!document.querySelector('.mcp-refresh-spinner')`));
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-content').textContent.includes('48 tools')`), true);
+  assert.equal(await evaluate(`!!document.querySelector('.composer-mcp-loading')`), false, 'background refresh never replaces the cached list');
+  const refreshingClip = await evaluate(`(() => {const r=document.querySelector('.composer-mcp-popover').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+  const refreshingShot = await call('Page.captureScreenshot', { format: 'png', clip: refreshingClip });
+  await writeFile(path.join(output, 'mcp-refreshing.png'), Buffer.from(refreshingShot.data, 'base64'));
   await quickOpenKey('Escape', 'Escape', 27);
   await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.mcp-refresh-spinner')`));
+  assert.equal(mcpRequests.length, 2, 'reopening shares the pending refresh');
+  mcpRequests[1].reject(Error('Could not check MCP connections. Try again.'));
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent.includes('Showing the last checked')`));
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-content').textContent.includes('48 tools')`), true);
+  assert.equal(await evaluate(`!!document.querySelector('.mcp-refresh-spinner')`), false);
+  await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
   await until(() => mcpRequests.length === 3);
-  mcpRequests[1].resolve([{ name: 'Stale server', status: 'connected', toolCount: 999 }]);
   mcpRequests[2].resolve([]);
   await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent==='No MCP servers found.'`));
-  assert.equal(await evaluate(`document.querySelector('.composer-mcp-popover').textContent.includes('Stale server')`), false);
+  await quickOpenKey('Escape', 'Escape', 27);
+  await evaluate(`document.querySelector('[aria-label="MCP connections"]').click()`);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent==='No MCP servers found.'`));
+  assert.equal(mcpRequests.length, 3, 'successful empty inventories survive reopening');
   await evaluate(`document.querySelector('[aria-label="Refresh MCP connections"]').click()`);
   await until(() => mcpRequests.length === 4);
-  mcpRequests[3].reject(Error('Could not check MCP connections. Try again.'));
-  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent.includes('Could not check')`));
+  connection.view.presence.daemonConnected = false; workbench.reconcile();
+  await until(() => evaluate(`document.querySelector('.composer-mcp-empty')?.textContent.includes('Reconnect')`));
+  connection.view.presence.daemonConnected = true; workbench.reconcile();
+  await until(() => mcpRequests.length === 5);
+  mcpRequests[3].resolve([{ name: 'Stale server', status: 'connected', toolCount: 999 }]);
+  mcpRequests[4].resolve([{ name: 'Reconnected server', status: 'connected', toolCount: 12 }]);
+  await until(() => evaluate(`document.querySelector('.composer-mcp-content')?.textContent.includes('Reconnected server')`));
+  assert.equal(await evaluate(`document.querySelector('.composer-mcp-content').textContent.includes('Stale server')`), false);
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: 5, y: 5, button: 'left', clickCount: 1 });
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 5, y: 5, button: 'left', clickCount: 1 });
   await until(() => evaluate(`!document.querySelector('.composer-mcp-popover')`));
-  console.log('PASS: MCP popover loading globe, scoped discovery, counts, statuses, refresh, errors, stale replies and dismissal.');
+  console.log('PASS: MCP initial loading, cached reopening, small refresh spinner, pending deduplication, retained error data, empty results, reconnect isolation and dismissal.');
   console.log('PASS: branch and outgoing/incoming counts, unknown/no-upstream states, automatic refresh, error retry and narrow footer layout.');
   const explorerShot = await call('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(output, 'explorer.png'), Buffer.from(explorerShot.data, 'base64'));

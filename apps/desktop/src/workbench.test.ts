@@ -50,15 +50,17 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fileText = 'Shared source', runCommand = '';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
+  let historyHandler: ((command: any, release: (error?: string) => void) => void) | undefined;
   let holdModelPreferences: ((release: () => void) => void) | undefined;
   let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
-  let repliesAvailable = true;
+  let repliesAvailable = true, queuePauseAvailable = true;
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
+  let cancelHandler: ((targetId: string) => void) | undefined;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -87,7 +89,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     const takeover = new URL(request.url!, 'http://fixture').searchParams.get('takeover') === '1';
     socket.send(JSON.stringify(presence(!takeover)));
     socket.on('message', (raw) => {
-      const request = JSON.parse(raw.toString()); requests.push(request);
+      const envelope = JSON.parse(raw.toString());
+      if (envelope.type === 'client_activity') return;
+      const request = envelope.type === 'client_command' ? envelope.request : envelope; requests.push(request);
       const reply = (body: RoomFrame) => { if (socket.readyState === 1) socket.send(JSON.stringify({ requestId: request.id, ...body })); };
       if (request.t === 'ka') { reply({ t: 'kb' }); return; }
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
@@ -131,8 +135,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           if (failUnusedHistory && command.repoId === 'unused') { reply({ type: 'error', message: 'History unavailable' }); return; }
           if (navigation && command.open) openedCheckouts.add(command.repoId);
           const snapshot = structuredClone({ workers, runs: command.repoId === 'repo' && !command.workerId ? [...runs.values()] : [], ...(!command.workerId ? { checkout: { repoId: command.repoId, conversationId: `checkout:${command.repoId}`, revision: '0', ...(command.repoId === 'repo' ? { resume } : {}) } } : {}) });
-          const release = () => reply({ kind: 'workspaces', snapshot });
-          if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
+          const release = (error?: string) => error ? reply({ type: 'error', message: error }) : reply({ kind: 'workspaces', snapshot });
+          if (historyHandler) historyHandler(command, release);
+          else if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
         } else if (command.action === 'create') {
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
@@ -191,7 +196,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'pull') for (const frame of runs.get(request.targetId)?.frames ?? []) {
         if (Number(frame.seq) > request.sinceSeq) socket.send(JSON.stringify(frame));
       }
-      if (request.kind === 'cancel') append(request.targetId, { type: 'cancelled' });
+      if (request.kind === 'cancel') {
+        if (cancelHandler) cancelHandler(request.targetId);
+        else append(request.targetId, { type: 'cancelled' });
+      }
       if (request.kind === 'permission') {
         append(request.targetId, { type: 'approval_resolved', id: request.approvalId }); reply({ kind: 'control', accepted: true });
       }
@@ -207,7 +215,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           return;
         }
         const finish = (accepted: boolean, message?: string) => {
-          if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
+          if (accepted && (request.action === 'pause' || request.action === 'resume')) {
+            for (const run of runs.values()) if (!run.terminated) {
+              const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
+              append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', paused: request.action === 'pause' });
+            }
+          } else if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
           reply({ kind: 'control', accepted, message });
         };
         if (holdQueueControl) { const hold = holdQueueControl; holdQueueControl = undefined; hold(finish); }
@@ -227,6 +240,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
+    onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
+    setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
     setReplySourceAvailable(value: boolean) { replySourceAvailable = value; },
     onShell: (callback: typeof shellHandler) => { shellHandler = callback; },
@@ -254,6 +270,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     holdAcceptance: () => { holdAcceptance = true; },
     resumeAcceptance: () => { holdAcceptance = false; },
     holdHistory: (callback: (release: () => void) => void) => { holdHistory = callback; },
+    onHistory: (callback: typeof historyHandler) => { historyHandler = callback; },
     switchComputer: () => { computer = 'host-two'; runs.clear(); broadcast(presence()); },
     daemonOffline: () => broadcast({ ...presence(false), daemonConnected: false }),
     daemonOnline: () => broadcast(presence(false)),
@@ -412,6 +429,287 @@ test('initial history loads visibly but refreshing saved history keeps the compo
   } finally { await f.close(); }
 });
 
+test('loaded conversations stay sendable while reconnect history is slow or fails', async () => {
+  for (const interruption of ['daemon', 'compatibility', 'socket'] as const) {
+    const f = await fixture(true);
+    try {
+      const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+      f.automaticControl(); await until(() => !!d.current().canSend);
+      await d.workbench.refresh();
+      let release: ((error?: string) => void) | undefined;
+      f.onHistory((_command, finish) => { release = finish; });
+      if (interruption === 'daemon') f.daemonOffline();
+      else if (interruption === 'compatibility') d.setWorkReady(false);
+      else d.client.close();
+      await until(() => !d.workbench.snapshot.workReady);
+      assert.equal(d.current().canSend, false, 'offline clients still cannot send');
+      assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+      if (interruption === 'daemon') f.daemonOnline();
+      else if (interruption === 'compatibility') d.setWorkReady(true);
+      else {
+        d.client.start(); await until(() => d.client.connected && !!d.client.presence);
+        f.automaticControl();
+      }
+      await until(() => !!release && d.client.presence?.readOnly === false);
+      assert.equal(d.current().historyLoading, false);
+      assert.equal(d.current().composerNotice, undefined);
+      assert.equal(d.current().canSend, true);
+      const text = `Continue after ${interruption}`;
+      await d.workbench.call('send', { workspaceId: d.current().id, text });
+      assert.equal(f.requests.filter(request => request.kind === 'code' && request.prompt === text).length, 1);
+      f.onHistory((_command, finish) => finish('History unavailable'));
+      release!('History unavailable');
+      await until(() => !(d.workbench as any).listing);
+      assert.equal(d.current().canSend, true);
+      assert.equal(d.current().composerNotice, undefined);
+      assert.equal(d.current().messages.some(message => message.text === 'Saved answer from mobile'), true);
+    } finally { await f.close(); }
+  }
+});
+
+test('loaded history reaches the renderer before optional settings finish loading', async () => {
+  const f = await fixture(true);
+  let releaseHistory: (() => void) | undefined, releaseSettings: (() => void) | undefined;
+  try {
+    f.holdHistory(finish => { releaseHistory = finish; });
+    f.holdModelPreferences(finish => { releaseSettings = finish; });
+    const d = f.desktop(); await until(() => !!releaseHistory);
+    f.automaticControl(); await until(() => d.client.presence?.readOnly === false);
+    await until(() => d.events.some(event => event.type === 'snapshot' && event.snapshot.workspaces[0]?.historyLoading));
+    assert.equal(d.current().canSend, false, 'the first saved transcript is still required');
+    releaseHistory!(); await until(() => !!releaseSettings);
+    await until(() => d.events.some(event => event.type === 'snapshot' && event.snapshot.workspaces[0]?.canSend));
+    const view = d.events.filter((event): event is Extract<HostEvent, { type: 'snapshot' }> => event.type === 'snapshot').at(-1)!.snapshot.workspaces[0]!;
+    assert.equal(view.messages.at(-1)?.text, 'Saved answer from mobile');
+    assert.equal(view.historyLoading, false);
+    assert.equal(view.composerNotice, undefined);
+  } finally { releaseHistory?.(); releaseSettings?.(); await f.close(); }
+});
+
+test('sending during reconnect still checks the saved conversation revision', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    f.holdHistory(finish => { release = finish; });
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => !!release);
+    f.onDeliveryCheck(finish => finish('missing', 'reset-on-phone'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this draft' });
+    await until(() => !!d.current().messages.find(message => message.text === 'Keep this draft')?.delivery?.retryable);
+    assert.equal(f.requests.some(request => request.kind === 'code'), false, 'a reset conversation must not receive a stale message');
+    const message = d.current().messages.find(message => message.text === 'Keep this draft')!;
+    assert.equal(message.text, 'Keep this draft');
+    assert.match(message.delivery!.label, /conversation changed/);
+  } finally { release?.(); await f.close(); }
+});
+
+const preloadId = (i: number) => `01900000-0000-7000-8000-${String(i).padStart(12, '0')}`;
+function preloadWorkers(f: Awaited<ReturnType<typeof fixture>>, count = 4) {
+  for (let i = 0; i < count; i++) f.workers.push({ workerId: preloadId(i), repoId: 'repo',
+    title: `Saved conversation ${i}`, brief: '', workspaceId: `preload-${i}`, conversationId: `worker:preload-${i}`,
+    state: 'ready', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+}
+const historyRequests = (f: Awaited<ReturnType<typeof fixture>>) => f.requests
+  .filter(r => r.kind === 'workspaces' && (r.command as any).action === 'history').map(r => r.command as any);
+
+test('history preloads wait for focus, load only opened tabs two at a time, and share a clicked tab', async () => {
+  const f = await fixture(true); preloadWorkers(f);
+  const held = new Map<string, () => void>();
+  f.onHistory((command, release) => held.set(command.workerId ?? 'main', release));
+  try {
+    const d = f.desktop();
+    await until(() => held.has('main'));
+    assert.equal(historyRequests(f).length, 1, 'focused conversation has priority');
+    held.get('main')!();
+    await until(() => held.has(preloadId(1)));
+    assert.deepEqual(historyRequests(f).map(c => c.workerId), [undefined, preloadId(0), preloadId(1)]);
+    const focused = d.workbench.snapshot.activeId;
+    const target = d.workbench.snapshot.workspaces.find(w => w.workerId === preloadId(0))!;
+    const clicked = d.workbench.call('activate', { workspaceId: target.id });
+    assert.notEqual(d.workbench.snapshot.activeId, focused);
+    held.get(preloadId(0))!(); await clicked;
+    await until(() => held.has(preloadId(2)));
+    assert.equal(historyRequests(f).filter(c => c.workerId === preloadId(0)).length, 1);
+    held.get(preloadId(1))!();
+    await until(() => held.has(preloadId(3)));
+    held.get(preloadId(2))!(); held.get(preloadId(3))!();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.equal(historyRequests(f).length, 5);
+    assert.equal(historyRequests(f).some(c => c.repoId === 'unused' || c.before || c.open), false);
+    assert.equal(d.workbench.snapshot.activeId, target.id, 'preloads never change selection');
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('history preloads wait for the restored focus when selection changes during startup', async () => {
+  const f = await fixture(true); preloadWorkers(f);
+  const held = new Map<string, () => void>();
+  f.onHistory((command, release) => held.set(command.workerId ?? 'main', release));
+  try {
+    const d = f.desktop(); await until(() => held.has('main'));
+    const target = d.workbench.snapshot.workspaces.find(w => w.workerId === preloadId(3))!;
+    const restoring = d.workbench.call('activate', { workspaceId: target.id });
+    await until(() => held.has(preloadId(3)));
+    held.get('main')!();
+    await until(() => !(d.workbench as any).listing);
+    assert.equal((d.workbench as any).historyPreloads.size, 0, 'background reads wait for the restored focused conversation');
+    held.get(preloadId(3))!(); await restoring;
+    await until(() => held.has(preloadId(1)));
+    f.onHistory((_command, release) => release());
+    held.get(preloadId(0))!(); held.get(preloadId(1))!();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.equal(d.workbench.snapshot.activeId, target.id);
+  } finally { await f.close(); }
+});
+
+test('history preload errors stay quiet and clicking retries without stalling the remaining tabs', async () => {
+  const f = await fixture(true); preloadWorkers(f, 3);
+  let fail = true;
+  f.onHistory((command, release) => release(command.workerId === preloadId(0) && fail ? 'History unavailable' : undefined));
+  try {
+    const d = f.desktop();
+    await until(() => historyRequests(f).some(c => c.workerId === preloadId(2)));
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.equal(d.events.some(e => e.type === 'hostError'), false);
+    fail = false;
+    const target = d.workbench.snapshot.workspaces.find(w => w.workerId === preloadId(0))!;
+    await d.workbench.call('activate', { workspaceId: target.id });
+    assert.equal(historyRequests(f).filter(c => c.workerId === preloadId(0)).length, 2);
+    assert.equal(d.workbench.snapshot.workspaces.find(w => w.id === target.id)?.historyLoading, false);
+  } finally { await f.close(); }
+});
+
+test('history preload queues stop on disconnect, close and computer changes', async () => {
+  for (const interruption of ['offline', 'close', 'computer'] as const) {
+    const f = await fixture(true); preloadWorkers(f);
+    const held: Array<() => void> = [];
+    f.onHistory((command, release) => command.workerId ? held.push(release) : release());
+    try {
+      const d = f.desktop();
+      await until(() => held.length === 2);
+      if (interruption === 'offline') { f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady); }
+      else if (interruption === 'close') d.workbench.close();
+      else {
+        f.onHistory((_command, release) => release());
+        const previousId = d.current().id;
+        f.switchComputer(); await until(() => d.current()?.id !== previousId);
+      }
+      const count = historyRequests(f).length;
+      for (const release of held) release();
+      await until(() => (d.workbench as any).historyPreloads.size === 0);
+      if (interruption !== 'computer') assert.equal(historyRequests(f).length, count);
+      assert.equal(d.events.some(e => e.type === 'hostError'), false);
+      if (interruption === 'offline') {
+        f.onHistory((_command, release) => release()); f.daemonOnline();
+        await until(() => historyRequests(f).some(c => c.workerId === preloadId(3)));
+        await until(() => (d.workbench as any).historyPreloads.size === 0);
+      }
+    } finally { await f.close(); }
+  }
+});
+
+test('reconnecting history ignores late preloads and loads focus before starting a fresh background batch', async () => {
+  const f = await fixture(true); preloadWorkers(f);
+  const held: Array<() => void> = [];
+  let reconnecting = false, releaseFocus: (() => void) | undefined;
+  f.onHistory((command, release) => {
+    if (command.workerId) held.push(release);
+    else if (reconnecting) releaseFocus = release;
+    else release();
+  });
+  try {
+    const d = f.desktop();
+    await until(() => held.length === 2);
+    const focusedId = d.workbench.snapshot.activeId;
+    assert.equal(d.current().historyLoading, false, 'slow background reads do not keep focused history loading');
+    assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    reconnecting = true;
+    f.daemonOnline(); await until(() => !!releaseFocus);
+    // The previous connection's replies arrive after reconnection, while the
+    // fresh focused read is still pending. They must not mark history current.
+    for (const release of held.splice(0)) release();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    const entries = [...(d.workbench as any).entries.values()] as Array<{ loaded: boolean; workspace: { workerId?: string } }>;
+    assert.equal(entries.some(entry => entry.workspace.workerId && entry.loaded), false);
+    assert.equal(held.length, 0, 'background work waits for the fresh focused history');
+    releaseFocus!();
+    await until(() => held.length === 2);
+    assert.equal(d.current().historyLoading, false);
+    f.onHistory((_command, release) => release());
+    for (const release of held.splice(0)) release();
+    await until(() => historyRequests(f).some(command => command.workerId === preloadId(3)));
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.equal(historyRequests(f).filter(command => command.workerId === preloadId(0)).length, 2);
+    assert.equal(d.workbench.snapshot.activeId, focusedId);
+    assert.equal(d.events.some(event => event.type === 'hostError'), false);
+  } finally { await f.close(); }
+});
+
+test('reconnect refreshes previously loaded tabs even when an older refresh finishes late', async () => {
+  const f = await fixture(true); preloadWorkers(f, 1);
+  const held: Array<() => void> = [];
+  try {
+    const d = f.desktop();
+    await until(() => historyRequests(f).some(command => command.workerId === preloadId(0)));
+    await until(() => (d.workbench as any).historyPreloads.size === 0 && !(d.workbench as any).listing);
+    f.onHistory((_command, release) => held.push(release));
+    const refreshing = d.workbench.refresh();
+    await until(() => held.length === 1);
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => !!d.workbench.snapshot.workReady);
+    held.shift()!(); await refreshing;
+    await until(() => held.length === 1);
+    assert.equal(historyRequests(f).filter(command => !command.workerId).length, 3, 'the old refresh cannot satisfy the new connection');
+    held.shift()!();
+    await until(() => held.length === 1);
+    assert.equal(historyRequests(f).filter(command => command.workerId === preloadId(0)).length, 2, 'loaded background tabs also catch up');
+    held.shift()!();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+  } finally { for (const release of held) release(); await f.close(); }
+});
+
+test('a failed history read from the previous connection cannot abort reconnect catch-up', async () => {
+  const f = await fixture(true);
+  const held: Array<(error?: string) => void> = [];
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    await d.workbench.refresh();
+    const historyCount = historyRequests(f).filter(command => !command.workerId).length;
+    f.onHistory((_command, release) => held.push(release));
+    const selecting = d.workbench.call('activate', { workspaceId: d.current().id }).catch(error => error);
+    await until(() => held.length === 1);
+    const listCount = () => f.requests.filter(request => request.kind === 'workspaces' && (request.command as any).action === 'list').length;
+    const before = listCount();
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => listCount() > before);
+    held.shift()!('Old connection lost'); await selecting;
+    await until(() => held.length === 1);
+    held.shift()!(); await d.workbench.refresh();
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().composerNotice, undefined);
+    assert.equal(historyRequests(f).filter(command => !command.workerId).length, historyCount + 2);
+  } finally { for (const release of held) release(); await f.close(); }
+});
+
+test('history preloads skip removed and preparing worktrees before starting the next read', async () => {
+  const f = await fixture(true); preloadWorkers(f);
+  f.workers[3]!.state = 'creating';
+  const held: Array<() => void> = [];
+  f.onHistory((command, release) => command.workerId ? held.push(release) : release());
+  try {
+    const d = f.desktop(); await until(() => held.length === 2);
+    f.archiveRemotely(preloadId(2));
+    await until(() => !d.workbench.snapshot.workspaces.some(w => w.workerId === preloadId(2)));
+    for (const release of held) release();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+    assert.deepEqual(historyRequests(f).filter(c => c.workerId).map(c => c.workerId), [preloadId(0), preloadId(1)]);
+  } finally { await f.close(); }
+});
+
 test('idle history stays quiet and active recovery never disables a loaded composer', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const f = await fixture(true);
@@ -478,7 +776,7 @@ test('composer notices distinguish a lost connection from another device owning 
     assert.equal(d.current().canSend, false);
     assert.equal(d.current().composerNotice, 'Checking computer compatibility…');
     d.setWorkReady(true);
-    assert.equal(d.current().canSend, false, 'reconnecting must refresh saved history before sending');
+    assert.equal(d.current().canSend, true, 'loaded conversations can send while saved history refreshes');
     await until(() => !!d.current().canSend);
     f.daemonOffline();
     await until(() => !d.current().canSend);
@@ -518,6 +816,20 @@ test('navigation separates saved work from the repository catalog, including old
       assert.equal(f.requests.some(r => r.kind === 'code'), false, 'navigation never executes a prompt');
     } finally { await f.close(); }
   }
+});
+
+test('an automatic desktop creates on the first click while another device has attention', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => d.client.presence?.automaticControl === 1);
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().composerNotice, undefined);
+    await d.workbench.call('newTask', { workspaceId: d.current().id });
+    assert.equal(f.requests.filter(r => r.kind === 'workspaces' && (r.command as any).action === 'create').length, 1);
+    assert.equal(d.client.connected, true);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+  } finally { await f.close(); }
 });
 
 test('new worktrees use the paired computer sequence and preserve Main without running a prompt', async () => {
@@ -945,7 +1257,7 @@ test('sends wait for reconnect, then automatically inspect an interrupted run', 
     f.holdHistory(value => { release = value; });
     d.setWorkReady(true);
     await until(() => !!release);
-    await assert.rejects(d.workbench.call('send', input), /reconnect/);
+    assert.equal(d.current().canSend, true, 'the reconnected chat stays usable during catch-up');
     release!(); await until(() => !!d.current().canSend);
     const interrupted = uuidv7();
     f.accept({ id: interrupted, prompt: 'Interrupted elsewhere' });
@@ -1446,8 +1758,15 @@ test('accepted agent handoffs stay selected before the new provider emits a sess
 test('late model preference reads cannot overwrite a newly saved model or agent', async () => {
   const f = await fixture();
   try {
+    let finishInitialPreferences: (() => void) | undefined;
+    f.holdModelPreferences(finish => { finishInitialPreferences = finish; });
     const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
     d.client.takeControl(); await until(() => !!d.current().canSend);
+    await until(() => !!finishInitialPreferences);
+    finishInitialPreferences!();
+    // Loaded history can render before its preferences reply settles. Finish
+    // that refresh so the next one issues the stale read this test must hold.
+    await d.workbench.refresh();
     const workspaceId = d.current().id;
     for (const provider of ['claude', 'codex'] as const) {
       let release: (() => void) | undefined;
@@ -2020,5 +2339,88 @@ test('replies persist their source through sending and history and reject unsupp
     f.append(String(sent.id), { type: 'done', text: 'Explained' });
     await d.workbench.refresh();
     assert.deepEqual(d.current().messages.find(message => message.text === input.text)?.replyTo, result.source);
+  } finally { await f.close(); }
+});
+
+
+test('Stop gives immediate feedback, retries lost delivery and shares repeated clicks until confirmation', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    let attempts = 0;
+    f.onCancel(id => { if (++attempts === 2) f.append(id, { type: 'cancelled' }); });
+    const stop = d.workbench.call('stop', { workspaceId: d.current().id });
+    assert.equal(d.current().stopping, true);
+    assert.equal(d.current().composerNotice, 'Stopping…');
+    assert.equal(d.current().hasActiveTurn, true, 'must not claim stopped before confirmation');
+    const again = d.workbench.call('stop', { workspaceId: d.current().id });
+    await Promise.all([stop, again]);
+    assert.equal(attempts, 2, 'one initial send and one automatic retry');
+    const cancels = f.requests.filter(r => r.kind === 'cancel');
+    assert.equal(cancels[0]!.id, cancels[1]!.id);
+    assert.equal(cancels[0]!.targetId, cancels[1]!.targetId);
+    assert.equal(d.current().stopping, false);
+    assert.equal(d.current().hasActiveTurn, false);
+  } finally { await f.close(); }
+});
+
+for (const outcome of ['done', 'offline', 'computer'] as const) test(`pending Stop settles on ${outcome} without claiming a different result`, async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    f.onCancel(() => {});
+    const stop = d.workbench.call('stop', { workspaceId: d.current().id });
+    const settled = outcome === 'done' ? stop : assert.rejects(stop, /confirmed|changed/);
+    await until(() => f.requests.some(r => r.kind === 'cancel'));
+    const target = String(f.requests.find(r => r.kind === 'cancel')!.targetId);
+    if (outcome === 'done') f.append(target, { type: 'done', text: 'Finished before Stop' });
+    else if (outcome === 'offline') f.daemonOffline();
+    else f.switchComputer();
+    await settled;
+    assert.equal(d.current()?.stopping ?? false, false);
+    if (outcome === 'done') assert.equal(d.current().messages.at(-1)?.text, 'Finished before Stop');
+  } finally { await f.close(); }
+});
+
+test('queue pause is acknowledged, survives history reload and rejects conflicting actions', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Next work' });
+    await until(() => d.current().queue.length === 1);
+    const queuedId = d.current().queue[0].id;
+    assert.equal(d.current().queueManuallyPaused, false);
+    let finish!: (accepted: boolean, message?: string) => void;
+    f.holdQueueControl(release => { finish = release; });
+    const pausing = d.workbench.call('setQueuePaused', { workspaceId, paused: true });
+    await until(() => !!finish);
+    assert.equal(d.current().queueManuallyPaused, false);
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /action to finish/);
+    await assert.rejects(d.workbench.call('dropQueued', { workspaceId, promptId: queuedId }), /action to finish/);
+    finish(true); await pausing;
+    assert.equal(d.current().queueManuallyPaused, true);
+    assert.equal(d.current().queuePaused, true);
+    assert.equal(d.current().hasActiveTurn, true, 'pause leaves the current turn running');
+    assert.equal(d.current().queue[0].id, queuedId);
+    const observer = f.desktop(); await until(() => !!observer.current() && !observer.current().historyLoading);
+    assert.equal(observer.current().queueManuallyPaused, true, 'fresh clients get the durable state');
+    assert.equal(observer.current().canPauseQueue, false);
+    await assert.rejects(observer.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Use on this device|control/i);
+    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId: queuedId }), /Resume the queue/);
+    f.holdQueueControl(release => release(false, 'Try again'));
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Try again/);
+    assert.equal(d.current().queueManuallyPaused, true);
+    await d.workbench.call('setQueuePaused', { workspaceId, paused: false });
+    assert.equal(d.current().queuePaused, false);
+    f.setQueuePauseAvailable(false);
+    await until(() => !d.current().canPauseQueue);
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /Update Lucidity/);
   } finally { await f.close(); }
 });

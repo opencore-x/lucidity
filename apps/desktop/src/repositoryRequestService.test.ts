@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { RepositoryRequestService } from './repositoryRequestService.js';
+
+const id = '01900000-0000-7000-8000-0000000000a1';
+test('request actions are strict, authenticated, and limited to the repository inbox API', async () => {
+  const calls: { path: string; body: unknown }[] = [];
+  const service = new RepositoryRequestService({ apiUrl: 'https://api.example.test', session: () => ({ accountId: 'owner', credential: 'secret' }),
+    fetch: async (url, options) => {
+      assert.equal(options?.redirect, 'error');
+      assert.equal((options?.headers as Record<string, string>).Authorization, 'Bearer secret');
+      calls.push({ path: String(url), body: options?.body ? JSON.parse(String(options.body)) : undefined });
+      return new Response(null, { status: 204 });
+    } });
+  const prompt = '  Keep this exact prompt\n';
+  await service.act({ action: 'send', input: { id, destinationId: id, prompt } });
+  assert.deepEqual(calls, [{ path: 'https://api.example.test/api/agent-requests', body: { id, destinationId: id, prompt } }]);
+  await assert.rejects(service.act({ action: 'send', input: { id, destinationId: id, prompt, senderId: id } }));
+  await assert.rejects(service.act({ action: 'close', id: '../../devices' }));
+  await assert.rejects(service.act({ action: 'approve', id, input: { digest: 'a'.repeat(64), target: { mode: 'worktree', expectedBranch: 'dev', conversationRevision: '0' } } }));
+  assert.equal(calls.length, 1);
+});
+
+test('inbox responses are discarded when authentication changes while reading the body', async () => {
+  let session: { accountId: string; credential: string } | undefined = { accountId: 'owner', credential: 'secret' };
+  const service = new RepositoryRequestService({ apiUrl: 'https://api.example.test', session: () => session, fetch: async () => {
+    const response = Response.json({ requests: [], destinations: [], projects: [] });
+    const read = response.json.bind(response);
+    response.json = async () => { session = undefined; return read(); };
+    return response;
+  } });
+  await assert.rejects(service.inbox(), /account changed/);
+  await assert.rejects(service.inbox(), /Sign in/);
+});

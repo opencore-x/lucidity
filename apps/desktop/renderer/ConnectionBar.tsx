@@ -21,6 +21,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   const previousControl = useRef<{ identity: string; readOnly: boolean } | undefined>(undefined);
   const identity = `${view.account?.id ?? ''}:${view.presence?.computer?.id ?? ''}:${view.device?.id ?? ''}`;
   useEffect(() => {
+    if (view.presence?.automaticControl) { previousControl.current = undefined; setMoved(false); return; }
     if (view.auth !== 'signed-in') { previousControl.current = undefined; setMoved(false); return; }
     if (!view.connected || !view.presence?.daemonConnected || view.presence.readOnly === undefined) { setMoved(false); return; }
     const before = previousControl.current;
@@ -30,7 +31,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
     setMoved(true);
     const timer = setTimeout(() => setMoved(false), 3000);
     return () => clearTimeout(timer);
-  }, [identity, view.auth, view.connected, view.presence?.daemonConnected, view.presence?.readOnly]);
+  }, [identity, view.auth, view.connected, view.presence?.daemonConnected, view.presence?.readOnly, view.presence?.automaticControl]);
   useEffect(() => {
     let active = true;
     const unsubscribe = api.subscribe((event) => { if (active && event.type === 'connection') setView(event.connection); });
@@ -46,12 +47,15 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   const localHost = !!view.localComputerId && view.localComputerId === view.presence?.computer?.id;
   const computer = (localHost ? view.device?.name : undefined) ?? view.presence?.computer?.name ?? view.presence?.machine ?? 'Paired computer';
   const controller = view.presence?.devices?.find(device => device.id === view.presence?.controllerId);
-  const remoteControl = view.connected && !!view.presence?.readOnly;
+  const remoteControl = view.connected && (view.presence?.automaticControl
+    ? !!view.presence.controllerId && view.presence.controllerId !== view.presence.deviceId : !!view.presence?.readOnly);
   const ControllerIcon = controller?.kind === 'phone' ? Smartphone : controller?.kind === 'tablet' ? Tablet : Monitor;
   const title = view.auth === 'signed-out' ? 'Continue your work on any device'
     : view.auth === 'waiting' ? 'Approve sign-in in your browser'
       : !view.connected ? 'Connecting to your computer…'
-        : view.presence?.daemonConnected ? `${computer} · ${view.presence.readOnly ? controller ? `Controlled from ${controller.name}` : 'Viewing' : 'In control here'}`
+        : view.presence?.daemonConnected ? `${computer} · ${view.presence.automaticControl
+          ? remoteControl && controller ? `Active on ${controller.name}` : 'Connected'
+          : view.presence.readOnly ? controller ? `Controlled from ${controller.name}` : 'Viewing' : 'In control here'}`
           : view.presence?.computer === null ? 'No computer paired' : `${computer} is offline`;
   const message = error || view.message;
   const controls = <div className="connection-bar" role="region" aria-label="Computer connection">
@@ -108,11 +112,11 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   return <Popover label="Connected computer" className={`computer-badge${attention ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
     trigger={<><span className="computer-badge-icon"><Monitor size={15} aria-hidden="true" /></span><span className="computer-badge-name">{moved ? 'Control moved here' : computer}</span>
       {remoteControl && <span className="computer-controller"><ControllerIcon size={13} aria-hidden="true" /><span>{controller?.name ?? 'Another device'}</span></span>}
-      <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `Controlled from ${controller?.name ?? 'another device'}` : ''}</span></>}>
+      <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `${view.presence?.automaticControl ? 'Active on' : 'Controlled from'} ${controller?.name ?? 'another device'}` : ''}</span></>}>
     <div className="computer-devices" aria-label={title} ref={deviceMenu}>
       <div className="coding-computer-card"><Monitor size={18} aria-hidden="true" /><div>
         <div className="device-title"><strong>{hostDevice ? view.device?.name ?? hostDevice.name : computer}</strong>
-          {hostDevice && <span>{view.connected && ownId === view.presence?.controllerId ? 'This device · In control' : 'This device'}</span>}
+          {hostDevice && <span>{view.connected && ownId === view.presence?.controllerId ? `This device · ${view.presence?.automaticControl ? 'Active' : 'In control'}` : 'This device'}</span>}
           <span className={`device-connection${view.connected && view.presence?.daemonConnected ? ' connected' : ''}`}>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span>
           {hostDevice && <button className="icon-button device-edit" aria-label="Rename this device" onClick={editName}><Pencil size={13} /></button>}</div>
         <span className="computer-description">Runs your agents and holds your repositories.</span>
@@ -123,7 +127,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
         const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
         const own = device.id === ownId;
         return <li key={device.id}><Icon size={16} aria-hidden="true" /><div><strong>{own ? view.device?.name ?? device.name : device.name}</strong>
-          <span>{[own && 'This device', view.connected && device.id === view.presence?.controllerId && 'In control', (!view.connected || !device.connected) && 'Offline'].filter(Boolean).join(' · ') || 'Connected'}</span></div>
+          <span>{[own && 'This device', view.connected && device.id === view.presence?.controllerId && (view.presence?.automaticControl ? 'Active' : 'In control'), (!view.connected || !device.connected) && 'Offline'].filter(Boolean).join(' · ') || 'Connected'}</span></div>
           {own && <button className="icon-button device-edit" aria-label="Rename this device" onClick={() => { setName(view.device?.name ?? device.name); setEditingName(true); }}><Pencil size={13} /></button>}
         </li>;
       })}</ul>}

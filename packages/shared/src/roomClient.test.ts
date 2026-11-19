@@ -15,6 +15,30 @@ class Socket implements ClientSocket {
   close() { this.readyState = 3; }
 }
 
+test('automatic attention keeps reads, live turns and outstanding requests on the same socket', async t => {
+  const socket = new Socket(); let connections = 0;
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'mac', automaticControl: true,
+    socket: url => { connections++; assert.equal(new URL(url).searchParams.get('control'), 'automatic'); return socket; }, requestId: () => id });
+  t.after(() => client.close());
+  client.activity('background'); client.start(); socket.onopen?.({});
+  const presence = { type: 'presence', daemonConnected: true, readOnly: false, automaticControl: 1,
+    controlRevision: 2, deviceId: 'mac', controllerId: 'phone',
+    computer: { id: 'computer', name: 'Mac', pairedAt: '2026-11-19T00:00:00.000Z', lastSeenAt: '2026-11-19T00:00:00.000Z' } };
+  socket.onmessage?.({ data: JSON.stringify(presence) });
+  assert.deepEqual(JSON.parse(socket.sent.at(-1)!), { type: 'client_activity', state: 'background' });
+  const pending = client.request({ id, kind: 'repos' });
+  assert.equal(JSON.parse(socket.sent.at(-1)!).kind, 'repos');
+  client.activity('input'); client.takeControl();
+  socket.onmessage?.({ data: JSON.stringify({ ...presence, controllerId: 'mac', controlRevision: 3 }) });
+  socket.onmessage?.({ data: JSON.stringify({ kind: 'repos', requestId: id, repos: [] }) });
+  assert.equal((await pending).kind, 'repos');
+  client.send({ id, kind: 'code', repoId: 'repo', prompt: 'Go' });
+  const command = JSON.parse(socket.sent.at(-1)!);
+  assert.equal(command.type, 'client_command'); assert.equal(command.computerId, 'computer');
+  assert.equal(command.revision, 3); assert.equal(command.request.prompt, 'Go');
+  assert.equal(connections, 1); assert.equal(socket.readyState, 1);
+});
+
 test('device names travel with stable identity and renaming keeps the socket open', t => {
   const socket = new Socket();
   let handshake = '';

@@ -196,6 +196,20 @@ export class DesktopAuth {
     });
   }
 
+  /** Only called after an authenticated API response confirms this exact key was revoked. */
+  forgetRevoked(credential: string): Promise<void> {
+    return this.exclusive(async () => {
+      if (this.saved?.key !== credential) return;
+      ++this.generation;
+      clearTimeout(this.timer);
+      await this.writing.catch(() => {});
+      await rm(this.file, { force: true });
+      this.saved = undefined;
+      this.error = 'This device was removed. Sign in again.';
+      this.publish();
+    });
+  }
+
   close(): void { ++this.generation; clearTimeout(this.timer); }
 
   private get fetch(): typeof fetch { return this.options.fetch ?? fetch; }

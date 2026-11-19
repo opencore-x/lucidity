@@ -141,7 +141,7 @@ function NavRow({
 }
 
 export default function ProfileScreen() {
-  const { handle: rawHandle } = useLocalSearchParams<{ handle: string }>();
+  const { handle: rawHandle, userId } = useLocalSearchParams<{ handle: string; userId?: string }>();
   const { colorScheme: scheme } = useColorScheme();
   const router = useRouter();
 
@@ -150,7 +150,7 @@ export default function ProfileScreen() {
   const handle = normalizeHandle(rawHandle ?? '');
 
   const me = useMe();
-  const lookup = useHandleLookup(handle || null);
+  const lookup = useHandleLookup(handle || null, userId);
   const accepted = useConnections();
   const pending = usePendingRequests();
   const outgoing = useOutgoingRequests();
@@ -296,7 +296,7 @@ export default function ProfileScreen() {
                     padding({ vertical: 56, horizontal: 24 }),
                     multilineTextAlignment('center'),
                   ]}>
-                  {`No one is using @${handle}`}
+                  {lookup.error ? lookup.error.message : `No one is using @${handle}`}
                 </UIText>
               ) : (
                 <>

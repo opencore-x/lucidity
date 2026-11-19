@@ -2,6 +2,14 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Clear account settings when authentication changes
+
+The 17 November Devices settings review found that a list loaded into component state could remain visible after sign-out. Clear the list, open rename/removal dialogs and pending state when the account changes; ignore late responses from the previous account or an unmounted screen. The [desktop device check](../apps/desktop/scripts/devices-check.mjs) now signs out after loading the real settings component and verifies that its old device rows disappear. Mobile uses the existing account-keyed provider to replace the query cache and consumer tree. The browser check does not establish native mobile acceptance.
+
+## Clamp the message body separately from its identity
+
+The 17 November repository-request review found that a two-line queue clamp also clipped the avatar and sender row. Keep identity above the clamped prompt, and suppress an internal pasted-text preview when the approved message already supplies the complete text. The [request browser check](../apps/desktop/scripts/repository-requests-check.mjs) measures the two-line body below its identity and checks that approved prompts cannot be edited. Mobile layout previews must load the app fonts and clearly identify any native-control stand-ins; they do not establish native touch, keyboard or accessibility acceptance.
+
 ## Match parsed Markdown blocks to native renderers
 
 The 11 November mobile report showed an entire table missing between two visible
@@ -23,6 +31,8 @@ The 8 November desktop review caught “Workspaces” and “New task” where m
 
 The 8 November [Conductor comparison](design-references/conductor.md) found that Lucidity's paired computer could load conversations but did not advertise the new editor/Git/terminal capability. Files stayed blank and Changes claimed the tree was clean; only Terminal explained that the computer needed an update. The earlier fixture supplied every capability and missed this state. Treat unknown Git status separately from a clean result, show the missing capability beside its tools, and test a connected older host alongside a fully capable fixture. The subsequent desktop simplification fixes the display and clears stale file state when capabilities change. Its fixture checks the unavailable state and recovery; that does not replace or authorize updating the paired daemon.
 
+The 15 November desktop flicker affected Files, Changes, modals and the composer together. One daemon was repeatedly replacing its own relay connection: a retired socket's late close or error scheduled another dial over a healthy replacement. Check process uptime, relay close reasons and socket ownership before treating this as a rendering defect or a second daemon. Reconnect tests must deliver late events after the replacement opens and verify that only one relay socket remains.
+
 ## Check the actual first request when sharing navigation
 
 The desktop simplification review found that mobile fetches Main's first history page before calling the shared pagination helper. Adding navigation metadata only inside the helper missed the real opening request. Put the explicit open marker on the caller's first request, keep pagination/background reads separate, and verify the initial-page and already-fetched-page paths. A navigation operation must not start inference, create a checkout or replay a prompt. Also cover empty initial desktop snapshots, which can arrive before the host's catalog and must not prevent restoring the last selection.
@@ -38,6 +48,19 @@ For rotation checks, capture `XCUIScreen.main.screenshot()`. In this review, `ap
 The 30 October phone report showed earlier progress duplicated below a mid-run instruction until the real reply arrived. The transcript correctly split the text, but the continuation retained its bubble identity and animation state. The reveal loop only advanced when the new target was longer, leaving the old text visible while streaming. The shared `useRevealedText` hook now hides an invalid prefix during render and restarts from the new content on the next frame. Its regression uses the production steering split, fails with the old hook, and covers empty, shorter and equal-length replacements plus interrupted and saved replies. Both platform renderers use the hook; this check does not establish native or physical-device acceptance.
 
 ## Stop isolated previews after native checks
+
+The 15 November Android Code keyboard run reached Send but threw because its
+synthetic room client lacked the production composer's `snapshot().yielded`
+check. Keep preview service contracts current, including stable client identity.
+After tapping Send, require the transcript message outside the editor and the
+draft's removal in the same accessibility snapshot; finding the draft text alone
+can pass before submission. Preserve the failing accessibility tree for diagnosis.
+
+The next Android diagnostic stopped before Send: its saved editor contained
+`MMain first short` after word-at-a-time ADB injection requested `Main first short`.
+Wait for the keyboard transition and pace individual native key events in this
+fixture. Keep the exact draft assertion before dismissal and submission; do not
+repair the field or relax the assertion to make an input failure pass.
 
 An idle iOS recall preview accumulated enough Metro connections to exhaust the host's ephemeral TCP ports. Unrelated MCP stdio tests then failed with `EADDRNOTAVAIL` even though their authentication and routing were correct. Terminating the test app let the transport suite pass. Check the failing socket's cause and local `TIME_WAIT` destinations before changing production networking, and stop isolated preview apps after collecting evidence.
 
@@ -74,6 +97,8 @@ as evidence of a new disconnect.
 ## Make the next decision easy to find
 
 I initially put the original prompt, response, tool evidence and workspace details ahead of the instruction field. A long interrupted run pushed the useful action far down the screen. The corrected review opens with what happened and what needs checking, groups supporting evidence into expandable rows, then offers one new instruction. Keep blocking errors and the reason an action needs care visible outside collapsed details. Put a failed save beside the field or action that failed; leave connection and loading errors with the screen's availability state.
+
+The 19 November repository-request review found a successful inbox poll clearing a failed approval message. Keep read and mutation errors separate: background refresh must preserve the failed action, draft and selected worktree until retry or deliberate navigation. Check failure, refresh and retry in sequence, including that retry keeps the same prompt and submission ID. Desktop browser checks cover that sequence; phone/tablet browser previews do not establish native acceptance.
 
 I also placed saved workflow steps above the overall result on iOS and rendered internal status strings directly. Show the outcome and summary first, then explain the steps. Labels such as “Completed” and “Needs checking” communicate more than a raw enum. Use a symbol and text alongside status color, and keep attempts and possible additional usage secondary. An uncertain action must stay visibly uncertain after a continuation is accepted. See [the review screen](../apps/mobile/components/code/run-review-screen.tsx) and [workflow status labels](../apps/mobile/components/automations/workflowProgressShared.ts).
 

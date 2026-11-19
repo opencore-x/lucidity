@@ -905,7 +905,11 @@ export class WorkspaceRegistry {
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...(request.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
-        ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message } } : {}),
+        ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message,
+          ...(request.agentMessage.dispatch?.owner ? { owner: request.agentMessage.dispatch.owner } : {}) } } : {}),
+      ...(request.kind === 'code' && request.teamRequest ? { agentHandoff: { kind: 'team-request' as const,
+        sender: request.teamRequest.sender.name, message: request.teamRequest.prompt, owner: request.teamRequest.sender,
+        approvedBy: request.teamRequest.recipient } } : {}),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
       ...imageMetadata(request.kind === 'code' ? request : undefined),
       ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
@@ -924,8 +928,8 @@ export class WorkspaceRegistry {
       frames: state.frames, terminated: state.terminated }));
   }
 
-  private messageImages(command: WorkspaceCommand): HarnessImage[] {
-    if (!command.repoId || !command.requestId) throw new Error('Select a message image.');
+  private messageRequest(command: WorkspaceCommand) {
+    if (!command.repoId || !command.requestId) throw new Error('Select a message attachment.');
     this.repo(command.repoId);
     const request = this.store.command(command.requestId);
     if (request?.kind !== 'code' || request.repoId !== command.repoId || request.workerId !== command.workerId ||
@@ -937,6 +941,11 @@ export class WorkspaceRegistry {
       const saved = this.store.get<SavedCheckout>('checkout-conversations', conversationKey(request));
       if (saved?.clearedThrough && request.id <= saved.clearedThrough) throw new Error('This message was cleared.');
     }
+    return request;
+  }
+
+  private messageImages(command: WorkspaceCommand): HarnessImage[] {
+    const request = this.messageRequest(command);
     let images = request.images;
     if (command.steeringId) {
       const id = command.steeringId;
@@ -958,6 +967,18 @@ export class WorkspaceRegistry {
     return { workers: [], messageImage: `data:${image.mediaType};base64,${image.dataBase64}` };
   }
 
+  private pastedText(command: WorkspaceCommand): WorkspaceSnapshot {
+    const request = this.messageRequest(command);
+    const file = command.fileIndex === undefined ? undefined : request.files?.[command.fileIndex];
+    if (command.steeringId || !file || file.mediaType !== 'text/plain' ||
+        !/^Pasted text \(\d+ characters\)\.txt$/.test(file.name)) throw new Error('This pasted text is unavailable.');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(file.dataBase64, 'base64'));
+    const start = command.textOffset ?? 0;
+    const end = Math.min(text.length, start + (command.textLimit ?? 2000));
+    if (start > text.length) throw new Error('This text offset is unavailable.');
+    return { workers: [], pastedText: { text: text.slice(start, end), ...(end < text.length ? { nextOffset: end } : {}) } };
+  }
+
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
     if (command.action === 'delivery-status') {
       if (!command.repoId || !command.requestId) throw new Error('Select a conversation and message.');
@@ -970,6 +991,7 @@ export class WorkspaceRegistry {
       return { workers: [], delivery: { requestId: command.requestId, state, revision: workspace.revision,
         ...(saved ? { requestDigest: createHash('sha256').update(JSON.stringify(CodeRequestSchema.parse(saved))).digest('hex') } : {}) } };
     }
+    if (command.action === 'pasted-text') return this.pastedText(command);
     if (command.action === 'message-image') return this.messageImage(command);
     if (command.action === 'message-source') return this.messageSource(command);
     if (command.action === 'overview-source') return this.overviewSource(command);

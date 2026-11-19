@@ -5,7 +5,7 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 export class StreamingText {
   text: string;
   visible: string;
-  private updatedAt = 0;
+  private pendingSince = 0;
   private budget = 0;
 
   constructor(text: string) { this.text = this.visible = text; }
@@ -15,9 +15,8 @@ export class StreamingText {
     if (!text.startsWith(this.text)) {
       this.visible = text;
       this.budget = 0;
-    }
+    } else if (this.visible === this.text) this.pendingSince = now;
     this.text = text;
-    this.updatedAt = now;
   }
 
   flush() { this.budget = 0; return this.visible = this.text; }
@@ -25,15 +24,16 @@ export class StreamingText {
   advance(now: number, elapsed: number) {
     const pending = this.text.slice(this.visible.length);
     if (!pending) { this.budget = 0; return this.visible; }
-    // Bound latency even for a large burst or a trailing word without whitespace.
-    if (now - this.updatedAt >= 240) return this.flush();
-    this.budget += Math.max(80, pending.length / 0.14) * Math.min(elapsed, 64) / 1000;
+    // New chunks must not keep postponing text already waiting to be shown.
+    // Keep a short reveal, with a deadline measured from pending text, not arrival.
+    if (now - this.pendingSince >= 80) return this.flush();
+    this.budget += Math.max(160, pending.length / 0.05) * Math.min(elapsed, 64) / 1000;
     const limit = Math.floor(this.budget);
     let end = 0;
     for (const part of words.segment(pending)) {
       const boundary = part.index + part.segment.length;
       if (boundary > limit) break;
-      if (boundary === pending.length && part.isWordLike && now - this.updatedAt < 120) break;
+      if (boundary === pending.length && part.isWordLike && now - this.pendingSince < 40) break;
       end = boundary;
     }
     // Long URLs/code identifiers still advance, without splitting emoji or accents.

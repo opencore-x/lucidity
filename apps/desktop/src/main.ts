@@ -19,6 +19,8 @@ import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
+import { PeopleService } from './peopleService.js';
+import { RepositoryRequestService } from './repositoryRequestService.js';
 import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
 import { applyWindowAppearance } from './appearance.js';
@@ -54,6 +56,8 @@ let window: BrowserWindow | undefined;
 let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
 let tasks: TaskService;
+let people: PeopleService;
+let repositoryRequests: RepositoryRequestService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
 let quitting = false;
@@ -105,6 +109,7 @@ const rendererMethods = new Set([
   'read',
   'imagePreview',
   'messageImage',
+  'pastedText',
   'save',
   'changes',
   'diff',
@@ -113,6 +118,7 @@ const rendererMethods = new Set([
   'steer',
   'stop',
   'approve',
+  'setQueuePaused',
   'dropQueued',
   'editQueued',
   'steerQueued',
@@ -265,11 +271,24 @@ app.whenReady().then(async () => {
       if (method === 'signIn') return connection.signIn();
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
+      if (method === 'deviceActivity') {
+        const state = (input as { state?: string })?.state;
+        if (state === 'input' || state === 'foreground' || state === 'background') connection.activity(state);
+        return;
+      }
+      if (method === 'listDevices') return connection.listDevices();
+      if (method === 'renameAccountDevice') { const value = input as { id: string; name: string }; await connection.devices.rename(value.id, value.name); await connection.listDevices(); return; }
+      if (method === 'removeAccountDevice') { await connection.devices.remove((input as { id: string }).id); return; }
+      if (method === 'reviewDevices') { await connection.devices.reviewed((input as { through: string }).through); await connection.listDevices(); return; }
       if (method === 'renameDevice') return connection.renameDevice((input as { name: string })?.name);
       if (method === 'chooseRepository') return openRepository();
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
+      if (method === 'personProfile') return people.profile(input);
+      if (method === 'repositoryInbox') return repositoryRequests.inbox();
+      if (method === 'repositoryPendingCount') return repositoryRequests.pendingCount();
+      if (method === 'repositoryRequestAction') return repositoryRequests.act(input);
       if (typeof method === 'string' && noteMethods.has(method)) return notes.call(method, input);
       if (typeof method === 'string' && computerSettingsMethods.has(method)) {
         const result = await computerSettings.call(method, input);
@@ -318,6 +337,20 @@ app.whenReady().then(async () => {
       },
     });
     await connection.start();
+    repositoryRequests = new RepositoryRequestService({
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      session: () => {
+        const accountId = connection.view.account?.id, credential = connection.auth.credential;
+        return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
+      },
+    });
+    people = new PeopleService({
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      session: () => {
+        const accountId = connection.view.account?.id, credential = connection.auth.credential;
+        return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
+      },
+    });
     notes = new NotesService({
       directory: app.getPath('userData'), account: () => connection.view.auth === 'signed-in' ? connection.view.account?.id : undefined,
       chooseDirectory: async () => (await dialog.showOpenDialog(window!, { title: 'Open your Lucidity Notes vault', properties: ['openDirectory'] })).filePaths[0],

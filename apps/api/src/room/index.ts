@@ -1,3 +1,4 @@
+import { deviceEpoch, trackDevice } from './deviceSockets.js';
 import { codingActivityRelay } from '../liveActivities/service.js';
 import { CodingProgressAlerts } from './codingProgressAlerts.js';
 import type { Context } from 'hono';
@@ -7,6 +8,8 @@ import { RoomRegistry, type Role, type RoomStats } from './registry.js';
 import { observerMaySend } from './observerRequests.js';
 import {
   ComputerHelloSchema,
+  DeviceActivitySchema,
+  HarnessRequestSchema,
   ControlDeviceProfileSchema,
   CodingActivitySnapshotSchema,
   DaemonUpdateProbeSchema,
@@ -23,7 +26,7 @@ import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConne
  * shared `getCurrentUser` (daemon `luc_` key or phone Clerk JWT); tests inject a
  * stub so the real WS wiring can be exercised without a DB/Clerk.
  */
-export type RoomAuthenticator = (c: Context) => Promise<{ id: string } | null>;
+export type RoomAuthenticator = (c: Context) => Promise<{ id: string; principal?: string } | null>;
 
 const defaultAuthenticate: RoomAuthenticator = async (c) => {
   // Lazy-imported so this module (and tests that stub auth) stay importable
@@ -31,7 +34,17 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
   const { getCurrentUser } = await import('../lib/auth.js');
   try {
     const user = await getCurrentUser(c);
-    return { id: user.id };
+    const { devicePrincipal } = await import('../lib/devicePrincipal.js');
+    const auth = devicePrincipal(c);
+    if (auth) {
+      const { registerDevice } = await import('../lib/accountDevices.js');
+      const role = c.req.query('role') === 'daemon' ? 'computer' : 'access';
+      const profile = ControlDeviceProfileSchema.safeParse({ name: c.req.query('deviceName'), kind: c.req.query('deviceKind') });
+      const installationId = c.req.query('device');
+      if (installationId && installationId.length <= 128 && (profile.success || role === 'computer'))
+        await registerDevice(user.id, auth, { installationId, ...(profile.success ? profile.data : { name: c.req.query('machine')?.slice(0,120) || 'Computer', kind: 'desktop' as const }), appVersion: c.req.query('release')?.slice(0,120) }, role);
+    }
+    return { id: user.id, principal: auth?.principal };
   } catch {
     return null;
   }
@@ -49,6 +62,12 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
  */
 
 const registry = new RoomRegistry();
+let refreshPresence: ((userId: string) => Promise<void>) | undefined;
+export const refreshDevicePresence = async (userId: string) => { await refreshPresence?.(userId); };
+export const accountControlState = (userId: string) => {
+  const phone = registry.phones(userId)[0];
+  return phone ? registry.controlPresence(userId, phone).controllerId : null;
+};
 const codingAlerts = new CodingProgressAlerts(async (alert) => {
   const { sendCodingProgressPush } = await import('../lib/codingProgressPush.js');
   await sendCodingProgressPush(alert);
@@ -168,6 +187,29 @@ export function createRoomHandler(
     } catch {
       /* unknown, never "unpaired" */
     }
+    let savedDevices: Array<{ id: string; name: string; kind: string; connected: boolean }> | undefined;
+    if (authenticate === defaultAuthenticate) {
+      try {
+        const { db } = await import('../lib/db.js');
+        const { accountDevices, eq } = await import('@lucidity/db');
+        const { deviceConnected } = await import('./deviceSockets.js');
+        const rows = await db.select().from(accountDevices).where(eq(accountDevices.userId, userId));
+        const active = rows.filter(row => !row.revokedAt).sort((a, b) => a.lastSeenAt.getTime() - b.lastSeenAt.getTime());
+        const hosts = active.filter(row => row.role === 'computer' && row.installationId === computer?.id);
+        const host = hosts.find(row => deviceConnected(row.principal)) ?? hosts.at(-1);
+        if (host && computer) computer = { ...computer, name: host.name };
+        else if (computer && rows.some(row => row.role === 'computer' && row.installationId === computer?.id && row.revokedAt)) computer = null;
+        // Several sign-ins can share an installation. Prefer the connected sign-in,
+        // then the most recently seen one, instead of depending on database row order.
+        const access = new Map<string, { id: string; name: string; kind: string; connected: boolean }>();
+        for (const row of active.filter(row => row.role === 'access')) {
+          const connected = deviceConnected(row.principal);
+          if (!access.get(row.installationId)?.connected || connected)
+            access.set(row.installationId, { id: row.installationId, name: row.name, kind: row.kind, connected });
+        }
+        savedDevices = [...access.values()];
+      } catch { /* Preserve live presence when the saved roster cannot be read. */ }
+    }
     const phones = registry.phones(userId);
     if (!phones.length) return;
     const { daemonConnected, machine } = registry.presence(userId);
@@ -178,8 +220,9 @@ export function createRoomHandler(
             type: 'presence',
             daemonConnected,
             machine,
-            readOnly: registry.isObserver(userId, phone),
+            readOnly: registry.readOnly(userId, phone),
             ...registry.controlPresence(userId, phone),
+            ...(savedDevices ? { devices: [...new Map([...registry.controlPresence(userId, phone).devices, ...savedDevices].map(device => [device.id, device])).values()].slice(0, 32) } : {}),
             computer,
             runtime: daemonConnected ? (runtimes.get(userId) ?? null) : null,
           }),
@@ -189,7 +232,9 @@ export function createRoomHandler(
       }
     }
   };
+  if (authenticate === defaultAuthenticate) refreshPresence = pushPresence;
   return upgradeWebSocket(async (c) => {
+    const deviceGeneration = deviceEpoch();
     const epoch = credentialEpoch();
     const deletionEpoch = accountEpoch;
     const user = await authenticate(c);
@@ -206,6 +251,7 @@ export function createRoomHandler(
     const takeover = c.req.query('takeover') === '1';
     const observeOnly = c.req.query('observe') === '1';
     const explicitControl = c.req.query('control') === 'explicit';
+    const automaticControl = c.req.query('control') === 'automatic';
 
     // Captured so a late close from a superseded connection can't evict the live one.
     let joined: WSContext<NodeWebSocket> | null = null;
@@ -230,6 +276,12 @@ export function createRoomHandler(
         .then(async () => {
           if (registry.peer(userId, 'daemon') !== joined) return;
           await computers.observe(userId, current.id, current.name);
+          if (authenticate === defaultAuthenticate) {
+            const { devicePrincipal } = await import('../lib/devicePrincipal.js');
+            const { registerDevice } = await import('../lib/accountDevices.js');
+            const auth = devicePrincipal(c);
+            if (auth) await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: runtimes.get(userId)?.appVersion }, 'computer');
+          }
           await pushPresence(userId);
         })
         .catch(() => {
@@ -239,7 +291,7 @@ export function createRoomHandler(
 
     return {
       onOpen(_evt, ws) {
-        if (deletionEpoch !== accountEpoch) {
+        if (deviceGeneration !== deviceEpoch() || deletionEpoch !== accountEpoch) {
           ws.close(4401, 'Please reconnect');
           return;
         }
@@ -271,10 +323,12 @@ export function createRoomHandler(
             takeover,
             observe: observeOnly,
             explicitControl,
+            automaticControl,
             profile: profile.success ? profile.data : undefined,
           })
         )
           return;
+        trackDevice(user?.principal, ws.raw);
         joined = ws;
         trackForHeartbeat(ws.raw);
         if (role === 'daemon') {
@@ -291,7 +345,7 @@ export function createRoomHandler(
             JSON.stringify({
               type: 'presence',
               ...registry.presence(userId),
-              readOnly: registry.isObserver(userId, ws),
+              readOnly: registry.readOnly(userId, ws),
               ...registry.controlPresence(userId, ws),
             }),
           );
@@ -312,7 +366,41 @@ export function createRoomHandler(
           return;
         const raw = ws.raw as Aliveable | undefined;
         if (raw) raw.isAlive = true;
-        const data = evt.data as string | ArrayBuffer | Uint8Array;
+        let data = evt.data as string | ArrayBuffer | Uint8Array;
+        let automaticCommand = false;
+        if (role === 'phone' && registry.automaticControl(ws)) {
+          try {
+            const envelope = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
+            if (envelope?.type === 'client_activity') {
+              const activity = DeviceActivitySchema.safeParse(envelope);
+              if (activity.success && registry.activity(userId, ws, activity.data.state)) void pushPresence(userId);
+              return;
+            }
+            if (envelope?.type === 'client_command') {
+              const request = HarnessRequestSchema.safeParse(envelope.request);
+              if (!request.success) {
+                if (typeof envelope.request?.id === 'string') ws.send(JSON.stringify({ type: 'error', requestId: envelope.request.id,
+                  code: 'invalid_request', retryable: false, message: 'This action is not supported by the connected relay.' }));
+                return;
+              }
+              const reject = (message: string) => ws.send(JSON.stringify({ type: 'error', requestId: request.data.id,
+                code: 'interaction_changed', retryable: false, message }));
+              if (!registry.peer(userId, 'daemon') || envelope.computerId !== runtimeComputers.get(userId)) {
+                reject('The connected computer changed or is offline. Your action was not sent.'); return;
+              }
+              // Terminal bytes from a former input session must never reach the shell.
+              if (request.data.kind === 'workspace-io' &&
+                ['terminalWrite', 'terminalResize'].includes(request.data.command.operation.action) &&
+                registry.isObserver(userId, ws) &&
+                envelope.revision !== registry.controlPresence(userId, ws).controlRevision) {
+                reject('Terminal input changed devices. Focus the terminal before typing again.'); return;
+              }
+              if (envelope.claimAttention !== false && registry.activity(userId, ws, 'input')) void pushPresence(userId);
+              automaticCommand = true;
+              data = JSON.stringify(request.data);
+            }
+          } catch { /* Malformed requests are handled by the ordinary protocol path. */ }
+        }
         // Reserved server control frames never pass between phones and computers.
         const controlText = typeof data === 'string' ? data
           : data.byteLength < 32_768 ? new TextDecoder().decode(data) : '';
@@ -402,7 +490,7 @@ export function createRoomHandler(
             }
           }
         }
-        if (registry.isObserver(userId, ws)) {
+        if (registry.isObserver(userId, ws) && !automaticCommand) {
           // Pull is output recovery, never execution. Settings/catalog reads are safe too.
           let request: { id?: string; kind?: string } = {};
           try {

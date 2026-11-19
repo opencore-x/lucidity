@@ -1,5 +1,6 @@
 import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema } from '../fileUploads.js';
 import { AgentMessageSchema } from '../agentMessages.js';
+import { RepositoryRequestSchema } from '../repositoryRequests.js';
 import { HarnessFileSchema, FILE_MAX_COUNT } from '../files.js';
 import {
   VIDEO_MAX_CLIPS,
@@ -128,6 +129,8 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
   agentMessage: AgentMessageSchema.optional(),
+  /** Revalidated against server approval immediately before execution. */
+  teamRequest: RepositoryRequestSchema.optional(),
   /** Original message resolved by the daemon within this conversation. */
   replyTo: ConversationSourceSchema.optional(),
   recoveryOf: z.uuidv7().optional(),
@@ -442,7 +445,7 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
 export const QueueControlRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('queue-control'),
   targetId: z.uuidv7(),
-  action: z.enum(['cancel', 'steer', 'draft']),
+  action: z.enum(['cancel', 'steer', 'draft', 'pause', 'resume']),
   /** Only return document bytes to clients that explicitly support restoring them. */
   includeFiles: z.boolean().optional(),
   activeId: z.uuidv7().optional(),
@@ -888,6 +891,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),
     state: z.enum(['queued', 'running']),
+    paused: z.boolean().optional(),
     blockedBy: z.uuidv7().optional(),
     message: z.string().optional(),
   }),
@@ -895,6 +899,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     // Durable receipt written before execution; recovery only pulls saved output.
     type: z.literal('accepted'),
     requestId: z.uuidv7(),
+    scope: z.object({ kind: z.string(), repoId: z.string().optional(),
+      workerId: z.string().optional(), mode: z.string().optional() }).optional(),
   }),
   z.object({
     type: z.literal('session'),

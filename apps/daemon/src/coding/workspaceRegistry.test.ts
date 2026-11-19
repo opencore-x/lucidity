@@ -901,3 +901,36 @@ test('replying to interrupted assistant output references the displayed text rat
     assert.ok(!f.registry.replyContext({ ...original, replyTo: result.source }).text.includes('Provider disconnected'));
   } finally { f.close(); }
 });
+
+
+test('pasted text is paged from saved attachments and stays inside its conversation', async () => {
+  const f = fixture();
+  try {
+    const text = 'Original pasted line 🌿\n'.repeat(4000) + 'Last line';
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
+      repoId: 'repo', prompt: 'Please read the attached files.', stream: true,
+      files: [{ name: `Pasted text (${text.length} characters).txt`, mediaType: 'text/plain', dataBase64: Buffer.from(text).toString('base64') },
+        { name: 'ordinary.txt', mediaType: 'text/plain', dataBase64: 'aGVsbG8=' }] };
+    f.store.accept(request);
+    f.store.append(request.id, { type: 'done', requestId: request.id, text: 'Read.' });
+    const scope = { action: 'pasted-text' as const, repoId: 'repo', checkout: true, requestId: request.id, fileIndex: 0 };
+    const history = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.ok(!JSON.stringify(history).includes('Original pasted line'));
+    let restored = '', offset = 0;
+    do {
+      const page = (await f.registry.command({ ...scope, textOffset: offset, textLimit: 32_000 })).pastedText!;
+      restored += page.text;
+      if (page.nextOffset === undefined) break;
+      assert.ok(page.nextOffset > offset);
+      offset = page.nextOffset;
+    } while (true);
+    assert.equal(restored, text);
+    await assert.rejects(f.registry.command({ ...scope, fileIndex: 1 }), /unavailable/);
+    await assert.rejects(f.registry.command({ ...scope, fileIndex: 5 }), /unavailable/);
+    await assert.rejects(f.registry.command({ ...scope, workerId: uuidv7() }), /unavailable/);
+    await assert.rejects(f.registry.command({ ...scope, checkout: false }), /unavailable/);
+    await assert.rejects(f.registry.command({ ...scope, steeringId: uuidv7() }), /unavailable/);
+    await f.registry.command({ action: 'clear-history', repoId: 'repo', checkout: true });
+    await assert.rejects(f.registry.command(scope), /cleared/);
+  } finally { f.close(); }
+});

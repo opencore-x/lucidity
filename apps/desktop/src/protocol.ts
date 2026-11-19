@@ -6,9 +6,12 @@ import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
 import type { ComputerSettingsRequests } from './computerSettings.js';
+import type { PeopleRequests } from './peopleService.js';
+import type { RepositoryRequestMethods } from './repositoryRequestService.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string; avatarUrl?: string | null };
+  newDevices?: import('@lucidity/shared').AccountDevice[];
   approvalCode?: string;
   connected: boolean;
   workReady?: boolean;
@@ -57,6 +60,8 @@ export interface QueuedPrompt {
 }
 export interface Workspace {
   id: string;
+  mcpScope?: string;
+  mcp?: import('./mcpInventory.js').McpInventoryState;
   conversationRevision?: string;
   name: string;
   shortName?: string;
@@ -74,6 +79,8 @@ export interface Workspace {
   messages: Message[];
   queue: QueuedPrompt[];
   queuePaused: boolean;
+  queueManuallyPaused?: boolean;
+  canPauseQueue?: boolean;
   status: TurnStatus;
   activity?: string;
   error?: string;
@@ -88,6 +95,7 @@ export interface Workspace {
   canSend?: boolean;
   canArchive?: boolean;
   hasActiveTurn?: boolean;
+  stopping?: boolean;
   preparing?: boolean;
   preparationError?: string;
   lifecycle?: WorktreeOperation;
@@ -150,8 +158,8 @@ export interface FileDiff {
 export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
-export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
-  providerMcpStatus: { input: { workspaceId: string }; output: import('@lucidity/shared').AgentMcpServer[] };
+export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
   messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
   overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };
@@ -164,6 +172,11 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
+  deviceActivity: { input: { state: import('@lucidity/shared').DeviceActivity }; output: void };
+  listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
+  renameAccountDevice: { input: { id: string; name: string }; output: void };
+  removeAccountDevice: { input: { id: string }; output: void };
+  reviewDevices: { input: { through: string }; output: void };
   renameDevice: { input: { name: string }; output: ConnectionView };
   commit: {
     input: { workspaceId: string; message: string; files: string[] };
@@ -236,6 +249,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     };
     output: Snapshot;
   };
+  pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
   send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
   steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
@@ -244,6 +258,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     input: { workspaceId: string; approvalId: string; allow: boolean };
     output: Snapshot;
   };
+  setQueuePaused: { input: { workspaceId: string; paused: boolean }; output: Snapshot };
   dropQueued: {
     input: { workspaceId: string; promptId: string };
     output: Snapshot;

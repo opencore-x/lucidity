@@ -840,6 +840,23 @@ kbd {
   text-align: left;
 }
 .inline-notice > svg { flex-shrink: 0; margin-top: 2px; color: var(--muted); }
+.inline-notice.error-toast { border-color: #e6b94a; }
+.inline-notice.error-toast > svg { color: #e6b94a; }
+.expandable-message { position: relative; min-width: 0; }
+.expandable-message:not(.message-long) { display: contents; }
+.message-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 10;
+  overflow: hidden;
+}
+.message-measure { position: absolute; width: 100%; visibility: hidden; pointer-events: none; }
+.message-measure::before { content: attr(data-preview-text); }
+.message-expand { color: var(--muted); margin-top: 8px; font-size: 13px; }
+.message-expand:hover { color: var(--text); }
+.message-expand:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
 .inline-notice-content { flex: 1; min-width: 0; }
 .inline-notice-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .inline-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -1022,10 +1039,11 @@ kbd {
 }
 .composer-mcp-heading { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px 4px; font-weight: 500; }
 .composer-mcp-heading [aria-disabled="true"] { color: var(--muted); cursor: default; }
+.mcp-refresh-spinner { animation: worktree-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .mcp-refresh-spinner { animation: none; } }
 .composer-mcp-content { min-height: 0; overflow: auto; padding: 4px 12px 12px; }
 .composer-mcp-content ul { list-style: none; padding: 0; margin: 0; }
 .composer-mcp-content li { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
-.composer-mcp-initial { width: 16px; flex-shrink: 0; text-align: center; color: var(--muted); }
 .composer-mcp-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .composer-mcp-count { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .composer-mcp-status { flex-shrink: 0; color: var(--muted); }
@@ -1090,6 +1108,9 @@ kbd {
   box-shadow: 0 0 0 2px var(--accent);
 }
 .composer-image-node { display: inline; }
+.composer-pasted-text { display: inline-block; max-width: 100%; vertical-align: top; }
+.pasted-text-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; margin-top: 6px; }
+.pasted-text-preview.expanded { display: block; max-height: 240px; overflow-y: auto; }
 .composer-image {
   display: inline-flex;
   vertical-align: middle;
@@ -1246,6 +1267,7 @@ kbd {
   font-size: 12px;
   font-weight: 500;
 }
+.queue-header-controls { display: inline-flex; align-items: center; gap: 10px; }
 .queue-heading:only-child { border-bottom: 0; }
 .queue-batch-tooltip { position: fixed; z-index: 100; width: 280px; max-width: calc(100vw - 16px); transform: translateY(-100%); padding: 9px 11px; border: 1px solid var(--overlay-border); border-radius: 6px; background: var(--overlay-surface); box-shadow: var(--overlay-shadow); color: var(--text); font-size: 14px; line-height: 1.5; pointer-events: none; }
 .queue-batch-control { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; }
@@ -1282,9 +1304,11 @@ kbd {
 .queue-message:focus-within {
   background: #ffffff08;
 }
-.queue-message > span {
+.queue-message-content {
   flex: 1;
   min-width: 0;
+}
+.queue-message-preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -2146,6 +2170,7 @@ kbd {
 
 .message-images { display: inline; }
 .message-images + p { display: inline; }
+.message-images + .expandable-message:not(.message-long) > p:first-of-type { display: inline; }
 .message-images + p + p { margin-top: 9px; }
 .message-image { display: inline-block; vertical-align: middle; margin-inline-end: 6px; min-width: 0; max-width: calc(100% - 6px); }
 .message-image-open { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: #ffffff06; color: inherit; font: inherit; font-size: 13px; cursor: zoom-in; }
@@ -2199,3 +2224,10 @@ kbd {
 .announcement-recipient small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .announcement-status { color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+.pasted-message { min-width: 0; width: 100%; }
+.pasted-message + .pasted-message { margin-top: 12px; }
+.pasted-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pasted-message-status { color: var(--muted); font-size: 13px; }
+
+.queued-pasted-text { display: inline; white-space: pre-wrap; }

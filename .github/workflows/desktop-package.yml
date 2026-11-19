@@ -39,7 +39,13 @@ jobs:
           fi
           node apps/desktop/scripts/smoke.mjs "$binary" .context/desktop-acceptance
       - name: Verify OS credential encryption
-        run: pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            python3 .github/scripts/with-test-keychain.py pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+          else
+            pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

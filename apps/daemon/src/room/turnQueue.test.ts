@@ -514,3 +514,79 @@ test('queued replies retain their references and cannot become plain-text steeri
     assert.deepEqual(f.calls[1]!.replyTo, b.replyTo);
   } finally { gate.resolve(); f.close(); }
 });
+
+test('pause holds this lane after the active turn, including new arrivals, until resumed', async () => {
+  const f = fixture();
+  try {
+    const q = f.create();
+    const a = request(), b = request(a.id), c = request(b.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    await q.control(b.id, 'pause');
+    await q.control(b.id, 'pause'); // Retried controls set state, never toggle it.
+    q.enqueue(c);
+    assert.equal(f.logs.read(c.id).frames.at(-1)?.paused, true);
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    const other = { ...request(), workerId: uuidv7() };
+    q.enqueue(other);
+    await until(() => f.logs.read(other.id).terminated);
+    assert.deepEqual(f.calls.map(r => r.id), [a.id, other.id]);
+    assert.equal(f.logs.read(b.id).terminated, false);
+    await q.control(b.id, 'resume');
+    await until(() => f.logs.read(c.id).terminated);
+    assert.deepEqual(f.calls.map(r => r.id), [a.id, other.id, b.id, c.id]);
+    assert.equal(f.calls.at(-1)?.resume, `session-${b.id}`);
+  } finally { f.close(); }
+});
+
+test('pause survives queue reconstruction and wins against already scheduled work', async () => {
+  const lanes = new LaneQueue();
+  const gate = deferred();
+  const occupied = lanes.run('room:code:repo', () => gate.promise);
+  const f = fixture(undefined, lanes);
+  try {
+    const q = f.create();
+    const a = request();
+    q.enqueue(a);
+    await new Promise(resolve => setImmediate(resolve));
+    await q.control(a.id, 'pause');
+    gate.resolve();
+    await occupied;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.calls.length, 0, 'scheduled lane callback checks pause before execution');
+    q.stop();
+    const restored = f.create();
+    restored.wake();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.logs.read(a.id).frames.at(-1)?.paused, true);
+    await restored.control(a.id, 'resume');
+    await until(() => f.logs.read(a.id).terminated);
+    assert.equal(f.calls.length, 1);
+  } finally { gate.resolve(); f.close(); }
+});
+
+test('resuming a manual pause does not release an interruption review hold', async () => {
+  const f = fixture();
+  try {
+    const q = f.create();
+    const a = request(), b = request(a.id);
+    // Durable interrupted predecessor, as recovered after an uncertain exit.
+    f.logs.runtime.accept(a, { request: a, state: 'running' });
+    q.stop();
+    const restored = f.create();
+    restored.enqueue(b);
+    await new Promise(resolve => setImmediate(resolve));
+    await restored.control(b.id, 'pause');
+    await restored.control(b.id, 'resume');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.calls.length, 0);
+    const receipt = f.logs.read(b.id).frames.at(-1);
+    assert.equal(receipt?.blockedBy, a.id);
+    assert.equal(receipt?.paused, false);
+  } finally { f.close(); }
+});

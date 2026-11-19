@@ -29,6 +29,7 @@ export const ProviderHealthSchema = z.object({
 export type ProviderHealth = z.infer<typeof ProviderHealthSchema>;
 export type ComputerProvider = 'claude' | 'codex';
 export const ComputerRuntimeSchema = z.object({
+  appVersion: z.string().trim().min(1).max(120).optional(),
   protocol: z.number().int().positive(),
   managedUpdates: z.literal(1).optional(),
   features: z.array(z.string().max(80)).max(64),
@@ -52,6 +53,8 @@ export const ComputerHelloSchema = z.object({
 export const ComputerPresenceSchema = z.object({
   type: z.literal('presence'),
   readOnly: z.boolean().optional(),
+  automaticControl: z.literal(1).optional(),
+  controlRevision: z.number().int().nonnegative().optional(),
   daemonConnected: z.boolean(),
   machine: z.string().nullable().optional(),
   // Undefined means an older relay or failed lookup; null means verified never paired.
@@ -64,6 +67,7 @@ export const ComputerPresenceSchema = z.object({
 export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =
   | 'file-attachments'
+  | 'pasted-text-previews'
   | 'file-upload'
   | 'video-upload'
   | 'checkout-history'
@@ -75,6 +79,8 @@ export type ComputerFeature =
   | 'turn-queue'
   | 'provider-handoff'
   | 'provider-fallback'
+  | 'queue-pause'
+  | 'repository-requests'
   | 'queue-control'
   | 'queue-draft'
   | 'day-plan'

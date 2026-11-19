@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
@@ -9,7 +9,7 @@ import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import {
   $createParagraphNode, $createTextNode, $getRoot, $getNodeByKey,
   $isElementNode, $insertNodes, DecoratorNode,
-  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, HISTORY_PUSH_TAG, KEY_ENTER_COMMAND,
+  CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, HISTORY_PUSH_TAG, KEY_ENTER_COMMAND, PASTE_COMMAND,
   type EditorState, type LexicalNode, type NodeKey, type SerializedLexicalNode,
 } from 'lexical';
 import { FileImage, FileText, X } from 'lucide-react';
@@ -17,6 +17,7 @@ import { isComposerDocument, type ComposerAttachment } from './composerFiles';
 import { ImageHoverPreview } from './ImageHoverPreview';
 import { FileMentions } from './FileMentions';
 import { ComposerMessageTag, type MessageTag } from './MessageTag';
+import { INLINE_TEXT_LIMIT, pastedTextFile, readPastedText } from './pastedText';
 
 export interface ComposerEditorHandle { focus(): void }
 type ImageWithPosition = ComposerAttachment & { offset?: number };
@@ -43,6 +44,8 @@ function ImageChip({ image, nodeKey }: { image: ComposerAttachment; nodeKey: Nod
   const [editor] = useLexicalComposerContext();
   const locked = useContext(AttachmentLocked);
   const document = isComposerDocument(image);
+  const pasted = useMemo(() => isComposerDocument(image) ? readPastedText(image) : undefined, [image]);
+  const [expanded, setExpanded] = useState(false);
   const Icon = document ? FileText : FileImage;
   const chip = <span className="composer-image" data-attachment-kind={document ? 'file' : 'image'}>
     <Icon size={15} className="composer-image-icon" aria-hidden="true" />
@@ -52,6 +55,12 @@ function ImageChip({ image, nodeKey }: { image: ComposerAttachment; nodeKey: Nod
       editor.update(() => { $getNodeByKey(nodeKey)?.remove(); }, { tag: HISTORY_PUSH_TAG });
       editor.focus();
     }}><X size={12} /></button>
+  </span>;
+  if (pasted !== undefined) return <span className="composer-pasted-text">
+    {chip}<span className={`pasted-text-preview${expanded ? ' expanded' : ''}`}>{pasted}</span>
+    <button type="button" className="message-expand" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      {expanded ? 'Show less' : `${pasted.length.toLocaleString()} characters · Read more`}
+    </button>
   </span>;
   return document ? chip : <ImageHoverPreview src={`data:${image.mediaType};base64,${image.dataBase64}`}>{chip}</ImageHoverPreview>;
 }
@@ -141,11 +150,26 @@ interface Props {
   onError: (message: string) => void;
 }
 
-function Sync({ ref, value, images, tag, readOnly, onChange, onSend }: Props) {
+function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onError }: Props) {
   const [editor] = useLexicalComposerContext();
   const latest = useRef({ onChange, onSend }); latest.current = { onChange, onSend };
   useImperativeHandle(ref, () => ({ focus: () => editor.focus() }), [editor]);
   useEffect(() => { editor.setEditable(!readOnly); }, [editor, readOnly]);
+  useEffect(() => editor.registerCommand(PASTE_COMMAND, event => {
+    if (!(event instanceof ClipboardEvent) || !editor.isEditable()) return false;
+    const text = event.clipboardData?.getData('text/plain');
+    if (!text || event.clipboardData?.files.length) return false;
+    const draft = readDraft();
+    if (text.length + draft.text.length <= INLINE_TEXT_LIMIT) return false;
+    event.preventDefault();
+    if (busy) { onError('Wait for the current message to finish, then paste again.'); return true; }
+    try {
+      if (draft.images.length >= 6) throw new Error('Attach up to 6 files and images per message. Remove an attachment before pasting more text.');
+      const file = pastedTextFile(text);
+      $insertNodes([new ImageNode(file), $createTextNode(' ')]);
+    } catch (cause) { onError(cause instanceof Error ? cause.message : 'Could not attach the pasted text.'); }
+    return true;
+  }, COMMAND_PRIORITY_HIGH), [editor, busy, onError]);
   useEffect(() => editor.registerCommand(KEY_ENTER_COMMAND, event => {
     if (event?.target instanceof HTMLElement && event.target.closest('button')) return true;
     if (!event || event.shiftKey || event.isComposing || editor.isComposing()) return false;

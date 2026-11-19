@@ -1,4 +1,6 @@
 import { Linking } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useRepositoryRequestCount } from '@/hooks/useRepositoryRequestCount';
 import { Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
 
 import { resizable, frame, disabled } from '@/lib/ui/modifiers';
@@ -52,6 +54,8 @@ export function SessionActionsMenu({
   onClose,
   closeLabel = 'Close',
 }: SessionActionsProps) {
+  const router = useRouter();
+  const pendingRequests = useRepositoryRequestCount();
   const prNumber = pr?.number;
   const prOpen = prNumber != null;
   return (
@@ -60,7 +64,7 @@ export function SessionActionsMenu({
         <Image
           systemName="ellipsis"
           size={FAB_ICON_SIZE}
-          color={prOpen ? YELLOW : ACCENT}
+          color={prOpen || pendingRequests > 0 ? YELLOW : ACCENT}
           modifiers={fabGlass(FAB_DIAMETER)}
         />
       }>
@@ -145,6 +149,7 @@ export function SessionActionsMenu({
       {onSettings ? (
         <Button label="Repo settings" systemImage="gearshape" onPress={onSettings} />
       ) : null}
+      <Button label={`Repository requests${pendingRequests ? ` · ${pendingRequests}` : ''}`} systemImage="tray" onPress={() => router.push('/repository-requests')} />
       {/* Keep the compact icon row within SwiftUI's three-item limit. */}
       <ControlGroup>
         {onClose ? <Button label={closeLabel} systemImage="trash" role="destructive" onPress={onClose} /> : null}

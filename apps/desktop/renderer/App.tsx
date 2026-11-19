@@ -1,11 +1,16 @@
 import './agentHandoff.css';
 import { AgentMessageLabel, agentMessageLabel } from './AgentMessageLabel';
+import { RepositoryRequests } from './RepositoryRequests';
 import { turnElapsedSeconds } from '@lucidity/shared';
 import { useDesktopCommands } from './useDesktopCommands';
 import { BrandMark } from './BrandMark';
 import { flushPersonalDrafts } from './personalDrafts';
+import { DeviceSignInNotice } from './DeviceSignInNotice';
 import { SettingsPage } from './SettingsPage';
 import { MessageMarkdown } from './MessageMarkdown';
+import { PastedMessage } from './PastedMessage';
+import { ExpandableMessage } from './ExpandableMessage';
+import { INLINE_TEXT_LIMIT, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
 import { GitStatusFooter } from './GitStatusFooter';
@@ -256,8 +261,31 @@ function FileTree({
 }
 
 export function App({ active = true, modeSwitcher, personalContent, onActivateCode }: { active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void } = {}) {
+  useEffect(() => {
+    let lastInput = -Infinity;
+    const report = (state: 'input' | 'foreground' | 'background') => {
+      if (state === 'input') {
+        if (Date.now() - lastInput < 1000) return;
+        lastInput = Date.now();
+      }
+      void api.request('deviceActivity', { state }).catch(() => {});
+    };
+    const focus = () => report('foreground');
+    const blur = () => report('background');
+    const input = (event: Event) => { if (event.isTrusted) report('input'); };
+    window.addEventListener('focus', focus);
+    window.addEventListener('blur', blur);
+    document.addEventListener('beforeinput', input);
+    document.addEventListener('paste', input);
+    report(document.hasFocus() ? 'foreground' : 'background');
+    return () => {
+      window.removeEventListener('focus', focus); window.removeEventListener('blur', blur);
+      document.removeEventListener('beforeinput', input); document.removeEventListener('paste', input);
+    };
+  }, []);
   const activateCode = useRef(onActivateCode); activateCode.current = onActivateCode;
   const [snapshot, commitSnapshot] = useState<Snapshot>();
+  const [requestRepository, setRequestRepository] = useState<string>();
   const setSnapshot = (next: Snapshot) =>
     commitSnapshot((current) =>
       !current || (next.revision || 0) >= (current.revision || 0)
@@ -290,7 +318,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
   const [quickQuery, setQuickQuery] = useState('');
   const quickInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<
-    'settings' | 'appearance' | 'repositories' | null
+    'settings' | 'appearance' | 'devices' | 'repositories' | null
   >(null);
   const [busy, setBusy] = useState(false);
   const [creatingRepository, setCreatingRepository] = useState<string>();
@@ -786,11 +814,22 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
     const text = attached
       ? `${draft}\n\nAttached selection from ${attached.path}:${attached.start}-${attached.end} (disk version ${attached.version}; selection may include unsaved edits):\n\n\`\`\`\n${attached.text}\n\`\`\``
       : draft;
+    let sentText = text;
+    const sentFiles = [...attachedFiles];
+    if (shellCommand === undefined && text.length > INLINE_TEXT_LIMIT) {
+      if (text.trimStart().startsWith('/')) { setError('Slash commands must fit in 8,000 characters. Send long text as a normal message.'); return; }
+      if (sentFiles.length + attachedImages.length >= MAX_COMPOSER_IMAGES) {
+        setError('Long text needs an attachment slot. Remove one attachment and send again.'); return;
+      }
+      try { sentFiles.push(pastedTextFile(text)); }
+      catch (cause) { setError(errorText(cause)); return; }
+      sentText = 'Please read my full message in the attached text file.';
+    }
     followChat.current = true;
     sending.current = true;
     setBusy(true);
-    const input = { workspaceId: id, text, replyTo: tag?.source,
-      files: attachedFiles.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
+    const input = { workspaceId: id, text: sentText, replyTo: tag?.source,
+      files: sentFiles.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })),
       images: attachedImages.map(({ name, mediaType, dataBase64 }) => ({ name, mediaType, dataBase64 })) };
     // The workbench publishes the pending turn before the computer acknowledges it.
     // Move this draft out of the editor now; keep the captured payload for rollback.
@@ -870,6 +909,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
           <aside className="sidebar">
+            <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} />
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
@@ -886,6 +926,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
               onNew={item => void createWorktree(item)}
               onBrowse={() => void openRepo()}
               onAnnounce={() => setAnnouncing(true)}
+              onRequests={setRequestRepository}
             />
             <footer className="sidebar-footer">
               <ConnectionBar profile onSettings={() => setModal('appearance')} />
@@ -1322,10 +1363,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         key={`${ws.id}:${message.id}`}
                         data-message-id={message.id}
                         className={`message ${message.role}${message.agentHandoff ? ' agent-handoff' : ''}${message.live && message.role === 'assistant' ? ' message-streaming' : ''}${enteringMessages.has(message.id) ? ' message-entering' : ''}`}
-                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff.sender) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
+                        aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
-                        {message.agentHandoff && <AgentMessageLabel sender={message.agentHandoff.sender} />}
+                        {message.agentHandoff && <AgentMessageLabel handoff={message.agentHandoff} />}
                         {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
                           pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
                           <button onClick={() => void act(async () => {
@@ -1335,9 +1376,15 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                             setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
                           })}>Remove</button>
                           </> : undefined} />}
-                        {(!!message.images?.length || !!message.fileNames?.length) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames} />}
-                        {message.text || (message.live && message.role === 'assistant') ? (
-                          <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                        {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages workspaceId={ws.id} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
+                        {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage
+                          key={`${ws.id}:${message.id}:${index}`} workspaceId={ws.id} requestId={message.id.split(':')[0]}
+                          index={index} name={name} /> : null)}
+                        {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(message.text) ? null :
+                        message.text || (message.live && message.role === 'assistant') ? (
+                          message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
+                            <MessageMarkdown text={message.text || ''} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                          </ExpandableMessage> : <MessageMarkdown text={message.text || ''} live={message.live && message.role === 'assistant' && active && content === 'conversation'} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                         ) : !message.images?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}
@@ -1412,6 +1459,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       </div>
                     )}
                     {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
+                      onQueuePaused={async paused => {
+                        const state = await act(() => api.request('setQueuePaused', { workspaceId: ws.id, paused }));
+                        if (state) setSnapshot(state);
+                      }}
                       batchMode={!!ui.batchModes[ws.id]}
                       onBatchMode={async enabled => {
                         if (sending.current || busy) return;
@@ -1512,12 +1563,12 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       />
                       <div className="composer-actions">
                         <ComposerModel workspace={ws} onClick={() => setModal('settings')} />
-                        {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} />}
+                        {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
                         <div className="spacer" />
                         {ws.hasActiveTurn && (
                           <IconButton
-                            label="Stop agent"
-                            disabled={!ws.writable}
+                            label={ws.stopping ? 'Stopping…' : 'Stop agent'}
+                            disabled={!ws.writable || ws.stopping}
                             onClick={() =>
                               void act(async () =>
                                 setSnapshot(
@@ -1712,6 +1763,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         )}
       </div>
       {active && <aside ref={setNotificationTarget} className={`notification-stack${ui.right && ws ? ' notification-stack-in-sidebar' : ''}`} aria-label="Notifications">
+        <DeviceSignInNotice onReview={() => setModal('devices')} />
         {errors.map(notice => <InlineNotice key={notice.id} className="error-toast" text={notice.message} onDismiss={() => dismissError(notice.id)} />)}
         {recovery && <InlineNotice className="undo-toast" text={`Deleted ${recovery.path}`}
           onDismiss={() => setRecovery(undefined)} dismissLabel="Dismiss deletion notice"
@@ -1808,7 +1860,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
           <footer>Enter to open the first match · Escape to close</footer>
         </Modal>
       )}
-      {modal === 'appearance' && <SettingsPage onClose={() => setModal(null)} />}
+      {(modal === 'appearance' || modal === 'devices') && <SettingsPage initialPage={modal} onClose={() => setModal(null)} />}
       {modal === 'settings' && ws && (
         <SettingsModal
           key={ws.id}

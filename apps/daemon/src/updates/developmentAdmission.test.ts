@@ -1,9 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WorkAdmission } from './admission.js';
-import { DevelopmentAdmission } from './developmentAdmission.js';
+import { DevelopmentAdmission, developmentStartupNonce } from './developmentAdmission.js';
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+test('a committed daemon restarts normally while another update is only prepared', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucid-startup-'));
+  const maintenance = join(directory, 'installations/.maintenance');
+  mkdirSync(maintenance, { recursive: true, mode: 0o700 });
+  const slot = '0.9.6-dev-1111111111111111', nonce = randomUUID();
+  const env = { LUCIDITY_DEVELOPMENT_SLOT: slot, LUCIDITY_DEVELOPMENT_NONCE: nonce };
+  try {
+    for (const phase of [undefined, 'prepared', 'activating', 'verifying', 'recovery_required']) {
+      writeFileSync(join(maintenance, 'development.json'), JSON.stringify({ schema: 1, active: slot,
+        ...(phase ? { pending: { phase, candidate: '0.9.6-dev-2222222222222222', previous: slot, nonce: randomUUID() } } : {}) }), { mode: 0o600 });
+      assert.equal(await developmentStartupNonce(directory, env), !phase || phase === 'prepared' ? undefined : nonce, String(phase));
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+test('a candidate still starts paused until it is committed', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucid-startup-'));
+  const maintenance = join(directory, 'installations/.maintenance');
+  mkdirSync(maintenance, { recursive: true, mode: 0o700 });
+  const slot = '0.9.6-dev-2222222222222222', nonce = randomUUID();
+  try {
+    writeFileSync(join(maintenance, 'development.json'), JSON.stringify({ schema: 1,
+      active: '0.9.6-dev-1111111111111111', pending: { phase: 'prepared', candidate: slot, nonce } }), { mode: 0o600 });
+    assert.equal(await developmentStartupNonce(directory, { LUCIDITY_DEVELOPMENT_SLOT: slot, LUCIDITY_DEVELOPMENT_NONCE: nonce }), nonce);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
 test('refresh pauses new work, drains admitted work and requires owner plus readiness to resume', () => {
   const gate = new WorkAdmission(); gate.resume(); const finish = gate.enter();
   const control = new DevelopmentAdmission(gate), nonce = randomUUID();

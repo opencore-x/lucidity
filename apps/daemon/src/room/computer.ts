@@ -37,6 +37,7 @@ const unknown: ProviderHealth = { auth: 'unknown', allowance: 'unknown' };
 export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
   return {
     protocol: COMPUTER_PROTOCOL,
+    ...(opts.updateReadiness?.version ? { appVersion: opts.updateReadiness.version } : {}),
     ...(opts.updateReadiness?.managed ? { managedUpdates: 1 as const } : {}),
     features: [
       'ask',
@@ -54,6 +55,8 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       'queue-control',
       'queue-draft',
       'queue-status',
+      'queue-pause',
+      'repository-requests',
       'durable-delivery',
       'provider-handoff',
       'provider-fallback',
@@ -66,7 +69,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.commands ? ['commands'] : []),
       ...(opts.mcpStatus ? ['mcp-status'] : []),
       ...(opts.controls ? ['permission', 'steer', 'steer-images'] : []),
-      ...(opts.codeHandler ? ['code', 'file-attachments', 'coding-activity'] : []),
+      ...(opts.codeHandler ? ['code', 'file-attachments', 'pasted-text-previews', 'coding-activity'] : []),
       ...(opts.progressChecks ? ['progress-check'] : []),
       ...(opts.workspaces && opts.codeHandler ? ['message-replies'] : []),
       ...(opts.workspaces ? ['workspaces', 'checkout-history', 'repo-settings', 'worktree-delete', 'workspace-models'] : []),
