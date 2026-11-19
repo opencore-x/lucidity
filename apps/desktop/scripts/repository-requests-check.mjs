@@ -16,10 +16,11 @@ import './renderer/styles.css'; import './renderer/agentHandoff.css';
 const owner={id:'019c3705-bee7-7d39-aed8-18bfd0344ae1',name:'Ankit',handle:'ankit',avatarUrl:null};
 const sender={id:'019c3705-bee7-7d39-aed8-18bfd0344ae2',name:'Vikas Sharma',handle:'vikas',avatarUrl:null};
 const request={id:'019c3705-bee7-7d39-aed8-18bfd0344ae3',destinationId:'019c3705-bee7-7d39-aed8-18bfd0344ae4',sender,recipient:owner,prompt:Array.from({length:16},(_,i)=>i===0?'Please review the sign-in flow and improve the empty states.':'Check '+i+': keep the existing layout and preserve saved drafts.').join('\\n'),status:'pending',repoId:'opencore/lucidity',projectName:'Lucidity',computerId:'mac',createdAt:'2026-11-17T05:00:00.000Z',digest:'a'.repeat(64),target:null};
-window.sent=[]; window.failAction=false;
+window.sent=[]; window.attempts=[]; window.failAction=false; window.inboxReads=0;
+const setInterval=window.setInterval.bind(window); window.setInterval=(callback,delay,...args)=>{if(delay===15000)window.pollInbox=callback;return setInterval(callback,delay,...args);};
 window.lucidityCode={platform:'darwin',subscribe(){return()=>{};},async request(method,input){
-if(method==='repositoryInbox')return {requests:[request],destinations:[],projects:[]};
-if(method==='repositoryRequestAction'){if(window.failAction)throw Error('Could not save approval. Try again.');window.sent.push(input);if(input.action==='approve')request.status='approved';return;}
+if(method==='repositoryInbox'){window.inboxReads++;return {requests:[request],destinations:[{id:'destination',enabled:true,owner:sender,repoId:'opencore/lucidity',projectName:'Lucidity'}],projects:[]};}
+if(method==='repositoryRequestAction'){window.attempts.push(input);if(window.failAction)throw Error(input.action==='send'?'Could not send request. Try again.':'Could not save approval. Try again.');window.sent.push(input);if(input.action==='approve')request.status='approved';return;}
 return {...sender,bio:'Designer working on Lucidity.'};}};
 const {RepositoryInboxDialog}=await import('./renderer/RepositoryRequests');
 const root=createRoot(document.getElementById('root'));
@@ -68,11 +69,43 @@ try {
   await evaluate(`window.failAction=true`); await click('.request-approval .primary-button');
   await until(()=>evaluate(`document.querySelector('[role="alert"]')?.textContent.includes('Could not save')`));
   assert.equal(await evaluate(`document.querySelector('.request-approval select').value`),'worktree-49');
+  assert.equal(await evaluate(`!!document.querySelector('.request-approval [role="alert"]')`),true);
+  await until(()=>evaluate(`document.querySelector('.request-approval .primary-button').getBoundingClientRect().bottom < innerHeight`));
+  const beforeRefresh=await evaluate('window.inboxReads');
+  await evaluate('window.pollInbox()');
+  await until(()=>evaluate(`window.inboxReads > ${beforeRefresh}`));
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  assert.match(await evaluate(`document.querySelector('.request-approval [role="alert"]').textContent`),/Could not save/);
+  await writeFile(path.join(output,'approval-error-desktop.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await evaluate(`window.failAction=false`); await click('.request-approval .primary-button');
   await until(()=>evaluate(`document.querySelector('.request-status')?.textContent === 'Waiting for computer'`));
   assert.equal(await evaluate(`window.sent.length`),1);
   assert.equal(await evaluate(`window.sent[0].input.target.workerId`),'019c3705-bee7-7d39-aed8-18bfd0344ae5');
   assert.equal(await evaluate(`window.sent[0].input.digest`),'a'.repeat(64));
+  assert.equal(await evaluate(`document.querySelectorAll('[role="alert"]').length`),0);
+  await click('.request-toolbar > button:last-child');
+  await until(()=>evaluate(`!!document.querySelector('.request-compose')`));
+  await evaluate(`(()=>{const s=document.querySelector('.request-compose select');s.value='destination';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  const draft='  Please preserve my draft.\nAnd its whitespace.  ';
+  await evaluate(`(()=>{const t=document.querySelector('.request-compose textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${JSON.stringify(draft)});t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await until(()=>evaluate(`!document.querySelector('.request-compose .primary-button').disabled`));
+  await evaluate('window.failAction=true'); await click('.request-compose .primary-button');
+  await until(()=>evaluate(`document.querySelector('.request-compose [role="alert"]')?.textContent.includes('Could not send')`));
+  await evaluate('window.pollInbox()');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  assert.equal(await evaluate(`document.querySelector('.request-compose textarea').value`),draft);
+  assert.equal(await evaluate(`!!document.querySelector('.request-compose [role="alert"]')`),true);
+  await evaluate('window.failAction=false'); await click('.request-compose .primary-button');
+  await until(()=>evaluate(`!document.querySelector('.request-compose')`));
+  const sends=await evaluate(`window.attempts.filter(input=>input.action==='send')`);
+  assert.equal(sends.length,2); assert.deepEqual(sends[0],sends[1]); assert.equal(sends[1].input.prompt,draft);
+  // A failed action belongs to its request, not the next folder the user opens.
+  await click('.request-toolbar nav button:first-child'); await until(()=>evaluate(`!!document.querySelector('.request-row')`));
+  await click('.request-row'); await evaluate('window.failAction=true');
+  await click('.request-detail > button:last-child');
+  await until(()=>evaluate(`!!document.querySelector('.request-detail [role="alert"]')`));
+  await click('.request-back');
+  assert.equal(await evaluate(`document.querySelectorAll('[role="alert"]').length`),0);
   await call('Emulation.setDeviceMetricsOverride',{width:760,height:780,deviceScaleFactor:1,mobile:false});
   assert.equal(await evaluate(`document.documentElement.scrollWidth > innerWidth`),false);
   await writeFile(path.join(output,'requests-narrow.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
@@ -85,6 +118,6 @@ try {
   const heights=await evaluate(`(()=>{const p=document.querySelector('.queue-message-preview'),l=document.querySelector('.agent-handoff-label');return {preview:p.getBoundingClientRect().height,label:l.getBoundingClientRect().bottom,top:p.getBoundingClientRect().top,line:parseFloat(getComputedStyle(p).lineHeight)}})()`);
   assert.ok(heights.top>=heights.label && heights.preview<=2*heights.line+1);
   await writeFile(path.join(output,'queued-request-desktop.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
-  console.log('Repository inbox, explicit worktree selection, paused queue copy, approval failure/retry, exact digest and narrow layout passed.');
+  console.log('Repository inbox, approval/send failures surviving polling, exact prompt retry, error reset on navigation, worktree selection, paused queue copy and narrow layout passed.');
 
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

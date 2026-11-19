@@ -50,5 +50,5 @@ export function useRepositoryRequests() {
     finally { if (generation === lookup.current) setLoadingTargets(false); }
   };
   return { ...query, accountId, computerId, deliveryReady: !!deliveryReady && computerStatus === 'open', repos, busy: mutation.isPending, mutationError: mutation.error?.message,
-    act: mutation.mutateAsync, targets, targetError, loadingTargets, loadTargets };
+    act: mutation.mutateAsync, clearMutationError: mutation.reset, targets, targetError, loadingTargets, loadTargets };
 }
