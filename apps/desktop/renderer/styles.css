@@ -1254,16 +1254,22 @@ kbd {
 .queue {
   border: 1px solid #ffffff24;
   border-radius: 10px;
-  max-height: 170px;
+  max-height: 240px;
   overflow: auto;
+  scroll-padding-top: 38px;
 }
 .queue-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 32px;
   gap: 12px;
-  padding: 11px 14px;
+  padding: 2px 14px;
   border-bottom: 1px solid var(--line);
+  background: #252525;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
