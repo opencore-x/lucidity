@@ -1,10 +1,21 @@
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { QueuedMessages } from '../renderer/QueuedMessages';
 import type { Workspace } from './protocol';
+
+let QueuedMessages: typeof import('../renderer/QueuedMessages')['QueuedMessages'];
+before(async () => {
+  // Participant profiles use the renderer bridge, even when these rows have no sender.
+  (globalThis as any).window = { lucidityCode: {
+    platform: 'darwin',
+    request: async () => { throw new Error('Unexpected bridge request in queue fixture'); },
+    subscribe: () => () => {},
+  } };
+  ({ QueuedMessages } = await import('../renderer/QueuedMessages'));
+});
+after(() => { delete (globalThis as any).window; });
 
 test('queued attachments lead the preview with type icons and counts instead of filenames', () => {
   const render = (queue: Workspace['queue']) => renderToStaticMarkup(createElement(QueuedMessages, {

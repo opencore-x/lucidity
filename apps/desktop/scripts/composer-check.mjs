@@ -935,7 +935,7 @@ try {
     frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] };
   queuedRuns.push(handoffRun);
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Message from another agent')`));
+  await until(() => evaluate(`document.querySelector('.queue-message.agent-handoff')?.textContent.includes('Agent message · Desktop Distribution Implementation')`));
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message.agent-handoff .queue-actions button').length`), 3);
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
   await workbench.refresh();
@@ -950,12 +950,12 @@ try {
     return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-label').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
-  assert.equal(handoffStyle.label, 'Message from another agent · Desktop Distribution Implementation');
+  assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation');
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
-  assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-message-square'))`), true);
+  assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-bot'))`), true);
   handoffRun.agentHandoff.sender = 'Another agent';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent === 'Message from another agent'`));
+  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent === 'Agent message · Another agent'`));
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
@@ -1149,6 +1149,7 @@ try {
   assert.ok(sent.at(-1).prompt.length < 8000);
   await until(async () => (await measure()).draft === '');
   const pastedMessage = `[data-message-id="${sent.at(-1).id}:user"]`;
+  await until(() => evaluate(`Boolean(document.querySelector('${pastedMessage}'))`));
   await evaluate(`document.querySelector('${pastedMessage}').scrollIntoView({ block: 'center' })`);
   await until(() => evaluate(`document.querySelector('${pastedMessage} .message-preview:not(.message-measure)')?.textContent.startsWith('Pasted line')`));
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${pastedMessage} .message-preview')).webkitLineClamp`), '10');
