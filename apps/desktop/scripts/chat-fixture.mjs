@@ -9,6 +9,8 @@ export function chatFixture(accountId, emit) {
   const dana = { id: uuidv7(), name: 'Jordan Lee', handle: 'jordan', avatarUrl: null };
   const people = [me, bob, carol, dana], thread = uuidv7(), second = uuidv7();
   let account = me, blocked = false, fail = false, invalidList = false, lost = false, privateReads = 0, shares = 0, reads = 0;
+  let sendGate, releaseSend, privateGate, releasePrivate, shareLost = false;
+  const privateText = 'Private synthesis: keep Code, Tasks and Chat together, preserve drafts, and use a quiet split view.';
   const calls = [], unread = new Map([[thread, 2], [second, 1]]), receipts = [];
   const make = (person, content, extra = {}) => ({ id: uuidv7(), conversationId: thread, senderUserId: person.id, senderKind: 'human', content,
     createdAt: new Date().toISOString(), authorHandle: person.handle, authorName: person.name, authorAvatarUrl: person.avatarUrl, ...extra });
@@ -26,8 +28,9 @@ export function chatFixture(accountId, emit) {
   const routing = { computerId: uuidv7(), revision: 0, state: 'needs_repository', candidates: [{ id: 'fixture/repo', name: 'Desktop workspace', metadataRevision: '0' }], runs: [] };
   const routingInvocation = { ...invocation, id: routingId, hasPrivateReply: false, status: 'running', routingState: 'needs_repository', detail: 'Choose a repository to continue.' };
   const followupMessage = make(me, '@lucid remind me to review this', { lucidInvocation: { ...invocation, id: followupId, hasPrivateReply: false, hasFollowup: true, detail: followup.detail } });
+  const waitingMessage = make(me, '@lucid draft a short update', { lucidInvocation: { ...invocation, id: uuidv7(), hasPrivateReply: false, status: 'queued', detail: 'Waiting for your computer to connect.' } });
   const routingMessage = make(me, '@lucid update the navigation', { lucidInvocation: routingInvocation });
-  history.push(followupMessage, routingMessage);
+  history.push(followupMessage, routingMessage, waitingMessage);
   request.lucidInvocation = invocation; history.push(request, make(carol, 'The preview is ready when you are.', { conversationId: second }));
   const connections = [bob, carol].map(user => ({ id: uuidv7(), status: 'accepted', direction: 'outgoing', createdAt: new Date().toISOString(), user }));
   connections.push({ id: uuidv7(), status: 'pending', direction: 'incoming', createdAt: new Date().toISOString(), user: dana });
@@ -47,6 +50,7 @@ export function chatFixture(accountId, emit) {
       const id = path.split('/')[3];
       if (path.endsWith('/messages')) {
         if (method === 'POST') {
+          if (sendGate) await sendGate;
           if (blocked) return Response.json({ error: 'Messaging is unavailable for this conversation.' }, { status: 403 });
           let row = history.find(row => row.id === body.id);
           if (!row) { row = make(account, body.content, { id: body.id, conversationId: id, replyToId: body.replyToId }); history.push(row); }
@@ -95,14 +99,36 @@ export function chatFixture(accountId, emit) {
     if (path === '/api/lucid/identity') return Response.json({ available: true });
     if (path.startsWith('/api/lucid/invocations/')) {
       if (account.id !== me.id) return Response.json({ error: 'Not found' }, { status: 404 });
-      if (method === 'POST' && body.action === 'share') { shares++; const shared = make(me, body.content, { senderKind: 'agent' }); Object.assign(invocation, { sharedReplyId: shared.id, hasPrivateReply: true }); shared.lucidInvocation = invocation; history.push(shared); }
-      else privateReads++;
-      return Response.json({ invocation, response: 'Private synthesis: keep Code, Tasks and Chat together, preserve drafts, and use a quiet split view.' });
+      const current = history.find(row => row.lucidInvocation?.id === path.split('/').at(-1))?.lucidInvocation;
+      if (!current) return Response.json({ error: 'Not found' }, { status: 404 });
+      if (method === 'POST' && body.action === 'share') {
+        if (!current.sharedReplyId) {
+          shares++; const shared = make(me, body.content, { senderKind: 'agent', replyToId: current.source.messageId });
+          Object.assign(current, { sharedReplyId: shared.id, hasPrivateReply: true }); shared.lucidInvocation = current; history.push(shared);
+        }
+        if (shareLost) { shareLost = false; throw Error('Sharing response lost. Try again.'); }
+      } else { privateReads++; if (privateGate) await privateGate; }
+      return Response.json({ invocation: current, response: privateText });
     }
     throw Error(`Unexpected social fixture ${method} ${path}`);
   } });
-  return { service, me, bob, carol, dana, thread, second, quoted, invocation, followupId, routingId, history, calls, connections,
+  return { service, me, bob, carol, dana, thread, second, quoted, invocation, followupId, routingId, history, calls, connections, privateText, waitingMessage,
     get reads() { return reads; }, get privateReads() { return privateReads; }, get shares() { return shares; },
+    holdSend() { sendGate = new Promise(resolve => { releaseSend = resolve; }); },
+    releaseSend() { releaseSend?.(); sendGate = undefined; },
+    holdPrivate() { privateGate = new Promise(resolve => { releasePrivate = resolve; }); },
+    releasePrivate() { releasePrivate?.(); privateGate = undefined; },
+    loseShare() { shareLost = true; },
+    updateInvocation(message, changes) {
+      Object.assign(message.lucidInvocation, changes);
+      events({ type: 'message', conversationId: thread, message });
+    },
+    privateIncoming() {
+      const row = make(me, '@lucid another private question');
+      row.lucidInvocation = { ...invocation, id: uuidv7(), sharedReplyId: undefined, source: { kind: 'message', conversationId: thread, messageId: row.id } };
+      history.push(row); events({ type: 'message', conversationId: thread, message: row });
+      return row;
+    },
     lose() { lost = true; }, fail(value) { fail = value; }, invalidList(value) { invalidList = value; }, switchAccount() { account = bob; },
     incoming(content) { const row = make(bob, content); history.push(row); unread.set(thread, (unread.get(thread) ?? 0) + 1); events({ type: 'message', conversationId: thread, message: row }); return row; },
     typing() { events({ type: 'typing', conversationId: thread, userId: bob.id, handle: bob.handle }); },

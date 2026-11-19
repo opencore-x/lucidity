@@ -68,16 +68,16 @@
 .chat-error, .chat-send-status { padding:10px 12px; font-size:12px; line-height:1.5; color:#e1c875; overflow-wrap:anywhere; }
 .chat-error button, .chat-send-status button { display:inline-block; margin-left:8px; text-decoration:underline; color:inherit; }
 .social-empty { padding:24px 16px; color:var(--muted); font-size:13px; line-height:1.6; text-align:center; }
-.chat-lucid-status { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:12px; margin-top:4px; border:1px solid var(--line); border-radius:10px; background:#ffffff03; font-size:12px; color:var(--muted); }
-.chat-lucid-heading { display:flex; align-items:flex-start; gap:10px; flex:1 1 170px; min-width:0; }
-.chat-lucid-heading > svg { flex:none; margin-top:2px; }
-.chat-lucid-heading strong { font-size:12px; font-weight:500; color:var(--text); }
-.chat-lucid-heading p { margin:4px 0 0; line-height:1.5; overflow-wrap:anywhere; }
-.chat-lucid-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-.chat-lucid-actions button { display:inline-flex; align-items:center; gap:6px; padding:6px 8px; border:1px solid var(--line); border-radius:5px; font-size:12px; color:var(--text); }
-.chat-lucid-actions button:hover { background:#ffffff09; }
-.chat-lucid-status > [role="alert"] { flex-basis:100%; margin:0; }
-.chat-lucid-reference { border:0; background:none; padding:0; }
+.chat-private-reply { margin:0 0 24px; padding:0 2px; }
+.chat-private-reply .chat-message-meta small { display:inline-flex; align-items:center; gap:4px; font-size:11px; }
+.chat-private-content { margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; }
+.chat-private-actions, .chat-lucid-actions { display:flex; align-items:center; gap:12px; color:var(--muted); }
+.chat-private-actions button, .chat-lucid-actions button { display:inline-flex; align-items:center; gap:6px; padding:5px 0; font-size:12px; color:var(--muted); }
+.chat-private-actions button:hover, .chat-lucid-actions button:hover { color:var(--text); }
+.chat-private-actions small { font-size:12px; }
+.chat-lucid-actions { margin:-12px 0 20px; justify-content:flex-end; }
+.chat-lucid-stop { opacity:0; }
+.chat-history-inner > div:hover .chat-lucid-stop, .chat-lucid-stop:focus-visible { opacity:1; }
 .chat-task-link { padding:5px 0; margin-right:12px; text-decoration:underline; font-size:12px!important; }
 @media (max-width:900px) {
   .chat-sidebar { width:100%; flex-basis:100%; }

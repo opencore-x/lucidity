@@ -1,47 +1,70 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Check, CircleAlert, Clock3, LockKeyhole, Sparkles } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { LockKeyhole, Share2 } from 'lucide-react';
 import type { Comment, MessageWithAuthor, Project } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { Modal } from './ui';
 import { ChatFollowup, ChatRouting } from './ChatLucidActions';
 import { TaskDetail } from './Tasks';
 
-export function ChatLucidStatus({ message, myId, accountId, onCode, onOpen, onRefresh }: { message: MessageWithAuthor; myId?: string; accountId: string; onCode: () => void; onOpen: (id: string) => Promise<void>; onRefresh: () => void }) {
+export function ChatLucidStatus({ message, myId, accountId, active, recipient, onCode, onLayout, onRefresh }: { message: MessageWithAuthor; myId?: string; accountId: string; active: boolean; recipient: string; onCode: () => void; onLayout: () => void; onRefresh: () => void }) {
   const run = message.lucidInvocation!;
   const [followup, setFollowup] = useState(false), [routing, setRouting] = useState(false);
-  const [open, setOpen] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  if (run.invokerId !== myId) return null;
-  const sourceId = run.source.kind === 'message' ? run.source.messageId : run.source.commentId;
-  const isReply = message.id === (run.sharedReplyId ?? run.replyId);
-  const title = { queued: 'Lucid is waiting', running: 'Lucid is working', completed: run.hasPrivateReply ? 'Private reply ready' : 'Lucid finished', stopped: 'Lucid stopped', failed: 'Lucid couldn’t reply', invalidated: 'Lucid couldn’t continue' }[run.status];
-  const privateReady = run.status === 'completed' && run.hasPrivateReply;
-  const StatusIcon = privateReady ? LockKeyhole : ['failed', 'invalidated'].includes(run.status) ? CircleAlert : run.status === 'completed' ? Check : run.status === 'queued' ? Clock3 : Sparkles;
-  return <div className={`chat-lucid-status${isReply ? ' chat-lucid-reference' : ''}`}>
-    {!isReply && <div className="chat-lucid-heading"><StatusIcon size={15} aria-hidden="true" /><div><strong>{title}</strong>
-      <p>{privateReady ? 'Only you can see this reply' : run.detail || 'Lucid'}</p></div></div>}
-    <div className="chat-lucid-actions">{['queued', 'running'].includes(run.status) && <button disabled={busy} onClick={() => { if (busy) return; setBusy(true); setError(''); void api.request('chatStopLucid', { id: run.id }).then(onRefresh).catch(cause => setError(errorText(cause))).finally(() => setBusy(false)); }}>{busy ? 'Stopping…' : run.status === 'queued' ? 'Cancel request' : 'Stop Lucid'}</button>}
-      {run.hasPrivateReply && <button className="chat-private-reply" aria-label="View private reply" onClick={() => setOpen(true)}>View reply<ArrowUpRight size={13} aria-hidden="true" /></button>}
-      {isReply ? <button onClick={() => void onOpen(sourceId)}>View request</button> : run.status === 'completed' && !run.hasPrivateReply && !run.hasFollowup && (!run.routingState || run.routingState === 'general') && <button onClick={() => void onOpen(run.replyId)}>View reply</button>}
-    {run.hasFollowup && <button onClick={() => setFollowup(true)}>Private follow-up</button>}
-    {run.routingState && run.routingState !== 'general' && <button onClick={() => setRouting(true)}>Repository and worktree</button>}
-    </div>
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  if (run.invokerId !== myId || message.id === (run.sharedReplyId ?? run.replyId)) return null;
+  const failed = run.status === 'failed' || run.status === 'invalidated';
+  const pending = run.status === 'queued' || run.status === 'running';
+  const needsRepository = run.routingState === 'needs_consent' || run.routingState === 'needs_repository';
+  return <>
+    {run.status === 'completed' && run.hasPrivateReply && !run.sharedReplyId &&
+      <PrivateReply key={`${accountId}:${run.id}`} id={run.id} myId={myId!} active={active} recipient={recipient} onLayout={onLayout} onRefresh={onRefresh} />}
+    {failed && <p className="chat-error" role="alert">{run.detail || 'Lucid couldn’t reply. Send a new message to try again.'}</p>}
+    {(pending || run.hasFollowup || needsRepository || run.routingState === 'code') && <div className="chat-lucid-actions">
+      {run.hasFollowup && <button onClick={() => setFollowup(true)}>Private follow-up</button>}
+      {needsRepository && <button onClick={() => setRouting(true)}>Choose repository</button>}
+      {run.routingState === 'code' && <button onClick={() => setRouting(true)}>View Code</button>}
+      {pending && <button className="chat-lucid-stop" disabled={busy} onClick={() => { if (busy) return; setBusy(true); setError(''); void api.request('chatStopLucid', { id: run.id }).then(onRefresh).catch(cause => setError(errorText(cause))).finally(() => setBusy(false)); }}>Stop Lucid</button>}
+    </div>}
     {followup && <ChatFollowup id={run.id} myId={myId!} accountId={accountId} onClose={() => setFollowup(false)} />}
     {routing && <ChatRouting id={run.id} myId={myId!} onCode={onCode} onClose={() => setRouting(false)} />}
-    {error && <p role="alert">{error}</p>}
-    {open && <PrivateReply id={run.id} onClose={() => setOpen(false)} onRefresh={onRefresh} />}
-  </div>;
+    {error && <p className="chat-error" role="alert">{error}</p>}
+  </>;
 }
-function PrivateReply({ id, onClose, onRefresh }: { id: string; onClose: () => void; onRefresh: () => void }) {
-  const [response, setResponse] = useState<string>(), [draft, setDraft] = useState(''), [editing, setEditing] = useState(false);
+function PrivateReply({ id, myId, active, recipient, onLayout, onRefresh }: { id: string; myId: string; active: boolean; recipient: string; onLayout: () => void; onRefresh: () => void }) {
+  const [response, setResponse] = useState<string>(), [shared, setShared] = useState(false);
   const [error, setError] = useState(''), [actionError, setActionError] = useState(''), [busy, setBusy] = useState(false), [revision, setRevision] = useState(0);
-  const lock = useRef(false);
-  useEffect(() => { let live = true; setError(''); void api.request('chatPrivateReply', { id }).then(value => { if (live) { setResponse(value.response ?? 'No private reply is available yet.'); setDraft(value.response ?? ''); } }).catch(cause => { if (live) setError(errorText(cause)); }); return () => { live = false; }; }, [id, revision]);
-  return <Modal title="Private reply" onClose={onClose} className="chat-dialog"><p className="chat-muted">Only you can see this reply. It is not part of the shared conversation.</p>
-    {error ? <div role="alert">{error}<button onClick={() => setRevision(value => value + 1)}>Try again</button></div> : response === undefined ? <p role="status">Loading private reply…</p> : editing ? <label className="chat-share-label">Review what you share<textarea aria-label="Reply to share" value={draft} onChange={event => setDraft(event.target.value)} /></label> : <p className="chat-reference-text">{response}</p>}
-    {actionError && <p role="alert">{actionError}</p>}
-    {editing ? <><p>This will post the edited text to everyone in this conversation.</p><button disabled={busy || !draft.trim()} onClick={() => { if (lock.current) return; lock.current = true; setBusy(true); setActionError(''); void api.request('chatShareReply', { id, content: draft }).then(() => { onRefresh(); onClose(); }).catch(cause => setActionError(errorText(cause))).finally(() => { lock.current = false; setBusy(false); }); }}>Post to conversation</button><button disabled={busy} onClick={() => setEditing(false)}>Keep private</button></>
-      : response !== undefined && !error && draft && <button onClick={() => setEditing(true)}>Review & share…</button>}
-  </Modal>;
+  const lock = useRef(false), mounted = useRef(true);
+  useLayoutEffect(onLayout, [response, error, actionError, shared, onLayout]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    setError('');
+    void api.request('chatPrivateReply', { id }).then(value => {
+      if (!live) return;
+      if (value.invocation.invokerId !== myId || value.invocation.id !== id) throw Error('This reply is private to its requester.');
+      if (value.invocation.status !== 'completed' || !value.response) throw Error('This reply is unavailable. Try again.');
+      setResponse(value.response); setShared(!!value.invocation.sharedReplyId);
+    }).catch(cause => { if (live) setError(errorText(cause)); });
+    return () => { live = false; };
+  }, [id, myId, active, revision]);
+  const share = async () => {
+    if (lock.current || shared || !response) return;
+    lock.current = true; setBusy(true); setActionError('');
+    try {
+      const value = await api.request('chatShareReply', { id, content: response });
+      if (!mounted.current) return;
+      if (!value.invocation.sharedReplyId) throw Error('The reply could not be shared. Try again.');
+      setShared(true); onRefresh();
+    } catch (cause) { if (mounted.current) setActionError(errorText(cause)); }
+    finally { lock.current = false; if (mounted.current) setBusy(false); }
+  };
+  if (!response && !error) return null;
+  return <article className="chat-private-reply" aria-label="Lucid private reply">
+    <div className="chat-message-meta"><strong>Lucid</strong><small><LockKeyhole size={11} aria-hidden="true" />Private to you</small></div>
+    {error ? <div className="chat-error" role="alert">{error}<button onClick={() => setRevision(value => value + 1)}>Retry reply</button></div> : <p className="chat-private-content">{response}</p>}
+    {actionError && <p className="chat-error" role="alert">{actionError}</p>}
+    {response && !error && <div className="chat-private-actions">{shared ? <small>Shared</small> : <button disabled={busy} onClick={() => void share()} title={`Share this reply with ${recipient}`}><Share2 size={13} aria-hidden="true" />Share reply</button>}</div>}
+  </article>;
 }
 export function ChatTask({ accountId, message, onClose }: { accountId: string; message: MessageWithAuthor; onClose: () => void }) {
   const [comment, setComment] = useState<Comment>();
