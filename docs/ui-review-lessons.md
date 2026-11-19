@@ -574,3 +574,10 @@ notices hidden during a brief interruption. Test an update followed by an
 offline failure while presence stays online, and the reverse order. Neither
 the notices nor their diagnostics should record recovery until a fresh probe
 survives the full settling window.
+
+Clearing a shared store does not clear snapshots already held by a mounted
+panel. Publish an explicit reset revision and invalidate both displayed and
+copyable reports when the computer changes. Check the mounted panel without
+reopening or refreshing it, including an old clipboard promise completing after
+the switch. Use a fixed clock in the regression so timestamp equality cannot
+hide a missing reset signal.

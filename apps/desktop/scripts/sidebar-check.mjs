@@ -659,10 +659,23 @@ try {
   assert.doesNotMatch(JSON.stringify(health), /SECRET|fixture-computer|fixture\/lucidity|unsaved file/);
   assert.ok(await evaluate(`document.querySelector('.settings-main').scrollWidth <= document.querySelector('.settings-main').clientWidth`));
   await writeFile(path.join(output, 'notification-health.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`window.healthPanel = document.querySelector('.notification-health textarea'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(text) { window.copiedHealthReport = text; } } })`);
+  connection.view.presence.computer.id = 'fixture-other-computer'; publishConnection();
+  await until(() => evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length === 0`));
+  assert.equal(await evaluate(`window.healthPanel === document.querySelector('.notification-health textarea')`), true, 'computer switching resets the report while the panel stays mounted');
+  await writeFile(path.join(output, 'notification-health-switched.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.notification-health-actions button:nth-child(2)');
+  await until(() => evaluate(`Boolean(window.copiedHealthReport)`));
+  assert.equal(await evaluate(`JSON.parse(window.copiedHealthReport).incidents.length`), 0, 'copy cannot export the previous computer snapshot');
+  notify('New computer action failed');
+  await until(() => evaluate(`document.querySelector('.notification-stack').textContent.includes('New computer action failed')`));
+  await click('.notification-health-actions button:first-child');
+  assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 1);
   await click('.notification-health-actions button:last-child');
   assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 0);
+  connection.view.presence.computer.id = 'fixture-computer'; publishConnection();
   await click('.settings-back');
-  console.log('PASS: bounded notification health report is inspectable, excludes payloads and clears on request.');
+  console.log('PASS: bounded notification health report excludes payloads, clears on request and resets displayed/copied incidents across a mounted computer switch.');
 
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));

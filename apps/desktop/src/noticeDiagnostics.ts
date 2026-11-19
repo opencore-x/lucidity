@@ -21,7 +21,11 @@ export class NoticeDiagnostics {
   private recurrences = new Map<NoticeKind, number>();
   private dropped = 0;
   private startedAt: number;
+  private resetRevision = 0;
+  private resetListeners = new Set<() => void>();
   constructor(private now = Date.now) { this.startedAt = now(); }
+  subscribeReset = (listener: () => void) => { this.resetListeners.add(listener); return () => { this.resetListeners.delete(listener); }; };
+  resetVersion = () => this.resetRevision;
   private prune() {
     const remaining = this.records.filter(item => this.now() - item.lastSeenAt <= MAX_AGE_MS).slice(-MAX_INCIDENTS);
     this.dropped += this.records.length - remaining.length;
@@ -43,7 +47,11 @@ export class NoticeDiagnostics {
     if (record) record[event] ??= this.now();
     this.prune();
   }
-  clear() { this.records = []; this.recurrences.clear(); this.dropped = 0; this.startedAt = this.now(); }
+  clear() {
+    this.records = []; this.recurrences.clear(); this.dropped = 0; this.startedAt = this.now();
+    this.resetRevision++;
+    for (const listener of this.resetListeners) listener();
+  }
   report() {
     this.prune();
     return { version: 1, collection: 'this desktop session only', startedAt: this.startedAt, generatedAt: this.now(),
