@@ -8,9 +8,11 @@ import type { TaskFilter, TaskPage } from '../src/taskService';
 import { api, errorText } from './api';
 import { useDraft } from './personalDrafts';
 import './personal.css';
+import './tasks.css';
 
 const captureSchema = z.object({ id: z.string(), text: z.string() });
 const emptyCapture = () => ({ id: uuidv7(), text: '' });
+const statusLabel = (status: Task['status']) => ({ pending: 'To do', in_progress: 'In progress', completed: 'Completed', blocked: 'Blocked', deferred: 'Deferred' }[status]);
 const dateInput = (value: Date | null | undefined) => {
   if (!value) return '';
   const date = new Date(value);
@@ -84,31 +86,39 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
       {projects.map(item => <button key={item.id} className={view === item.id ? 'selected' : ''} onClick={() => navigate(item.id)}><span className="project-color" style={{ background: item.color ?? '#a78bfa' }} /><span>{item.name}</span></button>)}
     </aside>
     <main className="personal-main task-list-panel">
-      <div className="personal-toolbar"><h1>{search ? 'Search results' : project?.name ?? ({ inbox: 'Inbox', today: 'Today', all: 'All tasks' }[view] ?? 'Tasks')}</h1><button aria-label="Refresh tasks" disabled={loading} onClick={refreshList}><RefreshCw size={16} /></button></div>
-      <label className="personal-search"><Search size={16} /><input ref={searchInput} aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={e => setQuery(e.target.value)} /></label>
-      <div className="personal-filters">
-        {project && <><select aria-label="Milestone" value={milestone} onChange={e => setMilestone(e.target.value)}><option value="">All milestones</option>{milestones.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>{writable && <button aria-label="New milestone" onClick={() => { setNewGroup('milestone'); setGroupName(''); }}><Plus size={15} /></button>}</>}
+      <header className="tasks-list-header">
+        <div className="tasks-heading"><h1>{search ? 'Search results' : project?.name ?? ({ inbox: 'Inbox', today: 'Today', all: 'All tasks' }[view] ?? 'Tasks')}</h1><span className="tasks-count" aria-live="polite">{loading ? 'Loading…' : `${page.total}${search && page.total >= 50 ? '+' : ''} tasks`}</span></div>
+        <div className="tasks-list-tools"><label className="personal-search"><Search size={15} /><input ref={searchInput} aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={e => setQuery(e.target.value)} />{query && <button aria-label="Clear search" onClick={() => { setQuery(''); searchInput.current?.focus(); }}><X size={14} /></button>}</label><button aria-label="Refresh tasks" title="Refresh tasks" disabled={loading} onClick={refreshList}><RefreshCw size={15} /></button></div>
+      </header>
+      <div className="personal-filters tasks-list-filters">
+        {project && <><select aria-label="Milestone" value={milestone} onChange={e => setMilestone(e.target.value)}><option value="">All milestones</option>{milestones.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>{writable && <button aria-label="New milestone" title="New milestone" onClick={() => { setNewGroup('milestone'); setGroupName(''); }}><Plus size={15} /></button>}</>}
         {!search && <label><input type="checkbox" checked={showCompleted} onChange={e => setShowCompleted(e.target.checked)} /> Show completed</label>}
+        {!writable && <span className="tasks-access">Read-only project</span>}
       </div>
-      {newGroup && <form className="personal-capture" onSubmit={e => { e.preventDefault(); void mutate(async () => {
+      {newGroup && <form className="personal-capture tasks-capture" onSubmit={e => { e.preventDefault(); void mutate(async () => {
         if (newGroup === 'project') { const created = await api.request('taskProjectCreate', { name: groupName }); setProjects(p => [...p, created]); navigate(created.id); }
         else if (project) { const created = await api.request('taskMilestoneCreate', { projectId: project.id, name: groupName }); setMilestone(created.id); }
         setNewGroup(undefined); setGroupName('');
       }); }}><input autoFocus aria-label={`New ${newGroup} name`} placeholder={`New ${newGroup} name`} value={groupName} disabled={busy} onChange={e => setGroupName(e.target.value)} /><button disabled={busy || !groupName.trim()}>Create</button><button type="button" aria-label="Cancel creation" onClick={() => setNewGroup(undefined)}><X size={14} /></button></form>}
-      {!search && writable && <form className="personal-capture" onSubmit={e => { e.preventDefault(); void mutate(async () => {
+      {!search && writable && <form className="personal-capture tasks-capture" onSubmit={e => { e.preventDefault(); void mutate(async () => {
         const created = await api.request('taskCreate', { id: capture.id, title: capture.text.trim(), projectId: project?.id ?? null, milestoneId: milestone || null,
           ...(view === 'today' ? { dueDate: new Date() } : {}), captureContext: { capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'app' } });
         setCapture(emptyCapture()); setSelected(created.id);
       }); }}><Plus size={17} /><input aria-label="New task" placeholder="Add a task…" maxLength={500} disabled={busy} value={capture.text} onChange={e => setCapture({ ...capture, text: e.target.value })} /><button disabled={busy || !capture.text.trim()}>Add</button></form>}
       {(error || draftError) && <p className="personal-error" role="alert">{error || draftError}</p>}
-      <div className="personal-scroll" aria-busy={loading}>
-        {!page.tasks.length && <p className="personal-empty">{loading ? 'Loading tasks…' : error ? 'Tasks could not load. Try Refresh.' : search ? 'No matching tasks.' : 'Nothing here yet.'}</p>}
+      <div className="personal-scroll tasks-list-scroll" aria-label="Task list" aria-busy={loading}>
+        {!page.tasks.length && <p className="personal-empty">{loading ? 'Loading tasks…' : error ? 'Tasks could not load. Try Refresh.' : search ? 'No matching tasks.' : showCompleted ? 'No tasks here yet. Add your first task above.' : 'No open tasks. Add a task or show completed work.'}</p>}
         {page.tasks.map(task => <div className={`task-row ${selected === task.id ? 'selected' : ''}`} key={task.id}>
           <button className={`task-check ${task.status === 'completed' ? 'complete' : ''}`} aria-label={`${task.status === 'completed' ? 'Reopen' : 'Complete'} ${task.title}`} disabled={busy || !canEdit(task, projects)} onClick={() => void mutate(async () => {
             if (task.recurringFrequency && !task.currentOccurrenceId) throw Error('Open this repeating task to load its current occurrence.');
             await api.request('taskComplete', { id: task.id, state: task.status === 'completed' ? 'pending' : 'completed', occurrenceId: task.currentOccurrenceId ?? undefined });
           })}>{task.status === 'completed' ? <Check size={16} /> : <Circle size={17} />}</button>
-          <button className="task-row-body" onClick={() => setSelected(task.id)}><span className={task.status === 'completed' ? 'task-completed' : ''}>{task.title}</span><small>{[task.taskNumber ? `#${task.taskNumber}` : '', projects.find(p => p.id === task.projectId)?.name, task.dueDate ? new Date(task.dueDate).toLocaleDateString() : '', task.recurringFrequency, task.subtaskTotal ? `${task.subtaskCompleted}/${task.subtaskTotal} subtasks` : ''].filter(Boolean).join(' · ')}</small></button>
+          <button className="task-row-body" aria-current={selected === task.id ? 'true' : undefined} onClick={() => setSelected(task.id)}>
+            <span className={`tasks-row-title ${task.status === 'completed' ? 'task-completed' : ''}`}>{task.title}</span>
+            <small className="tasks-row-context">{[task.taskNumber ? `#${task.taskNumber}` : '', !project ? projects.find(p => p.id === task.projectId)?.name : '', task.recurringFrequency ? `Repeats ${task.recurringFrequency}` : '', task.subtaskTotal ? `${task.subtaskCompleted}/${task.subtaskTotal} subtasks` : ''].filter(Boolean).join(' · ')}</small>
+            <span className="tasks-row-status" data-status={task.status}>{statusLabel(task.status)}</span>
+            <span className="tasks-row-date">{task.dueDate ? <time dateTime={new Date(task.dueDate).toISOString()} title={`Due ${new Date(task.dueDate).toLocaleDateString()}`}>{new Date(task.dueDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time> : <span aria-label="No due date">—</span>}</span>
+          </button>
         </div>)}
         {page.hasMore && <button className="personal-load" disabled={loading} onClick={() => void load(true)}>Load more</button>}
         {search && page.tasks.length >= 50 && <p className="personal-hint">Search returns up to 50 matches. Refine your search to find more.</p>}
