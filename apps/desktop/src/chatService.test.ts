@@ -85,3 +85,23 @@ test('accepts only well-formed chat frames', () => {
   assert.equal(ChatEventSchema.safeParse({ type: 'message', conversationId, message: { content: 'broken' } }).success, false);
   assert.equal(ChatEventSchema.safeParse({ type: 'done', text: 'Code response' }).success, false);
 });
+
+test('private follow-up retries preserve command identity and routing consent names its disclosure', async () => {
+  const calls: { path: string; body: any }[] = [], id = uuidv7(); let lose = true;
+  const followup = { id, invokerId: alice, revision: 1, state: 'scheduled', kind: 'reminder',
+    source: { kind: 'message', conversationId, messageId: uuidv7() }, text: 'Review', condition: { kind: 'none' },
+    scheduledAt: '2026-12-01T09:30:00Z', timeZone: 'UTC', detail: 'Saved', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const service = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: alice, credential: 'alice-only' }), fetch: async (url, init) => {
+    const path = new URL(String(url)).pathname, body = JSON.parse(String(init!.body)); calls.push({ path, body });
+    if (path.endsWith('/consent')) return Response.json({ granted: body.granted });
+    if (lose) { lose = false; throw Error('Lost response'); }
+    return Response.json({ followup, references: [], deliveryEnabled: true });
+  } });
+  const changes = { commandId: uuidv7(), revision: 0, source: followup.source, kind: 'reminder', text: 'Review', condition: { kind: 'none' }, localDate: '2026-12-01', localTime: '09:30', timeZone: 'UTC' };
+  await assert.rejects(service.call('chatSaveFollowup', { id, changes }), /Lost response/);
+  await service.call('chatSaveFollowup', { id, changes }); assert.deepEqual(calls[0], calls[1]);
+  await service.call('chatRoutingSetConsent', { granted: true });
+  assert.deepEqual(calls.at(-1), { path: '/api/repository-routing/consent', body: { granted: true, version: '2026-10-24.1' } });
+  await assert.rejects(service.call('chatRoutingChange', { id, commandId: uuidv7(), revision: -1 }));
+  await assert.rejects(service.call('chatRoutingSetConsent', { granted: true, version: 'skip-disclosure' }));
+});

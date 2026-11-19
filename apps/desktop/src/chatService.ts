@@ -3,7 +3,7 @@ import {
   ConversationSummarySchema, MessageWithAuthorSchema, CreateMessageSchema,
   PublicUserSchema, PublicProfileSchema, HandleSchema, ConnectionWithUserSchema,
   SharedProjectSchema, UserOrganizationSchema, MessageReportSchema, ContentReportSchema,
-  LucidInvocationSchema, hasLucidMention,
+  LucidInvocationSchema, LucidFollowupSchema, SaveLucidFollowupSchema, LucidSourceSchema, InvocationRoutingSchema, ROUTING_CONSENT_VERSION, hasLucidMention,
 } from '@lucidity/shared';
 
 const id = z.uuid(), identifier = z.object({ id }).strict();
@@ -12,7 +12,18 @@ const safety = z.object({ blockedByMe: z.boolean(), canMessage: z.boolean() });
 const receipt = z.object({ messageId: id, userId: id, deliveredAt: z.string().nullable(), readAt: z.string().nullable() });
 const report = z.object({ id, status: z.string() });
 const invocation = z.object({ invocation: LucidInvocationSchema });
+const followupDetails = z.object({ followup: LucidFollowupSchema, references: z.array(z.object({ source: LucidSourceSchema, userId: id, name: z.string(), handle: z.string().nullable(), content: z.string() })), deliveryEnabled: z.boolean() });
+const association = z.object({ scope: z.string().max(500), kind: z.enum(['link', 'learned']), repositoryId: z.string().max(200) });
+const learning = z.object({ scopes: z.array(z.string()), associations: z.array(association) });
 const contracts = {
+  chatFollowup: { input: identifier, output: followupDetails },
+  chatSaveFollowup: { input: identifier.extend({ changes: SaveLucidFollowupSchema }).strict(), output: followupDetails },
+  chatFollowupAction: { input: identifier.extend({ commandId: id, revision: z.number().int().nonnegative(), action: z.enum(['cancel', 'resolve']) }).strict(), output: followupDetails },
+  chatRouting: { input: identifier, output: invocation.extend({ routing: InvocationRoutingSchema.nullable(), learning: learning.nullable() }) },
+  chatRoutingConsent: { input: z.void(), output: z.object({ granted: z.boolean() }) },
+  chatRoutingSetConsent: { input: z.object({ granted: z.boolean() }).strict(), output: z.object({ granted: z.boolean() }) },
+  chatRoutingChange: { input: identifier.extend({ commandId: id, revision: z.number().int().nonnegative(), repositoryId: z.string().min(1).max(200).optional() }).strict(), output: z.object({ routing: InvocationRoutingSchema }) },
+  chatRoutingAssociation: { input: identifier.extend({ revision: z.number().int().nonnegative(), association, remove: z.boolean().optional() }).strict(), output: z.object({ learning }) },
   chatMe: { input: z.void(), output: z.object({ id, name: z.string(), handle: z.string().nullable(), avatarUrl: z.string().nullable() }) },
   chatList: { input: z.void(), output: z.array(ConversationSummarySchema) },
   chatOpen: { input: handle, output: z.object({ id, otherUser: PublicUserSchema, existing: z.boolean() }) },
@@ -84,6 +95,14 @@ export class ChatService {
     const thread = `/api/conversations/${input.id}`;
     let result: unknown;
     switch (method) {
+      case 'chatFollowup': result = await request(`/api/lucid/followups/${input.id}`); break;
+      case 'chatSaveFollowup': result = await request(`/api/lucid/followups/${input.id}`, 'PUT', input.changes); break;
+      case 'chatFollowupAction': { const { id, ...body } = input; result = await request(`/api/lucid/followups/${id}`, 'POST', body); break; }
+      case 'chatRouting': result = await request(`/api/repository-routing/${input.id}`); break;
+      case 'chatRoutingConsent': result = await request('/api/repository-routing/consent'); break;
+      case 'chatRoutingSetConsent': result = await request('/api/repository-routing/consent', 'POST', { granted: input.granted, version: ROUTING_CONSENT_VERSION }); break;
+      case 'chatRoutingChange': { const { id, ...body } = input; result = await request(`/api/repository-routing/${id}/change`, 'POST', { ...body, reason: input.repositoryId ? 'The invoking user selected this repository.' : 'The invoking user requested repository selection again.' }); break; }
+      case 'chatRoutingAssociation': result = await request(`/api/repository-routing/${input.id}/association`, 'POST', { ...(input.association as object), revision: input.revision, remove: input.remove }); break;
       case 'chatMe': result = await request('/api/users/me'); break;
       case 'chatList': result = await request('/api/conversations'); break;
       case 'chatOpen': result = await request('/api/conversations', 'POST', input); break;
