@@ -7,6 +7,19 @@ const alice = uuidv7(), bob = uuidv7(), conversationId = uuidv7();
 const message = (id: string, content = 'Hello') => ({ id, conversationId, senderUserId: alice, senderKind: 'human', content,
   createdAt: new Date().toISOString(), authorName: 'Alice', authorHandle: 'alice', authorAvatarUrl: null });
 
+test('send acknowledgements accept the API message projection without joined author fields', async () => {
+  const draft = { conversationId, id: uuidv7(), content: 'Hello' };
+  const { authorName, authorHandle, authorAvatarUrl, ...saved } = message(draft.id);
+  let calls = 0;
+  const service = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: alice, credential: 'fixture-only' }),
+    fetch: async () => { calls++; return Response.json(saved, { status: calls === 1 ? 201 : 200 }); } });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.deepEqual(await service.call('chatSend', draft), { ...saved, createdAt: new Date(saved.createdAt) });
+  }
+  // The thread endpoint still requires resolved authors.
+  await assert.rejects(service.call('chatMessages', { id: conversationId }), /unexpected response/);
+});
+
 test('conversation lists accept the API response without a conversation creation time', async () => {
   const createdAt = '2026-11-19T12:00:00.000Z';
   const otherUser = { id: bob, handle: 'bob', name: 'Bob', avatarUrl: null };

@@ -208,6 +208,9 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await until(() => chat.history.some(row => row.content === 'Keyboard message'));
+  await until(() => evaluate(`!document.querySelector('.chat-outgoing')`));
+  assert.equal(await evaluate(`document.querySelector('.chat-history').textContent.includes('unexpected response')`), false);
+  assert.equal(chat.calls.filter(call => call.method === 'POST' && call.path.endsWith('/messages') && call.body.content === 'Keyboard message').length, 1);
   assert.equal(await evaluate(`document.activeElement === document.querySelector('.chat-composer textarea')`), true);
   chat.lose(); await text('.chat-composer textarea', 'A reliable message'); await click('[aria-label="Send message"]');
   await until(() => evaluate(`document.querySelector('.chat-send-status')?.textContent.includes('Response lost')`));

@@ -51,7 +51,9 @@ export function chatFixture(accountId, emit) {
           let row = history.find(row => row.id === body.id);
           if (!row) { row = make(account, body.content, { id: body.id, conversationId: id, replyToId: body.replyToId }); history.push(row); }
           if (lost) { lost = false; throw Error('Response lost. The message may have arrived.'); }
-          return Response.json(row);
+          // POST returns the stored row; only GET /messages joins the author.
+          const { authorName, authorHandle, authorAvatarUrl, ...saved } = row;
+          return Response.json(saved);
         }
         let messages = history.filter(row => row.conversationId === id);
         if (u.searchParams.has('at')) messages = messages.filter(row => row.id === u.searchParams.get('at'));

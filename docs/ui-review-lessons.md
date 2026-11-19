@@ -36,6 +36,13 @@ projection, including omitted fields and empty threads; keep message timestamps
 required. Test that wire shape through the client service, not only a richer
 schema-shaped object.
 
+The same review found POST /messages returns a saved message without the author
+join that GET /messages supplies. Validate creation acknowledgements and reads
+as separate contracts, including idempotent retry responses. Render a confirmed
+send using the signed-in profile immediately; do not report failure until polling
+repairs a successfully saved message. Browser fixtures must exercise this wire
+shape as well as lost-response retries.
+
 The 8 November [Conductor comparison](design-references/conductor.md) found that Lucidity's paired computer could load conversations but did not advertise the new editor/Git/terminal capability. Files stayed blank and Changes claimed the tree was clean; only Terminal explained that the computer needed an update. The earlier fixture supplied every capability and missed this state. Treat unknown Git status separately from a clean result, show the missing capability beside its tools, and test a connected older host alongside a fully capable fixture. The subsequent desktop simplification fixes the display and clears stale file state when capabilities change. Its fixture checks the unavailable state and recovery; that does not replace or authorize updating the paired daemon.
 
 The 15 November desktop flicker affected Files, Changes, modals and the composer together. One daemon was repeatedly replacing its own relay connection: a retired socket's late close or error scheduled another dial over a healthy replacement. Check process uptime, relay close reasons and socket ownership before treating this as a rendering defect or a second daemon. Reconnect tests must deliver late events after the replacement opens and verify that only one relay socket remains.
