@@ -14,12 +14,13 @@ export class RecallService {
   enableMemory(store: RuntimeStore, root: string) {
     const memories = new MemoryStore(store, () => this.conversations.assertAccount());
     this.memories = new MemoryService(memories, { authorize: () => this.conversations.assertAccount(),
-      project: id => this.projects.authorize(id), read: (id, revision) => this.original(id, revision) }, root);
+      project: id => this.projects.authorize(id), read: (id, revision) => this.original(id, revision),
+      current: requestId => this.conversations.current(requestId) }, root);
     this.conversations.setFilter(doc => memories.allows(doc));
   }
-  async memory(input: unknown) {
+  async memory(input: unknown, requestId?: string) {
     if (!this.memories) throw new Error('Structured memory is unavailable.');
-    const result = await this.memories.command(input);
+    const result = await this.memories.command(input, requestId);
     return { ...result, memories: result.memories.map(memory => ({ ...memory,
       sources: memory.sources.map(source => ({ ...source, href: this.sourceHref(source.id, source.revision) })) })) };
   }

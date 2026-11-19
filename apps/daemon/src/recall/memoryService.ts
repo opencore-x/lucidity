@@ -1,10 +1,11 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MemoryCommandSchema, type MemoryRecord, type MemoryResult, type RecallReadResult } from '@lucidity/shared';
+import { MemoryCommandSchema, type MemoryRecord, type MemoryResult, type RecallReadResult, type RecallDocument } from '@lucidity/shared';
 import { MemoryStore } from './memories.js';
 import { selectMemories } from './memorySelection.js';
 
 type Sources = { read: (id: string, revision: string) => Promise<RecallReadResult>;
+  current?: (requestId: string) => RecallDocument[];
   authorize: () => void; project: (id: string) => Promise<void> };
 const notice = 'Private memories on this computer. Unknown provenance is not verified evidence. Forget removes learned memory and suppresses its retained sources in recall; it does not erase original chats or context already sent to a provider. Start a fresh chat after forgetting previously supplied context.';
 
@@ -16,7 +17,7 @@ export class MemoryService {
       timer = setTimeout(() => resolve(fallback), this.budgetMs);
     })]); } finally { clearTimeout(timer); }
   }
-  private async evidence(memory: MemoryRecord): Promise<MemoryRecord> {
+  private async evidence(memory: MemoryRecord, originals?: RecallDocument[]): Promise<MemoryRecord> {
     if (memory.state === 'forgotten') return { ...memory, evidenceStatus: 'forgotten' };
     let status: MemoryRecord['evidenceStatus'] = memory.sources.length ? 'available' : 'unknown';
     if (!this.store.allows({ id: memory.id, text: memory.text, projectId: memory.projectId, sourceIds: memory.sources })) status = 'unavailable';
@@ -25,6 +26,7 @@ export class MemoryService {
         { status: 'unavailable', message: 'Source verification timed out or failed.' } as RecallReadResult);
       if (current.status !== 'available') { status = current.status; break; }
       if (!this.store.allows(current.document)) { status = 'unavailable'; break; }
+      originals?.push(current.document);
     }
     const latest = this.store.list(memory.projectId, true).find(m => m.id === memory.id);
     if (!latest || latest.version !== memory.version || latest.state !== 'active' ||
@@ -33,7 +35,7 @@ export class MemoryService {
       ? { ...memory, text: '', history: [], evidenceStatus: status }
       : { ...memory, evidenceStatus: status };
   }
-  async command(input: unknown): Promise<MemoryResult> {
+  async command(input: unknown, requestId?: string): Promise<MemoryResult> {
     const command = MemoryCommandSchema.parse(input);
     this.sources.authorize();
     if (command.projectId) await this.sources.project(command.projectId);
@@ -47,6 +49,17 @@ export class MemoryService {
       }
     }
     if (command.action !== 'list' && command.action !== 'forget') {
+      if (!command.sources.length && requestId && this.sources.current) {
+        const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
+        const quote = command.currentSourceQuote;
+        const candidates = this.sources.current(requestId).filter(doc => doc.authority === 'original' && doc.speaker === 'user' &&
+          (quote ? doc.text.includes(quote) : normalize(doc.text.replace(/^(?:please\s+)?remember(?:\s+that)?[\s:,]+/i, '')) === normalize(command.text)));
+        // An explicit quote selects an original, but is not a semantic proof of the model's paraphrase.
+        // Never attach a generic latest request (such as "remember that") to an earlier fact.
+        if (candidates.length === 1) command.sources = [{ id: candidates[0]!.id, revision: candidates[0]!.revision }];
+      }
+      if (!command.sources.length && (command.currentSourceQuote || (requestId && this.sources.current)))
+        throw new Error('No unique supporting original was found in this active user turn. Supply currentSourceQuote with an exact supporting quote, or retrieve the original earlier source.');
       for (const source of command.sources) {
         const result = await this.sources.read(source.id, source.revision);
         if (result.status !== 'available') throw new Error('A supporting source changed or is unavailable. Retrieve its current revision before saving.');
@@ -86,19 +99,27 @@ export class MemoryService {
       .filter(m => this.store.allows({ id: m.id, text: m.text, projectId: m.projectId, sourceIds: m.sources }));
     const ranked = selectMemories(eligible, query);
     const selected = ranked.slice(0, 50);
-    const records = await Promise.all(selected.map(m => this.bounded<MemoryRecord | undefined>(this.evidence(m), undefined)));
+    const records = await Promise.all(selected.map(async m => {
+      const originals: RecallDocument[] = [];
+      const memory = await this.bounded<MemoryRecord | undefined>(this.evidence(m, originals), undefined);
+      return { memory, originals };
+    }));
     if (projectId) await this.sources.project(projectId);
     this.sources.authorize();
     if (revision !== this.store.revision()) return undefined; // A concurrent correction/forget wins over this snapshot.
-    const usable = records.filter((m): m is MemoryRecord => !!m?.text && ['available', 'unknown'].includes(m.evidenceStatus!));
+    const usable = records.filter((r): r is { memory: MemoryRecord; originals: RecallDocument[] } =>
+      !!r.memory?.text && ['available', 'unknown'].includes(r.memory.evidenceStatus!));
     return usable.length ? JSON.stringify({ coverage: 'Pinned and question-relevant private memories; recency fallback when no terms match. Source checks are bounded, not complete.',
       scope: { personal: true, ...(projectId ? { projectId } : {}) },
       omittedRecords: eligible.length - usable.length,
-      omittedPinnedRecords: eligible.filter(m => m.pinned && !usable.some(u => u.id === m.id)).length,
+      omittedPinnedRecords: eligible.filter(m => m.pinned && !usable.some(u => u.memory.id === m.id)).length,
       continuation: 'Use read_memory for more records or an explicit project scope.',
-      memories: usable.map(m => ({ id: m.id, text: m.text, certainty: m.certainty, pinned: m.pinned,
+      memories: usable.map(({ memory: m, originals }) => ({ id: m.id, text: m.text, certainty: m.certainty, pinned: m.pinned,
         projectId: m.projectId, evidenceStatus: m.evidenceStatus,
-        provenance: m.provenance, sources: m.sources, updatedAt: m.updatedAt })) }) : undefined;
+        provenance: m.provenance, sources: originals.map(doc => ({ id: doc.id, revision: doc.revision,
+          authority: doc.authority, kind: doc.kind, speaker: doc.speaker,
+          repoId: doc.repoId, projectId: doc.projectId, recordedAt: doc.recordedAt, savedAt: doc.savedAt,
+          excerpt: doc.text.slice(0, 700), excerptTruncated: doc.text.length > 700 })), updatedAt: m.updatedAt })) }) : undefined;
   }
   private async export() {
     const revision = this.store.revision();

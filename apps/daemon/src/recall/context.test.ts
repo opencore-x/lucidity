@@ -80,3 +80,14 @@ test('expanding a derived topic cannot displace the recent correction with anoth
     read: async id => ({ status: 'available', document: documents.find(d => d.id === id)! }) }, 'Was billing fixed?', 'repo', () => {}))!);
   assert.deepEqual(packet.evidence.slice(0, 2).map((e: any) => e.id), ['old-one', 'new']);
 });
+
+test('ordinary historical questions trigger recall without turning future planning into history', async () => {
+  const { codeRecallRepository } = await import('./query.js');
+  for (const query of ["How many machines did we do in yesterday's visit to Acme?", 'What did I buy last week?',
+    'Where were we during the last trip?', 'How much did we spend at Acme?']) assert.equal(needsRecall(query), true, query);
+  assert.equal(needsRecall('How many machines do we need for tomorrow?'), false);
+  assert.equal(codeRecallRepository("How many machines did we do in yesterday's visit to Acme?", 'code/app'), undefined);
+  assert.equal(codeRecallRepository('How many virtual machines did we add to this repo yesterday?', 'code/app'), 'code/app');
+  assert.equal(codeRecallRepository('What did we fix in the daemon yesterday?', 'code/app'), 'code/app');
+  assert.equal(codeRecallRepository('What did we decide about storage?', 'code/app'), 'code/app');
+});

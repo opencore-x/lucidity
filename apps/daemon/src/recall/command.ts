@@ -12,11 +12,11 @@ export interface RecallBackend {
   memory?: RecallService['memory'];
 }
 
-export async function recallCommand(recall: RecallBackend, input: unknown) {
+export async function recallCommand(recall: RecallBackend, input: unknown, memoryRequestId?: string) {
   const request = RecallCommandSchema.parse(input);
   if (request.action === 'memory') {
     if (!recall.memory) throw new Error('Structured memory is unavailable on this computer.');
-    return recall.memory(request.command);
+    return recall.memory(request.command, memoryRequestId);
   }
   if (request.action === 'note-source') {
     if (!recall.noteSource) throw new Error('Note citations are unavailable on this computer.');

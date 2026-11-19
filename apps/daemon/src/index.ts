@@ -14,6 +14,7 @@ import { publishLocalEditor } from './editor/localEndpoint.js';
 import { createPrivateRecall } from './recall/factory.js';
 import { RuntimeStore } from './runtimeStore.js';
 import { recallContext } from './recall/context.js';
+import { codeRecallRepository } from './recall/query.js';
 import { WorkspaceOverviews } from './coding/workspaceOverview.js';
 import { providerFallbackContext } from './providerFallbackContext.js';
 import { join } from 'node:path';
@@ -626,7 +627,7 @@ async function main(): Promise<void> {
             return runCodeTurn(request, {
               agentSourceId: () => agents.sourceFor(request),
               onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
-              recall: (query, repoId) => recallContext(recall, query, repoId),
+              recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
               memoryContext: query => recall.memoryContext(query),
               progress: progressChecks,
               uploadedFileContext: ids => files.context(ids),
