@@ -8,6 +8,8 @@ import { RoomRegistry, type Role, type RoomStats } from './registry.js';
 import { observerMaySend } from './observerRequests.js';
 import {
   ComputerHelloSchema,
+  DeviceActivitySchema,
+  HarnessRequestSchema,
   ControlDeviceProfileSchema,
   CodingActivitySnapshotSchema,
   DaemonUpdateProbeSchema,
@@ -218,7 +220,7 @@ export function createRoomHandler(
             type: 'presence',
             daemonConnected,
             machine,
-            readOnly: registry.isObserver(userId, phone),
+            readOnly: registry.readOnly(userId, phone),
             ...registry.controlPresence(userId, phone),
             ...(savedDevices ? { devices: [...new Map([...registry.controlPresence(userId, phone).devices, ...savedDevices].map(device => [device.id, device])).values()].slice(0, 32) } : {}),
             computer,
@@ -249,6 +251,7 @@ export function createRoomHandler(
     const takeover = c.req.query('takeover') === '1';
     const observeOnly = c.req.query('observe') === '1';
     const explicitControl = c.req.query('control') === 'explicit';
+    const automaticControl = c.req.query('control') === 'automatic';
 
     // Captured so a late close from a superseded connection can't evict the live one.
     let joined: WSContext<NodeWebSocket> | null = null;
@@ -320,6 +323,7 @@ export function createRoomHandler(
             takeover,
             observe: observeOnly,
             explicitControl,
+            automaticControl,
             profile: profile.success ? profile.data : undefined,
           })
         )
@@ -341,7 +345,7 @@ export function createRoomHandler(
             JSON.stringify({
               type: 'presence',
               ...registry.presence(userId),
-              readOnly: registry.isObserver(userId, ws),
+              readOnly: registry.readOnly(userId, ws),
               ...registry.controlPresence(userId, ws),
             }),
           );
@@ -362,7 +366,41 @@ export function createRoomHandler(
           return;
         const raw = ws.raw as Aliveable | undefined;
         if (raw) raw.isAlive = true;
-        const data = evt.data as string | ArrayBuffer | Uint8Array;
+        let data = evt.data as string | ArrayBuffer | Uint8Array;
+        let automaticCommand = false;
+        if (role === 'phone' && registry.automaticControl(ws)) {
+          try {
+            const envelope = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
+            if (envelope?.type === 'client_activity') {
+              const activity = DeviceActivitySchema.safeParse(envelope);
+              if (activity.success && registry.activity(userId, ws, activity.data.state)) void pushPresence(userId);
+              return;
+            }
+            if (envelope?.type === 'client_command') {
+              const request = HarnessRequestSchema.safeParse(envelope.request);
+              if (!request.success) {
+                if (typeof envelope.request?.id === 'string') ws.send(JSON.stringify({ type: 'error', requestId: envelope.request.id,
+                  code: 'invalid_request', retryable: false, message: 'This action is not supported by the connected relay.' }));
+                return;
+              }
+              const reject = (message: string) => ws.send(JSON.stringify({ type: 'error', requestId: request.data.id,
+                code: 'interaction_changed', retryable: false, message }));
+              if (!registry.peer(userId, 'daemon') || envelope.computerId !== runtimeComputers.get(userId)) {
+                reject('The connected computer changed or is offline. Your action was not sent.'); return;
+              }
+              // Terminal bytes from a former input session must never reach the shell.
+              if (request.data.kind === 'workspace-io' &&
+                ['terminalWrite', 'terminalResize'].includes(request.data.command.operation.action) &&
+                registry.isObserver(userId, ws) &&
+                envelope.revision !== registry.controlPresence(userId, ws).controlRevision) {
+                reject('Terminal input changed devices. Focus the terminal before typing again.'); return;
+              }
+              if (envelope.claimAttention !== false && registry.activity(userId, ws, 'input')) void pushPresence(userId);
+              automaticCommand = true;
+              data = JSON.stringify(request.data);
+            }
+          } catch { /* Malformed requests are handled by the ordinary protocol path. */ }
+        }
         // Reserved server control frames never pass between phones and computers.
         const controlText = typeof data === 'string' ? data
           : data.byteLength < 32_768 ? new TextDecoder().decode(data) : '';
@@ -452,7 +490,7 @@ export function createRoomHandler(
             }
           }
         }
-        if (registry.isObserver(userId, ws)) {
+        if (registry.isObserver(userId, ws) && !automaticCommand) {
           // Pull is output recovery, never execution. Settings/catalog reads are safe too.
           let request: { id?: string; kind?: string } = {};
           try {
