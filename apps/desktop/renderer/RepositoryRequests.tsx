@@ -1,40 +1,51 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Inbox, Plus, RefreshCw } from 'lucide-react';
 import { uuidv7 } from 'uuidv7';
-import { repositoryRequestStatus, type RepositoryInbox, type RepositoryRequest } from '@lucidity/shared';
+import { repositoryRequestStatus, type RepositoryInbox, type RepositoryRequest, type RepositoryPendingCount } from '@lucidity/shared';
 import type { ConnectionView, Workspace } from '../src/protocol';
 import type { RepositoryRequestAction } from '../src/repositoryRequestService';
 import { api, errorText } from './api';
 import { Modal } from './ui';
 import { PersonButton, PersonAvatar } from './PersonButton';
-import { ExpandableMessage } from './ExpandableMessage';
 import './repositoryRequests.css';
 
-export function RepositoryRequests({ workspaces, repository, clearRepository }: { workspaces: Workspace[]; repository?: string; clearRepository?: () => void }) {
+export function RepositoryRequests({ workspaces, repository, clearRepository, onPendingChange }: {
+  workspaces: Workspace[]; repository?: string; clearRepository?: () => void;
+  onPendingChange?: (count: RepositoryPendingCount | undefined) => void;
+}) {
   const [connection, setConnection] = useState<ConnectionView>();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(0);
-  useEffect(() => { let live = true; void api.request('connection', undefined).then(value => { if (live) setConnection(value); });
+  const countsChanged = useRef(onPendingChange); countsChanged.current = onPendingChange;
+  const refreshCounts = useRef(() => {});
+  useEffect(() => { let live = true; void api.request('connection', undefined).then(value => { if (live) setConnection(value); }).catch(() => {});
     const off = api.subscribe(event => { if (event.type === 'connection') setConnection(event.connection); });
     return () => { live = false; off(); };
   }, []);
   useEffect(() => {
-    let active = true;
+    let active = true, version = 0;
+    setPending(0); countsChanged.current?.(undefined);
     if (!connection?.account?.id || connection.auth !== 'signed-in') return;
-    const refresh = () => void api.request('repositoryPendingCount', undefined).then(count => {
-      if (active) setPending(count.pending);
-    }).catch(() => {});
+    const refresh = () => {
+      const request = ++version;
+      void api.request('repositoryPendingCount', undefined).then(count => {
+        if (active && request === version) { setPending(count.pending); countsChanged.current?.(count); }
+      }).catch(() => {});
+    };
+    refreshCounts.current = refresh;
     refresh(); const timer = setInterval(refresh, 20_000);
-    return () => { active = false; clearInterval(timer); };
+    return () => { active = false; refreshCounts.current = () => {}; clearInterval(timer); };
   }, [connection?.account?.id, connection?.auth]);
   return <>
     <button className="repository-requests-entry" onClick={() => { clearRepository?.(); setOpen(true); }}><Inbox size={16} /><span>Requests</span>{pending > 0 && <span className="request-count" aria-label={`${pending} awaiting approval`}>{pending}</span>}</button>
     {(open || repository) && connection?.account && <RepositoryInboxDialog key={`${connection.account.id}:${repository ?? ''}`} accountId={connection.account.id} repository={repository}
-      computerId={connection.presence?.computer?.id} deliveryReady={connection.connected && connection.presence?.daemonConnected && connection.workReady !== false && connection.presence.runtime?.features.includes('repository-requests')} workspaces={workspaces} onClose={() => { setOpen(false); clearRepository?.(); }} />}
+      computerId={connection.presence?.computer?.id} deliveryReady={connection.connected && connection.presence?.daemonConnected && connection.workReady !== false && connection.presence.runtime?.features.includes('repository-requests')} workspaces={workspaces}
+      onChanged={() => refreshCounts.current()} onClose={() => { setOpen(false); clearRepository?.(); }} />}
   </>;
 }
-export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = false, repository, workspaces, onClose }: {
+export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = false, repository, workspaces, onClose, onChanged }: {
   accountId: string; computerId?: string; deliveryReady?: boolean; repository?: string; workspaces: Workspace[]; onClose: () => void;
+  onChanged?: () => void;
 }) {
   const [data, setData] = useState<RepositoryInbox>();
   const [loadError, setLoadError] = useState('');
@@ -43,6 +54,7 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
   useEffect(() => { if (actionError) actionFeedbackRef.current?.scrollIntoView({ block: 'center' }); }, [actionError]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false), alive = useRef(true);
+  const loadVersion = useRef(0), initialReview = useRef(!!repository);
   const [tab, setTab] = useState<'inbox' | 'sent' | 'sharing'>('inbox');
   const [selected, setSelected] = useState<string>();
   const [targetId, setTargetId] = useState('');
@@ -52,15 +64,26 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
   const [sendId, setSendId] = useState(uuidv7);
   const [repoId, setRepoId] = useState(repository ?? ''), [projectId, setProjectId] = useState('');
   const load = useCallback(async () => {
-    try { const next = await api.request('repositoryInbox', undefined); if (alive.current) { setData(next); setLoadError(''); } }
-    catch (cause) { if (alive.current) setLoadError(errorText(cause)); }
-  }, []);
-  useEffect(() => { alive.current = true; void load(); const timer = setInterval(() => void load(), 15_000);
+    const version = ++loadVersion.current;
+    try {
+      const next = await api.request('repositoryInbox', undefined);
+      if (alive.current && version === loadVersion.current) {
+        setData(next); setLoadError('');
+        if (initialReview.current) {
+          initialReview.current = false;
+          const pending = next.requests.filter(row => row.repoId === repository && row.recipient.id === accountId && row.status === 'pending');
+          if (pending.length === 1) setSelected(pending[0].id);
+        }
+      }
+    } catch (cause) { if (alive.current && version === loadVersion.current) setLoadError(errorText(cause)); }
+  }, [accountId, repository]);
+  useEffect(() => { alive.current = true; void load(); const timer = setInterval(() => { if (!lock.current) void load(); }, 15_000);
     return () => { alive.current = false; clearInterval(timer); };
   }, [load]);
   const act = async (action: RepositoryRequestAction, done?: () => void) => {
     if (lock.current) return; lock.current = true; setBusy(true); setActionError('');
-    try { await api.request('repositoryRequestAction', action); if (alive.current) { done?.(); await load(); } }
+    ++loadVersion.current;
+    try { await api.request('repositoryRequestAction', action); onChanged?.(); if (alive.current) { done?.(); await load(); } }
     catch (cause) { if (alive.current) setActionError(errorText(cause)); }
     finally { lock.current = false; if (alive.current) setBusy(false); }
   };
@@ -73,11 +96,11 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
   const actionFeedback = actionError && <p ref={actionFeedbackRef} className="request-error" role="alert">{actionError}</p>;
   return <Modal title={repository ? `Requests · ${repository}` : 'Repository requests'} onClose={onClose} className="repository-inbox">
     <p className="request-intro">Teammates send to a repository. You choose the worktree and approve each prompt.</p>
-    <div className="request-toolbar"><nav aria-label="Request folders">{(['inbox', 'sent', 'sharing'] as const).map(key => <button key={key} aria-pressed={tab === key} disabled={busy}
-      onClick={() => { setActionError(''); setTab(key); setSelected(undefined); setCompose(false); }}>{key === 'inbox' ? `Inbox${data ? ` (${data.requests.filter(r => r.recipient.id === accountId && r.status === 'pending' && (!repository || r.repoId === repository)).length})` : ''}` : key === 'sent' ? 'Sent' : 'Sharing'}</button>)}</nav>
+    <div className="request-toolbar"><nav aria-label="Request folders">{(['inbox', 'sent', 'sharing'] as const).map(key => <button key={key} aria-pressed={tab === key} disabled={busy || !data}
+      onClick={() => { initialReview.current = false; setActionError(''); setTab(key); setSelected(undefined); setCompose(false); }}>{key === 'inbox' ? `Inbox${data ? ` (${data.requests.filter(r => r.recipient.id === accountId && r.status === 'pending' && (!repository || r.repoId === repository)).length})` : ''}` : key === 'sent' ? 'Sent' : 'Sharing'}</button>)}</nav>
       <button aria-label="Refresh requests" onClick={() => void load()} disabled={busy}><RefreshCw size={15} /></button>
-      <button onClick={() => { setActionError(''); setCompose(true); setSelected(undefined); setTab('sent'); }} disabled={busy}><Plus size={15} /> New request</button></div>
-    {loadError && <p className="request-error" role="alert">{loadError}</p>}
+      <button onClick={() => { initialReview.current = false; setActionError(''); setCompose(true); setSelected(undefined); setTab('sent'); }} disabled={busy || !data}><Plus size={15} /> New request</button></div>
+    {loadError && <div className="request-error" role="alert"><p>{loadError}</p><button onClick={() => void load()} disabled={busy}>Try again</button></div>}
     {!data && !loadError && <p role="status">Loading requests…</p>}
     {compose ? <form className="request-compose" onSubmit={event => { event.preventDefault(); void act({ action: 'send', input: { id: sendId, destinationId, prompt } }, () => { setCompose(false); setPrompt(''); setSendId(uuidv7()); }); }}>
       <label>Repository<select value={destinationId} disabled={busy} onChange={event => { setDestinationId(event.target.value); setSendId(uuidv7()); }} required>
@@ -101,17 +124,20 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
       </form>
     </div> : detail ? <div className="request-detail">
       <button className="request-back" disabled={busy} onClick={() => { setActionError(''); setSelected(undefined); }}>← All {tab === 'inbox' ? 'requests' : 'sent requests'}</button>
-      <RequestHeading row={detail} /><p className="request-status">{repositoryRequestStatus[detail.status]}</p>
-      <ExpandableMessage text={detail.prompt}><div className="request-prompt">{detail.prompt}</div></ExpandableMessage>
+      <RequestHeading row={detail} /><p className="request-status" data-status={detail.status}>{repositoryRequestStatus[detail.status]}</p>
+      <div className="request-review-layout">
+      <section className="request-prompt-section" aria-label="Prompt to review"><h4>Prompt</h4><div className="request-prompt" tabIndex={0}>{detail.prompt}</div></section>
       {detail.recipient.id === accountId && detail.status === 'pending' && <div className="request-approval">
         <label>Run in<select value={targetId} onChange={e => setTargetId(e.target.value)} disabled={busy}>
           <option value="">Choose a worktree</option>{targets.map(w => <option key={w.id} value={w.id}>{w.shortName || w.name} · {w.branch}{w.queuePaused ? ' · Queue paused' : w.status === 'running' ? ' · Running' : ''}</option>)}</select></label>
+        {target && <p className="request-target"><strong>{target.name}</strong><span>{target.branch}</span></p>}
         {!targets.length && <p>{!deliveryReady ? 'Connect and update Lucidity on the paired computer to approve requests.' : 'Open this repository on its paired computer and create or restore a worktree, then refresh.'}</p>}
         <p className="request-note">Approving adds this exact prompt to the selected queue.{target?.queuePaused ? ' Its queue is paused; resume it when you are ready.' : ' It will wait for the current turn.'} Results stay private.</p>
         {actionFeedback}
         <footer><button disabled={busy} onClick={() => void act({ action: 'close', id: detail.id })}>Decline</button>
           <button className="primary-button" disabled={busy || !target} onClick={() => { if (target) void act({ action: 'approve', id: detail.id, input: { digest: detail.digest, target: { workerId: target.workerId, mode: target.mode ?? (target.workerId ? 'worktree' : 'in-place'), conversationRevision: target.conversationRevision!, expectedBranch: target.branch } } }); }}>{busy ? 'Saving…' : 'Approve & queue'}</button></footer>
       </div>}
+      </div>
       {!(detail.recipient.id === accountId && detail.status === 'pending') && actionFeedback}
       {['pending', 'approved'].includes(detail.status) && detail.sender.id === accountId && <button disabled={busy} onClick={() => void act({ action: 'close', id: detail.id })}>Cancel request</button>}
       {detail.status === 'approved' && detail.recipient.id === accountId && <button disabled={busy} onClick={() => void act({ action: 'close', id: detail.id })}>Withdraw approval</button>}
@@ -119,7 +145,7 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
     </div> : <div className="request-list">
       {data && !rows.length && <div className="request-empty"><Inbox size={28} /><h3>{tab === 'inbox' ? 'No requests yet' : 'Nothing sent yet'}</h3><p>{tab === 'inbox' ? 'Enable a repository in Sharing so your project teammates can send a request.' : 'Send a prompt to a teammate’s shared repository. You can follow its status here.'}</p></div>}
       {rows.map(row => <button className="request-row" key={row.id} onClick={() => { setActionError(''); setSelected(row.id); setTargetId(''); }}>
-        <span className="request-row-top"><span className="request-row-identity"><PersonAvatar person={tab === 'inbox' ? row.sender : row.recipient} /><strong>{tab === 'inbox' ? row.sender.name : row.recipient.name}</strong></span><span>{repositoryRequestStatus[row.status]}</span></span>
+        <span className="request-row-top"><span className="request-row-identity"><PersonAvatar person={tab === 'inbox' ? row.sender : row.recipient} /><strong>{tab === 'inbox' ? row.sender.name : row.recipient.name}</strong></span><span className="request-status" data-status={row.status}>{repositoryRequestStatus[row.status]}</span></span>
         <span className="request-repository">{row.repoId} · {row.projectName}</span><span className="request-snippet">{row.prompt}</span>
       </button>)}
       {data && rows.length > 0 && <p className="request-note">Active requests and recent history, up to 200 requests. Completed history is kept here for 30 days.</p>}
@@ -127,5 +153,5 @@ export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = f
   </Modal>;
 }
 function RequestHeading({ row }: { row: RepositoryRequest }) {
-  return <><div className="request-person"><PersonButton person={row.sender} /><span>to {row.recipient.name}’s agent</span></div><h3>{row.repoId}</h3><p className="request-note">{row.projectName} · {new Date(row.createdAt).toLocaleString()}</p></>;
+  return <><div className="request-person"><PersonButton person={row.sender} />{row.sender.handle && <span>@{row.sender.handle}</span>}<span>to {row.recipient.name}’s agent</span></div><h3>{row.repoId}</h3><p className="request-note">{row.projectName} · {new Date(row.createdAt).toLocaleString()}</p></>;
 }
