@@ -38,6 +38,11 @@ export class DesktopConnection {
   private message?: string;
   private localComputerId?: string;
   private profile: ControlDeviceProfile = { name: 'Desktop', kind: 'desktop' };
+  private foreground = true;
+  activity(state: import('@lucidity/shared').DeviceActivity): void {
+    if (state !== 'input') this.foreground = state === 'foreground';
+    this.client?.activity(state);
+  }
   private readonly listeners = new Set<(event: RoomClientEvent) => void>();
   constructor(private readonly options: Options) {
     this.devices = new AccountDevicesClient(options.apiUrl, () => this.auth.credential);
@@ -142,11 +147,12 @@ export class DesktopConnection {
           this.updates.start();
         }
         const client = new RoomClient({ url: new URL('/api/room', this.options.apiUrl).toString(),
-          deviceId: this.auth.deviceId, explicitControl: true, release: this.options.release, requestId: uuidv7,
+          deviceId: this.auth.deviceId, automaticControl: true, release: this.options.release, requestId: uuidv7,
           deviceProfile: this.profile,
           socket: (url) => new WebSocket(url, { headers: { Authorization: `Bearer ${credential}` } }),
         });
         this.client = client;
+        client.activity(this.foreground ? 'foreground' : 'background');
         client.subscribe((event) => {
           if (this.client !== client) return;
           if (event.type === 'connection') {

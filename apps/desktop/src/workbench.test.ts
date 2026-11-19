@@ -89,7 +89,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     const takeover = new URL(request.url!, 'http://fixture').searchParams.get('takeover') === '1';
     socket.send(JSON.stringify(presence(!takeover)));
     socket.on('message', (raw) => {
-      const request = JSON.parse(raw.toString()); requests.push(request);
+      const envelope = JSON.parse(raw.toString());
+      if (envelope.type === 'client_activity') return;
+      const request = envelope.type === 'client_command' ? envelope.request : envelope; requests.push(request);
       const reply = (body: RoomFrame) => { if (socket.readyState === 1) socket.send(JSON.stringify({ requestId: request.id, ...body })); };
       if (request.t === 'ka') { reply({ t: 'kb' }); return; }
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
@@ -238,6 +240,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
     setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
@@ -690,6 +693,20 @@ test('navigation separates saved work from the repository catalog, including old
       assert.equal(f.requests.some(r => r.kind === 'code'), false, 'navigation never executes a prompt');
     } finally { await f.close(); }
   }
+});
+
+test('an automatic desktop creates on the first click while another device has attention', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => d.client.presence?.automaticControl === 1);
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().composerNotice, undefined);
+    await d.workbench.call('newTask', { workspaceId: d.current().id });
+    assert.equal(f.requests.filter(r => r.kind === 'workspaces' && (r.command as any).action === 'create').length, 1);
+    assert.equal(d.client.connected, true);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+  } finally { await f.close(); }
 });
 
 test('new worktrees use the paired computer sequence and preserve Main without running a prompt', async () => {

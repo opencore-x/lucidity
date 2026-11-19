@@ -267,6 +267,11 @@ app.whenReady().then(async () => {
       if (method === 'signIn') return connection.signIn();
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
+      if (method === 'deviceActivity') {
+        const state = (input as { state?: string })?.state;
+        if (state === 'input' || state === 'foreground' || state === 'background') connection.activity(state);
+        return;
+      }
       if (method === 'listDevices') return connection.listDevices();
       if (method === 'renameAccountDevice') { const value = input as { id: string; name: string }; await connection.devices.rename(value.id, value.name); await connection.listDevices(); return; }
       if (method === 'removeAccountDevice') { await connection.devices.remove((input as { id: string }).id); return; }
