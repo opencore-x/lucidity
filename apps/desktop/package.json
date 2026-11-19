@@ -22,7 +22,8 @@
     "package:installer": "node scripts/installer.mjs",
     "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs",
     "release:assemble": "node scripts/release-assets.mjs",
-    "test:installer-security": "node scripts/installer-security-check.mjs"
+    "test:installer-security": "node scripts/installer-security-check.mjs",
+    "test:chat": "node --import tsx scripts/chat-check.mjs"
   },
   "devDependencies": {
     "@electron/get": "5.0.0",

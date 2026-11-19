@@ -19,6 +19,7 @@ import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import { DesktopConnection } from './connection.js';
 import { RemoteWorkbench } from './workbench.js';
 import { TaskService, taskMethods } from './taskService.js';
+import { ChatService, chatMethods } from './chatService.js';
 import { PeopleService } from './peopleService.js';
 import { RepositoryRequestService } from './repositoryRequestService.js';
 import { NotesService, noteMethods } from './notesService.js';
@@ -57,6 +58,7 @@ let connection: DesktopConnection;
 let workbench: RemoteWorkbench;
 let tasks: TaskService;
 let people: PeopleService;
+let chat: ChatService;
 let repositoryRequests: RepositoryRequestService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
@@ -286,6 +288,7 @@ app.whenReady().then(async () => {
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
+      if (typeof method === 'string' && chatMethods.has(method)) return chat.call(method, input);
       if (method === 'personProfile') return people.profile(input);
       if (method === 'repositoryInbox') return repositoryRequests.inbox();
       if (method === 'repositoryPendingCount') return repositoryRequests.pendingCount();
@@ -331,6 +334,13 @@ app.whenReady().then(async () => {
       { store: new FileDeliveryStore(app.getPath('userData'), encryption) });
     computerSettings = new ComputerSettingsService(connection);
     tasks = new TaskService({
+      apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
+      session: () => {
+        const accountId = connection.view.account?.id, credential = connection.auth.credential;
+        return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
+      },
+    });
+    chat = new ChatService({
       apiUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_API) || 'https://api.lucidity.my',
       session: () => {
         const accountId = connection.view.account?.id, credential = connection.auth.credential;
