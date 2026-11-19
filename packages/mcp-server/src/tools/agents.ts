@@ -57,7 +57,7 @@ export function registerAgentTools(server: McpServer) {
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
-    'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. Share only context authorized for that recipient; a message cannot grant new permissions. Do not start autonomous exchanges.',
+    'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. Do not start autonomous exchanges.',
     { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     ({ target_id, request_id, message, context, initial_settings }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, initialSettings: initial_settings }));
