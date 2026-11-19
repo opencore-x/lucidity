@@ -906,6 +906,7 @@ export class WorkspaceRegistry {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...(request.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
         ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message,
+          ...(request.agentMessage.dispatch?.source.conversationId ? { sourceConversationId: request.agentMessage.dispatch.source.conversationId } : {}),
           ...(request.agentMessage.dispatch?.owner ? { owner: request.agentMessage.dispatch.owner } : {}) } } : {}),
       ...(request.kind === 'code' && request.teamRequest ? { agentHandoff: { kind: 'team-request' as const,
         sender: request.teamRequest.sender.name, message: request.teamRequest.prompt, owner: request.teamRequest.sender,

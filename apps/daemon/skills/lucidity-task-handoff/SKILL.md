@@ -35,6 +35,17 @@ missing decision. Do not turn an ordinary handoff into an approval audit.
 Reply in the linked turn with changes, checks and remaining limits. The sender
 reviews the result before integration; do not send a separate reply message.
 
+## Name the requester
+
+When attributing a human request in a handoff or status update, use the known
+person's name instead of "the user": "Ankit asked me to keep working with Main."
+Use `list_agents.currentOwner` for the current account, or `source.owner` in a
+routed handoff. Prefer their known preferred name, otherwise their display name,
+then `@handle`; if identity is unavailable, keep neutral wording without guessing.
+For a teammate's request, use that teammate's verified identity, not the account
+owner's. Keep the agent as the author of its own findings and actions. Preserve
+exact quotations and stored messages; this guidance applies to newly written prose.
+
 ## Establish the work and recipient
 
 1. Read the live task and relevant comments, current branch/status and applicable

@@ -29,6 +29,7 @@ let holdActivityRead = false, finishHeldActivityRead;
 let finishNameRefresh;
 let rejectNameRefresh = false;
 let interceptedDrag;
+let handoffState;
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
 const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
   topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.', 'Add a rename control.'], sources: [source], decisionSources: [[source], [source]],
@@ -62,6 +63,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
     if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
       { requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
         frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] },
+      ...(handoffState && !command.workerId ? [{ requestId: '01900000-0000-7000-8000-000000000006', prompt: 'Canonical handoff', terminated: false,
+        agentHandoff: { sender: 'Seamless device switching', message: 'Alice asked me to keep working with Main.',
+          owner: { id: '01900000-0000-7000-8000-000000000010', name: 'Alice Morgan', handle: 'alice', avatarUrl: null },
+          sourceConversationId: JSON.stringify(['code', workers[0].repoId, workers[0].workerId]) },
+        frames: [{seq: 1, type: 'queue_state', state: handoffState}] }] : []),
     ] } };
     if (command.action === 'archive') {
       await new Promise(resolve => { finishArchive = resolve; });
@@ -155,6 +161,36 @@ try {
     const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
     await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
   };
+  const originalWorkspace = workbench.snapshot.activeId;
+  const sourceWorkspace = workbench.snapshot.workspaces.find(workspace => workspace.workerId === workers[0].workerId);
+  for (const state of ['running', 'queued']) {
+    handoffState = state;
+    await workbench.refresh();
+    const selector = `${state === 'queued' ? '.queue-message' : '.message'}.agent-handoff .agent-worktree-link`;
+    await until(() => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`));
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`), 'Seamless device switching');
+    if (state === 'running') {
+      await writeFile(path.join(output, 'handoff-worktree-link.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+      await click(selector);
+    } else {
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    }
+    await until(() => workbench.snapshot.activeId === sourceWorkspace.id).catch(async error => {
+      console.error('Handoff navigation', { state, expected: sourceWorkspace.id, actual: workbench.snapshot.activeId,
+        notice: await evaluate(`document.querySelector('.notice-stack')?.textContent`),
+        link: await evaluate(`document.querySelector(${JSON.stringify(selector)})?.outerHTML`), commands: commands.slice(-5) });
+      throw error;
+    });
+    await until(() => evaluate(`document.querySelector('.workspace-row.selected .worktree-title')?.textContent === ${JSON.stringify(sourceWorkspace.name)}`));
+    assert.equal(await evaluate(`!!document.querySelector('.messages')`), true, 'source opens its conversation');
+    await click('.repository-group:first-child .workspace-row:first-child .workspace-select');
+    await until(() => workbench.snapshot.activeId === originalWorkspace);
+  }
+  handoffState = undefined; await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('.agent-worktree-link')`));
+  console.log('PASS: handoff titles open the recorded source worktree by mouse and keyboard from history and queue, despite different current names.');
   // A device roster is metadata, never a request to transfer control to a remote device.
   connection.view.device = { id: 'desktop', name: 'Mac mini', kind: 'desktop' };
   Object.assign(connection.view.presence, { deviceId: 'desktop', controllerId: 'ipad', readOnly: true,

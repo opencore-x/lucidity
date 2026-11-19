@@ -114,6 +114,33 @@ test('explicit first-turn settings persist across queue restart and exact retrie
   await assert.rejects(f.service.command({ ...send, requestId: uuidv7() }), /new worktree/);
 });
 
+test('agent discovery exposes verified requester identity without private profile fields or starting work', async t => {
+  const f = fixture(t);
+  const owner = { id: uuidv7(), name: 'Alice Example', handle: 'alice', avatarUrl: 'https://fixture.invalid/avatar' };
+  f.setIdentity(async () => ({ ...owner, email: 'private@example.test' }));
+  const result = await f.service.command({ action: 'list', sourceId: f.ids[0] });
+  assert.deepEqual(result.currentOwner, { id: owner.id, name: owner.name, handle: owner.handle });
+  assert.doesNotMatch(JSON.stringify(result), /private@example|fixture.invalid\/avatar/);
+  assert.equal(f.calls.length, 0);
+  f.setIdentity(async () => ({ ...owner, name: 'Renamed', handle: null }));
+  assert.deepEqual((await f.service.command({ action: 'list', sourceId: f.ids[0] })).currentOwner,
+    { id: owner.id, name: 'Renamed', handle: null });
+});
+
+test('agent discovery tolerates missing identity and rejects an account change during lookup', async t => {
+  const f = fixture(t);
+  const command = { action: 'list', sourceId: f.ids[0] };
+  assert.equal((await f.service.command(command)).currentOwner, undefined);
+  f.setIdentity(async () => { throw Error('Offline'); });
+  assert.equal((await f.service.command(command)).currentOwner, undefined);
+  f.setIdentity(async () => {
+    f.setAccount('other');
+    return { id: uuidv7(), name: 'Other', handle: null, avatarUrl: null };
+  });
+  await assert.rejects(f.service.command(command), /unavailable|changed/);
+  assert.equal(f.calls.length, 0);
+});
+
 test('handoffs carry authenticated identity without treating an agent as its owner', async t => {
   const f = fixture(t);
   const owner = { id: uuidv7(), name: 'Alice', handle: 'alice', avatarUrl: null };

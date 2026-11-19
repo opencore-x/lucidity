@@ -27,8 +27,10 @@ function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
   })}</span>;
 }
 
-export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, onBatchMode, onQueuePaused }: {
+export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onAction, editBlocked, batchMode, onBatchMode, onQueuePaused }: {
   workspace: Workspace;
+  workspaces?: Workspace[];
+  onOpenWorkspace?: (workspace: Workspace) => void;
   batchMode: boolean;
   onQueuePaused: (paused: boolean) => Promise<void>;
   onBatchMode: (enabled: boolean) => Promise<void>;
@@ -103,7 +105,7 @@ export function QueuedMessages({ workspace, onAction, editBlocked, batchMode, on
     </div>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel handoff={prompt.agentHandoff} />}<div className="queue-message-preview"><QueueAttachments prompt={prompt} />
+      <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}<div className="queue-message-preview"><QueueAttachments prompt={prompt} />
         {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(prompt.text) ? null : prompt.text}
         {prompt.agentHandoff?.kind !== 'team-request' && prompt.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage key={`${prompt.id}:${index}`}
           workspaceId={workspace.id} requestId={prompt.id} index={index} name={name} compact /> : null)}

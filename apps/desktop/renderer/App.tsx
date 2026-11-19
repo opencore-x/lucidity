@@ -690,6 +690,11 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       collapsedRepos: { ...current.collapsedRepos, [repositoryId(item)]: false } }));
     return true;
   }
+  async function openAgentWorkspace(item: Workspace) {
+    if (!await activateWorkspace(item)) return;
+    setUI(current => ({ ...current, content: { ...current.content, [item.id]: 'conversation' } }));
+    onActivateCode?.();
+  }
   async function closeRepository(item: Workspace) {
     await act(async () => {
       await flushBuffers();
@@ -1371,7 +1376,8 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         aria-label={message.agentHandoff ? agentMessageLabel(message.agentHandoff) : message.role === 'user' ? 'Your prompt' : message.role === 'notice' ? 'Conversation notice' : `${message.provider === 'claude' ? 'Claude' : message.provider === 'codex' ? 'Codex' : 'Agent'} response`}
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
-                        {message.agentHandoff && <AgentMessageLabel handoff={message.agentHandoff} />}
+                        {message.agentHandoff && <AgentMessageLabel handoff={message.agentHandoff} workspaces={snapshot?.workspaces}
+                          onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {message.delivery && <InlineNotice className="message-delivery" text={message.delivery.label}
                           pending={!message.delivery.retryable} actions={message.delivery.retryable ? <>
                           <button onClick={() => void act(async () => {
@@ -1464,6 +1470,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                       </div>
                     )}
                     {ws.queue.length > 0 && <QueuedMessages key={ws.id} workspace={ws}
+                      workspaces={snapshot?.workspaces} onOpenWorkspace={item => void openAgentWorkspace(item)}
                       onQueuePaused={async paused => {
                         const state = await act(() => api.request('setQueuePaused', { workspaceId: ws.id, paused }));
                         if (state) setSnapshot(state);
