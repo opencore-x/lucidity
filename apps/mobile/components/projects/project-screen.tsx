@@ -10,6 +10,7 @@ import {
   HStack,
   Spacer,
   Image,
+  Button,
   Text as UIText,
 } from '@expo/ui/swift-ui';
 import {
@@ -280,6 +281,7 @@ export default function ProjectScreen() {
                       {project.description}
                     </UIText>
                   ) : null}
+                  {!isInbox && <Button label="Request agent help" systemImage="tray" onPress={() => router.push({ pathname: '/repository-requests', params: { project: id } })} />}
                   <HStack spacing={8}>
                     <SegmentTab
                       label="Active"

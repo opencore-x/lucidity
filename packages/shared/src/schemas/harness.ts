@@ -1,5 +1,6 @@
 import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema } from '../fileUploads.js';
 import { AgentMessageSchema } from '../agentMessages.js';
+import { RepositoryRequestSchema } from '../repositoryRequests.js';
 import { HarnessFileSchema, FILE_MAX_COUNT } from '../files.js';
 import {
   VIDEO_MAX_CLIPS,
@@ -128,6 +129,8 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
 // never sends a filesystem path.
 export const CodeRequestSchema = HarnessRequestBase.extend({
   agentMessage: AgentMessageSchema.optional(),
+  /** Revalidated against server approval immediately before execution. */
+  teamRequest: RepositoryRequestSchema.optional(),
   /** Original message resolved by the daemon within this conversation. */
   replyTo: ConversationSourceSchema.optional(),
   recoveryOf: z.uuidv7().optional(),

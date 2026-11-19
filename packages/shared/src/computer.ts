@@ -80,6 +80,7 @@ export type ComputerFeature =
   | 'provider-handoff'
   | 'provider-fallback'
   | 'queue-pause'
+  | 'repository-requests'
   | 'queue-control'
   | 'queue-draft'
   | 'day-plan'

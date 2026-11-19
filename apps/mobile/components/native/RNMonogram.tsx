@@ -27,11 +27,13 @@ export function RNMonogram({
 }) {
   const initials = initialsFor(name, handle);
   const background = colorFor(handle ?? name ?? '?');
+  const [failedUrl, setFailedUrl] = React.useState<string>();
 
-  if (avatarUrl) {
+  if (avatarUrl && failedUrl !== avatarUrl) {
     return (
       <Image
         source={{ uri: avatarUrl }}
+        onError={() => setFailedUrl(avatarUrl)}
         style={{ width: size, height: size, borderRadius: size / 2 }}
       />
     );

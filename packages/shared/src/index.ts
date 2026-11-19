@@ -480,3 +480,4 @@ export * from './doctor.js';
 export * from './activityRecovery.js';
 export * from './accountDevices.js';
 export * from './deviceInteraction.js';
+export * from './repositoryRequests.js';

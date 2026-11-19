@@ -6,6 +6,10 @@ I caught these mistakes while reviewing the recovery and saved-workflow screens 
 
 The 17 November Devices settings review found that a list loaded into component state could remain visible after sign-out. Clear the list, open rename/removal dialogs and pending state when the account changes; ignore late responses from the previous account or an unmounted screen. The [desktop device check](../apps/desktop/scripts/devices-check.mjs) now signs out after loading the real settings component and verifies that its old device rows disappear. Mobile uses the existing account-keyed provider to replace the query cache and consumer tree. The browser check does not establish native mobile acceptance.
 
+## Clamp the message body separately from its identity
+
+The 17 November repository-request review found that a two-line queue clamp also clipped the avatar and sender row. Keep identity above the clamped prompt, and suppress an internal pasted-text preview when the approved message already supplies the complete text. The [request browser check](../apps/desktop/scripts/repository-requests-check.mjs) measures the two-line body below its identity and checks that approved prompts cannot be edited. Mobile layout previews must load the app fonts and clearly identify any native-control stand-ins; they do not establish native touch, keyboard or accessibility acceptance.
+
 ## Match parsed Markdown blocks to native renderers
 
 The 11 November mobile report showed an entire table missing between two visible
@@ -93,6 +97,8 @@ as evidence of a new disconnect.
 ## Make the next decision easy to find
 
 I initially put the original prompt, response, tool evidence and workspace details ahead of the instruction field. A long interrupted run pushed the useful action far down the screen. The corrected review opens with what happened and what needs checking, groups supporting evidence into expandable rows, then offers one new instruction. Keep blocking errors and the reason an action needs care visible outside collapsed details. Put a failed save beside the field or action that failed; leave connection and loading errors with the screen's availability state.
+
+The 19 November repository-request review found a successful inbox poll clearing a failed approval message. Keep read and mutation errors separate: background refresh must preserve the failed action, draft and selected worktree until retry or deliberate navigation. Check failure, refresh and retry in sequence, including that retry keeps the same prompt and submission ID. Desktop browser checks cover that sequence; phone/tablet browser previews do not establish native acceptance.
 
 I also placed saved workflow steps above the overall result on iOS and rendered internal status strings directly. Show the outcome and summary first, then explain the steps. Labels such as “Completed” and “Needs checking” communicate more than a raw enum. Use a symbol and text alongside status color, and keep attempts and possible additional usage secondary. An uncertain action must stay visibly uncertain after a continuation is accepted. See [the review screen](../apps/mobile/components/code/run-review-screen.tsx) and [workflow status labels](../apps/mobile/components/automations/workflowProgressShared.ts).
 
