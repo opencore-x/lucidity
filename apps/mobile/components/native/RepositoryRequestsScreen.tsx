@@ -25,7 +25,7 @@ function PromptInput({ busy, send }: { busy: boolean; send: (prompt: string, id:
     <Host matchContents={{ vertical: true }} style={{ width: '100%', minHeight: 180 }} colorScheme={colorScheme}>
       <TextInput value={text} multiline maxLength={100000} editable={!busy} placeholder="What would you like their agent to do?" textStyle={{ color: COLORS[colorScheme].foreground, fontSize: 17 }} />
     </Host>
-    {!!error && <Text accessibilityRole="alert" style={{ color: COLORS[colorScheme].foreground }}>{error}</Text>}
+    {!!error && <Text selectable accessibilityRole="alert" style={{ color: COLORS[colorScheme].foreground }}>{error}</Text>}
     <Action title={busy ? 'Sending…' : 'Send for approval'} variant="filled" disabled={busy} onPress={() => {
       if (!text.value.trim()) { setError('Write a prompt first.'); return; }
       if (submission.current.prompt !== text.value) submission.current = { id: uuidv7(), prompt: text.value };
@@ -59,6 +59,7 @@ export default function RepositoryRequestsScreen() {
   const rows = state.data?.requests.filter(r => tab === 'sent' ? r.sender.id === state.accountId : r.recipient.id === state.accountId) ?? [];
   const detail = rows.find(r => r.id === selected);
   const choices = state.data?.destinations.filter(d => d.enabled && d.owner.id !== state.accountId && (!params.project || d.projectId === params.project)) ?? [];
+  const actionFeedback = !!state.mutationError && <Text selectable accessibilityRole="alert" style={body}>{state.mutationError}</Text>;
   const pick = (id: string, title: string, picked: string, select: (id: string) => void) => <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: picked === id, disabled: state.busy }} disabled={state.busy}
     onPress={() => select(id)} style={{ ...card, minHeight: 48, borderColor: picked === id ? colors.foreground : colors.border }}>
     <Text style={body}>{picked === id ? '✓  ' : ''}{title}</Text></Pressable>;
@@ -68,11 +69,11 @@ export default function RepositoryRequestsScreen() {
       refreshControl={<RefreshControl refreshing={state.isRefetching} onRefresh={() => void state.refetch()} tintColor={colors.foreground} />}
       style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: insets.bottom + 32, width: '100%', maxWidth: 700, alignSelf: 'center' }}>
       {!detail && <><Text style={muted}>Teammates send to a repository. You choose the worktree and approve each prompt.</Text>
-      <View style={{ flexDirection: 'row', gap: 6 }}>{(['inbox', 'sent', 'sharing'] as const).map(key => <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: tab === key }}
-        onPress={() => { setTab(key); setSelected(undefined); setCompose(false); }} style={{ padding: 12, minHeight: 48, borderRadius: 10, borderBottomWidth: tab === key ? 2 : 0, borderColor: colors.foreground }}>
+      <View style={{ flexDirection: 'row', gap: 6 }}>{(['inbox', 'sent', 'sharing'] as const).map(key => <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: tab === key, disabled: state.busy }} disabled={state.busy}
+        onPress={() => { state.clearMutationError(); setTab(key); setSelected(undefined); setCompose(false); }} style={{ padding: 12, minHeight: 48, borderRadius: 10, borderBottomWidth: tab === key ? 2 : 0, borderColor: colors.foreground }}>
         <Text style={body}>{key === 'inbox' ? 'Inbox' : key === 'sent' ? 'Sent' : 'Sharing'}</Text></Pressable>)}</View></>}
       {state.isPending && <Text style={muted}>Loading requests…</Text>}
-      {(state.error || state.mutationError) && <Text accessibilityRole="alert" style={body}>{state.mutationError || state.error?.message}</Text>}
+      {state.error && <Text selectable accessibilityRole="alert" style={body}>{state.error.message}</Text>}
       {state.error && <Action title="Try again" onPress={() => void state.refetch()} />}
       {compose ? <View style={{ gap: 14 }}>
         <Text style={body}>Choose a teammate’s repository</Text>
@@ -82,9 +83,10 @@ export default function RepositoryRequestsScreen() {
           await state.act({ body: { id, destinationId: destination, prompt } }); setCompose(false);
         }} />}
         <Text style={muted}>Only this prompt is sent. The owner reviews it before anything runs. Their conversation and results stay private.</Text>
-        <Action title="Back" disabled={state.busy} onPress={() => setCompose(false)} />
+        <Action title="Back" disabled={state.busy} onPress={() => { state.clearMutationError(); setCompose(false); }} />
       </View> : tab === 'sharing' ? <View style={{ gap: 14 }}>
         <Text style={body}>Accept requests from a project</Text>
+        {actionFeedback}
         {state.data?.destinations.filter(d => d.owner.id === state.accountId).map(d => <View key={d.id} style={card}>
           <Text style={body}>{d.repoId}</Text><Text style={muted}>{d.projectName} · {d.enabled ? 'Accepting requests' : 'Paused'}</Text>
           <Action title={d.enabled ? 'Pause sharing' : 'Enable sharing'} disabled={state.busy} onPress={() => act({ path: '/destinations', method: 'PUT', body: { id: d.id, projectId: d.projectId, repoId: d.repoId, computerId: d.computerId, enabled: !d.enabled } })} />
@@ -95,7 +97,7 @@ export default function RepositoryRequestsScreen() {
         {!state.computerId && <Text style={muted}>Connect your paired computer to share its repositories.</Text>}
         <Action title="Enable requests" variant="filled" disabled={state.busy || !repo || !project || !state.computerId} onPress={() => act({ path: '/destinations', method: 'PUT', body: { id: uuidv7(), projectId: project, repoId: repo, computerId: state.computerId, enabled: true } })} />
       </View> : detail ? <View style={{ gap: 14 }}>
-        <Action title="All requests" onPress={() => setSelected(undefined)} />
+        <Action title="All requests" disabled={state.busy} onPress={() => { state.clearMutationError(); setSelected(undefined); }} />
         <Person person={detail.sender} /><Text style={muted}>To {detail.recipient.name}’s agent · {detail.projectName}</Text>
         <Text style={{ ...body, fontSize: 20, fontFamily: 'DMSans_600SemiBold' }}>{detail.repoId}</Text>
         <Text style={muted}>{repositoryRequestStatus[detail.status]}</Text>
@@ -108,17 +110,19 @@ export default function RepositoryRequestsScreen() {
           {!state.loadingTargets && !state.targets.length && <Text style={muted}>Create or restore a worktree in Code, then refresh this list.</Text>}
           <Action title="Refresh worktrees" disabled={state.loadingTargets} onPress={() => void state.loadTargets(detail)} />
           <Text style={muted}>Approving queues this exact prompt. It waits for the current turn and respects Pause. Results stay private.</Text>
+          {actionFeedback}
           <Action title={state.busy ? 'Saving…' : 'Approve & queue'} variant="filled" disabled={state.busy || !state.deliveryReady || detail.computerId !== state.computerId || !state.targets.some(w => w.id === target)} onPress={() => {
             const selection = state.targets.find(w => w.id === target); if (selection) act({ path: `/${detail.id}/approve`, body: { digest: detail.digest, target: selection.target } });
           }} /><Action title="Decline" disabled={state.busy} onPress={() => act({ path: `/${detail.id}/close` })} />
         </>}
+        {!(detail.recipient.id === state.accountId && detail.status === 'pending') && actionFeedback}
         {detail.sender.id === state.accountId && ['pending', 'approved'].includes(detail.status) && <Action title="Cancel request" disabled={state.busy} onPress={() => act({ path: `/${detail.id}/close` })} />}
         {detail.recipient.id === state.accountId && detail.status === 'approved' && <Action title="Withdraw approval" disabled={state.busy} onPress={() => act({ path: `/${detail.id}/close` })} />}
         {detail.status === 'delivered' && <Text style={muted}>Delivered means it entered the agent’s conversation. It does not mean the work is complete.</Text>}
       </View> : <View style={{ gap: 12 }}>
-        <Action title="New request" variant="outlined" onPress={() => { setCompose(true); setTab('sent'); }} />
+        <Action title="New request" variant="outlined" disabled={state.busy} onPress={() => { state.clearMutationError(); setCompose(true); setTab('sent'); }} />
         {!!state.data && !rows.length && <View style={card}><Text style={body}>{tab === 'inbox' ? 'No requests yet' : 'Nothing sent yet'}</Text><Text style={muted}>{tab === 'inbox' ? 'Enable a repository in Sharing so project teammates can send a request.' : 'Send a prompt to a teammate’s shared repository and follow its status here.'}</Text></View>}
-        {rows.map(row => <Pressable accessibilityRole="button" key={row.id} style={card} onPress={() => { setSelected(row.id); setTarget(''); setExpanded(false); setFillsPreview(false); if (row.recipient.id === state.accountId && row.status === 'pending') void state.loadTargets(row); }}>
+        {rows.map(row => <Pressable accessibilityRole="button" key={row.id} style={card} onPress={() => { state.clearMutationError(); setSelected(row.id); setTarget(''); setExpanded(false); setFillsPreview(false); if (row.recipient.id === state.accountId && row.status === 'pending') void state.loadTargets(row); }}>
           <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}><RNMonogram {...(tab === 'inbox' ? row.sender : row.recipient)} size={30} /><Text style={{ ...body, flex: 1 }}>{tab === 'inbox' ? row.sender.name : row.recipient.name}</Text></View>
           <Text style={muted}>{row.repoId} · {repositoryRequestStatus[row.status]}</Text><Text numberOfLines={2} style={body}>{row.prompt}</Text>
         </Pressable>)}

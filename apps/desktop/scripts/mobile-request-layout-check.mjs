@@ -20,8 +20,8 @@ const fixtures = {
   '@/hooks/useRepositoryRequests': `import {useState} from 'react';
 const sender={id:'019c3705-bee7-7d39-aed8-18bfd0344ae2',name:'Vikas Sharma',handle:'vikas',avatarUrl:null};
 const recipient={...sender,id:'019c3705-bee7-7d39-aed8-18bfd0344ae1',name:'Ankit'};
-export function useRepositoryRequests(){const [status,setStatus]=useState('pending');const row={id:'request',sender,recipient,prompt:'Please review the sign-in flow and improve the empty states. Keep the current layout and preserve saved drafts.\\n'+Array.from({length:15},(_,i)=>'Check '+(i+1)+': retain the existing keyboard behavior.').join('\\n'),status,repoId:'opencore/lucidity',projectName:'Lucidity',computerId:'mac',digest:'a'.repeat(64)};
-return {accountId:recipient.id,computerId:'mac',repos:[],data:{requests:[row],destinations:[],projects:[]},busy:false,isPending:false,isRefetching:false,deliveryReady:true,refetch:()=>{},loadTargets:async()=>{},targets:[{id:'worktree-49',title:'Worktree 49 · Sign-in refinements',branch:'feature/sign-in',target:{workerId:'worktree-49',mode:'worktree',conversationRevision:'0',expectedBranch:'feature/sign-in'}}],act:async input=>{window.approved=input;setStatus('approved');}};}`,
+export function useRepositoryRequests(){const [status,setStatus]=useState('pending');const [mutationError,setError]=useState('');const [refresh,setRefresh]=useState(0);window.refreshInbox=()=>setRefresh(refresh+1);const row={id:'request',sender,recipient,prompt:'Please review the sign-in flow and improve the empty states. Keep the current layout and preserve saved drafts.\\n'+Array.from({length:15},(_,i)=>'Check '+(i+1)+': retain the existing keyboard behavior.').join('\\n'),status,repoId:'opencore/lucidity',projectName:'Lucidity',computerId:'mac',digest:'a'.repeat(64)};
+return {accountId:recipient.id,computerId:'mac',repos:[],data:{requests:[row],destinations:[],projects:[]},busy:false,isPending:false,isRefetching:false,deliveryReady:true,mutationError,clearMutationError:()=>setError(''),refetch:window.refreshInbox,loadTargets:async()=>{},targets:[{id:'worktree-49',title:'Worktree 49 · Sign-in refinements',branch:'feature/sign-in',target:{workerId:'worktree-49',mode:'worktree',conversationRevision:'0',expectedBranch:'feature/sign-in'}}],act:async input=>{setError('');if(window.failAction){setError('Could not save approval. Try again.');throw Error('Could not save approval. Try again.');}window.approved=input;setStatus('approved');}};}`,
 };
 const fixture = `import React from 'react';import {createRoot} from 'react-dom/client';import Screen from './components/native/RepositoryRequestsScreen';createRoot(document.getElementById('root')).render(<Screen/>);`;
 await build({stdin:{contents:fixture,resolveDir:root,loader:'tsx'},bundle:true,jsx:'automatic',outfile:path.join(output,'fixture.js'),platform:'browser',format:'esm',tsconfig:path.join(root,'tsconfig.json'),define:{__DEV__:'true','process.env.NODE_ENV':'"development"'},loader:{'.js':'jsx','.woff2':'file','.ttf':'file','.png':'file'},
@@ -68,10 +68,26 @@ try {
   assert.equal(await evaluate(`document.documentElement.scrollWidth>innerWidth`),false);
   await writeFile(path.join(output,'mobile-approval-light.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).find(e=>e.textContent==='Approve & queue').disabled`),false);
+  await evaluate(`window.failAction=true;Array.from(document.querySelectorAll('button')).find(e=>e.textContent==='Approve & queue').click()`);
+  await until(()=>evaluate(`document.querySelector('[role="alert"]')?.textContent.includes('Could not save')`));
+  await evaluate('window.refreshInbox()');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  assert.match(await evaluate(`document.querySelector('[role="radio"]').textContent`),/^✓/);
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).find(e=>e.textContent==='Approve & queue').disabled`),false);
+  assert.equal(await evaluate(`(()=>{const a=document.querySelector('[role="alert"]');const button=Array.from(document.querySelectorAll('button')).find(e=>e.textContent==='Approve & queue');return a.getBoundingClientRect().bottom<=button.getBoundingClientRect().top;})()`),true);
+  await evaluate(`document.querySelector('[role="alert"]').scrollIntoView({block:'center'})`);
+  await writeFile(path.join(output,'mobile-approval-error-light.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
+  await evaluate('window.failAction=false');
   await evaluate(`Array.from(document.querySelectorAll('button')).find(e=>e.textContent==='Approve & queue').click()`);
   await until(()=>evaluate(`document.body.textContent.includes('Waiting for computer')`));
   assert.equal(await evaluate('window.approved.body.digest'),'a'.repeat(64));
   assert.equal(await evaluate('window.approved.body.target.workerId'),'worktree-49');
+  assert.equal(await evaluate(`document.querySelectorAll('[role="alert"]').length`),0);
+  await evaluate(`window.failAction=true;Array.from(document.querySelectorAll('button')).find(e=>e.textContent==='Withdraw approval').click()`);
+  await until(()=>evaluate(`!!document.querySelector('[role="alert"]')`));
+  await evaluate(`Array.from(document.querySelectorAll('button')).find(e=>e.textContent==='All requests').click()`);
+  await until(()=>evaluate(`document.body.textContent.includes('New request')`));
+  assert.equal(await evaluate(`document.querySelectorAll('[role="alert"]').length`),0);
   await call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/?dark`});
   await until(()=>evaluate(`document.body.textContent.includes('Vikas Sharma')`));
   await evaluate(`document.body.style.color='#eee'`);

@@ -98,6 +98,8 @@ as evidence of a new disconnect.
 
 I initially put the original prompt, response, tool evidence and workspace details ahead of the instruction field. A long interrupted run pushed the useful action far down the screen. The corrected review opens with what happened and what needs checking, groups supporting evidence into expandable rows, then offers one new instruction. Keep blocking errors and the reason an action needs care visible outside collapsed details. Put a failed save beside the field or action that failed; leave connection and loading errors with the screen's availability state.
 
+The 19 November repository-request review found a successful inbox poll clearing a failed approval message. Keep read and mutation errors separate: background refresh must preserve the failed action, draft and selected worktree until retry or deliberate navigation. Check failure, refresh and retry in sequence, including that retry keeps the same prompt and submission ID. Desktop browser checks cover that sequence; phone/tablet browser previews do not establish native acceptance.
+
 I also placed saved workflow steps above the overall result on iOS and rendered internal status strings directly. Show the outcome and summary first, then explain the steps. Labels such as “Completed” and “Needs checking” communicate more than a raw enum. Use a symbol and text alongside status color, and keep attempts and possible additional usage secondary. An uncertain action must stay visibly uncertain after a continuation is accepted. See [the review screen](../apps/mobile/components/code/run-review-screen.tsx) and [workflow status labels](../apps/mobile/components/automations/workflowProgressShared.ts).
 
 ## Reuse the whole native pattern
