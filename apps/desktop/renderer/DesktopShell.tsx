@@ -21,7 +21,7 @@ export function DesktopShell({ accountId }: { accountId: string }) {
   return <App active={mode === 'code'} onActivateCode={() => select('code')}
     modeSwitcher={openSettings => <div className="mode-navigation">
       <nav className="mode-switcher" aria-label="Workspace mode">{modes.map(([key, label, Icon]) =>
-        <button key={key} aria-pressed={mode === key} onClick={() => select(key)}><Icon size={15} /><span>{label}</span>{key === 'chat' && unread > 0 && <span className="chat-mode-unread" aria-label={`${unread} unread messages`}>{unread > 99 ? '99+' : unread}</span>}</button>)}</nav>
+        <button key={key} aria-pressed={mode === key} onClick={() => select(key)}><Icon size={key === 'chat' ? 14 : 15} /><span>{label}</span>{key === 'chat' && unread > 0 && <span className="chat-mode-unread" aria-label={`${unread} unread messages`}>{unread > 99 ? '99+' : unread}</span>}</button>)}</nav>
       <Popover label="More options" className="mode-more" trigger={<EllipsisVertical size={17} />}>
         {close => <button className="mode-menu-item" onClick={() => { close(); openSettings(); }}><Settings2 size={15} /><span>Settings</span></button>}
       </Popover>

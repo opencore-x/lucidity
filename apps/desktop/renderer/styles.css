@@ -191,8 +191,8 @@ kbd {
   background: var(--surface);
 }
 .titlebar {
-  height: 44px;
-  min-height: 44px;
+  height: 48px;
+  min-height: 48px;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
