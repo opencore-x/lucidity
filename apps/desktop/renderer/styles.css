@@ -264,7 +264,7 @@ kbd {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px 8px;
+  padding: 4px 8px 12px;
   scrollbar-width: thin;
 }
 .workspace-row {
@@ -1254,16 +1254,22 @@ kbd {
 .queue {
   border: 1px solid #ffffff24;
   border-radius: 10px;
-  max-height: 170px;
+  max-height: 240px;
   overflow: auto;
+  scroll-padding-top: 38px;
 }
 .queue-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 32px;
   gap: 12px;
-  padding: 11px 14px;
+  padding: 2px 14px;
   border-bottom: 1px solid var(--line);
+  background: #252525;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
@@ -2032,10 +2038,10 @@ kbd {
 .sign-in-card .connection-bar button { min-height: 36px; }
 .sign-in-card .connection-bar > .primary-button { width: 100%; justify-content: center; }
 
-.repository-heading { min-height: 36px; display: flex; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 0 8px; color: var(--muted); font-size: 14px; }
+.repository-heading { min-height: 32px; display: flex; flex-shrink: 0; align-items: center; gap: 8px; margin: 0 10px; padding: 0 2px 0 8px; color: var(--muted); font-size: 14px; }
 .repository-heading > svg { flex-shrink: 0; }
 .repository-heading > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repository-heading > .icon-button { flex-shrink: 0; margin-left: -4px; }
+.repository-heading > .icon-button { flex-shrink: 0; width: 28px; height: 28px; color: var(--muted); }
 .main-worktree-label { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; white-space: nowrap; }
 .main-worktree-label > span:first-child, .main-branch-separator { flex-shrink: 0; }
 .main-branch-separator, .main-branch { color: var(--muted); }
