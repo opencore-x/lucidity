@@ -5,15 +5,17 @@ import { AppearanceSettings } from './AppearanceSettings';
 import { ComputerSettings, type ComputerPage } from './ComputerSettings';
 import { Modal } from './ui';
 import { api } from './api';
+import { NotificationHealth } from './NotificationHealth';
+import type { NoticeDiagnostics } from '../src/noticeDiagnostics';
 import './settings.css';
 
 const pages = [
   ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['models', 'Default models', Cpu],
-  ['voice', 'Voice', Mic], ['schedule', 'Schedule', Clock], ['computer', 'Computer', Monitor],
+  ['voice', 'Voice', Mic], ['schedule', 'Schedule', Clock], ['computer', 'Computer', Monitor], ['health', 'Notification health', Monitor],
 ] as const;
 type Page = typeof pages[number][0];
 
-export function SettingsPage({ onClose, initialPage = 'appearance' }: { onClose: () => void; initialPage?: Page }) {
+export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics }: { onClose: () => void; initialPage?: Page; diagnostics: NoticeDiagnostics }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null), headingRef = useRef<HTMLHeadingElement>(null);
   const [page, setPage] = useState<Page>(initialPage);
@@ -25,7 +27,7 @@ export function SettingsPage({ onClose, initialPage = 'appearance' }: { onClose:
   const close = () => { if (!pending.busy) { if (pending.dirty) setConfirmClose(true); else onClose(); } };
   const select = (next: Page) => {
     setPage(next);
-    if (next !== 'appearance' && next !== 'devices') { setComputerPage(next); setVisitedComputer(true); }
+    if (next !== 'appearance' && next !== 'devices' && next !== 'health') { setComputerPage(next); setVisitedComputer(true); }
   };
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -65,10 +67,11 @@ export function SettingsPage({ onClose, initialPage = 'appearance' }: { onClose:
       <div className="settings-titlebar" />
       <div className="settings-scroll" ref={scrollRef}><section className="settings-content" aria-labelledby="settings-heading">
         <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
-        <p className="settings-intro">{page === 'devices' ? 'Manage access to your Lucidity account.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+        <p className="settings-intro">{page === 'health' ? 'Local information to help improve notification reliability.' : page === 'devices' ? 'Manage access to your Lucidity account.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
         <div hidden={page !== 'appearance'}><AppearanceSettings /></div>
         {page === 'devices' && <DevicesSettings />}
-        {visitedComputer && <div hidden={page === 'appearance' || page === 'devices'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
+        {page === 'health' && <NotificationHealth diagnostics={diagnostics} />}
+        {visitedComputer && <div hidden={page === 'appearance' || page === 'devices' || page === 'health'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
       </section></div>
     </main>
     {confirmClose && <Modal title="Discard unsaved computer settings?" className="settings-confirm" onClose={() => setConfirmClose(false)}>

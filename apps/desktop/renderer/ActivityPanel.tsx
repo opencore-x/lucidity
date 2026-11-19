@@ -1,49 +1,77 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { activityRecoveryView, type ConversationOverviewState } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
 import { api } from './api';
-import { InlineNotice } from './InlineNotice';
+import { computerIssue, type WorkbenchNotices } from '../src/workbenchNotices';
 
-export function ActivityPanel({ workspace, enabled = true, onReady, notificationTarget }: { workspace: Workspace; enabled?: boolean; onReady?: () => void; notificationTarget: HTMLElement | null }) {
+export function ActivityPanel({ workspace, enabled = true, onReady, notices }: { workspace: Workspace; enabled?: boolean; onReady?: () => void; notices: WorkbenchNotices }) {
   const [state, setState] = useState<ConversationOverviewState>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retry = useRef(false);
+  useEffect(() => {
+    if (!enabled) notices.pauseActivity(workspace.id);
+    return () => notices.pauseActivity(workspace.id);
+  }, [enabled, workspace.id, notices]);
   const lastReply = [...workspace.messages].reverse().find(message => message.role === 'assistant' && !message.live);
   useEffect(() => {
     if (!enabled) return;
     let stale = false;
     let inFlight = false;
+    let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       if (document.hidden || inFlight) return;
+      clearTimeout(timer);
       inFlight = true;
       setLoading(true);
       try {
         const retryGeneration = retry.current; retry.current = false;
         const next = await api.request('conversationOverview', { workspaceId: workspace.id, retry: retryGeneration });
         if (stale) return;
+        failures = 0;
         setState(next); setError('');
+        notices.resolve('activity-read', workspace.id);
         const delay = activityRecoveryView(next).refreshAfter;
         if (delay !== false) timer = setTimeout(refresh, delay);
-      } catch { if (!stale) setError('Couldn’t read Activity. Check your computer connection.'); }
+      } catch (cause) {
+        if (!stale) {
+          if (computerIssue(cause)) notices.report(cause, workspace.id, { background: true });
+          notices.condition('activity-read', workspace.id, 'read', 'Couldn’t read Activity. Retrying automatically.', undefined, true);
+          setError('Couldn’t read Activity. Retrying automatically.');
+          timer = setTimeout(refresh, Math.min(30_000, 2000 * 2 ** Math.min(failures++, 4)));
+        }
+      }
       finally { inFlight = false; if (!stale) setLoading(false); }
     };
     void refresh();
     const visible = () => { if (!document.hidden) { clearTimeout(timer); void refresh(); } };
     document.addEventListener('visibilitychange', visible);
-    return () => { stale = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
-  }, [workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled]);
+    let connected = false;
+    const unsubscribe = api.subscribe(event => {
+      if (event.type !== 'connection') return;
+      const next = event.connection.connected && !!event.connection.presence?.daemonConnected && event.connection.workReady !== false;
+      if (next && !connected) visible();
+      connected = next;
+    });
+    return () => { stale = true; clearTimeout(timer); unsubscribe(); document.removeEventListener('visibilitychange', visible); };
+  }, [workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled, notices]);
   const overview = state?.overview;
   useEffect(() => { if (overview) onReady?.(); }, [overview, onReady]);
   const recovery = activityRecoveryView(state);
   const notice = error || recovery.notice;
   const busy = loading || state?.status === 'updating';
-  const [dismissedNotice, setDismissedNotice] = useState('');
-  const noticeKey = JSON.stringify([error ? 'read' : 'update', state?.recovery?.id, state?.recovery?.updatedAt, notice]);
+  useEffect(() => {
+    if (!enabled) return;
+    if (error) notices.condition('activity-read', workspace.id, 'read', error,
+      { label: 'Try again', disabled: loading, run: () => { retry.current = false; setAttempt(value => value + 1); } });
+    if (recovery.notice) notices.condition('activity-update', workspace.id,
+      `${state?.recovery?.id ?? 'update'}:${recovery.canRetry ? 'action' : 'waiting'}`, recovery.notice,
+      recovery.canRetry ? { label: 'Try again', disabled: loading, run: () => { retry.current = true; setAttempt(value => value + 1); } } : undefined);
+    else if (state && !error) notices.resolve('activity-update', workspace.id);
+  }, [error, loading, recovery.notice, recovery.canRetry, state, workspace.id, enabled, notices]);
   return <section className="activity-panel" aria-label="Conversation activity">
     <div className="activity-content">
     {!notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : overview ? 'Updating…' : 'Creating…'}</div>}
@@ -62,10 +90,7 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notification
       </details>)}</div>
     </>}
     </div>
-    {notificationTarget && notice && dismissedNotice !== noticeKey && createPortal(<InlineNotice className="activity-notice" text={notice}
-      onDismiss={() => setDismissedNotice(noticeKey)} dismissLabel="Dismiss summary notice"
-      actions={(error || recovery.canRetry) ? <button disabled={loading}
-        onClick={() => { retry.current = !error; setAttempt(value => value + 1); }}>Try again</button> : undefined} />, notificationTarget)}
+
   </section>;
 }
 

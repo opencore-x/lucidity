@@ -1450,12 +1450,14 @@ kbd {
 .notification-stack-in-sidebar { width: calc(var(--visible-explorer-width) - 24px); }
 .notification-stack > .inline-notice {
   flex-shrink: 0;
+  flex-wrap: nowrap;
+  align-items: flex-start;
   border-radius: 2px;
   background: var(--overlay-surface);
   font-size: 12px;
 }
 .notification-stack .inline-notice-actions { justify-content: flex-start; }
-.notification-stack .notice-dismiss { width: 22px; height: 22px; margin: -3px -3px 0 0; }
+.notification-stack .notice-dismiss { flex-shrink: 0; width: 22px; height: 22px; margin: -3px -3px 0 0; }
 .notification-stack .inline-notice-text { max-height: 180px; overflow-y: auto; }
 
 .conflict-banner {

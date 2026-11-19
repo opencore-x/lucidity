@@ -161,6 +161,7 @@ export type SaveResult =
   | { ok: false; disk: FileContent | null };
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
+  notificationHealth: { input: void; output: { available: boolean; issue?: 'daemon_updating' } };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
   messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
   overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };
@@ -327,7 +328,7 @@ export type HostEvent =
       kind: 'shell' | 'run';
       exitCode: number;
     }
-  | { type: 'hostError'; message: string; workspaceId?: string };
+  | { type: 'hostError'; message: string; workspaceId?: string; code?: string };
 export interface DesktopBridge {
   platform: string;
   request<K extends RequestMethod>(

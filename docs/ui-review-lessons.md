@@ -559,3 +559,33 @@ On 13 November, the packaged Windows app answered renderer and IPC checks while 
 ## Keep social chat history and unread state tied to visibility
 
 The 19 November desktop Chat review caught history loading that doubled the browser's scroll adjustment and jumped toward the latest messages. Preserve both scroll height and scroll position before loading an older page, then restore their delta after rendering and disable automatic scroll anchoring for that container. A hidden, unfocused or scrolled-up thread must not clear incoming unread counts. The production-renderer [chat acceptance check](../apps/desktop/scripts/chat-check.mjs) verifies those states alongside account switching, private replies and the retained Code/Tasks drafts. Check the real toolbar and composer at narrow widths and enlarged app zoom; a correct split view alone does not prove the entire window fits. Use native Electron zoom for the final check; CSS body zoom does not change viewport units the same way. The [native keyboard fixture](../apps/desktop/scripts/keyboard-fixture.mjs) checks the production preload/menu, Chat keyboard input and composer bounds at 100% and 130%.
+
+## Resolve the condition, not just the connection
+
+The 19 November desktop notification review found a computer update represented
+once per worktree and an Activity read failure that stopped polling. Use stable
+issue identity and computer/worktree scope, preserve dismissal through repeated
+failures, and require a successful relevant read before clearing a condition.
+Reconnection is not evidence that a rejected user action succeeded. Exercise a
+failed Activity read alongside an older summary warning: the actionable read
+notice must remain reachable without creating another independent portal stack.
+The sidebar browser fixture covers these states; it does not establish installed
+Electron or physical-device acceptance.
+
+A recovery probe can cover several computer conditions. A later failure of any
+covered kind must invalidate all their pending recovery timestamps, including
+notices hidden during a brief interruption. Test an update followed by an
+offline failure while presence stays online, and the reverse order. Neither
+the notices nor their diagnostics should record recovery until a fresh probe
+survives the full settling window.
+
+Clearing a shared store does not clear snapshots already held by a mounted
+panel. Publish an explicit reset revision and invalidate both displayed and
+copyable reports when the computer changes. Check the mounted panel without
+reopening or refreshing it, including an old clipboard promise completing after
+the switch. Use a fixed clock in the regression so timestamp equality cannot
+hide a missing reset signal.
+
+## Keep persistent row controls at the edge and decisions below scrolling content
+
+The 19 November repository-request review found the yellow inbox badge floating inward because invisible hover actions still reserved space after it. Place persistent controls last in the row and keep their position stable when hover actions appear. Approval and decline belong in a separate modal footer so long prompts and short windows cannot push them out of view. The repository request browser fixture checks the resting and hovered badge position, wide/narrow/short-window footer visibility, selection, failed-action retry and opener focus restoration. Its screenshots use synthetic accounts, not live delivery.
