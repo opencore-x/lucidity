@@ -2424,3 +2424,23 @@ test('queue pause is acknowledged, survives history reload and rejects conflicti
     await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /Update Lucidity/);
   } finally { await f.close(); }
 });
+
+test('notification recovery probes work admission with a read, never retrying a user action', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const requests: string[] = []; let paused = true;
+    d.client.request = async input => {
+      requests.push(input.kind);
+      if (paused) throw Object.assign(new Error('Update underway'), { code: 'daemon_updating' });
+      return { kind: 'repos', repos: [], requestId: input.id };
+    };
+    assert.deepEqual(await d.workbench.call('notificationHealth'), { available: false, issue: 'daemon_updating' });
+    paused = false;
+    assert.deepEqual(await d.workbench.call('notificationHealth'), { available: true });
+    assert.deepEqual(requests, ['repos', 'repos']);
+    d.setWorkReady(false);
+    assert.deepEqual(await d.workbench.call('notificationHealth'), { available: false });
+    assert.equal(requests.length, 2);
+  } finally { await f.close(); }
+});

@@ -96,3 +96,13 @@ test('timeout retry eligibility is limited to explicit reads', () => {
     assert.equal(error.readOnly, false); assert.match(error.message, /may still finish/);
   }
 });
+
+test('correlated daemon failures retain structured identity without changing the message', async t => {
+  const socket = new Socket();
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', socket: () => socket, requestId: () => id });
+  t.after(() => client.close()); client.start(); socket.onopen?.({});
+  socket.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true }) });
+  const request = client.request({ id, kind: 'repos' });
+  socket.onmessage?.({ data: JSON.stringify({ type: 'error', requestId: id, code: 'daemon_updating', message: 'Update underway' }) });
+  await assert.rejects(request, error => error instanceof Error && error.message === 'Update underway' && 'code' in error && error.code === 'daemon_updating');
+});

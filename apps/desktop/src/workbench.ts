@@ -1,3 +1,4 @@
+import { computerIssue } from './workbenchNotices.js';
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
@@ -211,9 +212,12 @@ export class RemoteWorkbench {
     }, 32);
   }
   private background(operation: Promise<unknown>, entry?: Conversation): void {
+    const epoch = this.epoch;
     void operation.catch((error) => {
+      if (epoch !== this.epoch || this.closed) return;
       if (entry && this.entries.get(entry.workspace.id) !== entry) return;
       this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error),
+        ...(error && typeof error.code === 'string' ? { code: error.code } : {}),
         ...(entry ? { workspaceId: entry.workspace.id } : {}) });
     });
   }
@@ -960,6 +964,19 @@ export class RemoteWorkbench {
     return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
+    if (method === 'notificationHealth') {
+      if (!this.ready) return { available: false };
+      // Repos passes the daemon's work-admission gate; presence/socket liveness does not.
+      // No mutation, summary generation or queued action is replayed by this probe.
+      try {
+        const response = await this.request({ id: uuidv7(), kind: 'repos' });
+        return { available: response.kind === 'repos' };
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : undefined;
+        if (computerIssue(error, code) === 'computer-update') return { available: false, issue: 'daemon_updating' };
+        throw error;
+      }
+    }
     if (method === 'snapshot') return this.snapshot;
     if (method === 'chooseRepository') { await this.refresh(); return this.snapshot; }
     const args = (input ?? {}) as Record<string, unknown>;

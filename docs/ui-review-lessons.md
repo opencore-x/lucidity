@@ -556,6 +556,32 @@ The 12 November turn-timer review found both chat clients starting their clocks 
 
 On 13 November, the packaged Windows app answered renderer and IPC checks while its hidden test window left `Page.captureScreenshot` pending indefinitely. A visible isolated test window captured successfully through both SSH and an interactive scheduled task. Show the Windows smoke window, bound DevTools connection/command waits and local HTTP requests, and retain logs on failure. A responsive DOM does not prove screenshot capture completed; keep both assertions. These functional captures do not establish interactive frame pacing.
 
+## Resolve the condition, not just the connection
+
+The 19 November desktop notification review found a computer update represented
+once per worktree and an Activity read failure that stopped polling. Use stable
+issue identity and computer/worktree scope, preserve dismissal through repeated
+failures, and require a successful relevant read before clearing a condition.
+Reconnection is not evidence that a rejected user action succeeded. Exercise a
+failed Activity read alongside an older summary warning: the actionable read
+notice must remain reachable without creating another independent portal stack.
+The sidebar browser fixture covers these states; it does not establish installed
+Electron or physical-device acceptance.
+
+A recovery probe can cover several computer conditions. A later failure of any
+covered kind must invalidate all their pending recovery timestamps, including
+notices hidden during a brief interruption. Test an update followed by an
+offline failure while presence stays online, and the reverse order. Neither
+the notices nor their diagnostics should record recovery until a fresh probe
+survives the full settling window.
+
+Clearing a shared store does not clear snapshots already held by a mounted
+panel. Publish an explicit reset revision and invalidate both displayed and
+copyable reports when the computer changes. Check the mounted panel without
+reopening or refreshing it, including an old clipboard promise completing after
+the switch. Use a fixed clock in the regression so timestamp equality cannot
+hide a missing reset signal.
+
 ## Keep persistent row controls at the edge and decisions below scrolling content
 
 The 19 November repository-request review found the yellow inbox badge floating inward because invisible hover actions still reserved space after it. Place persistent controls last in the row and keep their position stable when hover actions appear. Approval and decline belong in a separate modal footer so long prompts and short windows cannot push them out of view. The repository request browser fixture checks the resting and hovered badge position, wide/narrow/short-window footer visibility, selection, failed-action retry and opener focus restoration. Its screenshots use synthetic accounts, not live delivery.
