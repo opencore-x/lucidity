@@ -33,12 +33,14 @@ export function Modal({
   onClose,
   className = '',
   initialFocus,
+  footer,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   className?: string;
   initialFocus?: RefObject<HTMLElement | null>;
+  footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -94,6 +96,7 @@ export function Modal({
         </IconButton>
       </header>
       <div className="modal-body">{children}</div>
+      {footer && <footer>{footer}</footer>}
     </dialog>
   );
 }
