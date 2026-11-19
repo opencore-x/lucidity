@@ -6,6 +6,7 @@ import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
 import type { ComputerSettingsRequests } from './computerSettings.js';
+import type { ChatRequests, ChatEvent } from './chatService.js';
 import type { PeopleRequests } from './peopleService.js';
 import type { RepositoryRequestMethods } from './repositoryRequestService.js';
 export interface ConnectionView {
@@ -158,7 +159,7 @@ export interface FileDiff {
 export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
-export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
   messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
@@ -308,6 +309,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
 }
 export type RequestMethod = keyof Requests;
 export type HostEvent =
+  | { type: 'chat'; accountId: string; event: ChatEvent }
   | { type: 'windowState'; fullscreen: boolean }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }

@@ -1,3 +1,4 @@
+import { ChatEventSchema } from './chatService.js';
 import { AccountDevicesClient, DeviceRemovedError } from './accountDevices.js';
 import type { DeviceList } from '@lucidity/shared';
 import { WebSocket } from 'ws';
@@ -161,6 +162,10 @@ export class DesktopConnection {
               if (this.client !== client || id === this.localComputerId) return;
               this.localComputerId = id; this.publish();
             });
+          }
+          if (event.type === 'frame' && this.view.account?.id) {
+            const chat = ChatEventSchema.safeParse(event.frame);
+            if (chat.success) this.options.emit({ type: 'chat', accountId: this.view.account.id, event: chat.data });
           }
           for (const listener of this.listeners) listener(event);
         });
