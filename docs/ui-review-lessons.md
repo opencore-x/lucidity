@@ -650,3 +650,11 @@ exercise. A tap-only check does not cover typing: inspect JavaScript errors and 
 native UI hierarchy before treating a disappeared keyboard as a geometry failure.
 Repair the fixture contract and rerun the unchanged native assertions rather than
 relaxing their deadlines or accepting an earlier passing screenshot.
+
+## Measure message spacing after delivery changes
+
+The 20 November desktop check found 13 px above a sent one-line prompt and 22 px
+below it. The expandable-text wrapper kept its final paragraph's 9 px margin,
+which the bubble's direct-child reset did not reach. Trim the content wrapper's
+trailing margin and measure both pending and delivered messages, including the
+Tag action, before changing the bubble's shared padding.

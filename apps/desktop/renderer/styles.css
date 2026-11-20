@@ -930,6 +930,7 @@ kbd {
   color: var(--text);
 }
 .message.user > :last-child { margin-bottom: 0; }
+.message.user > .expandable-message > :last-child { margin-bottom: 0; }
 .message.user.message-entering { animation: message-enter 350ms cubic-bezier(.2,.8,.2,1); }
 @keyframes message-enter {
   from { opacity: 0; transform: translateY(10px); }
