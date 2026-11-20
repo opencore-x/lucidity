@@ -133,24 +133,28 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
         {search && page.tasks.length >= 50 && <p className="personal-hint">Search returns up to 50 matches. Refine your search to find more.</p>}
       </div>
     </main>
-    {selected && <TaskDetail workspace key={selected} accountId={accountId} id={selected} projects={projects} onClose={closeDetail} onChange={refreshList} onSelect={setSelected} />}
+    {selected && <TaskDetail key={selected} accountId={accountId} id={selected} projects={projects} onClose={closeDetail} onChange={refreshList} onSelect={setSelected} />}
   </div>;
 }
 
 const editsSchema = z.object({ title: z.string(), description: z.string(), projectId: z.string().nullable(), milestoneId: z.string().nullable(),
   dueDate: z.string(), recurringFrequency: z.enum(['daily', 'weekly', 'monthly', 'yearly']).nullable(), priority: z.number() });
 const taskDraftSchema = editsSchema.extend({ base: editsSchema });
-export function TaskDetail({ accountId, id, projects, onClose, onChange, onSelect, workspace = false }: { accountId: string; id: string; projects: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void; workspace?: boolean }) {
-  const [task, setTask] = useState<Task>(), [error, setError] = useState(''), [revision, retry] = useState(0);
+export function TaskDetail({ accountId, id, projects, onClose, onChange, onSelect, referencedCommentId }: { accountId: string; id: string; projects?: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void; referencedCommentId?: string }) {
+  const [task, setTask] = useState<Task>(), [loadedProjects, setLoadedProjects] = useState<Project[]>(), [error, setError] = useState(''), [revision, retry] = useState(0);
   const closeButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (workspace) closeButton.current?.focus(); }, [id, workspace]);
-  useEffect(() => { let stale = false; setError(''); void api.request('taskGet', { id }).then(t => { if (!stale) setTask(t); }, e => { if (!stale) setError(errorText(e)); }); return () => { stale = true; }; }, [id, revision]);
-  return <aside className={`task-detail ${workspace ? 'tasks-detail-panel' : 'personal-scroll'}`} aria-label="Task details">
-    <div className={`personal-toolbar ${workspace ? 'tasks-detail-header' : ''}`}><span>{task?.taskNumber ? `Task #${task.taskNumber}` : 'Task'}</span><button ref={closeButton} aria-label="Close task" title="Close task" onClick={onClose}><X size={16} /></button></div>
-    {error ? <div className={workspace ? 'tasks-detail-error' : undefined}><p role="alert" className="personal-error">{error}</p>{workspace && <button onClick={() => retry(n => n + 1)}>Retry task</button>}</div> : task ? <TaskEditor key={id} {...{ accountId, task, projects, onClose, onChange, onSelect, workspace }} onTask={setTask} /> : <p className="personal-empty" role="status">Loading task…</p>}
+  useEffect(() => { closeButton.current?.focus(); }, [id]);
+  useEffect(() => {
+    let stale = false; setError('');
+    void Promise.all([api.request('taskGet', { id }), projects ?? api.request('taskProjects', undefined)]).then(([value, accessibleProjects]) => { if (!stale) { setTask(value); setLoadedProjects(accessibleProjects); } }, e => { if (!stale) setError(errorText(e)); });
+    return () => { stale = true; };
+  }, [id, revision, projects]);
+  return <aside className="personal-layout task-detail tasks-detail-panel" aria-label="Task details">
+    <div className="personal-toolbar tasks-detail-header"><span>{task?.taskNumber ? `Task #${task.taskNumber}` : 'Task'}</span><button ref={closeButton} aria-label="Close task" title="Close task" onClick={onClose}><X size={16} /></button></div>
+    {error ? <div className="tasks-detail-error"><p role="alert" className="personal-error">{error}</p><button onClick={() => retry(n => n + 1)}>Retry task</button></div> : task && loadedProjects ? <TaskEditor key={id} {...{ accountId, task, onClose, onChange, onSelect, referencedCommentId }} projects={projects ?? loadedProjects} onTask={setTask} /> : <p className="personal-empty" role="status">Loading task…</p>}
   </aside>;
 }
-function TaskEditor({ accountId, task, projects, onClose, onChange, onSelect, onTask, workspace }: { accountId: string; task: Task; projects: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void; onTask: (task: Task) => void; workspace: boolean }) {
+function TaskEditor({ accountId, task, projects, onClose, onChange, onSelect, onTask, referencedCommentId }: { accountId: string; task: Task; projects: Project[]; onClose: () => void; onChange: () => void; onSelect: (id: string) => void; onTask: (task: Task) => void; referencedCommentId?: string }) {
   const original = { title: task.title, description: task.description ?? '', projectId: task.projectId, milestoneId: task.milestoneId, dueDate: dateInput(task.dueDate), recurringFrequency: task.recurringFrequency, priority: task.priority };
   const [edits, setEdits, draftError, clearEdits] = useDraft(`${accountId}:task:${task.id}`, { ...original, base: original }, taskDraftSchema.parse);
   const [comment, setComment, commentError] = useDraft(`${accountId}:comment:${task.id}`, emptyCapture(), captureSchema.parse);
@@ -177,13 +181,15 @@ function TaskEditor({ accountId, task, projects, onClose, onChange, onSelect, on
   const dirty = Object.keys(original).some(key => edits[key as keyof typeof original] !== edits.base[key as keyof typeof original]);
   const formId = useId();
   const errorNotice = useRef<HTMLParagraphElement>(null);
-  const statusControls = <div className={`personal-actions ${workspace ? 'tasks-status-actions' : ''}`}><button disabled={busy || !writable || (!!task.recurringFrequency && !task.currentOccurrenceId)} onClick={() => void act(async () => onTask(await api.request('taskComplete', { id: task.id, state: task.status === 'completed' ? 'pending' : 'completed', occurrenceId: task.currentOccurrenceId ?? undefined })))}>{task.status === 'completed' ? 'Reopen task' : task.recurringFrequency ? 'Complete occurrence' : 'Complete task'}</button>
-      {!task.recurringFrequency && <select aria-label="Task status" disabled={busy || !writable} value={task.status} onChange={e => void act(async () => onTask(await api.request('taskUpdate', { id: task.id, changes: { status: e.target.value as Task['status'] } })))}>{['pending', 'in_progress', 'completed', 'blocked', 'deferred'].map(s => <option key={s} value={s}>{workspace ? statusLabel(s as Task['status']) : s.replace('_', ' ')}</option>)}</select>}</div>;
+  const referencedComment = comments.find(c => c.id === referencedCommentId);
+  const statusControls = <div className="personal-actions tasks-status-actions"><button disabled={busy || !writable || (!!task.recurringFrequency && !task.currentOccurrenceId)} onClick={() => void act(async () => onTask(await api.request('taskComplete', { id: task.id, state: task.status === 'completed' ? 'pending' : 'completed', occurrenceId: task.currentOccurrenceId ?? undefined })))}>{task.status === 'completed' ? 'Reopen task' : task.recurringFrequency ? 'Complete occurrence' : 'Complete task'}</button>
+      {!task.recurringFrequency && <select aria-label="Task status" disabled={busy || !writable} value={task.status} onChange={e => void act(async () => onTask(await api.request('taskUpdate', { id: task.id, changes: { status: e.target.value as Task['status'] } })))}>{['pending', 'in_progress', 'completed', 'blocked', 'deferred'].map(s => <option key={s} value={s}>{statusLabel(s as Task['status'])}</option>)}</select>}</div>;
   const saveActions = <><button form={formId} className="primary" disabled={!writable || busy || !edits.title.trim() || !dirty}>Save changes</button><button type="button" disabled={!writable || busy || !dirty} onClick={() => clearEdits({ ...original, base: original })}>Reset changes</button></>;
-  return <div className={workspace ? 'tasks-editor' : undefined}><div className={workspace ? 'tasks-detail-content' : undefined}>
+  return <div className="tasks-editor"><div className="tasks-detail-content">
     {(error || draftError || commentError || childError) && <p ref={errorNotice} tabIndex={-1} className="personal-error" role="alert">{error || draftError || commentError || childError}</p>}
     {!writable && <p className="personal-hint">This project is read-only.</p>}
-    {workspace && statusControls}
+    {referencedCommentId && <section className="task-referenced-comment"><h2>Referenced comment</h2>{relatedLoading ? <p role="status">Loading comment…</p> : referencedComment ? <article className="task-comment"><small>{referencedComment.authorName ?? (referencedComment.authorKind === 'agent' ? 'Lucid' : 'You')}</small><p>{referencedComment.content}</p></article> : <p className="personal-hint">This comment is no longer available.</p>}</section>}
+    {statusControls}
     <form id={formId} onSubmit={e => { e.preventDefault(); void act(async () => {
       const changes: UpdateTask = {};
       for (const key of Object.keys(original) as (keyof typeof original)[]) if (edits[key] !== edits.base[key] && original[key] !== edits.base[key] && edits[key] !== original[key]) throw Error('This task changed since the draft was started. Copy your edits before resetting changes.');
@@ -194,24 +200,22 @@ function TaskEditor({ accountId, task, projects, onClose, onChange, onSelect, on
       const saved = { title: next.title, description: next.description ?? '', projectId: next.projectId, milestoneId: next.milestoneId, dueDate: dateInput(next.dueDate), recurringFrequency: next.recurringFrequency, priority: next.priority };
       clearEdits({ ...saved, base: saved });
     }); }}><fieldset disabled={!writable || busy}>
-      <label className={workspace ? 'tasks-title-field' : undefined}>Title{workspace ? <textarea aria-label="Task title" value={edits.title} rows={2} maxLength={500} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); if (dirty && edits.title.trim() && !busy) e.currentTarget.form?.requestSubmit(); } }} onChange={e => patch({ title: e.target.value })} /> : <input aria-label="Task title" value={edits.title} maxLength={500} onChange={e => patch({ title: e.target.value })} />}</label>
-      <label>Description<textarea aria-label="Task description" value={edits.description} rows={workspace ? 3 : 5} onChange={e => patch({ description: e.target.value })} /></label>
+      <label className="tasks-title-field">Title<textarea aria-label="Task title" value={edits.title} rows={2} maxLength={500} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); if (dirty && edits.title.trim() && !busy) e.currentTarget.form?.requestSubmit(); } }} onChange={e => patch({ title: e.target.value })} /></label>
+      <label>Description<textarea aria-label="Task description" value={edits.description} rows={3} onChange={e => patch({ description: e.target.value })} /></label>
       <div className="personal-fields"><label>Project<select value={edits.projectId ?? ''} disabled={!!task.parentTaskId} onChange={e => patch({ projectId: e.target.value || null, milestoneId: null })}><option value="">Inbox</option>{projects.filter(p => p.userAccess !== 'view' || p.id === task.projectId).map(p => <option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
       <label>Milestone<select value={edits.milestoneId ?? ''} onChange={e => patch({ milestoneId: e.target.value || null })}><option value="">None</option>{milestones.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
       <label>Due date<input type="date" value={edits.dueDate} onChange={e => patch({ dueDate: e.target.value })} /></label>
       <label>Repeat<select value={edits.recurringFrequency ?? ''} onChange={e => patch({ recurringFrequency: (e.target.value || null) as typeof edits.recurringFrequency })}><option value="">Never</option>{['daily', 'weekly', 'monthly', 'yearly'].map(f => <option key={f} value={f}>{f}</option>)}</select></label>
       <label>Priority<select value={edits.priority} onChange={e => patch({ priority: Number(e.target.value) })}>{![100, 500, 900].includes(edits.priority) && <option value={edits.priority}>Custom priority</option>}<option value={100}>Low</option><option value={500}>Normal</option><option value={900}>High</option></select></label></div>
-      {!workspace && <div className="personal-actions">{saveActions}</div>}
     </fieldset></form>
-    {!workspace && statusControls}
     {task.parentTaskId && <button className="personal-link" onClick={() => onSelect(task.parentTaskId!)}>Open parent task</button>}
-    {workspace && relatedLoading && <p className="personal-hint" role="status">Loading subtasks and comments…</p>}
-    <h2>Subtasks{workspace && !relatedLoading && <span>{children.total}</span>}</h2>
+    {relatedLoading && <p className="personal-hint" role="status">Loading subtasks and comments…</p>}
+    <h2>Subtasks{!relatedLoading && <span>{children.total}</span>}</h2>
     {children.tasks.map(t => <button className="subtask-link" key={t.id} onClick={() => onSelect(t.id)}>{t.status === 'completed' ? <Check size={15} /> : <Circle size={15} />}{t.title}</button>)}
     {children.hasMore && <button disabled={busy} onClick={() => void act(async () => { const next = await api.request('taskList', { parentTaskId: task.id, offset: children.tasks.length }); setChildren({ ...next, tasks: [...children.tasks, ...next.tasks] }); }, false)}>Load more subtasks</button>}
     {writable && <form className="personal-capture" onSubmit={e => { e.preventDefault(); void act(async () => { await api.request('taskCreate', { id: child.id, title: child.text.trim(), parentTaskId: task.id, projectId: task.projectId, milestoneId: task.milestoneId }); setChild(emptyCapture()); }); }}><input aria-label="New subtask" placeholder="Add a subtask…" value={child.text} disabled={busy} onChange={e => setChild({ ...child, text: e.target.value })} /><button disabled={busy || !child.text.trim()}>Add</button></form>}
-    <h2>Comments{workspace && !relatedLoading && <span>{comments.length}</span>}</h2>{workspace && !relatedLoading && !comments.length && <p className="personal-hint">No comments yet.</p>}{comments.map(c => <article className="task-comment" key={c.id}><small>{c.authorName ?? (c.authorKind === 'agent' ? 'Lucid' : 'You')} · {new Date(c.createdAt).toLocaleString()}</small><p>{c.content}</p></article>)}
+    <h2>Comments{!relatedLoading && <span>{comments.length}</span>}</h2>{!relatedLoading && !comments.length && <p className="personal-hint">No comments yet.</p>}{comments.map(c => <article className="task-comment" key={c.id}><small>{c.authorName ?? (c.authorKind === 'agent' ? 'Lucid' : 'You')} · {new Date(c.createdAt).toLocaleString()}</small><p>{c.content}</p></article>)}
     {writable && <form onSubmit={e => { e.preventDefault(); void act(async () => { await api.request('taskCommentCreate', { id: task.id, draftId: comment.id, content: comment.text }); setComment(emptyCapture()); }); }}><textarea aria-label="New comment" rows={3} placeholder="Write a comment…" value={comment.text} disabled={busy} onChange={e => setComment({ ...comment, text: e.target.value })} /><button disabled={busy || !comment.text.trim()}>Post comment</button></form>}
     {writable && <div className="personal-actions task-delete">{deleting ? <><span>Move task to Trash?</span><button disabled={busy} onClick={() => void act(async () => { await api.request('taskDelete', { id: task.id }); onChange(); onClose(); })}>Move to Trash</button><button onClick={() => setDeleting(false)}>Cancel</button></> : <button onClick={() => setDeleting(true)}>Move to Trash…</button>}</div>}
-  </div>{workspace && <footer className="tasks-editor-footer">{error && <button className="tasks-error-link" onClick={() => { errorNotice.current?.scrollIntoView({ block: 'nearest' }); errorNotice.current?.focus(); }}>Action failed. View error</button>}<span className="tasks-save-state" role="status">{!writable ? 'Read-only' : busy ? 'Saving…' : dirty ? (draftError ? 'Draft could not be stored' : 'Unsaved changes') : 'No unsaved changes'}</span><div className="personal-actions">{saveActions}</div></footer>}</div>;
+  </div><footer className="tasks-editor-footer">{error && <button className="tasks-error-link" onClick={() => { errorNotice.current?.scrollIntoView({ block: 'nearest' }); errorNotice.current?.focus(); }}>Action failed. View error</button>}<span className="tasks-save-state" role="status">{!writable ? 'Read-only' : busy ? 'Saving…' : dirty ? (draftError ? 'Draft could not be stored' : 'Unsaved changes') : 'No unsaved changes'}</span><div className="personal-actions">{saveActions}</div></footer></div>;
 }

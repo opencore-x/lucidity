@@ -634,3 +634,9 @@ The integration review also caught sidebar navigation updating an invisible list
 while the previous task remained selected. Every sidebar destination must dismiss
 the detail panel; test a project change and Inbox at narrow native zoom, then
 reopen the original task to confirm its task and comment drafts survived.
+
+Use the same TaskDetail presentation in Tasks and Chat, including its loading,
+error and footer states. A nonmodal panel must restore focus to its opening link
+and preserve the conversation while narrow layouts hide it. The Chat task fixture
+checks incoming messages while the thread is hidden, reopening drafts, close/search
+commands and native wide/narrow/short layouts at 100% and 130% zoom.

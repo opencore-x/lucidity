@@ -207,9 +207,9 @@ try {
   chat.updateInvocation(chat.waitingMessage, { status: 'stopped' });
   await until(() => evaluate(`!document.querySelector('.chat-history [role="alert"]')`));
   await until(() => evaluate(`document.querySelector('.chat-composer-tip').textContent === ''`));
-  await button('Open comment'); await waitFor('.chat-focused-comment');
-  assert.equal(await evaluate(`document.querySelector('.chat-focused-comment').textContent.includes('A linked task discussion.')`), true);
-  await click('.chat-task-dialog [aria-label="Close dialog"]');
+  await button('Open comment'); await waitFor('.task-referenced-comment');
+  await until(() => evaluate(`document.querySelector('.task-referenced-comment')?.textContent.includes('A linked task discussion.')`));
+  await click('.chat-task-panel [aria-label="Close task"]');
   await button('Private follow-up'); await waitFor('.chat-report textarea');
   await text('.chat-report input[type="date"]', '2026-12-01'); await text('.chat-report input[type="time"]', '09:30');
   await button('Save private follow-up'); await until(() => chat.calls.some(call => call.path.includes('/followups/') && call.method === 'PUT'));

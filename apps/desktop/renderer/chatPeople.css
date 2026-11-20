@@ -22,7 +22,6 @@
 .chat-report label { display:flex; flex-direction:column; gap:8px; margin:14px 0; }
 .chat-report textarea, .chat-share-label textarea { width:100%; min-height:120px; font:inherit; padding:10px; resize:vertical; }
 .chat-reference-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.7; }
-.chat-task-dialog { width:min(850px, calc(100vw - 32px)); }.chat-task-dialog .task-detail { width:100%; border:0; }.chat-task-dialog .modal-body { max-height:80vh; overflow:auto; }
 
 .chat-dialog button:focus-visible { outline:2px solid #d6bd65; outline-offset:2px; }
 .chat-dialog button:not(.icon-button):not(.chat-contact-person) { padding:8px 12px; border:1px solid var(--line); border-radius:6px; margin:4px 4px 4px 0; }
@@ -30,4 +29,3 @@
 .chat-dialog .chat-profile-heading h2 { font-size:22px; }
 .chat-dialog .person-avatar { background:#ffffff0a; color:var(--text); }
 .chat-report fieldset { border:0; padding:0; margin:0; min-width:0; }
-.chat-focused-comment { padding:0 0 16px; border-bottom:1px solid var(--line); }
