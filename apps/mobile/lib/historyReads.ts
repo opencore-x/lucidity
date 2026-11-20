@@ -1,0 +1,25 @@
+/** Serialize reads per conversation, retaining an invalidation received while a
+ * snapshot is in flight. The follow-up reads the new tail instead of losing it. */
+export class HistoryReads {
+  private pending = new Map<string, { promise: Promise<void>; next?: () => Promise<void> }>();
+
+  run(key: string, read: () => Promise<void>): Promise<void> {
+    const pending = this.pending.get(key);
+    if (pending) {
+      pending.next = read;
+      return pending.promise;
+    }
+    const entry = { promise: Promise.resolve(), next: read as (() => Promise<void>) | undefined };
+    // Defer the first read until the entry is registered, including synchronous
+    // invalidations produced by an injected client or a cached response.
+    entry.promise = Promise.resolve().then(async () => {
+      while (entry.next) {
+        const next = entry.next;
+        entry.next = undefined;
+        await next();
+      }
+    }).finally(() => { this.pending.delete(key); });
+    this.pending.set(key, entry);
+    return entry.promise;
+  }
+}

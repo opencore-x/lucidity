@@ -35,6 +35,8 @@ import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
 import { ComputerUpdateProvider } from './useComputerUpdates';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 import { checkoutMessages, checkoutCacheMatches, loadWorkspaceHistory, type CheckoutContext } from '@/lib/checkoutHistory';
+import { HistoryReads } from '@/lib/historyReads';
+import { useConversationRefresh } from './useConversationRefresh';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useAttentionStore } from '@/stores/attentionStore';
@@ -266,7 +268,8 @@ function useLucidAskState() {
   const [checkoutContexts, setCheckoutContexts] = React.useState<Record<string, CheckoutContext>>({});
   const checkoutContextsRef = React.useRef(checkoutContexts);
   checkoutContextsRef.current = checkoutContexts;
-  const mainLoads = React.useRef(new Map<string, Promise<void>>());
+  const mainLoads = React.useRef(new HistoryReads());
+  const mainImports = React.useRef(new Set<string>());
   const mainVersions = React.useRef(new Map<string, number>());
   const mainClearing = React.useRef(new Set<string>());
   // The Code tab's current repo (null = show the repo wheel). The Lucid pod is always
@@ -1434,15 +1437,19 @@ function useLucidAskState() {
     const computerId = useComputerStore.getState().presence?.computer?.id;
     if (!client?.availability('checkout-history', undefined, true).canSend || !computerId || mainClearing.current.has(repoId)) return;
     const key = `${computerId}:${repoId}`;
-    const pending = mainLoads.current.get(key);
-    if (pending) return pending;
     const version = mainVersions.current.get(repoId) ?? 0;
-    const context = checkoutContextsRef.current[repoId];
-    const pendingLoad = (async () => {
+    return mainLoads.current.run(key, async () => {
+      if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
+          version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return;
+      const context = checkoutContextsRef.current[repoId];
       const command = { action: 'history' as const, checkout: true, repoId, open: true };
       let snapshot = await client.workspaces(command);
       const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
-      if (!context && cached.length && checkoutCacheMatches(snapshot, context, computerId)) {
+      if (!context && cached.length && checkoutCacheMatches(snapshot, context, computerId) &&
+          client.availability('workspaces').canSend && !mainImports.current.has(key)) {
+        // Migration is a write. If its acknowledgement is lost, subsequent reads
+        // reconcile saved history rather than automatically submitting it again.
+        mainImports.current.add(key);
         snapshot = await client.workspaces({ action: 'import', checkout: true, repoId, revision: snapshot.checkout!.revision,
           legacy: { messages: cached.map((message) => ({ ...message })), resume: sessionIdsRef.current[repoId] } });
       }
@@ -1465,10 +1472,14 @@ function useLucidAskState() {
         sessionIdsRef.current = ids;
         setSessionIds(ids);
       });
-    })().finally(() => { mainLoads.current.delete(key); });
-    mainLoads.current.set(key, pendingLoad);
-    return pendingLoad;
+    });
   }, []);
+
+  const historyComputer = useComputerStore(s => s.presence?.computer?.id);
+  const canReadHistory = useComputerAvailability('pull').canSend;
+  useConversationRefresh(hydrated && viewing && modeFor(viewing) === 'in-place'
+    ? JSON.stringify([accountId, historyComputer, viewing]) : null, canReadHistory,
+  React.useCallback(async () => { if (viewing) await refreshMainHistory(viewing); }, [viewing, refreshMainHistory]));
 
   React.useEffect(() => clientRef.current?.subscribeCodeHistory(scope => {
     if (scope.repoId && !scope.workerId && scope.mode === 'in-place')
