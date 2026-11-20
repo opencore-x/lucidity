@@ -640,3 +640,13 @@ error and footer states. A nonmodal panel must restore focus to its opening link
 and preserve the conversation while narrow layouts hide it. The Chat task fixture
 checks incoming messages while the thread is hidden, reopening drafts, close/search
 commands and native wide/narrow/short layouts at 100% and 130% zoom.
+
+## Keep native preview clients compatible with production input
+
+The 20 November mobile release checks opened the keyboard successfully but crashed
+when typing because the preview room client lacked the composer's input-activity
+method. Keep shared preview clients compatible with the production components they
+exercise. A tap-only check does not cover typing: inspect JavaScript errors and the
+native UI hierarchy before treating a disappeared keyboard as a geometry failure.
+Repair the fixture contract and rerun the unchanged native assertions rather than
+relaxing their deadlines or accepting an earlier passing screenshot.
