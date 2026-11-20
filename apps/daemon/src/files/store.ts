@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { FileUploadCommandSchema, FileUploadIdSchema, FileUploadMetadataSchema,
+import { FileUploadCommandSchema, FileUploadIdSchema, FileUploadMetadataSchema, HarnessImageSchema,
   type FileUploadCommand, type FileUploadReceipt } from '@lucidity/shared';
 
 const ManifestSchema = FileUploadMetadataSchema.extend({ created: z.number(), ready: z.boolean() });
@@ -114,6 +114,19 @@ export class FileStore {
     await writeFile(join(dir, 'manifest.tmp'), JSON.stringify({ ...m, ready: true }), { mode: 0o600 });
     await rename(join(dir, 'manifest.tmp'), join(dir, 'manifest.json'));
     return receipt(offset, true);
+  }
+
+  async images(ids: string[]) {
+    if (ids.length > 6) throw new Error('Attach up to six images.');
+    return Promise.all(ids.map(async id => {
+      const m = await this.manifest(id);
+      if (!m.ready) throw new Error('Finish uploading the image before sending this message.');
+      if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(m.mediaType) || m.size > 3_750_000)
+        throw new Error('This upload is not a prepared image. Attach it again.');
+      const path = join(this.root, id, contentName(m.name));
+      await this.verify(path, m.size, m.md5);
+      return HarnessImageSchema.parse({ name: m.name, mediaType: m.mediaType, dataBase64: (await readFile(path)).toString('base64') });
+    }));
   }
 
   async context(ids: string[]): Promise<string> {

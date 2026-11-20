@@ -138,6 +138,8 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('code'),
   files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
   uploadedFiles: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
+  /** Prepared vision inputs uploaded before Send, resolved and retained on acceptance. */
+  uploadedImages: z.array(FileUploadIdSchema).max(FILE_MAX_COUNT).optional(),
   videos: z.array(VideoIdSchema).max(VIDEO_MAX_CLIPS).optional(),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
@@ -165,7 +167,7 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
    *  committing onto a branch nobody was shown. Absent → no check. */
   expectedBranch: z.string().optional(),
   expectedConversationRevision: z.string().optional(),
-}).refine(request => (request.images?.length ?? 0) + (request.files?.length ?? 0) + (request.uploadedFiles?.length ?? 0) <= FILE_MAX_COUNT, {
+}).refine(request => (request.images?.length ?? 0) + (request.uploadedImages?.length ?? 0) + (request.files?.length ?? 0) + (request.uploadedFiles?.length ?? 0) <= FILE_MAX_COUNT, {
   message: 'Attach up to six files, photos, or video previews in one message.',
 });
 

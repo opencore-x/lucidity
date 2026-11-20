@@ -16,6 +16,21 @@ function start(bytes: Buffer) {
   return { action: 'start' as const, fileId: randomUUID(), name: 'Report.pdf', mediaType: 'application/pdf',
     size: bytes.length, md5: createHash('md5').update(bytes).digest('hex') };
 }
+test('prepared images retain vision bytes and reject unfinished or document uploads', async t => {
+  const { store } = await fixture(t);
+  const bytes = Buffer.from('prepared image bytes');
+  const meta = { ...start(bytes), name: 'Screenshot.png', mediaType: 'image/png' };
+  await store.command(meta);
+  await assert.rejects(store.images([meta.fileId]), /Finish uploading/);
+  await store.command({ action: 'chunk', fileId: meta.fileId, offset: 0, base64: bytes.toString('base64') });
+  await store.command({ action: 'finish', fileId: meta.fileId });
+  assert.deepEqual(await store.images([meta.fileId]), [{ name: meta.name, mediaType: meta.mediaType, dataBase64: bytes.toString('base64') }]);
+  const document = start(bytes);
+  await store.command(document);
+  await store.command({ action: 'chunk', fileId: document.fileId, offset: 0, base64: bytes.toString('base64') });
+  await store.command({ action: 'finish', fileId: document.fileId });
+  await assert.rejects(store.images([document.fileId]), /not a prepared image/);
+});
 test('PDF above 10 MB resumes after restart, deduplicates chunks and is verified before chat', async t => {
   const { root, store } = await fixture(t);
   const bytes = Buffer.alloc(11 * 1024 * 1024, 0x61), meta = start(bytes);

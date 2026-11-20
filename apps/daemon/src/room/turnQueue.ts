@@ -171,7 +171,7 @@ export class DurableTurnQueue {
         ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
       });
   }
-  enqueue(request: Request): void {
+  enqueue(request: Request, uploadedImages?: Request['images']): void {
     if (!request.stream)
       throw new Error('Queued turns require streaming replies.');
     const existing = this.entries.get(request.id);
@@ -216,7 +216,7 @@ export class DurableTurnQueue {
         );
     }
     const entry: Entry = { request, state: 'queued' };
-    const accepted = this.deps.logs.runtime.accept(request, entry);
+    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages);
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (this.paused(request)) this.confirm(request.id);
@@ -344,7 +344,7 @@ export class DurableTurnQueue {
       throw new Error('This reply keeps a reference to an earlier message. Cancel it and reply again to edit it.');
     if (entry.request.kind === 'code' && (entry.request.videos?.length || (!includeFiles && entry.request.files?.length) || entry.request.uploadedFiles?.length))
       throw new Error('Edit this message on mobile to keep its video or document attachments.');
-    return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: entry.request.images,
+    return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: this.deps.logs.runtime.images(entry.request),
       ...(entry.request.kind === 'code' && entry.request.files?.length ? { files: entry.request.files } : {}) };
   }
   async control(
@@ -394,7 +394,7 @@ export class DurableTurnQueue {
         );
       this.save({ ...entry, state: 'steering' });
       try {
-        await this.deps.steer(activeId, entry.request.prompt, entry.request.images);
+        await this.deps.steer(activeId, entry.request.prompt, this.deps.logs.runtime.images(entry.request));
       } catch (error) {
         this.save(entry);
         this.wake();

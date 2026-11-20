@@ -43,6 +43,26 @@ test('queue acceptance rolls back command, queue entry and receipt together', ()
   } finally { f.close(); }
 });
 
+test('uploaded vision bytes are accepted atomically and survive restart without changing request identity', () => {
+  const f = fixture();
+  try {
+    const request = { ...f.request, uploadedImages: [uuidv7()] } as HarnessRequest;
+    const images = [{ name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'aGVsbG8=' }];
+    assert.throws(() => f.store.accept(request));
+    assert.equal(f.store.read(request.id).exists, false);
+    const cycle: any = {}; cycle.self = cycle;
+    assert.throws(() => f.store.accept(request, cycle, images));
+    assert.equal(f.store.get('request-images', request.id), undefined);
+    f.store.accept(request, { request, state: 'queued' }, images);
+    const restarted = new RuntimeStore(join(f.dir, 'runtime.sqlite'));
+    try {
+      assert.deepEqual(restarted.images(request), images);
+      assert.deepEqual(restarted.command(request.id), request);
+      assert.equal(restarted.accept(request).duplicate, true);
+    } finally { restarted.close(); }
+  } finally { f.close(); }
+});
+
 test('a committed terminal cannot be replaced or followed by ordinary output', () => {
   const f = fixture();
   try {
