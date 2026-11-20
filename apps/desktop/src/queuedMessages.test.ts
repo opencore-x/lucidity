@@ -69,6 +69,22 @@ test('queued actions serialize before rerender, retain messages until confirmed 
   } finally { await act(async () => renderer?.unmount()); }
 });
 
+test('pending queue deliveries show their status and keep recovery actions reachable', () => {
+  const render = (retryable: boolean) => renderToStaticMarkup(createElement(QueuedMessages, {
+    workspace: { writable: true, canEditQueued: true, queue: [{ id: 'pending', text: 'Next instruction', pending: true,
+      delivery: { id: 'pending', label: retryable ? 'Delivery needs attention' : 'Sending to Mac mini…', retryable } }] } as Workspace,
+    onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
+  }));
+  const pending = render(false);
+  assert.match(pending, /Sending to Mac mini/);
+  assert.match(pending, /aria-label="Edit queued message"[^>]*disabled/);
+  assert.doesNotMatch(pending, />Try again</);
+  const failed = render(true);
+  assert.match(failed, /Delivery needs attention/);
+  assert.match(failed, />Try again</);
+  assert.match(failed, />Remove</);
+});
+
 
 test('batch toggle is off by default, serializes changes and waits for acknowledgement', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;

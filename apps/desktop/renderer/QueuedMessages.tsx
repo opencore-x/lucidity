@@ -7,8 +7,9 @@ import { BATCH_OFF } from './batchMode';
 import { AgentMessageLabel } from './AgentMessageLabel';
 import { PastedMessage } from './PastedMessage';
 import { isPastedTextName } from './pastedText';
+import { InlineNotice } from './InlineNotice';
 
-type QueueAction = 'dropQueued' | 'steerQueued' | 'editQueued';
+type QueueAction = 'dropQueued' | 'steerQueued' | 'editQueued' | 'retryDelivery' | 'discardDelivery';
 
 function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
   const fileNames = prompt.fileNames?.filter(name => !isPastedTextName(name));
@@ -105,7 +106,13 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     </div>
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
-      <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}<div className="queue-message-preview"><QueueAttachments prompt={prompt} />
+      <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
+        {prompt.delivery && <InlineNotice className="message-delivery" text={prompt.delivery.label} pending={!prompt.delivery.retryable}
+          actions={prompt.delivery.retryable ? <>
+            <button disabled={!!pending || !workspace.writable} onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>
+            <button disabled={!!pending || !workspace.writable} onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
+          </> : undefined} />}
+        <div className="queue-message-preview"><QueueAttachments prompt={prompt} />
         {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(prompt.text) ? null : prompt.text}
         {prompt.agentHandoff?.kind !== 'team-request' && prompt.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage key={`${prompt.id}:${index}`}
           workspaceId={workspace.id} requestId={prompt.id} index={index} name={name} compact /> : null)}
@@ -115,7 +122,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
           <IconButton label="Edit queued message"
             title={prompt.agentHandoff?.kind === 'team-request' ? 'This exact prompt was approved. Cancel it to request a change.' : prompt.replyTo ? 'Cancel this message and tag the original again to keep its reference.' : editBlocked ? 'Send or clear your draft before editing a queued message.'
               : !workspace.canEditQueued ? 'Connect to an updated paired computer to edit queued messages.' : 'Edit queued message'}
-            disabled={workspace.queueChecking || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
+            disabled={workspace.queueChecking || prompt.pending || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
             onClick={() => void run('editQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'editQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Pencil size={15} />}

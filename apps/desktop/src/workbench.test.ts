@@ -2164,6 +2164,59 @@ test('durable delivery retries lost sends with one ID, then removes the saved ou
   } finally { await f.close(); }
 });
 
+test('durable follow-ups stay in the queue through delivery, reopen and predecessor completion', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Current work' });
+    await until(() => !!d.current().canSend && !!d.current().hasActiveTurn);
+    const active = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    f.holdAcceptance(); d.events.length = 0;
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this follow-up queued',
+      images: [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }] });
+    const queued = d.current().queue.at(-1)!;
+    assert.equal(queued.text, 'Keep this follow-up queued');
+    assert.equal(queued.pending, true);
+    assert.equal(queued.imageCount, 1);
+    assert.match(queued.delivery!.label, /Sending to Fixture host/);
+    assert.equal(d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.messages.some(m => m.text === queued.text))), false);
+    await assert.rejects(d.workbench.call('editQueued', { workspaceId: d.current().id, promptId: queued.id }), /Waiting for the computer/);
+    f.append(String(active.id), { type: 'done', text: 'Finished current work' });
+    await d.workbench.refresh();
+    assert.equal(d.current().queue.at(-1)?.id, queued.id, 'delivery placement does not move when the predecessor finishes');
+    d.workbench.close(); d.client.close();
+    const reopened = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!reopened.current()?.queue.some(q => q.id === queued.id));
+    assert.equal(reopened.current().messages.some(m => m.text === queued.text), false);
+    f.resumeAcceptance(); reopened.client.takeControl();
+    await until(() => reopened.current().queue.some(q => q.id === queued.id && !q.pending));
+    f.append(queued.id, { type: 'queue_state', state: 'running' });
+    await until(() => reopened.current().messages.some(m => m.text === queued.text));
+    assert.equal(reopened.current().queue.some(q => q.id === queued.id), false);
+    assert.equal(reopened.current().messages.filter(m => m.text === queued.text).length, 1);
+  } finally { await f.close(); }
+});
+
+test('failed queued delivery keeps recovery actions in the queue', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Current work' });
+    await until(() => !!d.current().canSend && !!d.current().hasActiveTurn);
+    f.onDeliveryCheck(finish => finish('missing', 'new-conversation'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Unsent follow-up' });
+    await until(() => !!d.current().queue.some(q => q.delivery?.retryable));
+    const queued = d.current().queue.find(q => q.delivery)!;
+    assert.match(queued.delivery!.label, /conversation changed/);
+    assert.equal(d.current().messages.some(m => m.text === queued.text), false);
+    await d.workbench.call('discardDelivery', { workspaceId: d.current().id, id: queued.id });
+    assert.equal(d.current().queue.some(q => q.id === queued.id), false);
+  } finally { await f.close(); }
+});
+
 test('saved delivery survives reopening, waits for control, and keeps document bytes', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', false, true);
   const store = new MemoryDeliveryStore();

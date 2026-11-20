@@ -131,7 +131,7 @@ export class RemoteWorkbench {
       return { ...entry.workspace, ...view, provider,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
-        queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
+        queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         messageRepliesAvailable: this.connection.view.presence?.runtime?.features.includes('message-replies') ?? false,
@@ -255,12 +255,14 @@ export class RemoteWorkbench {
         continue;
       }
       const { request } = item;
-      const message = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt, replyTo: request.replyTo,
+      const projected = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt, replyTo: request.replyTo,
         files: request.files, images: request.images, imageOnly: request.imageOnly, fileNames: request.files?.map(file => file.name),
-        frames: [], terminated: false, submittedWhileIdle: true }], [], entry.workspace.provider).messages[0];
-      if (message) view.messages.push({ ...message, delivery: { id: request.id, retryable: !!item.error,
+        frames: [], terminated: false, submittedWhileIdle: item.submittedWhileIdle ?? !request.afterRequestId }], [], entry.workspace.provider);
+      const delivery = { id: request.id, retryable: !!item.error,
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
-          : this.connection.view.presence?.readOnly !== false ? 'Use on this device to finish sending' : `Sending to ${computer}…`) } });
+          : this.connection.view.presence?.readOnly !== false ? 'Use on this device to finish sending' : `Sending to ${computer}…`) };
+      view.messages.push(...projected.messages.map(message => ({ ...message, delivery })));
+      view.queue.push(...projected.queue.map(prompt => ({ ...prompt, delivery })));
     }
     if (pending.length) view.messages.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
     if (entry.shell?.length) view.messages = [...view.messages, ...entry.shell.map(shell => ({
@@ -378,7 +380,8 @@ export class RemoteWorkbench {
       entry.workspace.opened = true;
       if (isShellDelivery(item)) { this.scheduleDelivery(item); continue; }
       entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, replyTo: item.request.replyTo, frames: [], terminated: false,
-        files: item.request.files, images: item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name), submittedWhileIdle: true });
+        files: item.request.files, images: item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name),
+        submittedWhileIdle: item.submittedWhileIdle ?? !item.request.afterRequestId });
       this.runOwners.set(item.request.id, entry);
       this.scheduleDelivery(item);
     }
@@ -1019,13 +1022,14 @@ export class RemoteWorkbench {
       ...(this.connection.view.presence?.runtime?.features.includes('durable-delivery') ? { expectedConversationRevision: entry.revision ?? '0' } : {}),
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
-    entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle: !previous,
+    const submittedWhileIdle = !!recovery || (!previous && view.queue.length === 0 && !view.queuePaused);
+    entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle,
       ...(files ? { files, fileNames: files.map(file => file.name) } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
     if (this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
       const delivery: Delivery = { identity: this.identity!, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
-        request: CodeRequestSchema.parse(request) };
+        request: CodeRequestSchema.parse(request), submittedWhileIdle };
       try { await this.deliveryStore.put(delivery); }
       catch { entry.runs.delete(id); this.runOwners.delete(id); throw new Error('Could not save this message on your device. Your draft is kept.'); }
       if (this.identity !== delivery.identity || this.entries.get(entry.workspace.id) !== entry || this.closed) throw new Error('Connection changed. Check saved delivery before sending again.');
@@ -1312,7 +1316,7 @@ export class RemoteWorkbench {
       if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
       const view = this.project(entry);
       if (!view.queue.some((q) => q.id === args.promptId)) throw new Error('This message is no longer queued.');
-      if (this.receipts.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
+      if (this.receipts.has(String(args.promptId)) || this.deliveries.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
       if (method === 'steerQueued') {
         if (!this.ready || !this.steeringAvailable) throw new Error('Steering is unavailable on your paired computer.');
         if (view.queueManuallyPaused) throw new Error('Resume the queue before sending this message to the current turn.');

@@ -51,6 +51,7 @@ export interface Message {
   delivery?: { id: string; label: string; retryable: boolean };
 }
 export interface QueuedPrompt {
+  delivery?: Message['delivery'];
   replyTo?: ConversationSource;
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   fileNames?: string[];

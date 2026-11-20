@@ -1509,7 +1509,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           return;
                         }
                         await act(async () => {
-                          const state = await api.request(action, { workspaceId: ws.id, promptId });
+                          const state = action === 'retryDelivery' || action === 'discardDelivery'
+                            ? await api.request(action, { workspaceId: ws.id, id: promptId })
+                            : await api.request(action, { workspaceId: ws.id, promptId });
                           setSnapshot(state);
                           if (action === 'dropQueued' && ws.queue.find(prompt => prompt.id === promptId)?.text === BATCH_OFF)
                             setUI(current => ({ ...current, batchModes: { ...current.batchModes, [ws.id]: true } }));
