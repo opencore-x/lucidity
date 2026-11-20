@@ -111,6 +111,7 @@ const rendererMethods = new Set([
   'files',
   'read',
   'imagePreview',
+  'prepareImages',
   'messageImage',
   'pastedText',
   'save',

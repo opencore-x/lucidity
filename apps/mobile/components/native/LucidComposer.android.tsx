@@ -1,5 +1,6 @@
 import { FileAttachment } from './FileAttachment';
 import { useVideoAttachment } from '@/hooks/useVideoAttachment';
+import { preuploadImages, withPreparedImages } from '@/lib/imagePreupload';
 import { playVideo } from '@/lib/playVideo';
 import { noteKeystroke, perf } from '@/lib/perfMeter';
 import { useAgentCommands } from '@/hooks/useAgentCommands';
@@ -388,6 +389,9 @@ export const LucidComposer = React.forwardRef<
   };
 
   const videoWork = useVideoAttachment(draftKey, addImages, images);
+  React.useEffect(() => {
+    if (feature === 'code') void preuploadImages(images).catch(() => {});
+  }, [feature, images]);
 
   // Remaining free slots (per-turn cap). Drives the picker limit and greys the trigger.
   const remaining = MAX_IMAGES - images.length;
@@ -535,7 +539,7 @@ export const LucidComposer = React.forwardRef<
     }
     if (hasUpload && !(await videoWork.upload(images))) return;
     if (valueRef.current.trim() !== v) return;
-    onSubmit(v, images.length ? images : undefined);
+    onSubmit(v, images.length ? feature === 'code' ? withPreparedImages(images) : images : undefined);
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
     setValue('');

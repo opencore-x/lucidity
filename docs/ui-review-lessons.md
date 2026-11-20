@@ -6,6 +6,10 @@ I caught these mistakes while reviewing the recovery and saved-workflow screens 
 
 A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.
 
+## Verify status events through the durable transport
+
+The 20 November compaction report exposed a missing daemon stream-event entry. Mobile accepted the unsequenced event, while desktop correctly ignored it; neither client could restore it from history. Renderer and executor tests alone missed this. Test new turn statuses through the real daemon socket, including sequence numbers, persistence before delivery, and reconnecting while the status is active.
+
 ## Preserve agent identity when moving a queued message into a running turn
 
 Manual queue steering must carry the same trusted handoff metadata as a normal turn. Copying only the execution prompt exposes the routing instructions and loses the avatar, source link and agent border. Check both the immediate transcript and restored history, including when the original queue record is outside the loaded page; never infer agent identity from message text.
@@ -589,6 +593,15 @@ On 13 November, the packaged Windows app answered renderer and IPC checks while 
 
 ## Keep social chat history and unread state tied to visibility
 
+The 20 November Lucid feedback review found request failures rendered at the
+opposite edge of their outgoing message, with no visible working state. Keep
+progress, failure and Stop attached below their exact source message. Distinguish
+queued, working and input-required states, preserve specific server explanations,
+and use user-facing words such as reply instead of run or turn. Reuse the
+visibility-aware, reduced-motion thinking orb without per-frame React updates.
+Native checks must wait for the exact message's transition and inspect both
+working and failure states above the composer at enlarged zoom.
+
 The 19 November desktop Chat review caught history loading that doubled the browser's scroll adjustment and jumped toward the latest messages. Preserve both scroll height and scroll position before loading an older page, then restore their delta after rendering and disable automatic scroll anchoring for that container. A hidden, unfocused or scrolled-up thread must not clear incoming unread counts. The production-renderer [chat acceptance check](../apps/desktop/scripts/chat-check.mjs) verifies those states alongside account switching, private replies and the retained Code/Tasks drafts. Check the real toolbar and composer at narrow widths and enlarged app zoom; a correct split view alone does not prove the entire window fits. Use native Electron zoom for the final check; CSS body zoom does not change viewport units the same way. The [native keyboard fixture](../apps/desktop/scripts/keyboard-fixture.mjs) checks the production preload/menu, Chat keyboard input and composer bounds at 100% and 130%.
 
 ## Resolve the condition, not just the connection
@@ -694,3 +707,15 @@ When moving a dialog trigger into the desktop title bar, render its dialog outsi
 that header. The header disables text selection and defines a native drag region;
 those semantics must not follow the review content. Check both text selection and
 focus restoration, including when the sidebar is hidden.
+
+## Preserve message placement through delivery
+
+The 20 November composer review found that durable outbox entries forced every
+pending send into the transcript, even when the confirmed message belonged in
+the queue. Persist the chosen placement and test delayed acceptance, reconnect,
+and predecessor completion. Keep provider segment order when inserting shell or
+delivery entries; turn timestamps cannot order segments around an accepted
+instruction. Show local image previews during persistence, but exercise the
+reconnect retry path while the save is held to prove nothing dispatches early.
+Pre-uploaded image references must retain vision bytes with the accepted turn,
+so temporary upload expiry cannot remove history previews or queued drafts.

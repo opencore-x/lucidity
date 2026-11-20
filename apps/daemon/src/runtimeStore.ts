@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { dirname } from 'node:path';
-import type { HarnessRequest, RunReview } from '@lucidity/shared';
+import { HarnessImageSchema, type HarnessImage, type HarnessRequest, type RunReview } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
 import { RecallIndex } from './recall/index.js';
 
@@ -100,14 +100,28 @@ export class RuntimeStore {
       .map((row: { value: string }) => JSON.parse(row.value) as T);
   }
 
-  /** The command and its first replayable receipt are one durable operation. */
-  accept(request: HarnessRequest, queuedEntry?: unknown): { duplicate: boolean; frames: TurnFrame[] } {
+  /** Accepted image bytes outlive the temporary upload cache. */
+  images(request: HarnessRequest): HarnessImage[] | undefined {
+    const inline = 'images' in request ? request.images : undefined;
+    if (request.kind !== 'code' || !request.uploadedImages?.length) return inline;
+    const uploaded = this.get<HarnessImage[]>('request-images', request.id);
+    if (uploaded?.length !== request.uploadedImages.length) throw new Error('The saved image attachments are unavailable.');
+    return [...(inline ?? []), ...uploaded];
+  }
+
+  /** The command, vision bytes and first replayable receipt are one durable operation. */
+  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[]): { duplicate: boolean; frames: TurnFrame[] } {
     return this.transaction(() => {
       const payload = canonical(request);
       const old = this.db.prepare('SELECT command, cursor FROM runs WHERE id=?').get(request.id);
       if (old?.command && old.command !== payload)
         throw new Error('This request ID already belongs to different input.');
       if (old) return { duplicate: true, frames: this.read(request.id).frames };
+      if (request.kind === 'code' && request.uploadedImages?.length) {
+        const images = HarnessImageSchema.array().max(6).parse(uploadedImages);
+        if (images.length !== request.uploadedImages.length) throw new Error('Finish uploading all images before sending.');
+        this.set('request-images', request.id, images);
+      }
       if (request.kind === 'code' && request.recoveryOf) {
         const review = this.get<RunReview>('run-reviews', request.recoveryOf);
         const source = this.command(request.recoveryOf);

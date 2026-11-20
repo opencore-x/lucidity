@@ -3,13 +3,14 @@ import type { HarnessFile, HarnessImage } from '@lucidity/shared';
 
 /** Video thumbnails remain vision inputs; documents must never become empty image payloads. */
 export function attachmentPayload(
-  attachments?: (HarnessImage & { video?: { id: string }; file?: HarnessFile; upload?: { fileId: string } })[]
+  attachments?: (HarnessImage & { video?: { id: string }; file?: HarnessFile; upload?: { fileId: string }; imageUpload?: { fileId: string } })[]
 ) {
   return {
     images: attachments
-      ?.filter((item) => !item.file && !item.upload)
+      ?.filter((item) => !item.file && !item.upload && !item.imageUpload)
       .map(({ mediaType, dataBase64 }) => ({ mediaType, dataBase64 })),
     videos: attachments?.flatMap((item) => (item.video ? [item.video.id] : [])),
+    ...(attachments?.some(item => item.imageUpload) ? { uploadedImages: attachments.flatMap(item => item.imageUpload ? [item.imageUpload.fileId] : []) } : {}),
     files: attachments?.flatMap((item) => (item.file && !item.upload ? [item.file] : [])),
     ...(attachments?.some(item => item.upload) ? { uploadedFiles: attachments.flatMap(item => item.upload ? [item.upload.fileId] : []) } : {}),
   };

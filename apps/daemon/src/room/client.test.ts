@@ -846,6 +846,21 @@ test('code → a handoff to the other provider reaches the handler with its conv
   assert.deepEqual(seen[0]?.handoff, handoff);
 });
 
+test('prepared photos are retained before acceptance and passed as vision inputs without re-upload on retry', async () => {
+  const { deps } = harness();
+  const images = [{ name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'AAAA' }];
+  let reads = 0, runs = 0;
+  deps.files = { images: async () => { reads++; if (reads > 1) throw new Error('Temporary upload expired'); return images; } } as any;
+  deps.recordAcceptance = true;
+  deps.codeHandler = async request => { runs++; assert.deepEqual(request.images, images); };
+  const request = { id: rid(78), kind: 'code', repoId: 'r', prompt: 'Inspect this image', uploadedImages: [rid(79)] };
+  await dispatchRequest(JSON.stringify(request), deps);
+  await dispatchRequest(JSON.stringify(request), deps);
+  assert.equal(reads, 1);
+  assert.equal(runs, 1);
+  assert.deepEqual(deps.turnLogs.runtime.images(deps.turnLogs.runtime.command(request.id)!), images);
+});
+
 test('code → attached photos and documents reach the handler separately', async () => {
   const { deps } = harness();
   const seen: { images?: unknown[]; files?: unknown[]; uploadedFiles?: string[] }[] = [];

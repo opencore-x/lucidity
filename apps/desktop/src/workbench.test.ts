@@ -57,13 +57,15 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
   let repliesAvailable = true, queuePauseAvailable = true;
+  let imageUploadsAvailable = false;
+  const uploadedSizes = new Map<string, number>();
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let cancelHandler: ((targetId: string) => void) | undefined;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', ...(imageUploadsAvailable ? ['file-upload', 'image-uploads'] : []), 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -100,6 +102,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.t === 'ka') { reply({ t: 'kb' }); return; }
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
       if (request.kind === 'getConfig') reply({ kind: 'config', config: settings });
+      if (request.kind === 'file-upload') {
+        const command = request.command as any;
+        if (command.action === 'start') uploadedSizes.set(command.fileId, command.size);
+        reply({ kind: 'file-upload', receipt: { fileId: command.fileId, offset: uploadedSizes.get(command.fileId), ready: true } });
+        return;
+      }
       if (request.kind === 'models') {
         const finish = (error?: string, publish = true, responseProvider = request.provider) => {
           if (error) { reply({ type: 'error', message: error }); return; }
@@ -271,6 +279,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     },
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
     muteQueuePush: () => { muteQueuePush = true; },
+    setImageUploadsAvailable: () => { imageUploadsAvailable = true; broadcast(presence(false)); },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
     setImageSteeringAvailable: (value: boolean) => { imageSteeringAvailable = value; broadcast(presence(false)); },
     setSteeringAvailable: (value: boolean) => { steeringAvailable = value; broadcast(presence(false)); },
@@ -1728,8 +1737,28 @@ test('queued editing restores original image bytes only after accepted withdrawa
     const result = await editing as { text: string; images: unknown };
     assert.deepEqual({ text: result.text, images: result.images }, { text: 'Keep this screenshot', images });
     await until(() => d.current().queue.length === 0);
-    assert.deepEqual(f.requests.filter(r => r.kind === 'queue-control').map(r => r.action), ['draft', 'cancel', 'draft', 'cancel']);
+    assert.deepEqual(f.requests.filter(r => r.kind === 'queue-control').map(r => r.action), ['cancel', 'cancel'], 'local images are not downloaded again');
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 2, 'edit does not submit another turn');
+  } finally { await f.close(); }
+});
+
+test('editing after reopening fetches missing attachment bytes before withdrawing the queue item', async () => {
+  const f = await fixture();
+  try {
+    const original = f.desktop(); await until(() => !!original.current() && !original.current().historyLoading);
+    original.client.takeControl(); await until(() => !!original.current().canSend);
+    const workspaceId = original.current().id;
+    await original.workbench.call('send', { workspaceId, text: 'Current work' });
+    const images = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    await original.workbench.call('send', { workspaceId, text: 'Edit after reopening', images });
+    await until(() => original.current().queue.length === 1);
+    const promptId = original.current().queue[0].id;
+    original.workbench.close(); original.client.close();
+    const reopened = f.desktop(); await until(() => reopened.current()?.queue.length === 1);
+    reopened.client.takeControl(); await until(() => !!reopened.current().canEditQueued);
+    const result = await reopened.workbench.call('editQueued', { workspaceId, promptId }) as { text: string; images: unknown };
+    assert.deepEqual({ text: result.text, images: result.images }, { text: 'Edit after reopening', images });
+    assert.deepEqual(f.requests.filter(r => r.kind === 'queue-control').map(r => r.action), ['draft', 'cancel']);
   } finally { await f.close(); }
 });
 
@@ -2161,6 +2190,104 @@ test('durable delivery retries lost sends with one ID, then removes the saved ou
     assert.equal(f.runs.size, 2, 'one original fixture plus exactly one delivered turn');
     await until(() => d.current().canSend === true);
     assert.deepEqual(d.events.filter(e => e.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
+
+test('durable follow-ups stay in the queue through delivery, reopen and predecessor completion', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Current work' });
+    await until(() => !!d.current().canSend && !!d.current().hasActiveTurn);
+    const active = f.requests.filter(r => r.kind === 'code').at(-1)!;
+    f.holdAcceptance(); d.events.length = 0;
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this follow-up queued',
+      images: [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }] });
+    const queued = d.current().queue.at(-1)!;
+    assert.equal(queued.text, 'Keep this follow-up queued');
+    assert.equal(queued.pending, true);
+    assert.equal(queued.imageCount, 1);
+    assert.match(queued.delivery!.label, /Sending to Fixture host/);
+    assert.equal(d.events.some(e => e.type === 'snapshot' && e.snapshot.workspaces.some(w => w.messages.some(m => m.text === queued.text))), false);
+    await assert.rejects(d.workbench.call('editQueued', { workspaceId: d.current().id, promptId: queued.id }), /Waiting for the computer/);
+    f.append(String(active.id), { type: 'done', text: 'Finished current work' });
+    await d.workbench.refresh();
+    assert.equal(d.current().queue.at(-1)?.id, queued.id, 'delivery placement does not move when the predecessor finishes');
+    d.workbench.close(); d.client.close();
+    const reopened = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!reopened.current()?.queue.some(q => q.id === queued.id));
+    assert.equal(reopened.current().messages.some(m => m.text === queued.text), false);
+    f.resumeAcceptance(); reopened.client.takeControl();
+    await until(() => reopened.current().queue.some(q => q.id === queued.id && !q.pending));
+    f.append(queued.id, { type: 'queue_state', state: 'running' });
+    await until(() => reopened.current().messages.some(m => m.text === queued.text));
+    assert.equal(reopened.current().queue.some(q => q.id === queued.id), false);
+    assert.equal(reopened.current().messages.filter(m => m.text === queued.text).length, 1);
+  } finally { await f.close(); }
+});
+
+test('prepared images use small wire references while the durable outbox and local echo retain original bytes', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    f.setImageUploadsAvailable(); await until(() => d.client.presence?.runtime?.features.includes('image-uploads') === true);
+    const images = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    await d.workbench.call('prepareImages', { workspaceId: d.current().id, images });
+    f.holdAcceptance();
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Prepared image', images });
+    await until(() => f.requests.some(request => request.kind === 'code'));
+    const request = f.requests.find(request => request.kind === 'code')!;
+    assert.equal(request.images, undefined);
+    assert.equal((request.uploadedImages as string[]).length, 1);
+    assert.equal(d.current().messages.find(m => m.text === 'Prepared image')?.images?.[0].dataUrl, 'data:image/png;base64,aGVsbG8=');
+    const saved = await store.list(JSON.stringify(['owner', 'host-one']));
+    assert.equal(saved.length, 1);
+    assert.deepEqual((saved[0] as any).previewImages, images);
+  } finally { await f.close(); }
+});
+
+test('image sends appear with delivery status while local persistence is pending and cannot dispatch early', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  const store = new MemoryDeliveryStore();
+  const put = store.put.bind(store); let release!: () => void;
+  store.put = async record => { await new Promise<void>(resolve => { release = resolve; }); await put(record); };
+  try {
+    const d = f.desktop('owner', undefined, undefined, store); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const sending = d.workbench.call('send', { workspaceId: d.current().id, text: 'Image is visible before the disk write',
+      images: [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }] });
+    await until(() => !!release && d.current().messages.some(m => m.text === 'Image is visible before the disk write' && !!m.delivery));
+    const message = d.current().messages.find(m => m.delivery)!;
+    assert.equal(message.images?.[0].dataUrl, 'data:image/png;base64,aGVsbG8=');
+    await d.workbench.refresh();
+    d.workbench.reconcile();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, 0, 'a snapshot refresh cannot dispatch an unsaved turn');
+    release(); await sending;
+    await until(() => f.requests.some(request => request.kind === 'code'));
+    assert.equal(d.current().messages.filter(m => m.text === message.text).length, 1);
+  } finally { await f.close(); }
+});
+
+test('failed queued delivery keeps recovery actions in the queue', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', false, true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Current work' });
+    await until(() => !!d.current().canSend && !!d.current().hasActiveTurn);
+    f.onDeliveryCheck(finish => finish('missing', 'new-conversation'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Unsent follow-up' });
+    await until(() => !!d.current().queue.some(q => q.delivery?.retryable));
+    const queued = d.current().queue.find(q => q.delivery)!;
+    assert.match(queued.delivery!.label, /conversation changed/);
+    assert.equal(d.current().messages.some(m => m.text === queued.text), false);
+    await d.workbench.call('discardDelivery', { workspaceId: d.current().id, id: queued.id });
+    assert.equal(d.current().queue.some(q => q.id === queued.id), false);
   } finally { await f.close(); }
 });
 
