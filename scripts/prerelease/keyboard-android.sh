@@ -14,12 +14,14 @@ cleanup() {
 }
 trap cleanup EXIT
 for attempt in {1..60}; do
-  if curl --fail --silent http://localhost:4381/status; then break; fi
+  kill -0 "$metro_pid" || { cat .context/code-keyboard/android/metro.log; exit 1; }
+  if curl --fail --silent --max-time 5 http://localhost:4381/status; then break; fi
   [[ "$attempt" != 60 ]] || exit 1
   sleep 2
 done
-# Compile the preview before the cold emulator's startup assertion begins.
-curl --fail --silent --show-error --max-time 180 \
+# Cold dependency crawling and compilation share the hosted runner with the
+# emulator. Give preparation its own bounded budget, keeping UI deadlines intact.
+curl --fail --silent --show-error --connect-timeout 5 --max-time 600 \
   'http://localhost:4381/.expo/.virtual-metro-entry.bundle?platform=android&dev=true&minify=false' \
   --output /dev/null
 serial=$(adb devices | awk '/^emulator-.*device$/ {print $1; exit}')
