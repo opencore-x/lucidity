@@ -82,6 +82,7 @@ const STREAM_EVENT_TYPES = new Set([
   'delta',
   'tool_call',
   'artifact',
+  'compaction',
   'done',
   'code_result',
   'clone_result',

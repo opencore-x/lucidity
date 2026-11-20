@@ -203,6 +203,67 @@ test('two UI clients share daemon history and resume its session after both disc
   }
 });
 
+test('compaction is sequenced before delivery and restored during an active turn after reconnect', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const store = tmpTurnStore();
+  const live: RoomFrame[] = [], replay: RoomFrame[] = [];
+  let connections = 0, executions = 0;
+  let firstSocket: WebSocket;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let started!: () => void, restored!: () => void, completed!: () => void;
+  const start = new Promise<void>(resolve => { started = resolve; });
+  const restore = new Promise<void>(resolve => { restored = resolve; });
+  const complete = new Promise<void>(resolve => { completed = resolve; });
+  wss.on('connection', ws => {
+    const first = ++connections === 1;
+    if (first) firstSocket = ws;
+    ws.on('message', raw => {
+      const frame = JSON.parse(raw.toString());
+      if (frame.requestId !== rid(904)) return;
+      if (frame.type === 'compaction') {
+        (first ? live : replay).push(frame);
+        if (frame.phase === 'start') (first ? started : restored)();
+      }
+      if (frame.type === 'done') completed();
+    });
+    ws.send(JSON.stringify(first
+      ? { id: rid(904), kind: 'code', repoId: 'fixture', prompt: 'Continue', stream: true }
+      : { id: rid(905), kind: 'pull', targetId: rid(904), sinceSeq: 0 }));
+  });
+  const client = startRoomClient({
+    computerId: 'compaction-fixture', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: store, logger: () => {},
+    async codeHandler(req, { send }) {
+      executions++;
+      send({ type: 'compaction', requestId: req.id, phase: 'start' });
+      await gate;
+      send({ type: 'compaction', requestId: req.id, phase: 'end' });
+      send({ type: 'done', requestId: req.id, text: 'Finished.' });
+    },
+  });
+  try {
+    await start;
+    assert.ok(Number.isInteger(live[0]?.seq), 'desktop requires a sequenced compaction event');
+    assert.deepEqual(store.read(rid(904)).frames.filter(frame => frame.type === 'compaction'), live);
+    assert.equal(store.read(rid(904)).terminated, false);
+    firstSocket!.terminate();
+    await restore;
+    assert.deepEqual(replay, live, 'reopening during compaction restores the same active status');
+    release();
+    await complete;
+    assert.equal(executions, 1, 'reconnection never starts another turn');
+    assert.deepEqual(replay.map(frame => frame.phase), ['start', 'end']);
+    assert.ok(Number(replay[1]?.seq) > Number(replay[0]?.seq));
+    assert.deepEqual(store.read(rid(904)).frames.filter(frame => frame.type === 'compaction'), replay);
+  } finally {
+    release(); client.stop(); await client.drain();
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise<void>(resolve => wss.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test('coding attachments are saved before delivery and replay after reconnect', { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();
   const store = tmpTurnStore();

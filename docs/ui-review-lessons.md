@@ -6,6 +6,10 @@ I caught these mistakes while reviewing the recovery and saved-workflow screens 
 
 A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.
 
+## Verify status events through the durable transport
+
+The 20 November compaction report exposed a missing daemon stream-event entry. Mobile accepted the unsequenced event, while desktop correctly ignored it; neither client could restore it from history. Renderer and executor tests alone missed this. Test new turn statuses through the real daemon socket, including sequence numbers, persistence before delivery, and reconnecting while the status is active.
+
 ## Preserve agent identity when moving a queued message into a running turn
 
 Manual queue steering must carry the same trusted handoff metadata as a normal turn. Copying only the execution prompt exposes the routing instructions and loses the avatar, source link and agent border. Check both the immediate transcript and restored history, including when the original queue record is outside the loaded page; never infer agent identity from message text.
