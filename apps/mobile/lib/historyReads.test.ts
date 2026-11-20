@@ -45,3 +45,31 @@ test('an invalidation survives a failed read even without a visible conversation
   await Promise.all([stale, fresh]);
   assert.equal(loaded, true);
 });
+
+test('an invalidation arriving as the previous read settles is not lost', async () => {
+  const reads = new HistoryReads();
+  let loaded = false, followup: Promise<void> | undefined;
+  await reads.run('mac/main', async () => {
+    queueMicrotask(() => queueMicrotask(() => {
+      followup = reads.run('mac/main', async () => { loaded = true; });
+    }));
+  });
+  await followup;
+  assert.equal(loaded, true);
+});
+
+test('recovery runs only the newest invalidation and releases the slot when both reads fail', async () => {
+  const reads = new HistoryReads();
+  let fail!: (error: Error) => void;
+  const calls: string[] = [];
+  const first = reads.run('mac/main', () => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  await Promise.resolve();
+  reads.run('mac/main', async () => { calls.push('superseded'); });
+  const last = reads.run('mac/main', async () => { calls.push('latest'); throw new Error('Still offline'); });
+  fail(new Error('Read failed'));
+  await assert.rejects(first, /Still offline/);
+  await assert.rejects(last, /Still offline/);
+  assert.deepEqual(calls, ['latest']);
+  await reads.run('mac/main', async () => { calls.push('reconnected'); });
+  assert.deepEqual(calls, ['latest', 'reconnected']);
+});

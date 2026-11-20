@@ -13,17 +13,23 @@ export class HistoryReads {
     // Defer the first read until the entry is registered, including synchronous
     // invalidations produced by an injected client or a cached response.
     entry.promise = Promise.resolve().then(async () => {
-      while (entry.next) {
-        const next = entry.next;
-        entry.next = undefined;
-        try { await next(); }
-        catch (error) {
-          // A newer invalidation still needs its read even if the stale request
-          // failed. Without it, an off-screen conversation can miss that update.
-          if (!entry.next) throw error;
+      try {
+        while (entry.next) {
+          const next = entry.next;
+          entry.next = undefined;
+          try { await next(); }
+          catch (error) {
+            // A newer invalidation still needs its read even if the stale request
+            // failed. Without it, an off-screen conversation can miss that update.
+            if (!entry.next) throw error;
+          }
         }
+      } finally {
+        // Release in the same microtask as the final next check. A chained
+        // promise.finally leaves a window that accepts and then drops new work.
+        this.pending.delete(key);
       }
-    }).finally(() => { this.pending.delete(key); });
+    });
     this.pending.set(key, entry);
     return entry.promise;
   }
