@@ -5,6 +5,8 @@ import { db } from './db.js';
 import { uuidv7 } from 'uuidv7';
 import { unauthorizedError, createError } from './errors.js';
 import { getUserByApiKey } from './apiKeyAuth.js';
+import { devicePrincipal } from './devicePrincipal.js';
+import { assertDeviceAllowed } from './accountDevices.js';
 import { deletionForIdentity } from './accountDeletion.js';
 
 /**
@@ -27,6 +29,8 @@ export function callerUsedApiKey(c: Context): boolean {
  * Throws AppError if not authenticated.
  */
 export async function getCurrentUser(c: Context) {
+  const principal = devicePrincipal(c);
+  if (principal) await assertDeviceAllowed(principal.principal);
   // Check for API key auth first (Bearer luc_...)
   const authHeader = c.req.header('Authorization');
   if (authHeader?.startsWith('Bearer luc_')) {

@@ -1,3 +1,4 @@
+import { AgentIdentity } from './AgentIdentity';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
@@ -456,6 +457,7 @@ const UserBubble = React.memo(function UserBubble({
     : SENT_THUMB;
   return (
     <View style={styles.leadingColumn}>
+      {handoff ? <AgentIdentity handoff={handoff} /> : null}
       {images && images.length > 0 ? (
         // Echo the photos the user attached, above their text — a leading-aligned strip so the
         // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
@@ -475,9 +477,6 @@ const UserBubble = React.memo(function UserBubble({
       {text ? (
         <CopyContextMenu text={text} scheme={scheme} onTap={onTap}>
           <View style={[styles.userBubble, { backgroundColor: BUBBLE[scheme] }, handoff && { gap: 6, borderWidth: 1, borderColor: '#C7A33E' }]}>
-            {handoff ? <Text style={{ fontFamily: 'DMSans_600SemiBold', fontSize: 12, color: COLORS[scheme].foreground }}>
-              {`Agent handoff · ${handoff.sender}`}
-            </Text> : null}
             <Text style={[styles.userText, { color: COLORS[scheme].foreground }]}>{text}</Text>
           </View>
         </CopyContextMenu>

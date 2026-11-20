@@ -3,6 +3,12 @@ import { compactDiff } from './diffChanges';
 import { withArtifact, type HarnessStreamEvent } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
+/** Unidentified output waits for canonical history instead of entering the wrong chat. */
+export function observeChatTurn(messages: AskMessage[], event: HarnessStreamEvent, seq?: number,
+  scope?: { kind: string }): AskMessage[] {
+  return scope?.kind === 'ask' ? observeTurn(messages, event, seq) : messages;
+}
+
 /** Passive output is history, never a new prompt or a resumable local conversation. */
 export function observeTurn(
   messages: AskMessage[],

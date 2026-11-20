@@ -368,6 +368,7 @@ export const LucidComposer = React.forwardRef<
     onChangeText?.(text);
   };
   useNativeTextChange(textState, (text) => {
+    if (text !== valueRef.current) getSharedRoomClient()?.activity('input');
     valueRef.current = text;
     setValue(text);
     setHasText(text.trim().length > 0);
@@ -394,6 +395,7 @@ export const LucidComposer = React.forwardRef<
 
   const addImages = (picked: ComposerImage[]) => {
     if (!picked.length) return;
+    getSharedRoomClient()?.activity('input');
     const next = [...images, ...picked].slice(0, MAX_IMAGES);
     setImages(next);
     const store = useComputerDraftStore.getState();

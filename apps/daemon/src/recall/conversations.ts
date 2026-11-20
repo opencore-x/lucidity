@@ -9,7 +9,7 @@ export class ConversationRecall {
   private filter?: (doc: import('@lucidity/shared').RecallDocument) => boolean;
   setFilter(filter: NonNullable<ConversationRecall['filter']>) { this.filter = filter; }
   private owner: string;
-  constructor(private store: RuntimeStore, private workspaces: Pick<WorkspaceRegistry, 'recallDocuments' | 'recallScope'>,
+  constructor(private store: RuntimeStore, private workspaces: Pick<WorkspaceRegistry, 'recallDocuments' | 'recallScope'> & Partial<Pick<WorkspaceRegistry, 'memoryTurnSources'>>,
     private account: () => { apiUrl: string; apiKey: string }) {
     this.owner = this.accountKey();
     // Existing local history belongs to the owner who first enables recall. Never silently transfer on re-pairing.
@@ -21,6 +21,10 @@ export class ConversationRecall {
       throw new Error('Saved conversation recall is unavailable for this account. The local history belongs to another pairing.');
   }
   binding() { this.assertAccount(); return this.owner; }
+  current(requestId: string) {
+    this.assertAccount();
+    return this.workspaces.memoryTurnSources?.(requestId) ?? [];
+  }
   /** Memory validation needs retained originals even while a forgetting tombstone suppresses recall. */
   original(id: string, revision: string) {
     this.assertAccount();
@@ -36,7 +40,7 @@ export class ConversationRecall {
     const query = RecallQuerySchema.parse(input);
     this.refresh();
     return { ...this.store.recall.search(query), coverage: [{ source: 'conversations', status: 'partial',
-      detail: 'Saved completed Code turns and source-linked timelines on this paired computer, including archived worktrees. Cleared/deleted worktrees and unimported provider history are excluded. Project IDs are not inferred from repository names; use repoId for Code history. Ask history is not yet indexed.' }] };
+      detail: 'Saved Code turns, current user messages retained for memory, and source-linked timelines on this paired computer, including archived worktrees. Cleared/deleted worktrees and unimported provider history are excluded. Project IDs are not inferred from repository names; use repoId for Code history. Ask history is not yet indexed.' }] };
   }
   read(id: string, revision: string) {
     this.refresh();

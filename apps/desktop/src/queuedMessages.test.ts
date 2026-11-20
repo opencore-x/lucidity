@@ -1,14 +1,25 @@
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { QueuedMessages } from '../renderer/QueuedMessages';
 import type { Workspace } from './protocol';
+
+let QueuedMessages: typeof import('../renderer/QueuedMessages')['QueuedMessages'];
+before(async () => {
+  // Participant profiles use the renderer bridge, even when these rows have no sender.
+  (globalThis as any).window = { lucidityCode: {
+    platform: 'darwin',
+    request: async () => { throw new Error('Unexpected bridge request in queue fixture'); },
+    subscribe: () => () => {},
+  } };
+  ({ QueuedMessages } = await import('../renderer/QueuedMessages'));
+});
+after(() => { delete (globalThis as any).window; });
 
 test('queued attachments lead the preview with type icons and counts instead of filenames', () => {
   const render = (queue: Workspace['queue']) => renderToStaticMarkup(createElement(QueuedMessages, {
-    workspace: { queue } as Workspace, onAction: async () => {}, batchMode: false, onBatchMode: async () => {},
+    workspace: { queue } as Workspace, onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
   }));
   const mixed = render([{ id: 'mixed', text: 'Review these attachments', imageCount: 2, fileNames: ['report.PDF', 'notes.txt'] }]);
   assert.match(mixed, /aria-label="2 images"/);
@@ -22,7 +33,7 @@ test('queued attachments lead the preview with type icons and counts instead of 
 
 test('queued actions serialize before rerender, retain messages until confirmed and allow retry', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true, canEditQueued: true, queuePaused: false,
+  const workspace = { id: 'one', writable: true, canSend: true, hasActiveTurn: true, canSteerQueued: true, canEditQueued: true, canPauseQueue: true, queuePaused: false,
     queue: [{ id: 'first', text: 'First follow-up' }, { id: 'second', text: 'Second follow-up' }] } as Workspace;
   const requests: string[] = [];
   let finish!: () => void;
@@ -34,7 +45,7 @@ test('queued actions serialize before rerender, retain messages until confirmed 
   let renderer!: ReactTestRenderer;
   const buttons = (label: string) => renderer.root.findAllByType('button').filter(b => b.props['aria-label'] === label);
   try {
-    await act(async () => { renderer = create(createElement(QueuedMessages, { workspace, onAction, batchMode: false, onBatchMode: async () => {} })); });
+    await act(async () => { renderer = create(createElement(QueuedMessages, { workspace, onAction, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {} })); });
     const send = buttons('Send to current turn')[0].props.onClick;
     const removeOther = buttons('Remove queued message')[1].props.onClick;
     await act(async () => { send(); send(); removeOther(); });
@@ -48,7 +59,7 @@ test('queued actions serialize before rerender, retain messages until confirmed 
     await act(async () => { buttons('Send to current turn')[0].props.onClick(); });
     assert.deepEqual(requests, ['steerQueued:first', 'steerQueued:first']);
     await act(async () => {
-      renderer.update(createElement(QueuedMessages, { workspace: { ...workspace, queue: workspace.queue.slice(1) }, onAction, batchMode: false, onBatchMode: async () => {} }));
+      renderer.update(createElement(QueuedMessages, { workspace: { ...workspace, queue: workspace.queue.slice(1) }, onAction, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {} }));
       finish();
     });
     assert.equal(renderer.root.findAllByProps({ className: 'queue-message' }).length, 1);
@@ -66,7 +77,7 @@ test('batch toggle is off by default, serializes changes and waits for acknowled
   let finish!: () => void;
   const calls: boolean[] = [];
   const onBatchMode = async (enabled: boolean) => { calls.push(enabled); await new Promise<void>(resolve => { finish = resolve; }); };
-  const props = { workspace, onAction: async () => {}, batchMode: false, onBatchMode };
+  const props = { workspace, onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode };
   let renderer!: ReactTestRenderer;
   try {
     await act(async () => { renderer = create(createElement(QueuedMessages, props)); });
@@ -85,5 +96,47 @@ test('batch toggle is off by default, serializes changes and waits for acknowled
     await act(async () => { renderer.update(createElement(QueuedMessages, { ...props, batchMode: true })); });
     assert.equal(toggle().props['aria-checked'], true);
     assert.equal(toggle().props.disabled, false, 'can finish the batch when queued messages return');
+  } finally { await act(async () => renderer?.unmount()); }
+});
+
+
+test('generated pasted text is a queue preview, not a file label or synthetic prompt', () => {
+  const workspace = { id: 'one', queue: [{ id: 'paste', text: 'Please read the attached files.',
+    fileNames: ['Pasted text (12097 characters).txt'] }] } as Workspace;
+  const markup = renderToStaticMarkup(createElement(QueuedMessages, {
+    workspace, onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
+  }));
+  assert.ok(markup.includes('queued-pasted-text'));
+  assert.ok(!markup.includes('Please read the attached files.'));
+  assert.ok(!markup.includes('12097 characters'));
+  assert.ok(!markup.includes('queue-attachments'));
+});
+
+test('queue pause waits for confirmation, serializes clicks and exposes resume beside Batch', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const workspace = { id: 'one', writable: true, canSend: true, canPauseQueue: true, queuePaused: false,
+    queue: [{ id: 'edit', text: 'Next edit' }] } as Workspace;
+  let finish!: () => void;
+  const calls: boolean[] = [];
+  const props = { workspace, onAction: async () => {}, batchMode: false, onBatchMode: async () => {},
+    onQueuePaused: async (paused: boolean) => { calls.push(paused); await new Promise<void>(resolve => { finish = resolve; }); } };
+  let renderer!: ReactTestRenderer;
+  const button = (label: string) => renderer.root.findAllByType('button').find(b => b.props['aria-label'] === label)!;
+  try {
+    await act(async () => { renderer = create(createElement(QueuedMessages, props)); });
+    const click = button('Pause queue').props.onClick;
+    await act(async () => { click(); click(); });
+    assert.deepEqual(calls, [true]);
+    assert.ok(renderer.root.findAllByType('button').every(b => b.props.disabled));
+    await act(async () => { finish(); });
+    assert.ok(button('Pause queue'), 'a failed parent request keeps the confirmed state');
+    await act(async () => { renderer.update(createElement(QueuedMessages, { ...props,
+      workspace: { ...workspace, queuePaused: true, queueManuallyPaused: true } })); });
+    assert.ok(button('Resume queue'));
+    await act(async () => { button('Resume queue').props.onClick(); });
+    assert.deepEqual(calls, [true, false]);
+    await act(async () => { finish(); });
+    await act(async () => { renderer.update(createElement(QueuedMessages, { ...props, workspace: { ...workspace, canPauseQueue: false } })); });
+    assert.equal(button('Pause queue').props.disabled, true, 'old or disconnected computers cannot promise a pause');
   } finally { await act(async () => renderer?.unmount()); }
 });

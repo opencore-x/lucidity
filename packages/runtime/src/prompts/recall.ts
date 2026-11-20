@@ -1,9 +1,11 @@
 /** MCP retains a text fallback; orchestration should expose only one payload to the model. */
 export const RECALL_OUTPUT_GUIDANCE = 'When printing recall, memory or read_note results from an orchestration tool, emit one representation: `text({ isError: result.isError ?? false, data: result.structuredContent ?? result.content })`. Keep the complete payload, including source links, coverage warnings, pagination and authority labels.';
 
+export const RECALL_LOOKUP_GUIDANCE = 'Start with the supplied context. For a simple historical fact, answer directly when a complete original excerpt and its source link already support it. If a relevant memory has source IDs/revisions, read that original directly. If it lacks sources, search with its most discriminating terms (for example, two model names rather than only the company name), not the whole question. For an event reported in chat, use search_conversations; use allRepositories=true when the subject is outside the current checkout and its repository is unknown. Use Journal for spoken journal records, not automatically for every past visit. Stop once original evidence supports the answer and any relevant ambiguity or corrections are resolved; do not search unrelated stores to confirm the same fact. For current status and decisions, check recent matching messages and live task fields as applicable.';
+
 /** Stable policy; changing evidence belongs in the user turn, never the retained session binding. */
 export const RECALL_GUIDANCE = `${RECALL_OUTPUT_GUIDANCE}
-When a question depends on earlier work, use available recall tools to find evidence across conversations.
+${RECALL_LOOKUP_GUIDANCE}
 Read original sources before explaining a decision. A recorded choice alone does not establish its reason; distinguish an explicit reason from your inference.
 Do not expand a recorded reason with unstated benefits, costs or risks. If you add such an interpretation, label that sentence as an inference rather than part of the recorded decision.
 For a why question, the Recorded reason must contain only a short exact source quotation and its citation. Stop after that evidence; do not append a paraphrase, a core rationale, or an explanation of what the choice would avoid. Include Interpretation only when the user explicitly requests your own analysis, and label each inferred claim there.

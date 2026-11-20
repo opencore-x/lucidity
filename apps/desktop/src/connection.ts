@@ -1,3 +1,6 @@
+import { ChatEventSchema } from './chatService.js';
+import { AccountDevicesClient, DeviceRemovedError } from './accountDevices.js';
+import type { DeviceList } from '@lucidity/shared';
 import { WebSocket } from 'ws';
 import { uuidv7 } from 'uuidv7';
 import { RoomClient, type RoomClientEvent } from '@lucidity/shared/room-client';
@@ -25,14 +28,25 @@ interface Options {
 export class DesktopConnection {
   private readonly local = new LocalWorkspaceReader();
   readonly auth: DesktopAuth;
+  readonly devices: AccountDevicesClient;
+  private deviceList?: DeviceList;
+  private deviceTimer?: ReturnType<typeof setTimeout>;
+  private refreshingDevices = false;
+  private closed = false;
   client?: RoomClient;
   private credential?: string;
   private updates?: DesktopUpdates;
   private message?: string;
   private localComputerId?: string;
   private profile: ControlDeviceProfile = { name: 'Desktop', kind: 'desktop' };
+  private foreground = true;
+  activity(state: import('@lucidity/shared').DeviceActivity): void {
+    if (state !== 'input') this.foreground = state === 'foreground';
+    this.client?.activity(state);
+  }
   private readonly listeners = new Set<(event: RoomClientEvent) => void>();
   constructor(private readonly options: Options) {
+    this.devices = new AccountDevicesClient(options.apiUrl, () => this.auth.credential);
     this.auth = new DesktopAuth({ ...options, changed: () => this.synchronize() });
   }
   get view(): ConnectionView {
@@ -43,6 +57,7 @@ export class DesktopConnection {
     return { workReady: compatibility.ready, auth: auth.status, account: auth.account, approvalCode: auth.code,
       connected: this.client?.connected ?? false, presence: this.client?.presence ?? null,
       message: auth.error ?? compatibility.message ?? this.message,
+      newDevices: this.deviceList?.devices.filter(device => this.deviceList?.newDevices.includes(device.id)),
       localComputerId: this.localComputerId, device: { id: this.auth.deviceId, ...this.profile } };
   }
   async start(): Promise<void> {
@@ -64,11 +79,40 @@ export class DesktopConnection {
   }
   async renameDevice(name: string): Promise<ConnectionView> {
     const profile = ControlDeviceProfileSchema.parse({ ...this.profile, name });
+    const list = await this.listDevices();
+    const current = list.devices.find(device => device.current);
+    if (!current) throw new Error('Reconnect before renaming this device.');
+    await this.devices.rename(current.id, profile.name);
     await saveDeviceProfile(this.options.directory, profile);
     this.profile = profile;
     this.client?.renameDevice(profile.name);
     this.publish();
     return this.view;
+  }
+  async listDevices(): Promise<DeviceList> {
+    const credential = this.auth.credential;
+    try { await this.devices.register({ ...this.profile, installationId: this.auth.deviceId, appVersion: this.options.release }); }
+    catch (error) {
+      if (credential && error instanceof DeviceRemovedError) await this.auth.forgetRevoked(credential);
+      throw error;
+    }
+    const list = await this.devices.list();
+    if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
+    this.deviceList = list;
+    const current = list.devices.find(device => device.current);
+    if (current) this.profile = { name: current.name, kind: current.kind };
+    this.publish();
+    return list;
+  }
+  private async refreshDevices(): Promise<void> {
+    if (this.refreshingDevices) return;
+    this.refreshingDevices = true;
+    try { await this.listDevices(); } catch { /* Settings exposes failures; background retries retain the last list. */ }
+    finally {
+      this.refreshingDevices = false;
+      clearTimeout(this.deviceTimer);
+      if (!this.closed && this.auth.credential) this.deviceTimer = setTimeout(() => void this.refreshDevices(), 300_000);
+    }
   }
   subscribe(listener: (event: RoomClientEvent) => void): () => void {
     this.listeners.add(listener);
@@ -87,7 +131,7 @@ export class DesktopConnection {
       || view.workReady === false || view.presence.computer?.id !== computerId) return;
     return this.local.read(computerId, command);
   }
-  close(): void { this.auth.close(); this.client?.close(); this.updates?.close(); }
+  close(): void { this.closed = true; clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
 
   private synchronize(): void {
     const credential = this.auth.credential;
@@ -96,6 +140,7 @@ export class DesktopConnection {
       this.client = undefined;
       this.credential = credential;
       this.message = undefined;
+      this.deviceList = undefined; clearTimeout(this.deviceTimer);
       if (credential) {
         if (this.options.release) {
           this.updates = new DesktopUpdates({ apiUrl: this.options.apiUrl, credential, deviceId: this.auth.deviceId,
@@ -103,11 +148,12 @@ export class DesktopConnection {
           this.updates.start();
         }
         const client = new RoomClient({ url: new URL('/api/room', this.options.apiUrl).toString(),
-          deviceId: this.auth.deviceId, explicitControl: true, release: this.options.release, requestId: uuidv7,
+          deviceId: this.auth.deviceId, automaticControl: true, release: this.options.release, requestId: uuidv7,
           deviceProfile: this.profile,
           socket: (url) => new WebSocket(url, { headers: { Authorization: `Bearer ${credential}` } }),
         });
         this.client = client;
+        client.activity(this.foreground ? 'foreground' : 'background');
         client.subscribe((event) => {
           if (this.client !== client) return;
           if (event.type === 'connection') {
@@ -117,9 +163,14 @@ export class DesktopConnection {
               this.localComputerId = id; this.publish();
             });
           }
+          if (event.type === 'frame' && this.view.account?.id) {
+            const chat = ChatEventSchema.safeParse(event.frame);
+            if (chat.success) this.options.emit({ type: 'chat', accountId: this.view.account.id, event: chat.data });
+          }
           for (const listener of this.listeners) listener(event);
         });
         client.start();
+        void this.refreshDevices();
       }
     }
     this.publish();

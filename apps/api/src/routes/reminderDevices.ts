@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { reminderDevices, eq, and, sql } from '@lucidity/db';
-import { db } from '../lib/db.js';
+import { reminderDevices, users, eq, and, sql } from '@lucidity/db';
+import { db, withDatabaseTransaction } from '../lib/db.js';
+import { devicePrincipal } from '../lib/devicePrincipal.js';
+import { assertDeviceAllowed } from '../lib/accountDevices.js';
 import { getCurrentUser } from '../lib/auth.js';
 
 const router = new Hono();
@@ -17,9 +19,18 @@ router.put('/:id', async (c) => {
   if (verification && parsed.data.appId !== 'com.lucidity.app') return unavailable();
   // A token is an installation capability; an unrelated account cannot replace an ID with its own token.
   try {
-    const result = await db.execute(sql`SELECT register_reminder_device(${parsed.data.id}::uuid, ${user.id}::uuid,
-      ${parsed.data.pushToken}, ${parsed.data.appId}, ${parsed.data.revision}::bigint) AS id`);
-    const id = String(result.rows[0]!.id);
+    const auth = devicePrincipal(c);
+    const id = await withDatabaseTransaction(async () => {
+      // Serialize a late push registration with removal of this sign-in.
+      await db.execute(sql`SELECT id FROM ${users} WHERE id = ${user.id} FOR UPDATE`);
+      if (auth) await assertDeviceAllowed(auth.principal);
+      const result = await db.execute(sql`SELECT register_reminder_device(${parsed.data.id}::uuid, ${user.id}::uuid,
+        ${parsed.data.pushToken}, ${parsed.data.appId}, ${parsed.data.revision}::bigint) AS id`);
+      const id = String(result.rows[0]!.id);
+      if (auth) await db.update(reminderDevices).set({ sessionPrincipal: auth.principal })
+        .where(and(eq(reminderDevices.userId, user.id), eq(reminderDevices.id, id)));
+      return id;
+    });
     if (verification) {
       await db.update(reminderDevices).set({ disabled: true }).where(and(eq(reminderDevices.id, id), eq(reminderDevices.userId, user.id)));
       // Keep the client's local one-time reminders active while the server sender stays off.

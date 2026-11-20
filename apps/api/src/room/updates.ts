@@ -1,3 +1,4 @@
+import { deviceEpoch, trackDevice } from './deviceSockets.js';
 import type { UpgradeWebSocket, WSContext } from 'hono/ws';
 import type { WebSocket } from 'ws';
 import { DoctorRequestSchema, UpdateClientHelloSchema, UpdatePublishSchema, type UpdatePublish } from '@lucidity/shared';
@@ -33,12 +34,13 @@ function report(room: Room, phone: Phone) {
 
 const authenticateDefault: RoomAuthenticator = async (context) => {
   const { getCurrentUser } = await import('../lib/auth.js');
-  try { return { id: (await getCurrentUser(context)).id }; } catch { return null; }
+  try { const user = await getCurrentUser(context); const { devicePrincipal } = await import('../lib/devicePrincipal.js'); return { id: user.id, principal: devicePrincipal(context)?.principal }; } catch { return null; }
 };
 
 /** Separate from the AI room: supervisor ownership and status survive child replacement. */
 export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authenticate = authenticateDefault, computers: ComputerStore = computerStore) {
   return upgrade(async (context) => {
+    const deviceGeneration = deviceEpoch();
     const epoch = credentialEpoch(), deletionEpoch = accountEpoch;
     const user = await authenticate(context);
     const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
@@ -60,7 +62,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
     };
     return {
       onOpen(_event, socket) {
-        if (!valid || (role === 'supervisor' && !paired) || epoch !== credentialEpoch() || deletionEpoch !== accountEpoch) {
+        if (deviceGeneration !== deviceEpoch() || !valid || (role === 'supervisor' && !paired) || epoch !== credentialEpoch() || deletionEpoch !== accountEpoch) {
           socket.close(4401, 'Update connection not authorized'); return;
         }
         room = rooms.get(user.id) ?? { phones: new Set() };
@@ -68,6 +70,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
         rooms.set(user.id, room);
         joined = socket;
         trackCredential(key, socket.raw);
+        trackDevice(user.principal, socket.raw);
         if (socket.raw) {
           const raw = socket.raw;
           live.set(raw, true);

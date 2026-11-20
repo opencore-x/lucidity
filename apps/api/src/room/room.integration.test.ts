@@ -73,11 +73,11 @@ after(() => {
 function connect(
   role: 'phone' | 'daemon',
   userId: string,
-  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; name?: string; kind?: string },
+  device?: { id: string; takeover?: boolean; observe?: boolean; explicitControl?: boolean; automaticControl?: boolean; name?: string; kind?: string },
   key?: string,
 ) {
   const q = device
-    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
+    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}${device.explicitControl ? '&control=explicit' : ''}${device.automaticControl ? '&control=automatic' : ''}${device.name ? `&deviceName=${encodeURIComponent(device.name)}&deviceKind=${device.kind}` : ''}`
     : '';
   const ws = new WebSocket(
     `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`,
@@ -164,6 +164,57 @@ function waitFor(cond: () => boolean, ms = 3000, label = '') {
     }, 25);
   });
 }
+
+test('automatic clients share live output and act on the first click without reconnecting', async t => {
+  const user = 'automatic-interaction';
+  const daemon = connect('daemon', user);
+  const mac = connect('phone', user, { id: 'mac', automaticControl: true });
+  const phone = connect('phone', user, { id: 'phone', automaticControl: true });
+  t.after(() => { daemon.ws.terminate(); mac.ws.terminate(); phone.ws.terminate(); });
+  await Promise.all([daemon.open, mac.open, phone.open]);
+  const health = { auth: 'authenticated', allowance: 'unknown' };
+  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: 'computer', name: 'Mac', runtime: {
+    protocol: 1, features: ['workspaces', 'workspace-io'], permissions: ['coding'],
+    providers: { claude: health, codex: health }, defaults: { chat: 'claude', code: 'claude' },
+  } }));
+  const presence = (peer: typeof mac) => peer.inbox.map(raw => JSON.parse(raw)).filter(f => f.type === 'presence').at(-1);
+  await waitFor(() => presence(mac)?.computer?.id === 'computer' && presence(phone)?.computer?.id === 'computer');
+  mac.ws.send(JSON.stringify({ type: 'client_activity', state: 'input' }));
+  await waitFor(() => presence(phone)?.controllerId === 'mac');
+  const firstRevision = presence(phone).controlRevision;
+  phone.ws.send(JSON.stringify({ type: 'client_activity', state: 'foreground' }));
+  const list = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
+  phone.ws.send(JSON.stringify(list));
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === list.id));
+  assert.equal(presence(phone).controllerId, 'mac');
+  assert.equal(presence(phone).readOnly, false);
+  const diagnostic = { id: uuidv7(), kind: 'incident', ledger: [] };
+  phone.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', claimAttention: false, request: diagnostic }));
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === diagnostic.id));
+  assert.equal(presence(phone).controllerId, 'mac', 'background diagnostics do not claim attention');
+  const frame = JSON.stringify({ type: 'delta', requestId: uuidv7(), seq: 1, text: 'Same live answer' });
+  daemon.ws.send(frame);
+  await waitFor(() => mac.inbox.includes(frame) && phone.inbox.includes(frame));
+  const create = { id: uuidv7(), kind: 'workspaces', command: { action: 'create', repoId: 'repo', workerId: uuidv7() } };
+  phone.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', revision: firstRevision, request: create }));
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === create.id));
+  await waitFor(() => presence(mac)?.controllerId === 'phone');
+  assert.equal(daemon.inbox.filter(raw => JSON.parse(raw).id === create.id).length, 1);
+  assert.equal(mac.ws.readyState, WebSocket.OPEN); assert.equal(phone.ws.readyState, WebSocket.OPEN);
+  const stale = { id: uuidv7(), kind: 'workspace-io', command: { repoId: 'repo', checkout: true,
+    operation: { action: 'terminalWrite', terminalId: 'terminal', generation: 'generation', data: 'dangerous\n' } } };
+  mac.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', revision: firstRevision, request: stale }));
+  await waitFor(() => mac.inbox.some(raw => JSON.parse(raw).requestId === stale.id));
+  assert.equal(daemon.inbox.some(raw => JSON.parse(raw).id === stale.id), false);
+  const ownInput = { ...stale, id: uuidv7() };
+  phone.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', revision: firstRevision, request: ownInput }));
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === ownInput.id));
+  // The current device can type immediately, before its new revision returns over the network.
+  const wrongComputer = { ...create, id: uuidv7() };
+  mac.ws.send(JSON.stringify({ type: 'client_command', computerId: 'old-computer', request: wrongComputer }));
+  await waitFor(() => mac.inbox.some(raw => JSON.parse(raw).requestId === wrongComputer.id));
+  assert.equal(daemon.inbox.some(raw => JSON.parse(raw).id === wrongComputer.id), false);
+});
 
 test('desktop observes, takes control and recovers output without resending work', { timeout: 10000 }, async (t) => {
   const user = 'desktop-continuity', turnId = uuidv7();

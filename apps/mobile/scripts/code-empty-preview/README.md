@@ -1,7 +1,7 @@
 # Empty coding conversations
 
 The reusable [Code keyboard workflow](../../../../.github/workflows/code-keyboard.yml)
-runs this fixture on disposable GitHub-hosted macOS and Android runners. It builds
+runs this fixture on the dedicated Mac mini runner and a GitHub-hosted Android runner. It builds
 fresh debug clients from the candidate source, runs the complete iPhone suite at
 normal and accessibility-large text, and runs the Android eight-Send matrix.
 Screenshots, iPhone xcresult bundles and logs are retained for 30 days, including
@@ -12,6 +12,10 @@ feature branch. A manual early run is diagnostic, not a release approval.
 This automation requires working GitHub Actions billing. Its initial hosted run
 must be verified before calling the new runner setup accepted; the local results
 below establish the fixture, not this fresh-runner build pipeline.
+
+The synthetic room client must support the production composer's `activity('input')`
+call. A missing activity method throws on typing and can dismiss the keyboard before
+the Send assertions, even when the tap-only tip check passes.
 
 Run from the repository root with `LUCIDITY_PORT=4380 node apps/mobile/scripts/code-empty-preview/metro.config.cjs`, then launch an installed compatible simulator client with `xcrun simctl launch --terminate-running-process UDID com.lucidity.app.dev -RCT_jsLocation localhost:4381`.
 

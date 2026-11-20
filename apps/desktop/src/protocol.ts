@@ -6,9 +6,13 @@ import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
 import type { ComputerSettingsRequests } from './computerSettings.js';
+import type { ChatRequests, ChatEvent } from './chatService.js';
+import type { PeopleRequests } from './peopleService.js';
+import type { RepositoryRequestMethods } from './repositoryRequestService.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string; avatarUrl?: string | null };
+  newDevices?: import('@lucidity/shared').AccountDevice[];
   approvalCode?: string;
   connected: boolean;
   workReady?: boolean;
@@ -76,6 +80,8 @@ export interface Workspace {
   messages: Message[];
   queue: QueuedPrompt[];
   queuePaused: boolean;
+  queueManuallyPaused?: boolean;
+  canPauseQueue?: boolean;
   status: TurnStatus;
   activity?: string;
   error?: string;
@@ -90,6 +96,7 @@ export interface Workspace {
   canSend?: boolean;
   canArchive?: boolean;
   hasActiveTurn?: boolean;
+  stopping?: boolean;
   preparing?: boolean;
   preparationError?: string;
   lifecycle?: WorktreeOperation;
@@ -152,8 +159,9 @@ export interface FileDiff {
 export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
-export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsRequests {
+export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
+  notificationHealth: { input: void; output: { available: boolean; issue?: 'daemon_updating' } };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };
   messageSource: { input: { workspaceId: string; messageId?: string; source?: ConversationSource }; output: ConversationSourceResult };
   overviewSource: { input: { workspaceId: string; source: ConversationSource }; output: ConversationSourceResult };
@@ -166,6 +174,11 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
+  deviceActivity: { input: { state: import('@lucidity/shared').DeviceActivity }; output: void };
+  listDevices: { input: void; output: import('@lucidity/shared').DeviceList };
+  renameAccountDevice: { input: { id: string; name: string }; output: void };
+  removeAccountDevice: { input: { id: string }; output: void };
+  reviewDevices: { input: { through: string }; output: void };
   renameDevice: { input: { name: string }; output: ConnectionView };
   commit: {
     input: { workspaceId: string; message: string; files: string[] };
@@ -238,6 +251,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     };
     output: Snapshot;
   };
+  pastedText: { input: { workspaceId: string; requestId: string; index: number; offset?: number; limit?: number }; output: { text: string; nextOffset?: number } };
   messageImage: { input: { workspaceId: string; requestId: string; steeringId?: string; index: number }; output: string };
   send: { input: { workspaceId: string; text: string; replyTo?: ConversationSource; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
   steer: { input: { workspaceId: string; text: string; images?: HarnessImage[]; files?: HarnessFile[] }; output: Snapshot };
@@ -246,6 +260,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
     input: { workspaceId: string; approvalId: string; allow: boolean };
     output: Snapshot;
   };
+  setQueuePaused: { input: { workspaceId: string; paused: boolean }; output: Snapshot };
   dropQueued: {
     input: { workspaceId: string; promptId: string };
     output: Snapshot;
@@ -295,6 +310,7 @@ export interface Requests extends TaskRequests, NotesRequests, ComputerSettingsR
 }
 export type RequestMethod = keyof Requests;
 export type HostEvent =
+  | { type: 'chat'; accountId: string; event: ChatEvent }
   | { type: 'windowState'; fullscreen: boolean }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
@@ -312,7 +328,7 @@ export type HostEvent =
       kind: 'shell' | 'run';
       exitCode: number;
     }
-  | { type: 'hostError'; message: string; workspaceId?: string };
+  | { type: 'hostError'; message: string; workspaceId?: string; code?: string };
 export interface DesktopBridge {
   platform: string;
   request<K extends RequestMethod>(

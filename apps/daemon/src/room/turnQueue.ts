@@ -113,8 +113,14 @@ export class DurableTurnQueue {
           'Lucid restarted before the preceding turn finished. Review it before resending this message.',
         );
     }
+    for (const entry of this.entries.values()) {
+      if (entry.state === 'queued' || entry.state === 'held') this.confirm(entry.request.id);
+    }
   }
 
+  private paused(request: Request): boolean {
+    return this.deps.logs.runtime.get<boolean>('queue-pauses', turnLane(request)) === true;
+  }
   private save(entry: Entry): void {
     this.deps.logs.runtime.set('queue', entry.request.id, entry);
     this.entries.set(entry.request.id, entry);
@@ -161,6 +167,7 @@ export class DurableTurnQueue {
       this.publish(id, {
         type: 'queue_state',
         state: entry.state === 'running' ? 'running' : 'queued',
+        paused: this.paused(entry.request),
         ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
       });
   }
@@ -212,6 +219,7 @@ export class DurableTurnQueue {
     const accepted = this.deps.logs.runtime.accept(request, entry);
     this.entries.set(request.id, entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
+    if (this.paused(request)) this.confirm(request.id);
     this.wake();
   }
 
@@ -260,7 +268,7 @@ export class DurableTurnQueue {
       for (const [id, entry] of this.entries) {
         const lane = turnLane(entry.request);
         if (!this.owns(id)) continue;
-        if (entry.state === 'held') continue;
+        if (entry.state === 'held' || this.paused(entry.request)) continue;
         if (occupied.has(lane)) continue;
         if (entry.state !== 'queued' || this.scheduled.has(id)) { occupied.add(lane); continue; }
         try {
@@ -283,6 +291,7 @@ export class DurableTurnQueue {
             const current = this.entries.get(id)!;
             if (this.stopped || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable || current.state !== 'queued') return;
             const execute = async () => {
+              if (this.paused(current.request)) return;
               try {
                 const previous = this.predecessor(current);
                 if (!previous.ready) return;
@@ -327,6 +336,8 @@ export class DurableTurnQueue {
   }
   draft(id: string, includeFiles = false) {
     const entry = this.entries.get(id);
+    if (entry?.request.kind === 'code' && entry.request.teamRequest)
+      throw new Error('Approved teammate requests cannot be edited. Cancel it and ask for a new request.');
     if (!entry || (entry.state !== 'queued' && entry.state !== 'held'))
       throw new Error('This message has already started or left the queue.');
     if (entry.request.kind === 'code' && entry.request.replyTo)
@@ -338,11 +349,21 @@ export class DurableTurnQueue {
   }
   async control(
     id: string,
-    action: 'cancel' | 'steer',
+    action: 'cancel' | 'steer' | 'pause' | 'resume',
     activeId?: string,
   ): Promise<void> {
     const entry = this.entries.get(id);
     if (!entry) throw new Error('This message is not in the computer queue.');
+    if (action === 'pause' || action === 'resume') {
+      // The target identifies the lane even if it started while the click was in flight.
+      const lane = turnLane(entry.request);
+      this.deps.logs.runtime.set('queue-pauses', lane, action === 'pause');
+      for (const item of this.entries.values()) {
+        if (turnLane(item.request) === lane && this.owns(item.request.id)) this.confirm(item.request.id);
+      }
+      this.wake();
+      return;
+    }
     if (entry.state === 'skipped' && entry.action === action) {
       const frame = this.terminal(id);
       if (frame) this.deps.sendRaw(frame);
@@ -351,6 +372,9 @@ export class DurableTurnQueue {
     if (entry.state !== 'queued' && entry.state !== 'held')
       throw new Error('This message has already started or left the queue.');
     if (action === 'steer') {
+      if (entry.request.kind === 'code' && entry.request.teamRequest)
+        throw new Error('Approved teammate requests must run as a separate turn.');
+      if (this.paused(entry.request)) throw new Error('Resume the queue before sending this message to the current turn.');
       if (entry.request.kind === 'code' && entry.request.replyTo)
         throw new Error('Replies to earlier messages must run as a separate turn.');
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');

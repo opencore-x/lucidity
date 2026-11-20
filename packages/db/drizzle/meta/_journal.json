@@ -589,6 +589,34 @@
       "when": 1793259854645,
       "tag": "0083_coding_live_activities",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1794854274880,
+      "tag": "0084_account_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1794856524090,
+      "tag": "0085_device_notification_revocation",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1794893276126,
+      "tag": "0086_repository_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1794894628876,
+      "tag": "0087_repository_delivery_claim",
+      "breakpoints": true
     }
   ]
 }

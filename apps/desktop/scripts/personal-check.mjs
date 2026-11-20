@@ -6,6 +6,7 @@ import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { RemoteWorkbench } from '../src/workbench.ts';
+import { chatFixture } from './chat-fixture.mjs';
 import { TaskService } from '../src/taskService.ts';
 import { NotesService } from '../src/notesService.ts';
 import { uuidv7 } from 'uuidv7';
@@ -98,6 +99,7 @@ await writeFile(path.join(vaultRoot, 'Projects', 'Studio.md'), '# Studio\n\nProj
 const noteService = new NotesService({ directory: profile, account: () => owner, chooseDirectory: async () => vaultRoot,
   chooseImport: async () => undefined, chooseExport: async name => path.join(output, name), openAttachment: async () => {} });
 await noteService.call('noteChooseVault', undefined);
+const chat = chatFixture(owner, () => {});
 const bridge = `const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { platform: 'darwin', subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
 async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
@@ -110,6 +112,7 @@ const server = createServer(async (request, response) => {
       const { method, input } = JSON.parse(body);
       const result = method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
         : settings.methods.has(method) ? await settings.service.call(method, input)
+        : method.startsWith('chat') ? await chat.service.call(method, input)
         : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result ?? null)); return;
     }
@@ -161,7 +164,7 @@ try {
   await click(leftToggle); await waitFor('.sidebar');
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
   await text('.composer-editor', 'Keep this Code draft');
-  assert.equal(await evaluate(`document.querySelector('.mode-switcher').textContent`), 'CodeTasks');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.mode-switcher button')].map(button => button.querySelector('span').textContent)`), ['Code', 'Tasks', 'Chat']);
   assert.equal(await evaluate(`!!document.querySelector('.titlebar .brand')`), false);
   await mode('Tasks'); await waitFor('.task-row');
   failCreate = true; await text('[aria-label="New task"]', 'Plan the first release'); await button('Add');

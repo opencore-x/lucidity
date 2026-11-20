@@ -15,6 +15,7 @@ export type MemoryRecord = z.infer<typeof MemoryRecordSchema>;
 const scope = { projectId: z.string().min(1).max(300).optional() };
 const mutation = { operationId: z.string().uuid(), ...scope };
 const fact = { text: z.string().trim().min(1).max(4000), certainty: z.enum(['explicit', 'inferred']),
+  currentSourceQuote: z.string().trim().min(1).max(4000).optional(),
   sources: z.array(MemorySourceSchema).max(8).default([]), pinned: z.boolean().optional() };
 export const MemoryCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list'), ...scope, includeForgotten: z.boolean().default(false),

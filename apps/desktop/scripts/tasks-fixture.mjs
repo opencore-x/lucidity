@@ -1,0 +1,1067 @@
+/** Production Tasks in Electron, with synthetic account responses through TaskService. */
+import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile, mkdir, writeFile, access } from 'node:fs/promises';
+import path from 'node:path';
+import { uuidv7 } from 'uuidv7';
+import { applicationMenu } from '../src/menu.ts';
+import { TaskService } from '../src/taskService.ts';
+import { chatFixture } from './chat-fixture.mjs';
+const [root, directory, phase = 'after'] = process.argv.slice(2);
+app.setPath('userData', path.join(directory, 'profile'));
+app.setName('Lucidity Tasks review');
+const owner = uuidv7(),
+  projectId = uuidv7(),
+  milestoneId = uuidv7();
+const now = '2026-11-20T09:00:00.000Z';
+const project = {
+  id: projectId,
+  userId: owner,
+  name: 'Studio',
+  organizationId: null,
+  key: 'STUDIO',
+  previousKeys: [],
+  color: '#A78BFA',
+  description: null,
+  aiReviewDepth: 'light',
+  isArchived: false,
+  visibility: 'private',
+  userAccess: 'owner',
+  createdAt: now,
+  updatedAt: now,
+};
+const milestone = {
+  id: milestoneId,
+  userId: owner,
+  projectId,
+  name: 'First release',
+  description: null,
+  dueDate: null,
+  createdAt: now,
+  updatedAt: now,
+};
+const makeTask = (value = {}) => ({
+  id: uuidv7(),
+  userId: owner,
+  title: 'Sketch the landing page',
+  projectId: null,
+  milestoneId: null,
+  parentTaskId: null,
+  assigneeId: null,
+  description: 'Keep the first version simple.',
+  status: 'pending',
+  priority: 500,
+  position: null,
+  taskNumber: 1,
+  previousIdentifiers: [],
+  completedAt: null,
+  dueDate: null,
+  reminderAt: null,
+  recurringFrequency: null,
+  reviewedAt: null,
+  activeTimerStartedAt: null,
+  totalElapsedSeconds: 0,
+  createdAt: now,
+  updatedAt: now,
+  ...value,
+});
+const rows = [
+  'Review the desktop task workflow',
+  'Prepare release notes for the team',
+  'Check keyboard navigation in narrow windows',
+  'Collect feedback on the new composer',
+  'Update onboarding copy',
+  'Review accessibility labels',
+  'Plan the next design review',
+  'Write acceptance criteria',
+  'Verify the offline recovery flow',
+  'Review shared project permissions',
+  'Clean up completed work',
+  'Publish the weekly team update',
+].map((title, index) =>
+  makeTask({
+    title,
+    taskNumber: index + 1,
+    projectId,
+    milestoneId,
+    status: index === 1 ? 'in_progress' : index === 4 ? 'blocked' : 'pending',
+    dueDate: index < 3 ? '2026-11-23T12:00:00.000Z' : null,
+  }),
+);
+rows[0].description =
+  'Give the task list a clear rhythm and keep editing close to the work.\n\nReview the main area and details together, including short windows and keyboard navigation.';
+rows[0].subtaskTotal = 2;
+rows[0].subtaskCompleted = 1;
+rows.push(
+  makeTask({
+    title: 'Check the compact layout',
+    parentTaskId: rows[0].id,
+    projectId,
+    taskNumber: 13,
+  }),
+  makeTask({
+    title: 'Review action placement',
+    parentTaskId: rows[0].id,
+    projectId,
+    status: 'completed',
+    taskNumber: 14,
+  }),
+);
+const recurring = makeTask({
+  title: 'Weekly release review',
+  projectId,
+  recurringFrequency: 'weekly',
+  currentOccurrenceId: uuidv7(),
+  taskNumber: 15,
+});
+rows.push(recurring);
+const readonly = {
+  ...project,
+  id: uuidv7(),
+  name: 'Reference library',
+  userAccess: 'view',
+};
+const readonlyTask = makeTask({
+  title: 'Shared research notes',
+  projectId: readonly.id,
+  taskNumber: 16,
+});
+rows.push(readonlyTask);
+const projects = [project, readonly];
+
+const comments = [
+  {
+    id: uuidv7(),
+    taskId: rows[0].id,
+    userId: owner,
+    source: 'user',
+    authorKind: 'human',
+    authorName: 'Morgan',
+    content:
+      'Keep the navigation as it is. Focus the changes on the work area.',
+    createdAt: now,
+    updatedAt: now,
+  },
+];
+let failCreate = false,
+  failList = false,
+  failGet = false;
+const completions = [];
+const taskService = new TaskService({
+  apiUrl: 'https://fixture.invalid',
+  session: () =>
+    connection.auth === 'signed-in'
+      ? { accountId: connection.account.id, credential: 'fixture-only' }
+      : undefined,
+  fetch: async (url, init) => {
+    const u = new URL(url),
+      body = init.body ? JSON.parse(init.body) : undefined,
+      method = init.method;
+    if (u.pathname === '/api/projects') {
+      if (method === 'POST') {
+        const created = { ...project, id: uuidv7(), name: body.name };
+        projects.push(created);
+        return Response.json(created);
+      }
+      return Response.json(projects);
+    }
+    if (u.pathname === '/api/milestones')
+      return Response.json(
+        method === 'POST'
+          ? { ...milestone, id: uuidv7(), name: body.name }
+          : [milestone],
+      );
+    if (u.pathname === '/api/search')
+      return Response.json({
+        tasks: rows.filter((t) =>
+          t.title.toLowerCase().includes(u.searchParams.get('q').toLowerCase()),
+        ),
+      });
+    const id = u.pathname.split('/')[3],
+      row = rows.find((t) => t.id === id);
+    if (u.pathname.endsWith('/comments')) {
+      if (method === 'POST')
+        comments.push({
+          ...body,
+          id: body.id,
+          taskId: id,
+          userId: owner,
+          source: 'user',
+          authorKind: 'human',
+          authorName: 'You',
+          createdAt: now,
+          updatedAt: now,
+        });
+      return Response.json(
+        method === 'POST'
+          ? comments.at(-1)
+          : comments.filter((c) => c.taskId === id),
+      );
+    }
+    if (u.pathname.endsWith('/complete')) {
+      completions.push(body);
+      row.status = body.state;
+      return Response.json(row);
+    }
+    if (id) {
+      if (failGet && method === 'GET')
+        return Response.json(
+          { error: 'Could not load this task.' },
+          { status: 503 },
+        );
+      if (method === 'PATCH') Object.assign(row, body);
+      if (method === 'DELETE') {
+        rows.splice(rows.indexOf(row), 1);
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(row);
+    }
+    if (method === 'POST') {
+      if (failCreate)
+        return Response.json(
+          { error: 'Offline fixture. Your draft is kept.' },
+          { status: 503 },
+        );
+      const existing = rows.find((t) => t.id === body.id);
+      if (existing) return Response.json(existing);
+      const task = makeTask(body);
+      rows.push(task);
+      return Response.json(task);
+    }
+    if (failList)
+      return Response.json(
+        { error: 'Offline fixture. Try again.' },
+        { status: 503 },
+      );
+    let tasks = rows.filter((t) =>
+      u.searchParams.has('parent_task_id')
+        ? t.parentTaskId === u.searchParams.get('parent_task_id')
+        : !t.parentTaskId,
+    );
+    if (u.searchParams.has('project_id'))
+      tasks = tasks.filter(
+        (t) =>
+          t.projectId ===
+          (u.searchParams.get('project_id') === 'none'
+            ? null
+            : u.searchParams.get('project_id')),
+      );
+    if (u.searchParams.has('milestone_id'))
+      tasks = tasks.filter(
+        (t) => t.milestoneId === u.searchParams.get('milestone_id'),
+      );
+    if (u.searchParams.has('open'))
+      tasks = tasks.filter((t) => t.status !== 'completed');
+    if (u.searchParams.has('due_before'))
+      tasks = tasks.filter(
+        (t) => t.dueDate && t.dueDate <= u.searchParams.get('due_before'),
+      );
+    const offset = Number(u.searchParams.get('offset') ?? 0);
+    return Response.json({
+      tasks: tasks.slice(offset, offset + 8),
+      total: tasks.length,
+      hasMore: offset + 8 < tasks.length,
+    });
+  },
+});
+
+let window, server;
+let sidebarComparisons = 0;
+const output = path.resolve(root, '../../.context/tasks-check');
+const connection = {
+  auth: 'signed-in',
+  account: { id: owner, name: 'Alex' },
+  connected: true,
+  presence: {
+    daemonConnected: true,
+    readOnly: false,
+    computer: { id: 'fixture' },
+  },
+};
+const chat = chatFixture(owner, (event) =>
+  window?.webContents.send('code:event', event),
+);
+chat.history.push({
+  ...chat.history[0],
+  id: uuidv7(),
+  content: 'Review the linked task',
+  taskId: rows[0].id,
+  commentId: comments[0].id,
+  createdAt: now,
+});
+const evaluate = (expression) =>
+  window.webContents.executeJavaScript(expression, true);
+const until = async (expression) => {
+  for (let n = 0; n < 300; n++) {
+    if (await evaluate(expression)) return;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  throw Error('Timed out: ' + expression);
+};
+const click = (selector) =>
+  evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+const button = (label) =>
+  evaluate(
+    `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)} && b.getBoundingClientRect().width).click()`,
+  );
+const text = (selector, value) =>
+  evaluate(
+    `(()=>{const e=document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+  );
+const menu = (id) => {
+  const item = Menu.getApplicationMenu().getMenuItemById(id);
+  item.click(item, window);
+};
+const mode = (name) =>
+  evaluate(
+    `[...document.querySelectorAll('.mode-switcher button')].find(b=>b.querySelector('span')?.textContent===${JSON.stringify(name)}).click()`,
+  );
+const screenshot = async (name) => {
+  await new Promise((r) => setTimeout(r, 400));
+  await writeFile(
+    path.join(output, `${phase}-${name}.png`),
+    (await window.webContents.capturePage()).toPNG(),
+  );
+};
+const resize = async (width, height, zoom) => {
+  window.setContentSize(width, height);
+  window.webContents.setZoomFactor(zoom);
+  await until(`Math.abs(innerWidth-${width / zoom})<2`);
+  await new Promise((r) => setTimeout(r, 400));
+};
+async function run() {
+  try {
+    await app.whenReady();
+    await mkdir(output, { recursive: true });
+    ipcMain.handle('code:request', async (_event, method, input) => {
+      if (method.startsWith('task')) return taskService.call(method, input);
+      if (method.startsWith('chat')) return chat.service.call(method, input);
+      if (method === 'connection') return connection;
+      if (method === 'snapshot')
+        return { version: 1, revision: 1, workspaces: [], approvals: [] };
+      if (method === 'repositoryPendingCount') return { pending: 0 };
+      if (method === 'conversationOverview') return { status: 'empty' };
+      if (method === 'windowState') return { fullscreen: false };
+      if (method === 'deviceActivity') return;
+      throw Error('Unexpected request: ' + method);
+    });
+    server = createServer(async (request, response) => {
+      try {
+        const dist = path.join(root, 'dist'),
+          file = path.resolve(
+            dist,
+            `.${request.url === '/' ? '/index.html' : request.url}`,
+          );
+        if (!file.startsWith(dist + path.sep)) throw Error('Invalid path');
+        response.setHeader(
+          'Content-Type',
+          {
+            '.html': 'text/html',
+            '.js': 'text/javascript',
+            '.css': 'text/css',
+            '.svg': 'image/svg+xml',
+          }[path.extname(file)] ?? 'application/octet-stream',
+        );
+        response.end(await readFile(file));
+      } catch {
+        response.writeHead(404);
+        response.end();
+      }
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    window = new BrowserWindow({
+      width: 1480,
+      height: 960,
+      show: false,
+      webPreferences: {
+        preload: path.join(root, 'dist-main/preload.cjs'),
+        sandbox: true,
+        contextIsolation: true,
+        backgroundThrottling: false,
+      },
+    });
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate(
+        applicationMenu(process.platform, (command) =>
+          window.webContents.send('code:event', { type: 'command', command }),
+        ),
+      ),
+    );
+    await window.loadURL(`http://127.0.0.1:${server.address().port}`);
+    await until(`!!document.querySelector('.mode-switcher')`);
+    await mode('Tasks');
+    await until(
+      `document.querySelector('.personal-sidebar')?.textContent.includes('Studio')`,
+    );
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    for (const [width, height, zoom] of [
+      [1480, 960, 1],
+      [1480, 960, 1.3],
+      [1000, 650, 1],
+      [1000, 650, 1.3],
+      [1280, 560, 1],
+      [1280, 560, 1.3],
+    ]) {
+      await resize(width, height, zoom);
+      await screenshot(`${width}-${height}-${zoom}`);
+      if (phase !== 'before') {
+        const bounds = await evaluate(
+          `(()=>{const footer=document.querySelector('.tasks-editor-footer').getBoundingClientRect(), close=document.querySelector('[aria-label="Close task"]').getBoundingClientRect(), content=document.querySelector('.tasks-detail-content');return {footer:footer.bottom,top:close.top,right:close.right,width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth,contentOverflow:content.scrollWidth>content.clientWidth};})()`,
+        );
+        assert.equal(bounds.overflow, false);
+        assert.equal(bounds.contentOverflow, false);
+        assert.ok(
+          bounds.footer <= bounds.height + 1 &&
+            bounds.top >= 0 &&
+            bounds.right <= bounds.width + 1,
+          JSON.stringify(bounds),
+        );
+      }
+      const sidebar = await evaluate(
+        `(()=>{const e=document.querySelector('.personal-sidebar'),r=e.getBoundingClientRect();return {html:e.innerHTML,rect:{x:r.x,y:r.y,width:r.width,height:r.height},styles:[e,...e.querySelectorAll('*')].map(e=>{const s=getComputedStyle(e);return [s.font,s.color,s.backgroundColor,s.padding,s.margin,s.border,s.width,s.height]})};})()`,
+      );
+      const name = `sidebar-${width}-${height}-${zoom}.json`;
+      if (phase === 'before')
+        await writeFile(path.join(output, name), JSON.stringify(sidebar));
+      else {
+        try {
+          await access(path.join(output, name));
+        } catch {
+          continue;
+        }
+        sidebarComparisons++;
+        assert.deepEqual(
+          sidebar,
+          JSON.parse(await readFile(path.join(output, name), 'utf8')),
+          'left sidebar unchanged',
+        );
+      }
+    }
+    if (phase === 'before') {
+      console.log('Captured baseline Tasks matrix.');
+      return;
+    }
+    await resize(1480, 960, 1);
+    await click('[aria-label="Close task"]');
+    await button('Load more');
+    await until(`document.querySelectorAll('.task-row').length===13`);
+    assert.equal(
+      await evaluate(`document.querySelectorAll('.tasks-row-status').length`),
+      13,
+    );
+    await text('[aria-label="Search all tasks"]', 'keyboard');
+    await until(`document.querySelectorAll('.task-row').length===1`);
+    await click('[aria-label="Clear search"]');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    assert.equal(
+      await evaluate(`document.activeElement?.getAttribute('aria-label')`),
+      'Search all tasks',
+    );
+    await button('Reference library');
+    await until(
+      `document.querySelector('.task-row')?.textContent.includes('Shared research')`,
+    );
+    assert.equal(
+      await evaluate(`!!document.querySelector('[aria-label="New task"]')`),
+      false,
+    );
+    assert.equal(
+      await evaluate(`document.querySelector('.task-check').disabled`),
+      true,
+    );
+    await button('Inbox');
+    await until(`document.querySelectorAll('.task-row').length===0`);
+    await until(
+      `document.querySelector('.personal-empty')?.textContent.includes('No open tasks')`,
+    );
+    failList = true;
+    await click('[aria-label="Refresh tasks"]');
+    await until(
+      `document.querySelector('.personal-error')?.textContent.includes('Offline fixture')`,
+    );
+    failList = false;
+    await click('[aria-label="Refresh tasks"]');
+    await until(
+      `!document.querySelector('.personal-error') && !document.querySelector('[aria-busy=true]')`,
+    );
+    failCreate = true;
+    await text(
+      '[aria-label="New task"]',
+      'Draft retained after failed creation',
+    );
+    await button('Add');
+    await until(
+      `document.querySelector('.personal-error')?.textContent.includes('Offline fixture')`,
+    );
+    assert.equal(
+      await evaluate(`document.querySelector('[aria-label="New task"]').value`),
+      'Draft retained after failed creation',
+    );
+    failCreate = false;
+    await button('Add');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Draft retained after failed creation'`,
+    );
+    assert.equal(
+      rows.filter((t) => t.title === 'Draft retained after failed creation')
+        .length,
+      1,
+    );
+    await click('[aria-label="Close task"]');
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await evaluate(
+      `(()=>{const e=document.querySelector('[aria-label="Milestone"]');e.value=${JSON.stringify(milestoneId)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
+    await until(
+      `document.querySelector('.tasks-count').textContent==='12 tasks'`,
+    );
+    await evaluate(
+      `(()=>{const e=document.querySelector('[aria-label="Milestone"]');e.value='';e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
+    await until(
+      `document.querySelector('.tasks-count').textContent==='13 tasks'`,
+    );
+    await screenshot('list');
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value === ${JSON.stringify(rows[0].title)}`,
+    );
+    assert.equal(
+      await evaluate(`document.activeElement?.getAttribute('aria-label')`),
+      'Close task',
+    );
+    const originalTitle = rows[0].title;
+    await text('[aria-label="Task title"]', 'A retained task draft');
+    await text('[aria-label="New comment"]', 'A retained comment');
+    await text('[aria-label="New subtask"]', 'A retained subtask');
+    await mode('Code');
+    await mode('Tasks');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').value`,
+      ),
+      'A retained task draft',
+    );
+    await click('[aria-label="Close task"]');
+    assert.equal(
+      await evaluate(`document.activeElement?.className`),
+      'task-row-body',
+    );
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='A retained task draft'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="New comment"]').value`,
+      ),
+      'A retained comment',
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="New subtask"]').value`,
+      ),
+      'A retained subtask',
+    );
+    await button('Save changes');
+    await until(
+      `document.querySelector('.tasks-save-state')?.textContent==='No unsaved changes'`,
+    );
+    assert.equal(rows[0].title, 'A retained task draft');
+    await text('[aria-label="Task title"]', 'Discard this change');
+    await button('Reset changes');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').value`,
+      ),
+      rows[0].title,
+    );
+    await button('Post comment');
+    await until(
+      `document.querySelector('[aria-label="New comment"]').value===''`,
+    );
+    assert.equal(
+      comments.filter((c) => c.content === 'A retained comment').length,
+      1,
+    );
+    await evaluate(
+      `document.querySelector('[aria-label="New subtask"]').form.requestSubmit()`,
+    );
+    await until(
+      `document.querySelector('[aria-label="New subtask"]').value===''`,
+    );
+    assert.equal(
+      rows.filter(
+        (t) =>
+          t.title === 'A retained subtask' && t.parentTaskId === rows[0].id,
+      ).length,
+      1,
+    );
+    await click('.subtask-link');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Check the compact layout'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.personal-fields select').disabled`,
+      ),
+      true,
+      'child project cannot change',
+    );
+    await button('Open parent task');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='A retained task draft'`,
+    );
+    // Status changes save immediately, while field edits remain an explicit save.
+    await evaluate(
+      `(()=>{const e=document.querySelector('[aria-label="Task status"]');e.value='blocked';e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
+    await until(
+      `document.querySelector('[aria-label="Task status"]').value==='blocked'`,
+    );
+    assert.equal(rows[0].status, 'blocked');
+    await evaluate(
+      `(()=>{const e=document.querySelector('[aria-label="Task status"]');e.value='pending';e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+    );
+    await until(
+      `document.querySelector('[aria-label="Task status"]').value==='pending'`,
+    );
+    // The same field edited elsewhere must keep the local draft and show the conflict.
+    await text('[aria-label="Task title"]', 'Local conflicting title');
+    await click('[aria-label="Close task"]');
+    rows[0].title = 'Updated by a teammate';
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Local conflicting title'`,
+    );
+    await button('Save changes');
+    await until(
+      `document.querySelector('.task-detail .personal-error')?.textContent.includes('changed since the draft')`,
+    );
+    assert.equal(rows[0].title, 'Updated by a teammate');
+    await evaluate(
+      `document.querySelector('.tasks-detail-content').scrollTop=100000`,
+    );
+    await button('Action failed. View error');
+    assert.equal(
+      await evaluate(`document.activeElement?.className`),
+      'personal-error',
+    );
+    await button('Reset changes');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').value`,
+      ),
+      'Updated by a teammate',
+    );
+    await text('[aria-label="Task title"]', originalTitle);
+    await evaluate(
+      `document.querySelector('[aria-label="Task title"]').focus()`,
+    );
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    await until(
+      `document.querySelector('.tasks-save-state')?.textContent==='No unsaved changes'`,
+    );
+    assert.equal(rows[0].title, originalTitle, 'Enter still saves the title');
+    // Sidebar navigation must reveal its destination even when narrow details replace the list.
+    await resize(1000, 650, 1.3);
+    await text(
+      '[aria-label="Task title"]',
+      'Draft retained across sidebar navigation',
+    );
+    await text(
+      '[aria-label="New comment"]',
+      'Comment retained across sidebar navigation',
+    );
+    await button('Reference library');
+    await until(
+      `!document.querySelector('.task-detail') && document.querySelector('.task-list-panel').getBoundingClientRect().width>0`,
+    );
+    await until(
+      `document.querySelector('.tasks-heading').textContent.includes('Reference library') && document.querySelector('.task-row')?.textContent.includes('Shared research notes')`,
+    );
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Shared research notes'`,
+    );
+    await button('Inbox');
+    await until(
+      `!document.querySelector('.task-detail') && document.querySelector('.task-list-panel').getBoundingClientRect().width>0`,
+    );
+    await until(
+      `document.querySelector('.tasks-heading').textContent.includes('Inbox') && document.querySelector('.task-row')?.textContent.includes('Draft retained after failed creation')`,
+    );
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Draft retained across sidebar navigation'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="New comment"]').value`,
+      ),
+      'Comment retained across sidebar navigation',
+    );
+    await button('Reset changes');
+    await text('[aria-label="New comment"]', '');
+    // Search and close commands return to a visible list at narrow native zoom.
+    await resize(1000, 650, 1.3);
+    menu('search');
+    await until(
+      `document.activeElement?.getAttribute('aria-label')==='Search all tasks'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.task-list-panel').getBoundingClientRect().width>0`,
+      ),
+      true,
+    );
+    await screenshot('narrow-list');
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await evaluate(
+      `document.querySelector('.tasks-detail-content').scrollTop=100000`,
+    );
+    await until(`document.querySelector('.tasks-detail-content').scrollTop>0`);
+    await screenshot('narrow-comments');
+    const footer = await evaluate(
+      `(()=>{const r=document.querySelector('.tasks-editor-footer').getBoundingClientRect();return {bottom:r.bottom,height:innerHeight};})()`,
+    );
+    assert.ok(footer.bottom <= footer.height + 1);
+    menu('closeTab');
+    await until(`!document.querySelector('.task-detail')`);
+    assert.equal(
+      await evaluate(`document.activeElement?.className`),
+      'task-row-body',
+    );
+    // Failed reads can retry without dismissing the panel.
+    failGet = true;
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('.tasks-detail-error')?.textContent.includes('Could not load')`,
+    );
+    failGet = false;
+    await button('Retry task');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await click('[aria-label="Close task"]');
+    await resize(1480, 960, 1);
+    await button('Load more');
+    await until(`document.querySelectorAll('.task-row').length===13`);
+    await evaluate(
+      `[...document.querySelectorAll('.task-row-body')].find(b=>b.textContent.includes('Weekly release review')).click()`,
+    );
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Weekly release review'`,
+    );
+    await button('Complete occurrence');
+    await until(
+      `document.querySelector('.task-detail').textContent.includes('Reopen task')`,
+    );
+    assert.equal(
+      completions.at(-1).occurrenceId,
+      recurring.currentOccurrenceId,
+    );
+    await click('[aria-label="Close task"]');
+    await button('Reference library');
+    await until(
+      `document.querySelector('.task-row')?.textContent.includes('Shared research')`,
+    );
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('.tasks-save-state')?.textContent==='Read-only'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').matches(':disabled')`,
+      ),
+      true,
+    );
+    assert.equal(
+      await evaluate(`!!document.querySelector('[aria-label="New comment"]')`),
+      false,
+    );
+    // New project/milestone workflows remain reachable, including while details were open.
+    await resize(1000, 650, 1.3);
+    await click('[aria-label="New project"]');
+    await until(
+      `document.querySelector('[aria-label="New project name"]')?.getBoundingClientRect().width>0`,
+    );
+    await text('[aria-label="New project name"]', 'Small experiments');
+    await button('Create');
+    await until(
+      `document.querySelector('.tasks-heading')?.textContent.includes('Small experiments')`,
+    );
+    await click('[aria-label="New milestone"]');
+    await text('[aria-label="New milestone name"]', 'Iteration one');
+    await button('Create');
+    await until(`!document.querySelector('[aria-label="New milestone name"]')`);
+    await button('Inbox');
+    await until(
+      `document.querySelector('.task-row')?.textContent.includes('Draft retained after failed creation')`,
+    );
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await button('Complete task');
+    await until(
+      `document.querySelector('.task-detail').textContent.includes('Reopen task')`,
+    );
+    await click('[aria-label="Close task"]');
+    await until(`document.querySelectorAll('.task-row').length===0`);
+    await click('.tasks-list-filters input[type=checkbox]');
+    await until(`document.querySelectorAll('.task-row').length===1`);
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await button('Move to Trash…');
+    await button('Cancel');
+    assert.equal(
+      rows.some((t) => t.title === 'Draft retained after failed creation'),
+      true,
+    );
+    await button('Move to Trash…');
+    await button('Move to Trash');
+    await until(`!document.querySelector('.task-detail')`);
+    assert.equal(
+      rows.some((t) => t.title === 'Draft retained after failed creation'),
+      false,
+    );
+    await click('.tasks-list-filters input[type=checkbox]');
+    // Account changes remount Tasks and keep the previous account's draft private.
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    await text('[aria-label="Task title"]', 'Private draft for Alex');
+    connection.auth = 'signed-out';
+    connection.account = undefined;
+    window.webContents.send('code:event', { type: 'connection', connection });
+    await until(`!document.querySelector('.tasks-mode')`);
+    connection.auth = 'signed-in';
+    connection.account = { id: uuidv7(), name: 'Jordan' };
+    window.webContents.send('code:event', { type: 'connection', connection });
+    await until(`!!document.querySelector('.mode-switcher')`);
+    await mode('Tasks');
+    await until(
+      `document.querySelector('.personal-sidebar')?.textContent.includes('Studio')`,
+    );
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(`!!document.querySelector('[aria-label="Task title"]')`);
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[aria-label="Task title"]').value`,
+      ),
+      rows[0].title,
+    );
+    connection.account = { id: owner, name: 'Alex' };
+    window.webContents.send('code:event', { type: 'connection', connection });
+    await until(`!!document.querySelector('.personal-sidebar')`);
+    await button('Studio');
+    await until(`document.querySelectorAll('.task-row').length===8`);
+    await click('.task-row-body');
+    await until(
+      `document.querySelector('[aria-label="Task title"]')?.value==='Private draft for Alex'`,
+    );
+    await button('Reset changes');
+
+    // The same task can be mounted in Tasks and in Chat; each save targets its own form.
+    await mode('Chat');
+    await until(`!!document.querySelector('.chat-conversation')`);
+    await click('.chat-conversation');
+    await until(`!!document.querySelector('.chat-task-link')`);
+    await click('.chat-task-link');
+    await until(
+      `!!document.querySelector('.chat-task-panel [aria-label="Task title"]')`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.chat-task-panel [aria-label="Task title"]').tagName`,
+      ),
+      'TEXTAREA',
+      'Chat uses the same task editor as Tasks',
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.chat-task-panel form').id !== document.querySelector('.tasks-mode .task-detail form').id`,
+      ),
+      true,
+    );
+    await text(
+      '.chat-task-panel [aria-label="Task title"]',
+      'Edited from the linked task',
+    );
+    await evaluate(
+      `[...document.querySelectorAll('.chat-task-panel button')].find(b=>b.textContent==='Save changes').click()`,
+    );
+    await until(
+      `document.querySelector('.chat-task-panel [aria-label="Task title"]').value==='Edited from the linked task' && document.querySelector('.chat-task-panel .primary').disabled`,
+    );
+    assert.equal(rows[0].title, 'Edited from the linked task');
+    await text(
+      '.chat-task-panel [aria-label="Task title"]',
+      'Draft kept when closing Chat task',
+    );
+    await text(
+      '.chat-task-panel [aria-label="New comment"]',
+      'Unposted Chat task comment',
+    );
+    await until(
+      `document.querySelector('.task-referenced-comment')?.textContent.includes('Keep the navigation')`,
+    );
+    assert.equal(
+      await evaluate(`!!document.querySelector('dialog[open]')`),
+      false,
+      'linked tasks are not modal',
+    );
+    await resize(1480, 960, 1);
+    await click('.chat-task-panel .subtask-link');
+    await until(
+      `document.querySelector('.chat-task-panel [aria-label="Task title"]')?.value==='Check the compact layout'`,
+    );
+    await click('.chat-task-link');
+    await until(
+      `document.querySelector('.chat-task-panel [aria-label="Task title"]')?.value==='Draft kept when closing Chat task'`,
+    );
+    for (const [width, height, zoom] of [
+      [1480, 960, 1],
+      [1480, 960, 1.3],
+      [1000, 650, 1],
+      [1000, 650, 1.3],
+      [1280, 560, 1],
+      [1280, 560, 1.3],
+    ]) {
+      await resize(width, height, zoom);
+      const layout = await evaluate(
+        `(() => { const panel=document.querySelector('.chat-task-panel'), thread=document.querySelector('.chat-thread'), footer=panel.querySelector('.tasks-editor-footer').getBoundingClientRect(); return {width:innerWidth,height:innerHeight,right:panel.getBoundingClientRect().right,footer:footer.bottom,thread:thread.getBoundingClientRect().width,overflow:document.documentElement.scrollWidth>innerWidth}; })()`,
+      );
+      assert.equal(layout.overflow, false);
+      assert.ok(
+        layout.right <= layout.width + 1 && layout.footer <= layout.height + 1,
+      );
+      assert.equal(
+        layout.thread > 0,
+        layout.width > 1100,
+        'thread and task share wide windows',
+      );
+      await screenshot(`chat-task-${width}-${height}-${zoom}`);
+    }
+    await resize(1000, 650, 1.3);
+    menu('closeTab');
+    await until(
+      `!document.querySelector('.chat-task-panel') && document.querySelector('.chat-thread').getBoundingClientRect().width>0`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.activeElement.classList.contains('chat-task-link')`,
+      ),
+      true,
+      'close restores the link focus',
+    );
+    await text('.chat-composer textarea', 'Unsent conversation draft');
+    await click('.chat-task-link');
+    await until(
+      `document.querySelector('.chat-task-panel [aria-label="Task title"]')?.value==='Draft kept when closing Chat task'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.chat-task-panel [aria-label="New comment"]').value`,
+      ),
+      'Unposted Chat task comment',
+    );
+    const readsBeforeHiddenMessage = chat.reads;
+    chat.incoming('An update while the task is open');
+    await until(
+      `document.querySelector('.chat-history').textContent.includes('An update while the task is open')`,
+    );
+    assert.equal(
+      chat.reads,
+      readsBeforeHiddenMessage,
+      'hidden thread does not mark incoming messages read',
+    );
+    await mode('Code');
+    await mode('Chat');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.chat-task-panel [aria-label="Task title"]').value`,
+      ),
+      'Draft kept when closing Chat task',
+    );
+    await click('.chat-task-panel [aria-label="Close task"]');
+    assert.equal(
+      await evaluate(`document.querySelector('.chat-composer textarea').value`),
+      'Unsent conversation draft',
+    );
+    await until(
+      `(() => { const history=document.querySelector('.chat-history'); return history.scrollHeight-history.scrollTop-history.clientHeight<2; })()`,
+    );
+    // A failed task request remains closable and retryable in the shared panel.
+    failGet = true;
+    await click('.chat-task-link');
+    await until(
+      `document.querySelector('.chat-task-panel [role="alert"]')?.textContent.includes('Could not load')`,
+    );
+    failGet = false;
+    await button('Retry task');
+    await until(
+      `!!document.querySelector('.chat-task-panel [aria-label="Task title"]')`,
+    );
+    await evaluate(
+      `document.querySelector('.chat-task-panel [aria-label="Close task"]').focus()`,
+    );
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await until(`!document.querySelector('.chat-task-panel')`);
+    await click('.chat-task-link');
+    await until(
+      `!!document.querySelector('.chat-task-panel [aria-label="Task title"]')`,
+    );
+    menu('search');
+    await until(
+      `!document.querySelector('.chat-task-panel') && document.querySelector('.chat-sidebar').getBoundingClientRect().width>0`,
+    );
+
+    assert.equal(
+      await evaluate(`document.activeElement.getAttribute('aria-label')`),
+      'Search conversations',
+    );
+    await writeFile(
+      path.join(output, 'result.json'),
+      JSON.stringify(
+        {
+          passed: true,
+          sidebarComparisons,
+          chatTaskPanel: true,
+          nativeZoom: [1, 1.3],
+          windows: [
+            [1480, 960],
+            [1000, 650],
+            [1280, 560],
+          ],
+          syntheticAccounts: 2,
+        },
+        null,
+        2,
+      ),
+    );
+    console.log(
+      'PASS: Tasks native layout matrix, available baseline sidebar comparisons, list scanning, search, pagination, read-only access, empty/error recovery retained creation drafts, save/reset/conflicts, native keyboard/focus, comments/subtasks, recurrence IDs, project/milestone creation account-scoped drafts, and shared Chat task panel navigation, comments, focus, retries and draft retention.',
+    );
+  } catch (error) {
+    console.error(error);
+    if (window && !window.isDestroyed())
+      console.error(await evaluate(`document.body.innerText.slice(-1800)`));
+    process.exitCode = 1;
+  } finally {
+    window?.destroy();
+    server?.close();
+    app.exit(process.exitCode || 0);
+  }
+}
+void run();

@@ -144,6 +144,7 @@ export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T
   }
   lucidity.env.LUCIDITY_TITLE_REQUEST_ID = titleRequestId ?? '';
   lucidity.env.LUCIDITY_SUMMARY_REQUEST_ID = summaryRequestId ?? '';
+  lucidity.env.LUCIDITY_MEMORY_REQUEST_ID = summaryRequestId ?? '';
   const content = JSON.stringify(config);
   const key = createHash('sha256').update(content).digest('hex');
   const configPath = join(dirname(wiring.configPath), `coding-recall-${key}.json`);

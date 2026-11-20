@@ -102,11 +102,14 @@ export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'delivery-status']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'pasted-text', 'delivery-status']),
   source: ConversationSourceSchema.optional(),
   messageId: z.string().min(1).max(400).optional(),
   /** Retry a failed overview without discarding the last saved one. */
   retry: z.boolean().optional(),
+  fileIndex: z.number().int().min(0).max(5).optional(),
+  textOffset: z.number().int().min(0).max(10_485_760).optional(),
+  textLimit: z.number().int().min(1).max(32_000).optional(),
   imageIndex: z.number().int().min(0).max(5).optional(), steeringId: z.string().optional(),
   requestId: z.uuidv7().optional(), reviewId: z.uuidv7().optional(),
   instruction: z.string().trim().min(1).max(8000).optional(),
@@ -205,6 +208,7 @@ export const WorkspaceSnapshotSchema = z.object({
   runs: z.array(WorkspaceRunSchema).optional(),
   delivery: z.object({ requestId: z.uuidv7(), state: z.enum(['accepted', 'missing', 'unavailable']), revision: z.string(),
     requestDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).optional(),
+  pastedText: z.object({ text: z.string().max(32_000), nextOffset: z.number().int().min(0).optional() }).optional(),
   messageImage: z.string().max(5_000_100).optional(),
   legacyMessages: z.array(SavedChatMessageSchema).optional(),
   nextBefore: z.string().optional(),

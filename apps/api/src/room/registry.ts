@@ -25,7 +25,7 @@
  * daemon running for hours with the phone away can't grow the buffer without end.
  */
 
-import type { DeviceConflict, ControlDeviceProfile, ControlDevice } from '@lucidity/shared';
+import { DEVICE_IDLE_MS, type DeviceActivity, type DeviceConflict, type ControlDeviceProfile, type ControlDevice } from '@lucidity/shared';
 
 export type Role = 'phone' | 'daemon';
 
@@ -46,6 +46,9 @@ interface RoomPeers {
    *  wants in" — see {@link RoomRegistry.join}. Absent for peers that send no id. */
   devices?: Partial<Record<Role, string>>;
   profiles?: Map<string, ControlDeviceProfile>;
+  controlRevision?: number;
+  lastInputAt?: number;
+  foreground?: boolean;
 }
 
 /** What a joining peer tells the relay about itself. */
@@ -59,6 +62,7 @@ export interface JoinOptions {
   observe?: boolean;
   /** Start as an observer unless this device already owns control or explicitly claims it. */
   explicitControl?: boolean;
+  automaticControl?: boolean;
   profile?: ControlDeviceProfile;
 }
 
@@ -166,6 +170,39 @@ interface Turn {
 }
 
 export class RoomRegistry {
+  private readonly automatic = new WeakSet<PeerSocket>();
+
+  automaticControl(socket: PeerSocket): boolean { return this.automatic.has(socket); }
+
+  readOnly(userId: string, socket: PeerSocket): boolean {
+    return this.isObserver(userId, socket) && !this.automatic.has(socket);
+  }
+
+  /** Connection liveness never renews human attention. A foreground claim is weak;
+   * actual input or an action can transfer attention immediately without closing peers. */
+  activity(userId: string, socket: PeerSocket, state: DeviceActivity): boolean {
+    const r = this.rooms.get(userId);
+    if (!r || !this.automatic.has(socket) || !this.phones(userId).includes(socket)) return false;
+    if (state === 'background') {
+      if (r.phone === socket) r.foreground = false;
+      return false;
+    }
+    if (state === 'foreground' && r.phone && r.phone !== socket && r.foreground !== false &&
+      this.now() - (r.lastInputAt ?? this.now()) < DEVICE_IDLE_MS) return false;
+    if (state === 'input') r.lastInputAt = this.now();
+    if (r.phone === socket) { r.foreground = true; return false; }
+    const observers = this.observers.get(userId)!;
+    const id = observers.get(socket);
+    if (!id) return false;
+    if (r.phone) observers.set(r.phone, r.devices?.phone);
+    observers.delete(socket);
+    r.phone = socket;
+    (r.devices ??= {}).phone = id;
+    r.foreground = true;
+    r.controlRevision = (r.controlRevision ?? 0) + 1;
+    r.lastInputAt = this.now();
+    return true;
+  }
   forgetAccount(userId: string): void {
     const room = this.rooms.get(userId);
     const peers = new Set([room?.phone, room?.daemon, ...(this.observers.get(userId)?.keys() ?? [])]);
@@ -237,6 +274,25 @@ export class RoomRegistry {
     const existing = r[role];
     const incumbentDevice = r.devices?.[role];
     const otherDevice = !!opts.deviceId && !!incumbentDevice && opts.deviceId !== incumbentDevice;
+    if (role === 'phone' && opts.automaticControl && opts.deviceId) {
+      this.automatic.add(socket);
+      const observers = this.observers.get(userId) ?? new Map<PeerSocket, string | undefined>();
+      this.observers.set(userId, observers);
+      // Replace only this installation's retired connection, never a different device.
+      for (const [peer, id] of observers) if (id === opts.deviceId) {
+        observers.delete(peer); peer.close(4409, 'replaced by a newer connection');
+      }
+      if (r.phone && incumbentDevice === opts.deviceId) {
+        const previous = r.phone;
+        r.phone = socket;
+        previous.close(4409, 'replaced by a newer connection');
+      } else {
+        if (observers.size >= 8) { socket.close(4410, 'too many observers'); return false; }
+        observers.set(socket, opts.deviceId);
+      }
+      this.identify(userId, socket, opts.profile);
+      return true;
+    }
     if (existing !== socket) {
       if (!opts.takeover && role === 'phone' && opts.observe &&
         (otherDevice || (opts.explicitControl && (!opts.deviceId || opts.deviceId !== incumbentDevice)))) {
@@ -261,8 +317,13 @@ export class RoomRegistry {
       // Only a real device swap is worth announcing. Replacing yourself is an ordinary
       // reconnect, and that socket is one the client already detached.
       if (existing) {
-        if (otherDevice) notify(existing, 'evicted');
-        existing.close(4409, 'replaced by a newer connection');
+        if (otherDevice && this.automatic.has(existing)) {
+          const observers = this.observers.get(userId) ?? new Map<PeerSocket, string | undefined>();
+          observers.set(existing, incumbentDevice); this.observers.set(userId, observers);
+        } else {
+          if (otherDevice) notify(existing, 'evicted');
+          existing.close(4409, 'replaced by a newer connection');
+        }
       }
     }
     r[role] = socket;
@@ -270,6 +331,7 @@ export class RoomRegistry {
     else delete r.devices?.[role];
     if (role === 'daemon') r.daemonMachine = opts.machine?.trim() || undefined;
     if (role === 'phone') this.identify(userId, socket, opts.profile);
+    if (role === 'phone') { r.lastInputAt = this.now(); r.foreground = true; r.controlRevision = (r.controlRevision ?? 0) + 1; }
     return true;
   }
 
@@ -284,12 +346,13 @@ export class RoomRegistry {
     while (profiles.size > 32) profiles.delete(profiles.keys().next().value!);
   }
 
-  controlPresence(userId: string, socket: PeerSocket): { deviceId?: string; controllerId: string | null; devices: ControlDevice[] } {
+  controlPresence(userId: string, socket: PeerSocket): { automaticControl?: 1; controlRevision?: number; deviceId?: string; controllerId: string | null; devices: ControlDevice[] } {
     const r = this.rooms.get(userId);
     const observers = this.observers.get(userId);
     const connected = new Set(observers?.values());
     if (r?.phone) connected.add(r.devices?.phone);
     return {
+      ...(this.automatic.has(socket) ? { automaticControl: 1 as const, controlRevision: r?.controlRevision ?? 0 } : {}),
       deviceId: r?.phone === socket ? r.devices?.phone : observers?.get(socket),
       controllerId: r?.devices?.phone ?? null,
       devices: [...(r?.profiles ?? [])].map(([id, profile]) => ({ id, ...profile, connected: connected.has(id) })),

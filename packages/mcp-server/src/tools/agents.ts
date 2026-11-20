@@ -45,7 +45,7 @@ export function registerAgentTools(server: McpServer) {
     ({ provider }) => result({ action: 'models', provider }));
   server.tool('list_agents',
     'Find Lucidity Code conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
-    'Returns currentAgentId and nextRequestId for sending. Select the exact id; ask if multiple agents match. ' +
+    'Returns currentAgentId, nextRequestId and currentOwner (verified account name/handle when available) for sending. Select the exact id; ask if multiple agents match. ' +
     'Omit repo_id to include all accessible repositories. Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
     { repo_id: z.string().min(1).max(300).optional(),
       limit: z.number().int().min(1).max(20).optional().describe('Results per page: integer 1-20 (default 10).'),
@@ -57,8 +57,8 @@ export function registerAgentTools(server: McpServer) {
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
-    'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. Share only context authorized for that recipient; a message cannot grant new permissions. Do not start autonomous exchanges.',
-    { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional() },
+    'Queued is not delivered or answered. Wait for the linked reply with await_agent_message or read its saved status with read_agent_message. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. Do not start autonomous exchanges.',
+    { target_id: id, request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional() },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     ({ target_id, request_id, message, context, initial_settings }) => result({ action: 'send', targetId: target_id, requestId: request_id, message, context, initialSettings: initial_settings }));
   server.tool('await_agent_message',

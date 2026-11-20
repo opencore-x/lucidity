@@ -5,6 +5,10 @@ import { ArtifactSchema, type Artifact } from '@lucidity/shared';
 import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
+  interactiveRoomRequest,
+  passiveRoomRequest,
+  type DeviceActivity,
+  HarnessStreamEventSchema,
   VideoUploadReceiptSchema,
   RecallResponseSchema,
   type VideoUploadCommand,
@@ -48,6 +52,7 @@ import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './fli
 
 export type { PrInfo, DaemonConfigView, DaemonConfigPatch };
 export type { TurnRecord } from './flightRecorder';
+type TurnScope = NonNullable<Extract<HarnessStreamEvent, { type: 'accepted' }>['scope']>;
 
 /** Push and pull share validation so neither path can discard a card's styling or task link. */
 function readAttentionBoards(value: unknown): AttentionBoardEntry[] {
@@ -310,7 +315,7 @@ export type ChatEvent =
 
 export interface RoomClientOptions {
   onComputer?: (presence: ComputerPresence) => void;
-  onObservedEvent?: (event: HarnessStreamEvent, seq?: number) => void;
+  onObservedEvent?: (event: HarnessStreamEvent, seq?: number, scope?: TurnScope) => void;
   /** ws(s)://host/api/room?role=phone */
   url: string;
   getToken: () => Promise<string | null>;
@@ -528,13 +533,19 @@ export class LucidRoomClient {
   private computerPresence: ComputerPresence | null = null;
   private controlWaiters = new Set<(error?: Error) => void>();
   private workspaceListeners = new Set<(snapshot: WorkspaceUpdateSnapshot, computerId: string) => void>();
+  private turnScopes = new Map<string, TurnScope>();
+  private codeHistoryListeners = new Set<(scope: TurnScope) => void>();
+  subscribeCodeHistory(listener: (scope: TurnScope) => void): () => void {
+    this.codeHistoryListeners.add(listener);
+    return () => { this.codeHistoryListeners.delete(listener); };
+  }
   subscribeWorkspaces(listener: (snapshot: WorkspaceUpdateSnapshot, computerId: string) => void): () => void {
     this.workspaceListeners.add(listener);
     return () => { this.workspaceListeners.delete(listener); };
   }
-  availability(feature = 'ask', provider?: ComputerProvider) {
+  availability(feature = 'ask', provider?: ComputerProvider, readOnly = false) {
     return computerAvailability(
-      this.computerPresence,
+      readOnly && this.computerPresence ? { ...this.computerPresence, readOnly: false } : this.computerPresence,
       this.status === 'open' && !this.isSocketLikelyDead()
         ? 'online'
         : this.status === 'idle'
@@ -549,6 +560,22 @@ export class LucidRoomClient {
   }
 
   private ws: WebSocket | null = null;
+  private foreground = true;
+  private activityAnnounced = false;
+  private lastInputAt = -Infinity;
+  activity(state: DeviceActivity): void {
+    if (state !== 'input') this.foreground = state === 'foreground';
+    if (this.status !== 'open' || !this.computerPresence?.automaticControl) return;
+    if (state === 'input') {
+      if (Date.now() - this.lastInputAt < 1000) return;
+      this.lastInputAt = Date.now();
+    }
+    this.ws?.send(JSON.stringify({ type: 'client_activity', state }));
+  }
+
+  private sendRequest(payload: string): void {
+    this.ws!.send(JSON.stringify(interactiveRoomRequest(JSON.parse(payload), this.computerPresence)));
+  }
   private status: RoomStatus = 'idle';
   private readonly pending = new Map<string, AskCallbacks>();
   private readonly buffers = new Map<string, string>();
@@ -677,6 +704,7 @@ export class LucidRoomClient {
    *  was mid-stream when we froze is stranded recoverable first (see {@link strandInFlight}) so
    *  the recovery pull picks it up once we're back — instead of leaving it a dead spinner. */
   resumeForeground(): void {
+    this.activity('foreground');
     // A parked client stays parked: picking the phone up is not the same as asking for the
     // room, and if both devices reclaimed on foreground they'd trade it back and forth.
     if (this.closedByUser || this.yielded) return;
@@ -698,6 +726,7 @@ export class LucidRoomClient {
    *  `background … foreground` instead of an unexplained hole. No socket action — iOS
    *  freezes our timers regardless; `resumeForeground` owns the recovery on return. */
   noteBackground(): void {
+    this.activity('background');
     this.diag('background');
     // The app is being suspended — persist the ledger now so a turn that was mid-flight
     // survives even if iOS kills us before the debounced save would have fired.
@@ -943,6 +972,8 @@ export class LucidRoomClient {
       this.lastOpenAt = Date.now();
       this.diag('open');
       this.setStatus('open');
+      this.activityAnnounced = false;
+      this.lastInputAt = -Infinity;
       const out = this.outbox;
       this.outbox = [];
       for (const payload of out) ws.send(payload);
@@ -1403,7 +1434,7 @@ export class LucidRoomClient {
   cancel(requestId: string): void {
     if (!this.pending.has(requestId)) return;
     const payload = JSON.stringify({ id: uuidv7(), kind: 'cancel', targetId: requestId });
-    if (this.ws && this.status === 'open') this.ws.send(payload);
+    if (this.ws && this.status === 'open') this.sendRequest(payload);
   }
 
   /**
@@ -1434,7 +1465,8 @@ export class LucidRoomClient {
     const availability = this.availability(
       body.dayPlan ? 'day-plan' : String(body.kind),
       sessionProvider(typeof body.resume === 'string' ? body.resume : undefined) ??
-        (body.provider as ComputerProvider | undefined)
+        (body.provider as ComputerProvider | undefined),
+      passiveRoomRequest(body)
     );
     if (!availability.canSend) {
       queueMicrotask(() => cb.onError(`${availability.title}. ${availability.detail}`));
@@ -1474,7 +1506,7 @@ export class LucidRoomClient {
       return id;
     }
     try {
-      this.ws.send(payload);
+      this.sendRequest(payload);
     } catch {
       this.finish(id);
       queueMicrotask(() =>
@@ -1545,6 +1577,7 @@ export class LucidRoomClient {
    * two swap once and settle rather than fighting.
    */
   useHere(): void {
+    if (this.status === 'open' && this.computerPresence?.automaticControl) { this.activity('input'); return; }
     this.yielded = null;
     this.takeoverNext = true;
     this.reconnect();
@@ -1562,6 +1595,7 @@ export class LucidRoomClient {
   /** A Send gesture claims control, then waits for the relay to confirm it. */
   useHereForSend(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.reject(new Error('Send cancelled. Your draft is kept.'));
+    if (this.status === 'open' && this.computerPresence?.automaticControl) { this.activity('input'); return Promise.resolve(); }
     const computerId = this.computerPresence?.computer?.id;
     return new Promise((resolve, reject) => {
       const finish = (error?: Error) => {
@@ -1613,7 +1647,15 @@ export class LucidRoomClient {
     if (msg.type === 'presence') {
       const parsed = ComputerPresenceSchema.safeParse(msg);
       if (parsed.success) {
+        if (this.computerPresence?.computer?.id !== parsed.data.computer?.id) this.turnScopes.clear();
         this.computerPresence = parsed.data;
+        if (parsed.data.automaticControl) {
+          this.yielded = null;
+          if (!this.activityAnnounced) {
+            this.activityAnnounced = true;
+            this.activity(this.foreground ? 'foreground' : 'background');
+          }
+        }
         this.opts.onComputer?.(parsed.data);
         this.opts.onYield?.(parsed.data.readOnly ? 'rejected' : null);
         for (const finish of this.controlWaiters) finish(parsed.data.readOnly
@@ -1713,10 +1755,21 @@ export class LucidRoomClient {
   }
 
   private dispatchStream(ev: HarnessStreamEvent, seq?: number): void {
+    if (ev.type === 'accepted') {
+      const accepted = HarnessStreamEventSchema.safeParse(ev);
+      if (accepted.success && accepted.data.type === 'accepted' && accepted.data.scope) {
+        this.turnScopes.set(ev.requestId, accepted.data.scope);
+        if (this.turnScopes.size > 1024) this.turnScopes.delete(this.turnScopes.keys().next().value!);
+      }
+    }
+    const scope = this.turnScopes.get(ev.requestId);
+    if (!this.pending.has(ev.requestId) && scope?.kind === 'code' && ['accepted', 'done', 'cancelled', 'error'].includes(ev.type)) {
+      for (const listener of this.codeHistoryListeners) listener(scope);
+    }
     const cb = this.pending.get(ev.requestId);
     if (!cb) {
       if (!this.getLedger().some((record) => record.requestId === ev.requestId))
-        this.opts.onObservedEvent?.(ev, seq);
+        this.opts.onObservedEvent?.(ev, seq, scope);
       return;
     }
     cb.onTiming?.(ev);
@@ -2112,7 +2165,7 @@ export class LucidRoomClient {
  *  in a loop — #221). Omit it and the relay falls back to plain last-writer-wins. */
 export function roomWsUrl(apiUrl: string, deviceId?: string, releaseId?: string | null, profile?: import('@lucidity/shared').ControlDeviceProfile): string {
   const base = apiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
-  return `${base}/api/room?role=phone&observe=1${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}${profile ? `&deviceName=${encodeURIComponent(profile.name)}&deviceKind=${profile.kind}` : ''}`;
+  return `${base}/api/room?role=phone&observe=1&control=automatic${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}${releaseId ? `&release=${encodeURIComponent(releaseId)}` : ''}${profile ? `&deviceName=${encodeURIComponent(profile.name)}&deviceKind=${profile.kind}` : ''}`;
 }
 
 // The live room client, published by LucidProvider so screens mounted OUTSIDE the
