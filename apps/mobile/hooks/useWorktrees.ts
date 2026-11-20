@@ -843,45 +843,46 @@ export function useWorktrees() {
       if (lane?.computerId && lane.computerId !== sourceComputer) return;
       const catalogRevision = workspaceRevisions.current.get(sourceComputer ?? '');
       try {
-        const complete = await loadWorkspaceHistory((command) => client.workspaces(command), {
+        await loadWorkspaceHistory((command) => client.workspaces(command), {
           action: 'history',
           repoId,
           workerId,
-        });
-        if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
-        setState((s) => {
-          if (sourceComputer && complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
-          const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer ?? '');
-          if (catalogChanged && !s.workers[workerId]) return s;
-          const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
-          if (!worker) return s;
-          const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
-          const messages = workerHistory(complete, current.messages);
-          const running = messages.findLast(
-            (m) => m.role === 'lucid' && m.state === 'streaming',
-          );
-          const queued = messages.some((m) =>
-            ['queued', 'sending', 'interrupted'].includes(m.state ?? ''),
-          );
-          return {
-            ...s,
-            workers: {
-              ...s.workers,
-              [workerId]: {
-                ...(catalogChanged ? current : workspaceLane(worker, current)),
-                messages,
-                sending: !!running,
-                turnId: running?.requestId,
-                status: running
-                  ? 'working'
-                  : queued
-                    ? 'queued'
-                    : worker.state === 'setup_failed'
-                      ? 'failed'
-                      : 'review',
+        }, undefined, (complete) => {
+          if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return false;
+          setState((s) => {
+            if (sourceComputer && complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
+            const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer ?? '');
+            if (catalogChanged && !s.workers[workerId]) return s;
+            const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
+            if (!worker) return s;
+            const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
+            const messages = workerHistory(complete, current.messages);
+            const running = messages.findLast(
+              (m) => m.role === 'lucid' && m.state === 'streaming',
+            );
+            const queued = messages.some((m) =>
+              ['queued', 'sending', 'interrupted'].includes(m.state ?? ''),
+            );
+            return {
+              ...s,
+              workers: {
+                ...s.workers,
+                [workerId]: {
+                  ...(catalogChanged ? current : workspaceLane(worker, current)),
+                  messages,
+                  sending: !!running,
+                  turnId: running?.requestId,
+                  status: running
+                    ? 'working'
+                    : queued
+                      ? 'queued'
+                      : worker.state === 'setup_failed'
+                        ? 'failed'
+                        : 'review',
+                },
               },
-            },
-          };
+            };
+          });
         });
       } catch (error) {
         if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
