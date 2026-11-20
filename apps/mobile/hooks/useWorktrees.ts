@@ -29,7 +29,7 @@ import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
 import { deleteWorktreePrompt } from '@/lib/worktree-menu';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { workerHistory } from '@/lib/workerHistory';
-import { loadWorkspaceHistory } from '@/lib/checkoutHistory';
+import { HistoryPages } from '@/lib/historyPages';
 import { HistoryReads } from '@/lib/historyReads';
 import { useConversationRefresh } from './useConversationRefresh';
 import { healLanes } from '@/lib/worktreeHeal';
@@ -112,6 +112,7 @@ export function useWorktrees() {
   const [hydrated, setHydrated] = React.useState(false);
   const [viewingWorker, setViewingWorker] = React.useState<string | null>(null);
   const historyReads = React.useRef(new HistoryReads());
+  const historyPages = React.useRef(new HistoryPages());
 
   // LucidProvider is keyed by account, so hydration captures one signed-in identity.
   React.useEffect(() => {
@@ -845,14 +846,13 @@ export function useWorktrees() {
       const sourceComputer = useComputerStore.getState().presence?.computer?.id;
       if (lane?.computerId && lane.computerId !== sourceComputer) return;
       const catalogRevision = workspaceRevisions.current.get(sourceComputer ?? '');
-      return historyReads.current.run(JSON.stringify([sourceComputer, repoId, workerId]), async () => {
+      const key = JSON.stringify([sourceComputer, repoId, workerId]);
+      return historyReads.current.run(key, async () => {
         if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
         try {
-          await loadWorkspaceHistory((command) => client.workspaces(command), {
-            action: 'history',
-            repoId,
-            workerId,
-          }, undefined, (complete) => {
+          const command = { action: 'history' as const, repoId, workerId };
+          const head = await client.workspaces(command);
+          historyPages.current.update(key, head, (command) => client.workspaces(command), command, (complete) => {
             if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return false;
             setState((s) => {
               if (sourceComputer && complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
@@ -888,7 +888,7 @@ export function useWorktrees() {
                 },
               };
             });
-          });
+          }, () => client === getSharedRoomClient() && sourceComputer === useComputerStore.getState().presence?.computer?.id);
         } catch (error) {
           if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
           patchWorker(workerId, { detail: (error as Error).message });

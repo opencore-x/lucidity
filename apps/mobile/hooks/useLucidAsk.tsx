@@ -34,8 +34,9 @@ import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
 import { ComputerUpdateProvider } from './useComputerUpdates';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
-import { checkoutMessages, checkoutCacheMatches, loadWorkspaceHistory, type CheckoutContext } from '@/lib/checkoutHistory';
+import { checkoutMessages, checkoutCacheMatches, type CheckoutContext } from '@/lib/checkoutHistory';
 import { HistoryReads } from '@/lib/historyReads';
+import { HistoryPages } from '@/lib/historyPages';
 import { useConversationRefresh } from './useConversationRefresh';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
@@ -269,6 +270,7 @@ function useLucidAskState() {
   const checkoutContextsRef = React.useRef(checkoutContexts);
   checkoutContextsRef.current = checkoutContexts;
   const mainLoads = React.useRef(new HistoryReads());
+  const mainPages = React.useRef(new HistoryPages());
   const mainImports = React.useRef(new Set<string>());
   const mainVersions = React.useRef(new Map<string, number>());
   const mainClearing = React.useRef(new Set<string>());
@@ -1453,7 +1455,7 @@ function useLucidAskState() {
         snapshot = await client.workspaces({ action: 'import', checkout: true, repoId, revision: snapshot.checkout!.revision,
           legacy: { messages: cached.map((message) => ({ ...message })), resume: sessionIdsRef.current[repoId] } });
       }
-      await loadWorkspaceHistory((command) => client.workspaces(command), command, snapshot, (page) => {
+      mainPages.current.update(key, snapshot, (command) => client.workspaces(command), command, (page) => {
         if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
             version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return false;
         const pageContext = checkoutContextsRef.current[repoId];
@@ -1471,7 +1473,8 @@ function useLucidAskState() {
         if (resume) ids[repoId] = resume; else delete ids[repoId];
         sessionIdsRef.current = ids;
         setSessionIds(ids);
-      });
+      }, () => client === clientRef.current && computerId === useComputerStore.getState().presence?.computer?.id &&
+        version === (mainVersions.current.get(repoId) ?? 0) && !mainClearing.current.has(repoId));
     });
   }, []);
 
