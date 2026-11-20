@@ -382,7 +382,7 @@ export class RemoteWorkbench {
       if (isShellDelivery(item)) { this.scheduleDelivery(item); continue; }
       entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, replyTo: item.request.replyTo, frames: [], terminated: false,
         files: item.request.files, images: item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name),
-        submittedWhileIdle: item.submittedWhileIdle ?? !item.request.afterRequestId });
+        submittedWhileIdle: item.submittedWhileIdle ?? !item.request.afterRequestId, localDraft: true });
       this.runOwners.set(item.request.id, entry);
       this.scheduleDelivery(item);
     }
@@ -1024,7 +1024,7 @@ export class RemoteWorkbench {
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
       ...(recovery ? { recoveryOf: interrupted, recoveryReviewId: recovery.reviewId } : {}) };
     const submittedWhileIdle = !!recovery || (!previous && view.queue.length === 0 && !view.queuePaused);
-    entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle,
+    entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle, localDraft: true,
       ...(files ? { files, fileNames: files.map(file => file.name) } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
@@ -1330,10 +1330,15 @@ export class RemoteWorkbench {
         if (method === 'editQueued') {
           if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-draft'))
             throw new Error('Update Lucidity on your paired computer to edit queued messages.');
-          const prepared = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'draft', includeFiles: true });
-          if (prepared.kind !== 'control' || !prepared.accepted || !prepared.queuedDraft)
-            throw new Error(prepared.kind === 'control' ? prepared.message ?? 'The queued draft could not be restored.' : 'Unexpected draft response.');
-          draft = prepared.queuedDraft;
+          const local = entry.runs.get(String(args.promptId));
+          if (local?.localDraft && !local.replyTo && !local.agentHandoff) {
+            draft = { text: local.imageOnly ? '' : local.prompt, images: local.images, files: local.files };
+          } else {
+            const prepared = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId), action: 'draft', includeFiles: true });
+            if (prepared.kind !== 'control' || !prepared.accepted || !prepared.queuedDraft)
+              throw new Error(prepared.kind === 'control' ? prepared.message ?? 'The queued draft could not be restored.' : 'Unexpected draft response.');
+            draft = prepared.queuedDraft;
+          }
           this.requireControl(entry);
         }
         const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),

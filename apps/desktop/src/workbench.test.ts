@@ -1728,8 +1728,28 @@ test('queued editing restores original image bytes only after accepted withdrawa
     const result = await editing as { text: string; images: unknown };
     assert.deepEqual({ text: result.text, images: result.images }, { text: 'Keep this screenshot', images });
     await until(() => d.current().queue.length === 0);
-    assert.deepEqual(f.requests.filter(r => r.kind === 'queue-control').map(r => r.action), ['draft', 'cancel', 'draft', 'cancel']);
+    assert.deepEqual(f.requests.filter(r => r.kind === 'queue-control').map(r => r.action), ['cancel', 'cancel'], 'local images are not downloaded again');
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 2, 'edit does not submit another turn');
+  } finally { await f.close(); }
+});
+
+test('editing after reopening fetches missing attachment bytes before withdrawing the queue item', async () => {
+  const f = await fixture();
+  try {
+    const original = f.desktop(); await until(() => !!original.current() && !original.current().historyLoading);
+    original.client.takeControl(); await until(() => !!original.current().canSend);
+    const workspaceId = original.current().id;
+    await original.workbench.call('send', { workspaceId, text: 'Current work' });
+    const images = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
+    await original.workbench.call('send', { workspaceId, text: 'Edit after reopening', images });
+    await until(() => original.current().queue.length === 1);
+    const promptId = original.current().queue[0].id;
+    original.workbench.close(); original.client.close();
+    const reopened = f.desktop(); await until(() => reopened.current()?.queue.length === 1);
+    reopened.client.takeControl(); await until(() => !!reopened.current().canEditQueued);
+    const result = await reopened.workbench.call('editQueued', { workspaceId, promptId }) as { text: string; images: unknown };
+    assert.deepEqual({ text: result.text, images: result.images }, { text: 'Edit after reopening', images });
+    assert.deepEqual(f.requests.filter(r => r.kind === 'queue-control').map(r => r.action), ['draft', 'cancel']);
   } finally { await f.close(); }
 });
 

@@ -8,6 +8,8 @@ export interface ConversationRun extends WorkspaceRun {
   images?: HarnessImage[];
   steering?: (NonNullable<WorkspaceRun['steering']>[number] & { images?: HarnessImage[] })[];
   submittedWhileIdle?: boolean;
+  /** Full attachment bytes retained from a local send, not a metadata-only history read. */
+  localDraft?: boolean;
 }
 
 /** Insert local delivery and shell entries without reordering provider output.
