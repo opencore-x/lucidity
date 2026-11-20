@@ -2,6 +2,10 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Recover operation timeouts before asking the user to investigate
+
+A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.
+
 ## Preserve agent identity when moving a queued message into a running turn
 
 Manual queue steering must carry the same trusted handoff metadata as a normal turn. Copying only the execution prompt exposes the routing instructions and loses the avatar, source link and agent border. Check both the immediate transcript and restored history, including when the original queue record is outside the loaded page; never infer agent identity from message text.
