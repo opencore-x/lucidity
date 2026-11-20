@@ -18,6 +18,15 @@ Manual queue steering must carry the same trusted handoff metadata as a normal t
 
 ## Clear account settings when authentication changes
 
+The 21 November handle setup check found a hidden Chat picker mounted beneath the
+first-login dialog. Mount one setup form at a time: hidden modes must not compete
+for focus or start duplicate availability requests. Scope dismissal preferences
+to the signed-in account, ignore late saves after sign-out, and recheck identity
+when the app returns to the foreground so a claim on another device is recognized.
+At native zoom, allow the setup page to fill its flex container and scroll to its
+primary action. The desktop handle fixture checks these paths with synthetic
+accounts; mobile hook checks do not establish native keyboard or visual acceptance.
+
 The 20 November Chat simplification moves private replies into the requester's transcript and shares them only through an explicit action. Inline placement must not turn a private read into a shared message. Keep the response in account-scoped component memory, ignore late reads after navigation/sign-out, and retain the server's idempotent share identity when a response is lost. The browser fixture now checks delayed optimistic sends without warning text, inline private answers, lost-share retries, recipient visibility and a private read finishing after account switching. Routine computer status stays out of the conversation; failures and choices that need input remain available.
 
 The 17 November Devices settings review found that a list loaded into component state could remain visible after sign-out. Clear the list, open rename/removal dialogs and pending state when the account changes; ignore late responses from the previous account or an unmounted screen. The [desktop device check](../apps/desktop/scripts/devices-check.mjs) now signs out after loading the real settings component and verifies that its old device rows disappear. Mobile uses the existing account-keyed provider to replace the query cache and consumer tree. The browser check does not establish native mobile acceptance.

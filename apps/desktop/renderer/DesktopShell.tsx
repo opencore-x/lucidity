@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Code2, EllipsisVertical, ListTodo, MessageCircle, Settings2 } from 'lucide-react';
+import { AccountProfileProvider, ChatIdentityGate } from './AccountProfile';
 import { App } from './App';
 import { Chat } from './Chat';
 import { Tasks } from './Tasks';
@@ -19,7 +20,7 @@ export function DesktopShell({ accountId }: { accountId: string }) {
     setMode(next); setVisited(current => new Set([...current, next]));
     try { localStorage.setItem(`desktop-mode:${accountId}`, next); } catch { /* current mode still works */ }
   };
-  return <App active={mode === 'code'} onActivateCode={() => select('code')}
+  return <AccountProfileProvider accountId={accountId}><App active={mode === 'code'} onActivateCode={() => select('code')}
     modeSwitcher={openSettings => <div className="mode-navigation">
       <nav className="mode-switcher" aria-label="Workspace mode">{modes.map(([key, label, Icon]) =>
         <button key={key} aria-pressed={mode === key} onClick={() => select(key)}><Icon size={key === 'chat' ? 14 : 15} /><span>{label}</span>{key === 'chat' && unread > 0 && <span className="chat-mode-unread" aria-label={`${unread} unread messages`}>{unread > 99 ? '99+' : unread}</span>}</button>)}</nav>
@@ -28,8 +29,8 @@ export function DesktopShell({ accountId }: { accountId: string }) {
       </Popover>
     </div>}
     personalContent={<>
-      <section className="personal-mode" hidden={mode !== 'chat'} aria-label="Chat workspace"><Chat key={accountId} accountId={accountId} active={mode === 'chat'} onCode={() => select('code')} onUnread={setUnread} onOpenProject={id => { setProjectRequest(current => ({ id, sequence: (current?.sequence ?? 0) + 1 })); select('tasks'); }} /></section>
+      <section className="personal-mode" hidden={mode !== 'chat'} aria-label="Chat workspace"><ChatIdentityGate active={mode === 'chat'}><Chat key={accountId} accountId={accountId} active={mode === 'chat'} onCode={() => select('code')} onUnread={setUnread} onOpenProject={id => { setProjectRequest(current => ({ id, sequence: (current?.sequence ?? 0) + 1 })); select('tasks'); }} /></ChatIdentityGate></section>
       {visited.has('tasks') && <section className="personal-mode" hidden={mode !== 'tasks'} aria-label="Tasks workspace"><Tasks projectRequest={projectRequest} accountId={accountId} active={mode === 'tasks'} /></section>}
     </>}
-  />;
+  /></AccountProfileProvider>;
 }

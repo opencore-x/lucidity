@@ -2,6 +2,7 @@ import * as React from 'react';
 import {
   Host,
   BottomSheet,
+  ScrollView,
   Group,
   VStack,
   HStack,
@@ -39,7 +40,7 @@ import { ThinkingOrb } from '@/components/native/thinking-orb';
 import { useHandleOffer, useHandlePicker } from './useHandlePicker';
 
 /** Near square on a phone, and the same height in every phase so nothing jumps. */
-const SHEET_HEIGHT = 350;
+const SHEET_HEIGHT = 450;
 const FIELD_BG = { light: '#EFEFF4', dark: '#2C2C2E' } as const;
 const TONE = {
   muted: { light: '#6E6E73', dark: '#98989F' },
@@ -83,19 +84,27 @@ export function HandlePromptSheet() {
         onDismiss={onDismiss}>
         <Group
           modifiers={[
-            presentationDetents([{ height: SHEET_HEIGHT }]),
+            presentationDetents([{ height: SHEET_HEIGHT }, 'large']),
             presentationDragIndicator(phase === 'pick' ? 'visible' : 'hidden'),
             interactiveDismissDisabled(phase === 'saving'),
           ]}>
           {phase === 'pick' ? (
+            <ScrollView>
             <VStack
               spacing={0}
               alignment="leading"
               modifiers={[
-                frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'top' }),
+                frame({ maxWidth: Infinity, alignment: 'top' }),
                 padding({ horizontal: 24, top: 36, bottom: 16 }),
               ]}>
-              <Text modifiers={[font({ size: 24, weight: 'bold' })]}>Pick your handle</Text>
+              <HStack spacing={14} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 16 }), background(FIELD_BG[scheme], shapes.roundedRectangle({ cornerRadius: 16 })), padding({ bottom: 22 })]}>
+                <Text modifiers={[font({ size: 24 }), foregroundStyle(muted)]}>@</Text>
+                <VStack alignment="leading" spacing={3}>
+                  <Text modifiers={[font({ size: 15, weight: 'semibold' })]}>{picker.name ?? 'Your profile'}</Text>
+                  <Text modifiers={[font({ size: 13 }), foregroundStyle(muted)]}>{picker.canonical ? `@${picker.canonical}` : 'Your place in Lucidity'}</Text>
+                </VStack>
+              </HStack>
+              <Text modifiers={[font({ size: 24, weight: 'bold' })]}>Choose your @handle</Text>
               <Text
                 modifiers={[
                   font({ size: 15 }),
@@ -103,7 +112,7 @@ export function HandlePromptSheet() {
                   fixedSize({ horizontal: false, vertical: true }),
                   padding({ top: 6, bottom: 20 }),
                 ]}>
-                This is how people find you and message you. You can change it later.
+                A familiar name for the people you work with.
               </Text>
 
               <HStack
@@ -140,6 +149,7 @@ export function HandlePromptSheet() {
                 {picker.hint?.text ?? ' '}
               </Text>
 
+              {picker.availabilityError && <Button label="Check again" onPress={picker.retryAvailability} modifiers={[buttonStyle('borderless')]} />}
               <Button
                 onPress={() => void picker.save()}
                 modifiers={[
@@ -149,15 +159,16 @@ export function HandlePromptSheet() {
                   disabled(!picker.canSave),
                 ]}>
                 <Text modifiers={[frame({ maxWidth: Infinity }), font({ weight: 'semibold' })]}>
-                  Save
+                  Use this handle
                 </Text>
               </Button>
               <Button
                 onPress={picker.dismiss}
                 modifiers={[buttonStyle('borderless'), frame({ maxWidth: Infinity }), padding({ top: 10 })]}>
-                <Text modifiers={[font({ size: 15 }), foregroundStyle(muted)]}>Not now</Text>
+                <Text modifiers={[font({ size: 15 }), foregroundStyle(muted)]}>Set up later</Text>
               </Button>
             </VStack>
+            </ScrollView>
           ) : (
             <VStack
               spacing={0}

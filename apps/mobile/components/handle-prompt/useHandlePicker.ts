@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { normalizeHandle, HANDLE_MIN_LENGTH } from '@lucidity/shared';
+import { AppState } from 'react-native';
+import { normalizeHandle, HandleSchema } from '@lucidity/shared';
 import { handlesApi } from '@/api/social';
 import { useClaimHandle, useHandleAvailability, useMe } from '@/hooks/useMe';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
@@ -8,7 +9,6 @@ import {
   handleCandidates,
   shouldOfferHandle,
   HANDLE_DONE_MS,
-  HANDLE_SAVE_MIN_MS,
 } from '@/lib/handlePrompt';
 
 const DEBOUNCE_MS = 400;
@@ -22,22 +22,30 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 /** Opens the sheet on its own when the rules in `shouldOfferHandle` allow it. */
 export function useHandleOffer() {
   const me = useMe();
+  const { refetch } = me;
   const loaded = me.isSuccess;
   const hasHandle = Boolean(me.data?.handle);
   const navReady = useNavPrefsStore((s) => s.hasHydrated);
   const hasOnboarded = useNavPrefsStore((s) => s.hasOnboarded);
-  const { hasHydrated, shownThisSession, dismissCount, lastDismissedAt, open } =
+  const { hasHydrated, accountId, activate, shownThisSession, dismissCount, lastDismissedAt, open } =
     useHandlePromptStore();
 
   React.useEffect(() => {
-    if (!loaded || !navReady || !hasHydrated) return;
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') void refetch(); });
+    return () => subscription.remove();
+  }, [refetch]);
+  React.useEffect(() => {
+    if (hasHydrated && me.data?.id) activate(me.data.id);
+  }, [hasHydrated, me.data?.id, activate]);
+  React.useEffect(() => {
+    if (!loaded || !navReady || !hasHydrated || accountId !== me.data?.id) return;
     const offer = shouldOfferHandle({
       hasHandle, hasOnboarded, shownThisSession, dismissCount, lastDismissedAt, now: Date.now(),
     });
     if (!offer) return;
     const timer = setTimeout(open, OFFER_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [loaded, navReady, hasHydrated, hasHandle, hasOnboarded, shownThisSession, dismissCount, lastDismissedAt, open]);
+  }, [accountId, me.data?.id, loaded, navReady, hasHydrated, hasHandle, hasOnboarded, shownThisSession, dismissCount, lastDismissedAt, open]);
 }
 
 /**
@@ -57,6 +65,8 @@ export function useHandlePicker() {
   const [error, setError] = React.useState<string | null>(null);
   const [saved, setSaved] = React.useState<string | null>(null);
   const typed = React.useRef(false);
+  const alive = React.useRef(true), saving = React.useRef(false);
+  React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [dirty, setDirty] = React.useState(false);
 
   const name = me?.name ?? null;
@@ -92,7 +102,8 @@ export function useHandlePicker() {
   }, []);
 
   const canonical = normalizeHandle(raw);
-  const longEnough = canonical.length >= HANDLE_MIN_LENGTH;
+  const validation = HandleSchema.safeParse(raw);
+  const longEnough = validation.success;
 
   React.useEffect(() => {
     if (!longEnough) return;
@@ -103,13 +114,18 @@ export function useHandlePicker() {
   const availability = useHandleAvailability(isPresented ? debounced : null);
   // Only for the text on screen now, or the last handle's verdict shows against this one.
   const verdict = availability.data?.handle === canonical ? availability.data : undefined;
-  const available = longEnough && verdict?.available === true;
-  const checking = longEnough && !verdict && (debounced !== canonical || availability.isFetching);
+  const available = longEnough && verdict?.available === true && !availability.isError;
+  React.useEffect(() => {
+    if (me?.handle && phase === 'pick' && isPresented) close(false);
+  }, [me?.handle, phase, isPresented, close]);
+  const checking = longEnough && !verdict && !availability.isError && (debounced !== canonical || availability.isFetching);
 
   const hint: { text: string; tone: 'muted' | 'bad' | 'good' } | null = error
     ? { text: error, tone: 'bad' }
-    : canonical.length > 0 && !longEnough
-      ? { text: `At least ${HANDLE_MIN_LENGTH} characters.`, tone: 'muted' }
+    : !validation.success && canonical.length > 0
+      ? { text: validation.error.issues[0].message, tone: 'bad' }
+      : availability.isError && debounced === canonical
+        ? { text: 'Could not check availability. Try again.', tone: 'bad' }
       : verdict && !verdict.available
         ? { text: verdict.reason ?? `@${canonical} is taken.`, tone: 'bad' }
         : available
@@ -117,19 +133,24 @@ export function useHandlePicker() {
           : null;
 
   const save = React.useCallback(async () => {
-    if (!available || phase !== 'pick') return;
+    if (!available || phase !== 'pick' || saving.current) return;
+    saving.current = true;
     setPhase('saving');
     setSaved(canonical);
     try {
-      await Promise.all([claim.mutateAsync(canonical), wait(HANDLE_SAVE_MIN_MS)]);
+      await claim.mutateAsync(canonical);
     } catch (err) {
+      saving.current = false;
+      if (!alive.current) return;
       setPhase('pick');
       setError(err instanceof Error && err.message ? err.message : 'Could not save that handle. Try again.');
       return;
     }
+    saving.current = false;
+    if (!alive.current) return;
     setPhase('done');
     await wait(HANDLE_DONE_MS);
-    close(false);
+    if (alive.current) close(false);
   }, [available, phase, canonical, claim, close]);
 
   const dismiss = React.useCallback(() => {
@@ -150,7 +171,7 @@ export function useHandlePicker() {
   }, []);
 
   return {
-    isPresented, phase, raw, suggestion, canonical, saved, hint, checking, dirty,
+    name, retryAvailability: () => void availability.refetch(), availabilityError: availability.isError, isPresented, phase, raw, suggestion, canonical, saved, hint, checking, dirty,
     canSave: available && phase === 'pick',
     onChangeText, save, dismiss, reset,
   };
