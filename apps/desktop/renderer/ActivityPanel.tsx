@@ -74,7 +74,7 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
   }, [error, loading, recovery.notice, recovery.canRetry, state, workspace.id, enabled, notices]);
   return <section className="activity-panel" aria-label="Conversation activity">
     <div className="activity-content">
-    {!notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : overview ? 'Updating…' : 'Creating…'}</div>}
+    {!overview && !notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : 'Creating…'}</div>}
     {!overview && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
     {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} />
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
