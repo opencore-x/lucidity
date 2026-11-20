@@ -295,7 +295,13 @@ try {
   await mode('Chat'); await until(() => chat.reads > hiddenReads);
   await button('Profile'); await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('Example Studio')`));
   await screenshot('chat-profile');
-  await button('Block'); assert.equal(await evaluate(`document.querySelector('.chat-confirm').textContent.includes('removes your connection')`), true);
+  await click('[aria-label="Profile actions"]'); await button('Report profile');
+  await until(() => evaluate(`document.querySelector('dialog[open]')?.textContent.includes('Report profile')`));
+  await click('dialog [aria-label="Close dialog"]');
+  await click('[aria-label="Profile actions"]'); await button('Remove connection');
+  await until(() => evaluate(`document.activeElement?.getAttribute('aria-label')==='Confirm removal'`));
+  await button('Cancel');
+  await click('[aria-label="Profile actions"]'); await button('Block'); assert.equal(await evaluate(`document.querySelector('.chat-confirm').textContent.includes('removes your connection')`), true);
   await button('Confirm block'); await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('You blocked this person')`));
   await click('[aria-label="Close profile"]');
   await until(() => evaluate(`document.querySelector('[aria-label="Send message"]').disabled && document.querySelector('.chat-thread').textContent.includes('You blocked this person')`));

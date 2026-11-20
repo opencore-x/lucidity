@@ -17,7 +17,7 @@ export const chatTime = (value: Date | string) => new Date(value).toLocaleTimeSt
 const listTime = (value: Date | string) => new Date(value).toDateString() === new Date().toDateString() ? chatTime(value)
   : new Date(value).toLocaleDateString([], { month: 'short', day: 'numeric' });
 
-export function Chat({ accountId, active, onCode, onUnread }: { accountId: string; active: boolean; onCode: () => void; onUnread: (count: number) => void }) {
+export function Chat({ accountId, active, onCode, onUnread, onOpenProject }: { onOpenProject: (id: string) => void; accountId: string; active: boolean; onCode: () => void; onUnread: (count: number) => void }) {
   const [store] = useState(() => new ChatStateStore(accountId, api, localStorage));
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [selected, setSelected] = useState(''), [query, setQuery] = useState('');
@@ -70,7 +70,7 @@ export function Chat({ accountId, active, onCode, onUnread }: { accountId: strin
       : <main className="chat-welcome"><button onClick={() => setContacts(true)}><Plus size={15} aria-hidden="true" />New chat</button></main>}
     {task && <ChatTask key={task.id} accountId={accountId} message={task} onClose={closeTask} />}
     {contacts && <ChatContacts onClose={() => setContacts(false)} onOpen={opened} onProfile={value => { setContacts(false); openProfile(value); }} />}
-    {person && <ChatProfile key={person.id} person={person} onClose={closeProfile} onOpen={opened} onChanged={() => { void store.refresh(); if (selected) void store.load(selected); }} />}
+    {person && <ChatProfile onOpenProject={onOpenProject} key={person.id} person={person} onClose={closeProfile} onOpen={opened} onChanged={() => { void store.refresh(); if (selected) void store.load(selected); }} />}
   </div>;
 }
 

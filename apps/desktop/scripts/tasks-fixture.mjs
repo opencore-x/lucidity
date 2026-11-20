@@ -7,6 +7,7 @@ import path from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { applicationMenu } from '../src/menu.ts';
 import { TaskService } from '../src/taskService.ts';
+import { checkProfileContext } from './profile-context-check.mjs';
 import { chatFixture } from './chat-fixture.mjs';
 const [root, directory, phase = 'after'] = process.argv.slice(2);
 app.setPath('userData', path.join(directory, 'profile'));
@@ -14,6 +15,7 @@ app.setName('Lucidity Tasks review');
 const owner = uuidv7(),
   projectId = uuidv7(),
   milestoneId = uuidv7();
+let projectsAvailable = true;
 const now = '2026-11-20T09:00:00.000Z';
 const project = {
   id: projectId,
@@ -164,7 +166,7 @@ const taskService = new TaskService({
         projects.push(created);
         return Response.json(created);
       }
-      return Response.json(projects);
+      return Response.json(projectsAvailable ? projects : []);
     }
     if (u.pathname === '/api/milestones')
       return Response.json(
@@ -282,6 +284,8 @@ const connection = {
 const chat = chatFixture(owner, (event) =>
   window?.webContents.send('code:event', event),
 );
+project.organizationId = chat.organizations[0].id;
+chat.sharedProjects.splice(0, chat.sharedProjects.length, ...[project, readonly].map(p => ({ id: p.id, name: p.name, color: p.color, access: p.userAccess })));
 chat.history.push({
   ...chat.history[0],
   id: uuidv7(),
@@ -1061,6 +1065,7 @@ async function run() {
       await evaluate(`document.activeElement.getAttribute('aria-label')`),
       'Search conversations',
     );
+    await checkProfileContext({ evaluate, click, button, text, until, mode, resize, screenshot, chat, project, readonly, setProjectsAvailable: value => { projectsAvailable = value; } });
     await writeFile(
       path.join(output, 'result.json'),
       JSON.stringify(
@@ -1068,6 +1073,7 @@ async function run() {
           passed: true,
           sidebarComparisons,
           chatTaskPanel: true,
+          profileContextNavigation: true,
           nativeZoom: [1, 1.3],
           windows: [
             [1480, 960],

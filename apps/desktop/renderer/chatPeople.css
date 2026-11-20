@@ -44,3 +44,21 @@
 .chat-context-content button { padding:8px 12px; border:1px solid var(--line); border-radius:6px; margin:4px 4px 4px 0; }
 .chat-context-content button:hover { background:#ffffff08; }
 .chat-context-content .chat-profile-actions { display:flex; flex-wrap:wrap; gap:4px; }
+
+.chat-context-content[hidden] { display:none; }
+.chat-context-header-actions { display:flex; gap:4px; margin-left:auto; }
+.chat-context-header .popover-content { min-width:180px; padding:5px; }
+.chat-context-header .popover-content button { justify-content:flex-start; width:100%; padding:9px 10px; font-size:13px; color:var(--text); }
+.chat-context-header > button { gap:6px; }
+.chat-context-content .chat-context-row { display:flex; align-items:center; flex-wrap:nowrap; width:100%; gap:10px; text-align:left; padding:12px 4px; margin:0; border:0; border-bottom:1px solid var(--line); border-radius:0; }
+.chat-context-row-copy { flex:1; min-width:0; }
+.chat-context-row-copy strong { display:block; color:var(--text); }
+.chat-context-row-copy small { display:block; margin-top:4px; color:var(--muted); font-size:12px; }
+.chat-context-row > svg, .chat-context-row > .project-color { flex-shrink:0; }
+.chat-context-title { display:flex; align-items:center; gap:14px; }
+.chat-context-title > div { min-width:0; }
+.chat-context-title h2 { font-size:22px; line-height:1.35; margin:0; }
+.chat-context-title p { color:var(--muted); font-size:13px; margin:6px 0 0; }
+.chat-project-mark { display:flex; align-items:center; justify-content:center; width:48px; height:48px; flex:none; background:#ffffff08; border-radius:10px; }
+.chat-context-description { font-size:14px; line-height:1.65; white-space:pre-wrap; }
+.chat-context-content .chat-open-project { display:inline-flex; align-items:center; gap:10px; background:#dedbd2; color:#242424; margin-top:16px; }
