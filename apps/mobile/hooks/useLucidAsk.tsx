@@ -151,7 +151,7 @@ const IMAGE_ONLY_CODE_PROMPT = 'Inspect the attachments.';
 function splitImages(images?: ComposerImage[]) {
   if (!images?.length) return { wire: undefined, echo: undefined };
   return {
-    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64, video: i.video, file: i.file, upload: i.upload })),
+    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64, video: i.video, file: i.file, upload: i.upload, imageUpload: i.imageUpload })),
     echo: images.map(attachmentEcho),
   };
 }

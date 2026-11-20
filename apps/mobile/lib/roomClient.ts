@@ -1138,7 +1138,7 @@ export class LucidRoomClient {
     resume?: string,
     mode?: WorkspaceMode,
     expectedBranch?: string,
-    images?: (HarnessImage & { video?: { id: string }; file?: HarnessFile; upload?: { fileId: string } })[],
+    images?: (HarnessImage & { video?: { id: string }; file?: HarnessFile; upload?: { fileId: string }; imageUpload?: { fileId: string } })[],
     /** The worktree this turn belongs to. Absent → the repository's main session. */
     workerId?: string,
     afterRequestId?: string,
@@ -1480,6 +1480,10 @@ export class LucidRoomClient {
     }
     if (Array.isArray(body.uploadedFiles) && body.uploadedFiles.length && !this.availability('file-upload').canSend) {
       queueMicrotask(() => cb.onError('Update Lucidity on your computer to send uploaded files. This message was not sent.'));
+      return id;
+    }
+    if (Array.isArray(body.uploadedImages) && body.uploadedImages.length && !this.availability('image-uploads').canSend) {
+      queueMicrotask(() => cb.onError('Update Lucidity on your computer to send prepared images. This message was not sent.'));
       return id;
     }
     if (Array.isArray(body.files) && body.files.length && !this.availability('file-attachments').canSend) {

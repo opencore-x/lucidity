@@ -6,8 +6,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import type { HarnessImage } from '@lucidity/shared';
 
 /**
- * On-device image capture + downscale for Lucid attachments. Every image the phone
- * sends rides inline (base64) through the opaque room, so it MUST be shrunk here
+ * On-device image capture + downscale for Lucid attachments. Images can be uploaded
+ * while composing or sent inline through the room, so they MUST be shrunk here
  * first: we resize the long edge to {@link MAX_DIM} (Anthropic's vision sweet spot)
  * and re-encode as JPEG, which lands a typical photo well under the wire cap the
  * daemon enforces. Nothing here touches the model — this just produces the
@@ -18,6 +18,7 @@ import type { HarnessImage } from '@lucidity/shared';
 /** A picked, downscaled image ready to attach: `uri` drives the on-device thumbnail,
  *  `dataBase64` (+ `mediaType`) is the vision payload sent to the daemon. */
 export interface ComposerImage {
+  imageUpload?: { fileId: string };
   upload?: import('./videoTypes').ComposerFile;
   video?: import('./videoTypes').ComposerVideo;
   /** Documents use their own payload; image fields are unused and excluded from the wire. */
