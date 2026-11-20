@@ -13,6 +13,7 @@
 .mode-more .popover-content { left:0; right:auto; width:180px; padding:5px; }
 .mode-menu-item { display:flex; align-items:center; gap:8px; width:100%; padding:9px 10px; border-radius:6px; color:var(--text); font-size:13px; text-align:left; }
 @media (max-width:650px) {
+  .titlebar:has(.mode-switcher) .requests-button-label,
   .titlebar:has(.mode-switcher) .computer-badge-name,
   .titlebar:has(.mode-switcher) .computer-controller { display:none; }
   .titlebar:has(.mode-switcher) .computer-badge-icon { border-right:0; }

@@ -659,6 +659,29 @@ native UI hierarchy before treating a disappeared keyboard as a geometry failure
 Repair the fixture contract and rerun the unchanged native assertions rather than
 relaxing their deadlines or accepting an earlier passing screenshot.
 
+## Preserve navigation context across desktop sidebars
+
+The 20 November profile-sidebar check found that restoring keyboard focus to a
+message link could scroll away from newer arrivals when the panel closed. Restore
+focus with `preventScroll` and ignore scroll events from a hidden thread. Test
+with several messages after the opening link, not only a link at the very bottom.
+Profiles and tasks share the same narrow-layout rules; check both with retained
+drafts, hidden incoming messages and native close/search commands.
+
+Project links from Chat must select the requested Tasks project, clear stale
+search and milestone filters, and reveal the list at narrow zoom. Recheck access
+and show an unavailable state if the project disappeared; never fall back to
+All tasks or create in Inbox. Keep rows mounted while access refreshes so an
+existing task opener can receive focus. The native profile-context fixture
+checks read-only projects, lost access, retries and retained task/comment drafts.
+
+When replacing a modal with a sidebar, update acceptance waits to observe that
+sidebar closing. Waiting for the removed modal passes immediately and lets the
+next click race an unfinished navigation; it does not verify the new surface.
+Use browser wheel input for scroll anchoring checks so the component receives the
+scroll event before checking its position, rather than assigning `scrollTop`
+while background layout effects can still treat the thread as pinned.
+
 ## Measure message spacing after delivery changes
 
 The 20 November desktop check found 13 px above a sent one-line prompt and 22 px

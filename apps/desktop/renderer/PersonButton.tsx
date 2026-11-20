@@ -12,11 +12,11 @@ export function PersonAvatar({ person, large = false }: { person: ParticipantIde
   </span>;
 }
 
-export function PersonButton({ person }: { person: ParticipantIdentity }) {
+export function PersonButton({ person, onProfile }: { person: ParticipantIdentity; onProfile?: (person: ParticipantIdentity) => void }) {
   const [open, setOpen] = useState(false);
   useEffect(() => api.subscribe(event => { if (event.type === 'connection' && event.connection.auth !== 'signed-in') setOpen(false); }), []);
   return <>
-    <button className="person-button" onClick={() => setOpen(true)} title={`View ${person.name}’s profile`}>
+    <button className="person-button" onClick={() => onProfile ? onProfile(person) : setOpen(true)} title={`View ${person.name}’s profile`}>
       <PersonAvatar person={person} /><span>{person.name}</span>
     </button>
     {open && <PersonProfile person={person} onClose={() => setOpen(false)} />}

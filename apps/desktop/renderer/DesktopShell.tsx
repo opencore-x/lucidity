@@ -13,6 +13,7 @@ export function DesktopShell({ accountId }: { accountId: string }) {
     try { const saved = localStorage.getItem(`desktop-mode:${accountId}`); return saved === 'tasks' || saved === 'chat' ? saved : 'code'; } catch { return 'code'; }
   });
   const [unread, setUnread] = useState(0);
+  const [projectRequest, setProjectRequest] = useState<{ id: string; sequence: number }>();
   const [visited, setVisited] = useState<Set<Mode>>(() => new Set([mode]));
   const select = (next: Mode) => {
     setMode(next); setVisited(current => new Set([...current, next]));
@@ -27,8 +28,8 @@ export function DesktopShell({ accountId }: { accountId: string }) {
       </Popover>
     </div>}
     personalContent={<>
-      <section className="personal-mode" hidden={mode !== 'chat'} aria-label="Chat workspace"><Chat key={accountId} accountId={accountId} active={mode === 'chat'} onCode={() => select('code')} onUnread={setUnread} /></section>
-      {visited.has('tasks') && <section className="personal-mode" hidden={mode !== 'tasks'} aria-label="Tasks workspace"><Tasks accountId={accountId} active={mode === 'tasks'} /></section>}
+      <section className="personal-mode" hidden={mode !== 'chat'} aria-label="Chat workspace"><Chat key={accountId} accountId={accountId} active={mode === 'chat'} onCode={() => select('code')} onUnread={setUnread} onOpenProject={id => { setProjectRequest(current => ({ id, sequence: (current?.sequence ?? 0) + 1 })); select('tasks'); }} /></section>
+      {visited.has('tasks') && <section className="personal-mode" hidden={mode !== 'tasks'} aria-label="Tasks workspace"><Tasks projectRequest={projectRequest} accountId={accountId} active={mode === 'tasks'} /></section>}
     </>}
   />;
 }
