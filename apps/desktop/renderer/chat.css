@@ -78,6 +78,7 @@
 .chat-lucid-actions { margin:-12px 0 20px; justify-content:flex-end; }
 .chat-lucid-stop { opacity:0; }
 .chat-history-inner > div:hover .chat-lucid-stop, .chat-lucid-stop:focus-visible { opacity:1; }
+.chat-search button:disabled { visibility:hidden; }
 .chat-task-link { padding:5px 0; margin-right:12px; text-decoration:underline; font-size:12px!important; }
 @media (max-width:900px) {
   .chat-sidebar { width:100%; flex-basis:100%; }

@@ -172,6 +172,11 @@ try {
   await mode('Tasks'); await waitFor('.task-row'); await text('[aria-label="New task"]', 'Keep this task draft');
   await mode('Chat');
   assert.equal(await evaluate(`document.querySelector('.chat-welcome').textContent`), 'New chat');
+  await text('[aria-label="Search conversations"]', 'no matching person');
+  await until(() => evaluate(`document.querySelectorAll('.chat-conversation').length === 0`));
+  await click('[aria-label="Clear conversation search"]');
+  await until(() => evaluate(`document.querySelectorAll('.chat-conversation').length === 2`));
+  assert.equal(await evaluate(`document.activeElement === document.querySelector('[aria-label="Search conversations"]')`), true);
   await screenshot('chat-empty');
   await click('.chat-welcome button'); await waitFor('dialog'); await click('dialog [aria-label="Close dialog"]');
   chat.holdPrivate();
