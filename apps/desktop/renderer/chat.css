@@ -91,3 +91,10 @@
   .chat-contact { flex-wrap:wrap; }.chat-contact-person { flex-basis:60%; }
 }
 @media (prefers-contrast:more) { .chat-bubble, .chat-composer { border-color:var(--text); }.chat-message-actions button { opacity:1; } }
+
+.chat-task-panel { display:flex; flex:0 0 clamp(360px, 32vw, 480px); min-width:0; min-height:0; }
+.chat-task-panel .tasks-detail-panel { flex:1; }
+@media (max-width:1100px) {
+  .chat-workspace.has-task .chat-thread { display:none; }
+  .chat-task-panel { flex:1; }
+}

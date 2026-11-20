@@ -279,12 +279,15 @@ const connection = {
     computer: { id: 'fixture' },
   },
 };
-const chat = chatFixture(owner, () => {});
+const chat = chatFixture(owner, (event) =>
+  window?.webContents.send('code:event', event),
+);
 chat.history.push({
   ...chat.history[0],
   id: uuidv7(),
   content: 'Review the linked task',
   taskId: rows[0].id,
+  commentId: comments[0].id,
   createdAt: now,
 });
 const evaluate = (expression) =>
@@ -875,39 +878,166 @@ async function run() {
     await until(`!!document.querySelector('.chat-task-link')`);
     await click('.chat-task-link');
     await until(
-      `!!document.querySelector('.chat-task-dialog [aria-label="Task title"]')`,
+      `!!document.querySelector('.chat-task-panel [aria-label="Task title"]')`,
     );
     assert.equal(
       await evaluate(
-        `document.querySelector('.chat-task-dialog [aria-label="Task title"]').tagName`,
+        `document.querySelector('.chat-task-panel [aria-label="Task title"]').tagName`,
       ),
-      'INPUT',
-      'embedded editor keeps its existing presentation',
+      'TEXTAREA',
+      'Chat uses the same task editor as Tasks',
     );
     assert.equal(
       await evaluate(
-        `document.querySelector('.chat-task-dialog form').id !== document.querySelector('.tasks-mode .task-detail form').id`,
+        `document.querySelector('.chat-task-panel form').id !== document.querySelector('.tasks-mode .task-detail form').id`,
       ),
       true,
     );
     await text(
-      '.chat-task-dialog [aria-label="Task title"]',
+      '.chat-task-panel [aria-label="Task title"]',
       'Edited from the linked task',
     );
     await evaluate(
-      `[...document.querySelectorAll('.chat-task-dialog button')].find(b=>b.textContent==='Save changes').click()`,
+      `[...document.querySelectorAll('.chat-task-panel button')].find(b=>b.textContent==='Save changes').click()`,
     );
     await until(
-      `document.querySelector('.chat-task-dialog [aria-label="Task title"]').value==='Edited from the linked task' && document.querySelector('.chat-task-dialog .primary').disabled`,
+      `document.querySelector('.chat-task-panel [aria-label="Task title"]').value==='Edited from the linked task' && document.querySelector('.chat-task-panel .primary').disabled`,
     );
     assert.equal(rows[0].title, 'Edited from the linked task');
-    await click('.chat-task-dialog [aria-label="Close dialog"]');
+    await text(
+      '.chat-task-panel [aria-label="Task title"]',
+      'Draft kept when closing Chat task',
+    );
+    await text(
+      '.chat-task-panel [aria-label="New comment"]',
+      'Unposted Chat task comment',
+    );
+    await until(
+      `document.querySelector('.task-referenced-comment')?.textContent.includes('Keep the navigation')`,
+    );
+    assert.equal(
+      await evaluate(`!!document.querySelector('dialog[open]')`),
+      false,
+      'linked tasks are not modal',
+    );
+    await resize(1480, 960, 1);
+    await click('.chat-task-panel .subtask-link');
+    await until(
+      `document.querySelector('.chat-task-panel [aria-label="Task title"]')?.value==='Check the compact layout'`,
+    );
+    await click('.chat-task-link');
+    await until(
+      `document.querySelector('.chat-task-panel [aria-label="Task title"]')?.value==='Draft kept when closing Chat task'`,
+    );
+    for (const [width, height, zoom] of [
+      [1480, 960, 1],
+      [1480, 960, 1.3],
+      [1000, 650, 1],
+      [1000, 650, 1.3],
+      [1280, 560, 1],
+      [1280, 560, 1.3],
+    ]) {
+      await resize(width, height, zoom);
+      const layout = await evaluate(
+        `(() => { const panel=document.querySelector('.chat-task-panel'), thread=document.querySelector('.chat-thread'), footer=panel.querySelector('.tasks-editor-footer').getBoundingClientRect(); return {width:innerWidth,height:innerHeight,right:panel.getBoundingClientRect().right,footer:footer.bottom,thread:thread.getBoundingClientRect().width,overflow:document.documentElement.scrollWidth>innerWidth}; })()`,
+      );
+      assert.equal(layout.overflow, false);
+      assert.ok(
+        layout.right <= layout.width + 1 && layout.footer <= layout.height + 1,
+      );
+      assert.equal(
+        layout.thread > 0,
+        layout.width > 1100,
+        'thread and task share wide windows',
+      );
+      await screenshot(`chat-task-${width}-${height}-${zoom}`);
+    }
+    await resize(1000, 650, 1.3);
+    menu('closeTab');
+    await until(
+      `!document.querySelector('.chat-task-panel') && document.querySelector('.chat-thread').getBoundingClientRect().width>0`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.activeElement.classList.contains('chat-task-link')`,
+      ),
+      true,
+      'close restores the link focus',
+    );
+    await text('.chat-composer textarea', 'Unsent conversation draft');
+    await click('.chat-task-link');
+    await until(
+      `document.querySelector('.chat-task-panel [aria-label="Task title"]')?.value==='Draft kept when closing Chat task'`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.chat-task-panel [aria-label="New comment"]').value`,
+      ),
+      'Unposted Chat task comment',
+    );
+    const readsBeforeHiddenMessage = chat.reads;
+    chat.incoming('An update while the task is open');
+    await until(
+      `document.querySelector('.chat-history').textContent.includes('An update while the task is open')`,
+    );
+    assert.equal(
+      chat.reads,
+      readsBeforeHiddenMessage,
+      'hidden thread does not mark incoming messages read',
+    );
+    await mode('Code');
+    await mode('Chat');
+    assert.equal(
+      await evaluate(
+        `document.querySelector('.chat-task-panel [aria-label="Task title"]').value`,
+      ),
+      'Draft kept when closing Chat task',
+    );
+    await click('.chat-task-panel [aria-label="Close task"]');
+    assert.equal(
+      await evaluate(`document.querySelector('.chat-composer textarea').value`),
+      'Unsent conversation draft',
+    );
+    await until(
+      `(() => { const history=document.querySelector('.chat-history'); return history.scrollHeight-history.scrollTop-history.clientHeight<2; })()`,
+    );
+    // A failed task request remains closable and retryable in the shared panel.
+    failGet = true;
+    await click('.chat-task-link');
+    await until(
+      `document.querySelector('.chat-task-panel [role="alert"]')?.textContent.includes('Could not load')`,
+    );
+    failGet = false;
+    await button('Retry task');
+    await until(
+      `!!document.querySelector('.chat-task-panel [aria-label="Task title"]')`,
+    );
+    await evaluate(
+      `document.querySelector('.chat-task-panel [aria-label="Close task"]').focus()`,
+    );
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await until(`!document.querySelector('.chat-task-panel')`);
+    await click('.chat-task-link');
+    await until(
+      `!!document.querySelector('.chat-task-panel [aria-label="Task title"]')`,
+    );
+    menu('search');
+    await until(
+      `!document.querySelector('.chat-task-panel') && document.querySelector('.chat-sidebar').getBoundingClientRect().width>0`,
+    );
+
+    assert.equal(
+      await evaluate(`document.activeElement.getAttribute('aria-label')`),
+      'Search conversations',
+    );
     await writeFile(
       path.join(output, 'result.json'),
       JSON.stringify(
         {
           passed: true,
           sidebarComparisons,
+          chatTaskPanel: true,
           nativeZoom: [1, 1.3],
           windows: [
             [1480, 960],
@@ -921,7 +1051,7 @@ async function run() {
       ),
     );
     console.log(
-      'PASS: Tasks native layout matrix, available baseline sidebar comparisons, list scanning, search, pagination, read-only access, empty/error recovery retained creation drafts, save/reset/conflicts, native keyboard/focus, comments/subtasks, recurrence IDs, project/milestone creation and account-scoped drafts.',
+      'PASS: Tasks native layout matrix, available baseline sidebar comparisons, list scanning, search, pagination, read-only access, empty/error recovery retained creation drafts, save/reset/conflicts, native keyboard/focus, comments/subtasks, recurrence IDs, project/milestone creation account-scoped drafts, and shared Chat task panel navigation, comments, focus, retries and draft retention.',
     );
   } catch (error) {
     console.error(error);

@@ -22,22 +22,29 @@ export function Chat({ accountId, active, onCode, onUnread }: { accountId: strin
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [selected, setSelected] = useState(''), [query, setQuery] = useState('');
   const [contacts, setContacts] = useState(false), [person, setPerson] = useState<ParticipantIdentity>();
-  const search = useRef<HTMLInputElement>(null);
+  const search = useRef<HTMLInputElement>(null), taskOpener = useRef<HTMLButtonElement | null>(null);
+  const [task, setTask] = useState<MessageWithAuthor>(), [focusRequest, requestFocus] = useState<'task' | 'search' | null>(null);
+  const closeTask = () => { setTask(undefined); requestFocus('task'); };
+  useEffect(() => {
+    if (!focusRequest) return;
+    const target = focusRequest === 'task' && taskOpener.current?.isConnected ? taskOpener.current : search.current;
+    target?.focus(); requestFocus(null);
+  }, [focusRequest]);
   useEffect(() => { store.start(); return () => store.dispose(); }, [store]);
   useEffect(() => { onUnread(state.conversations?.reduce((total, row) => total + row.unreadCount, 0) ?? 0); }, [state.conversations, onUnread]);
   useDesktopCommands(command => {
     if (!active) return false;
-    if (command === 'search' || command === 'quickOpen') { setSelected(''); search.current?.focus(); return true; }
-    if (command === 'closeTab') { setSelected(''); search.current?.focus(); return true; }
+    if (command === 'search' || command === 'quickOpen') { setTask(undefined); setSelected(''); requestFocus('search'); return true; }
+    if (command === 'closeTab') { if (task) closeTask(); else { setSelected(''); requestFocus('search'); } return true; }
     return false;
   });
   const conversation = state.conversations?.find(row => row.id === selected);
-  const tip = useChatComposerTip(active && !!conversation && !state.drafts[selected]?.text && !contacts && !person &&
+  const tip = useChatComposerTip(active && !!conversation && !state.drafts[selected]?.text && !contacts && !person && !task &&
     !!state.threads[selected]?.safety?.canMessage && !state.threads[selected]?.error);
-  const select = (row: ConversationSummary) => { setSelected(row.id); void store.load(row.id); };
-  const opened = async (id: string) => { await store.refresh(); setSelected(id); void store.load(id); setContacts(false); setPerson(undefined); };
+  const select = (row: ConversationSummary) => { setTask(undefined); setSelected(row.id); void store.load(row.id); };
+  const opened = async (id: string) => { await store.refresh(); setTask(undefined); setSelected(id); void store.load(id); setContacts(false); setPerson(undefined); };
   const rows = state.conversations?.filter(row => `${row.otherUser.name} ${row.otherUser.handle ?? ''}`.toLowerCase().includes(query.toLowerCase()));
-  return <div className={`chat-workspace ${conversation ? 'has-thread' : ''}`}>
+  return <div className={`chat-workspace ${conversation ? 'has-thread' : ''} ${task ? 'has-task' : ''}`}>
     <aside className="chat-sidebar" aria-label="Conversations">
       <div className="file-filter chat-search"><Search size={14} aria-hidden="true" /><input ref={search} aria-label="Search conversations" placeholder="Search conversations" value={query} onChange={event => setQuery(event.target.value)} />
         <IconButton label="Refresh conversations" onClick={() => void store.refresh()}><RefreshCw size={14} /></IconButton>
@@ -52,21 +59,22 @@ export function Chat({ accountId, active, onCode, onUnread }: { accountId: strin
       </button>)}</div>
       <footer><button onClick={() => setContacts(true)}>Contacts & requests</button></footer>
     </aside>
-    {conversation ? <ChatThread key={conversation.id} conversation={conversation} state={state} store={store} active={active} tip={tip} onCode={onCode} onBack={() => setSelected('')} onProfile={() => setPerson(conversation.otherUser)} />
+    {conversation ? <ChatThread key={conversation.id} conversation={conversation} state={state} store={store} active={active} taskOpen={!!task} tip={tip} onCode={onCode} onBack={() => { setTask(undefined); setSelected(''); }} onTask={(message, opener) => { taskOpener.current = opener; setTask({ ...message }); }} onProfile={() => setPerson(conversation.otherUser)} />
       : <main className="chat-welcome"><button onClick={() => setContacts(true)}><Plus size={15} aria-hidden="true" />New chat</button></main>}
+    {task && <ChatTask key={task.id} accountId={accountId} message={task} onClose={closeTask} />}
     {contacts && <ChatContacts onClose={() => setContacts(false)} onOpen={opened} onProfile={value => { setContacts(false); setPerson(value); }} />}
     {person && <ChatProfile person={person} onClose={() => setPerson(undefined)} onOpen={opened} onChanged={() => { void store.refresh(); if (selected) void store.load(selected); }} />}
   </div>;
 }
 
-function ChatThread({ conversation, state, store, active, tip, onCode, onBack, onProfile }: {
-  conversation: ConversationSummary; state: ChatState; store: ChatStateStore; active: boolean; tip: string; onCode: () => void; onBack: () => void; onProfile: () => void;
+function ChatThread({ conversation, state, store, active, taskOpen, tip, onCode, onBack, onProfile, onTask }: {
+  conversation: ConversationSummary; state: ChatState; store: ChatStateStore; active: boolean; taskOpen: boolean; tip: string; onCode: () => void; onBack: () => void; onProfile: () => void; onTask: (message: MessageWithAuthor, opener: HTMLButtonElement) => void;
 }) {
   const id = conversation.id, thread = state.threads[id], draft = state.drafts[id] ?? { text: '' };
   const scroll = useRef<HTMLDivElement>(null), end = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true), previousHeight = useRef<{ height: number; top: number } | undefined>(undefined);
   const [atBottom, setAtBottom] = useState(true), [reference, setReference] = useState<MessageWithAuthor>(), [referenceError, setReferenceError] = useState('');
-  const [report, setReport] = useState<MessageWithAuthor>(), [task, setTask] = useState<MessageWithAuthor>();
+  const [report, setReport] = useState<MessageWithAuthor>();
   const [now, setNow] = useState(Date.now());
   const messages = thread?.messages ?? [], outgoing = state.outgoing.filter(row => row.conversationId === id);
   const last = messages.at(-1)?.id;
@@ -78,13 +86,13 @@ function ChatThread({ conversation, state, store, active, tip, onCode, onBack, o
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
   useLayoutEffect(() => {
     const element = scroll.current;
-    if (!element || !active) return;
+    if (!element || !active || !element.clientHeight) return;
     if (previousHeight.current !== undefined && !thread?.loading) { element.scrollTop = previousHeight.current.top + element.scrollHeight - previousHeight.current.height; previousHeight.current = undefined; }
     else if (pinned.current) element.scrollTop = element.scrollHeight;
-  }, [messages, outgoing.length, active, thread?.loading, draft.text]);
+  }, [messages, outgoing.length, active, thread?.loading, draft.text, taskOpen]);
   const privateReplyChanged = useCallback(() => {
     const element = scroll.current;
-    if (active && element && pinned.current && previousHeight.current === undefined) element.scrollTop = element.scrollHeight;
+    if (active && element?.clientHeight && pinned.current && previousHeight.current === undefined) element.scrollTop = element.scrollHeight;
   }, [active]);
   useEffect(() => {
     if (!active || !last || !thread?.safety?.canMessage || thread.error) return;
@@ -122,7 +130,7 @@ function ChatThread({ conversation, state, store, active, tip, onCode, onBack, o
               <time title={new Date(message.createdAt).toLocaleString()}>{chatTime(message.createdAt)}</time>
               {message.senderKind === 'agent' && message.lucidInvocation && <small>Requested by {message.authorName}</small>}</div>
             <div className="chat-bubble">{message.replyToId && <button className="chat-quote" onClick={() => void openReference(message.replyToId!)}><Reply size={13} /><span>{messages.find(row => row.id === message.replyToId)?.content.slice(0, 140) ?? 'View replied message'}</span></button>}
-              <p>{message.content}</p>{message.taskId && <button className="chat-task-link" onClick={() => setTask(message)}>{message.commentId ? 'Open comment' : 'Open task'}</button>}</div>
+              <p>{message.content}</p>{message.taskId && <button className="chat-task-link" onClick={event => onTask(message, event.currentTarget)}>{message.commentId ? 'Open comment' : 'Open task'}</button>}</div>
             <div className="chat-message-actions"><button onClick={() => reply(message)} aria-label={`Reply to ${message.authorName}`}><Reply size={13} /> Reply</button>
               {message.senderUserId !== state.me?.id && <button onClick={() => setReport(message)}>Report</button>}
               {message.senderUserId === state.me?.id && message.senderKind === 'human' && <small>{thread?.receipts.some(row => row.messageId === message.id && row.readAt) ? 'Read' : thread?.receipts.some(row => row.messageId === message.id && row.deliveredAt) ? 'Delivered' : 'Sent'}</small>}</div>
@@ -150,6 +158,5 @@ function ChatThread({ conversation, state, store, active, tip, onCode, onBack, o
     </div>
     {reference && <Modal title="Referenced message" onClose={() => setReference(undefined)} className="chat-dialog"><p className="chat-muted">{reference.authorName} · {new Date(reference.createdAt).toLocaleString()}</p><p className="chat-reference-text">{reference.content}</p><button onClick={() => { reply(reference); setReference(undefined); }}>Reply to this message</button></Modal>}
     {report && <ChatReport message={report} onClose={() => setReport(undefined)} />}
-    {task && <ChatTask accountId={store.accountId} message={task} onClose={() => setTask(undefined)} />}
   </main>;
 }

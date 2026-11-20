@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LockKeyhole, Share2 } from 'lucide-react';
-import type { Comment, MessageWithAuthor, Project } from '@lucidity/shared';
+import type { MessageWithAuthor } from '@lucidity/shared';
 import { api, errorText } from './api';
-import { Modal } from './ui';
 import { ChatFollowup, ChatRouting } from './ChatLucidActions';
 import { TaskDetail } from './Tasks';
 
@@ -67,8 +66,9 @@ function PrivateReply({ id, myId, active, recipient, onLayout, onRefresh }: { id
   </article>;
 }
 export function ChatTask({ accountId, message, onClose }: { accountId: string; message: MessageWithAuthor; onClose: () => void }) {
-  const [comment, setComment] = useState<Comment>();
-  const [projects, setProjects] = useState<Project[]>(), [error, setError] = useState(''), [selected, setSelected] = useState(message.taskId!);
-  useEffect(() => { let live = true; void Promise.all([api.request('taskProjects', undefined), message.commentId ? api.request('taskComments', { id: message.taskId! }) : Promise.resolve([])]).then(([value, comments]) => { if (live) { setProjects(value); setComment(comments.find(row => row.id === message.commentId)); } }).catch(cause => { if (live) setError(errorText(cause)); }); return () => { live = false; }; }, []);
-  return <Modal title={message.commentId ? 'Task & comments' : 'Task'} onClose={onClose} className="chat-task-dialog">{message.commentId && projects && <section className="chat-focused-comment"><h3>Referenced comment</h3>{comment ? <><p className="chat-muted">{comment.authorName ?? 'Author'}</p><p className="chat-reference-text">{comment.content}</p></> : <p>This comment is no longer available.</p>}</section>}{error ? <p role="alert">{error}</p> : projects ? <TaskDetail key={selected} accountId={accountId} id={selected} projects={projects} onClose={onClose} onChange={() => {}} onSelect={setSelected} /> : <p role="status">Loading task…</p>}</Modal>;
+  const [selected, setSelected] = useState(message.taskId!);
+  useLayoutEffect(() => { setSelected(message.taskId!); }, [message]);
+  return <div className="chat-task-panel" onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose(); } }}>
+    <TaskDetail key={selected} accountId={accountId} id={selected} referencedCommentId={selected === message.taskId ? message.commentId ?? undefined : undefined} onClose={onClose} onChange={() => {}} onSelect={setSelected} />
+  </div>;
 }
