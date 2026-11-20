@@ -16,7 +16,12 @@ export class HistoryReads {
       while (entry.next) {
         const next = entry.next;
         entry.next = undefined;
-        await next();
+        try { await next(); }
+        catch (error) {
+          // A newer invalidation still needs its read even if the stale request
+          // failed. Without it, an off-screen conversation can miss that update.
+          if (!entry.next) throw error;
+        }
       }
     }).finally(() => { this.pending.delete(key); });
     this.pending.set(key, entry);

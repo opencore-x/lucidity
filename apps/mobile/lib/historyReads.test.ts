@@ -33,3 +33,15 @@ test('a failed read releases its slot so retry can recover without blocking anot
   await reads.run('mac/main', async () => { recovered = true; });
   assert.equal(recovered, true);
 });
+
+test('an invalidation survives a failed read even without a visible conversation retry timer', async () => {
+  const reads = new HistoryReads();
+  let fail!: (error: Error) => void;
+  const stale = reads.run('mac/worker', () => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  await Promise.resolve();
+  let loaded = false;
+  const fresh = reads.run('mac/worker', async () => { loaded = true; });
+  fail(new Error('Older page unavailable'));
+  await Promise.all([stale, fresh]);
+  assert.equal(loaded, true);
+});
