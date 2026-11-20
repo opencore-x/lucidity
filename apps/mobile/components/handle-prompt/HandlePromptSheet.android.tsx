@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  ScrollView,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,23 +42,24 @@ export function HandlePromptSheet() {
         {/* A stray tap outside must not throw away something the person typed. */}
         <Pressable
           style={styles.scrim}
-          accessibilityLabel="Not now"
+          accessibilityLabel="Set up later"
           onPress={picker.dirty ? undefined : picker.dismiss}
         />
-        <View
-          style={[
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: '100%' }} contentContainerStyle={[
             styles.card,
             { backgroundColor: dark ? '#1D1D20' : '#FFFFFF', paddingBottom: insets.bottom + 16 },
           ]}>
           {phase === 'pick' ? (
             <>
-              <Text style={[styles.title, { color }]}>Pick your handle</Text>
+              <View style={[styles.identity, { backgroundColor: dark ? '#2B2B30' : '#EEF0F4' }]}><Text style={{ fontSize: 22, color: muted }}>@</Text><View style={{ flex: 1 }}><Text style={{ color, fontSize: 15, fontWeight: '600' }}>{picker.name}</Text><Text style={{ color: muted, fontSize: 13, marginTop: 3 }}>{picker.canonical ? `@${picker.canonical}` : 'Your place in Lucidity'}</Text></View></View>
+              <Text style={[styles.title, { color }]}>Choose your @handle</Text>
               <Text style={[styles.body, { color: muted }]}>
-                This is how people find you and message you. You can change it later.
+                A familiar name for the people you work with.
               </Text>
               <View style={[styles.field, { backgroundColor: dark ? '#2B2B30' : '#EEF0F4' }]}>
                 <Text style={{ color: muted, fontSize: 17 }}>@</Text>
                 <TextInput
+                  accessibilityLabel="Your handle"
                   value={picker.raw}
                   onChangeText={picker.onChangeText}
                   placeholder="handle"
@@ -74,15 +76,16 @@ export function HandlePromptSheet() {
               <Text style={[styles.hint, { color: picker.hint ? tone[picker.hint.tone] : muted }]}>
                 {picker.hint?.text ?? ' '}
               </Text>
+              {picker.availabilityError && <Pressable accessibilityRole="button" onPress={picker.retryAvailability} style={styles.later}><Text style={{ color: accent }}>Check again</Text></Pressable>}
               <Pressable
                 accessibilityRole="button"
                 disabled={!picker.canSave}
                 onPress={() => void picker.save()}
                 style={[styles.save, { backgroundColor: accent, opacity: picker.canSave ? 1 : 0.4 }]}>
-                <Text style={[styles.saveLabel, { color: dark ? '#00315F' : '#FFFFFF' }]}>Save</Text>
+                <Text style={[styles.saveLabel, { color: dark ? '#00315F' : '#FFFFFF' }]}>Use this handle</Text>
               </Pressable>
               <Pressable accessibilityRole="button" onPress={picker.dismiss} style={styles.later}>
-                <Text style={{ color: muted, fontSize: 15 }}>Not now</Text>
+                <Text style={{ color: muted, fontSize: 15 }}>Set up later</Text>
               </Pressable>
             </>
           ) : (
@@ -101,7 +104,7 @@ export function HandlePromptSheet() {
               </Text>
             </View>
           )}
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -117,6 +120,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingTop: 28,
   },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 16, marginBottom: 22 },
   title: { fontSize: 24, fontWeight: '700' },
   body: { fontSize: 15, marginTop: 6, marginBottom: 20 },
   field: {

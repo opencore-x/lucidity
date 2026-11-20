@@ -1,3 +1,4 @@
+import { useAccountProfile } from './AccountProfile';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, EllipsisVertical, X } from 'lucide-react';
 import { Popover } from './Popover';
@@ -47,6 +48,9 @@ export function ChatContacts({ onClose, onOpen, onProfile }: { onClose: () => vo
 }
 
 export function ChatProfile({ person, onClose, onOpen, onChanged, onOpenProject }: { onOpenProject: (id: string) => void; person: ParticipantIdentity; onClose: () => void; onOpen: (id: string) => Promise<void>; onChanged: () => void }) {
+  const accountProfile = useAccountProfile();
+  const ownProfile = accountProfile?.me?.id === person.id ? accountProfile.me : undefined;
+  const lookupHandle = ownProfile?.handle ?? person.handle;
   const [profile, setProfile] = useState<PublicProfile>(), [connections, setConnections] = useState<Connections>([]);
   const [projects, setProjects] = useState<ChatRequests['chatProjects']['output']>([]), [organizations, setOrganizations] = useState<ChatRequests['chatOrganizations']['output']>([]);
   const [safety, setSafety] = useState<ChatRequests['chatSafety']['output']>(), [me, setMe] = useState('');
@@ -56,14 +60,14 @@ export function ChatProfile({ person, onClose, onOpen, onChanged, onOpenProject 
   useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => {
     let current = true; setError(''); setLoading(true);
-    void Promise.all([person.handle ? api.request('chatProfile', { id: person.id, handle: person.handle }) : Promise.resolve(undefined),
+    void Promise.all([lookupHandle ? api.request('chatProfile', { id: person.id, handle: lookupHandle }) : Promise.resolve(undefined),
       api.request('chatConnections', { kind: 'accepted' }), api.request('chatConnections', { kind: 'pending' }), api.request('chatConnections', { kind: 'outgoing' }),
-      person.handle ? api.request('chatProjects', { handle: person.handle }) : Promise.resolve([]), person.handle ? api.request('chatOrganizations', { handle: person.handle }) : Promise.resolve([]),
+      lookupHandle ? api.request('chatProjects', { handle: lookupHandle }) : Promise.resolve([]), lookupHandle ? api.request('chatOrganizations', { handle: lookupHandle }) : Promise.resolve([]),
       api.request('chatSafety', { id: person.id }), api.request('chatMe', undefined)])
       .then(([p, a, i, o, shared, orgs, safe, self]) => { if (current) { setProfile(p); setConnections([...a, ...i, ...o]); setProjects(shared); setOrganizations(orgs); setSafety(safe); setMe(self.id); } })
       .catch(cause => { if (current) setError(errorText(cause)); }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [person.id, person.handle, revision]);
+  }, [person.id, lookupHandle, revision]);
   const act = async (action: () => Promise<unknown>) => {
     if (mutation.current) return; mutation.current = true; setBusy(true); setActionError('');
     try { await action(); if (mounted.current) { setConfirm(undefined); setRevision(value => value + 1); onChanged(); } }
@@ -84,7 +88,7 @@ export function ChatProfile({ person, onClose, onOpen, onChanged, onOpenProject 
     setRestore(null);
   }, [entry]);
   useEffect(() => { closeButton.current?.focus(); }, []);
-  const shown = profile ?? person, connection = connections.find(row => row.user.id === person.id), self = me === person.id;
+  const shown = profile ?? ownProfile ?? person, connection = connections.find(row => row.user.id === person.id), self = !!ownProfile || me === person.id;
   return <aside className="chat-profile-panel" aria-label="Profile" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element).closest('dialog')) { event.stopPropagation(); if (entry) back(); else onClose(); }
   }}>
@@ -102,8 +106,9 @@ export function ChatProfile({ person, onClose, onOpen, onChanged, onOpenProject 
     <div className="chat-context-content" hidden={!!entry}>
     <div className="chat-profile-heading"><PersonAvatar person={shown} large /><div><h2>{shown.name}</h2>{shown.handle && <p>@{shown.handle}</p>}</div></div>
     {!loading && !error && <p className="chat-connection-state">{self ? 'Your profile' : safety?.blockedByMe ? 'Blocked' : connection?.status === 'accepted' ? 'Connected' : connection?.status === 'pending' ? 'Connection pending' : 'Not connected'}</p>}
+    {self && accountProfile && <button className="chat-profile-edit" onClick={() => { onClose(); accountProfile.edit(); }}>Edit your handle</button>}
     {profile?.bio && <p className="chat-bio">{profile.bio}</p>}
-    {!person.handle && <p>No public handle yet. This is the identity saved with the conversation.</p>}
+    {!lookupHandle && <p>No public handle yet. This is the identity saved with the conversation.</p>}
     {loading && <p role="status">Loading profile…</p>}
     {error && <div className="chat-error" role="alert">{error}<button onClick={() => setRevision(value => value + 1)}>Try again</button></div>}
     {actionError && <p className="chat-error" role="alert">{actionError}</p>}

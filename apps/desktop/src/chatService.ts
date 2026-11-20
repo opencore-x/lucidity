@@ -24,6 +24,8 @@ const contracts = {
   chatRoutingSetConsent: { input: z.object({ granted: z.boolean() }).strict(), output: z.object({ granted: z.boolean() }) },
   chatRoutingChange: { input: identifier.extend({ commandId: id, revision: z.number().int().nonnegative(), repositoryId: z.string().min(1).max(200).optional() }).strict(), output: z.object({ routing: InvocationRoutingSchema }) },
   chatRoutingAssociation: { input: identifier.extend({ revision: z.number().int().nonnegative(), association, remove: z.boolean().optional() }).strict(), output: z.object({ learning }) },
+  chatHandleAvailable: { input: handle, output: z.object({ available: z.boolean(), handle: z.string().optional(), reason: z.string().optional() }) },
+  chatClaimHandle: { input: handle, output: z.object({ id, handle: HandleSchema }) },
   chatMe: { input: z.void(), output: z.object({ id, name: z.string(), handle: z.string().nullable(), avatarUrl: z.string().nullable() }) },
   chatList: { input: z.void(), output: z.array(ConversationSummarySchema) },
   chatOpen: { input: handle, output: z.object({ id, otherUser: PublicUserSchema, existing: z.boolean() }) },
@@ -110,6 +112,8 @@ export class ChatService {
       case 'chatRoutingSetConsent': result = await request('/api/repository-routing/consent', 'POST', { granted: input.granted, version: ROUTING_CONSENT_VERSION }); break;
       case 'chatRoutingChange': { const { id, ...body } = input; result = await request(`/api/repository-routing/${id}/change`, 'POST', { ...body, reason: input.repositoryId ? 'The invoking user selected this repository.' : 'The invoking user requested repository selection again.' }); break; }
       case 'chatRoutingAssociation': result = await request(`/api/repository-routing/${input.id}/association`, 'POST', { ...(input.association as object), revision: input.revision, remove: input.remove }); break;
+      case 'chatHandleAvailable': result = await request(`/api/users/handle-available?handle=${encodeURIComponent(String(input.handle))}`); break;
+      case 'chatClaimHandle': result = await request('/api/users/me/handle', 'PATCH', input); break;
       case 'chatMe': result = await request('/api/users/me'); break;
       case 'chatList': result = await request('/api/conversations'); break;
       case 'chatOpen': result = await request('/api/conversations', 'POST', input); break;

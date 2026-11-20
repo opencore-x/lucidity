@@ -152,3 +152,30 @@ test('private follow-up retries preserve command identity and routing consent na
   await assert.rejects(service.call('chatRoutingChange', { id, commandId: uuidv7(), revision: -1 }));
   await assert.rejects(service.call('chatRoutingSetConsent', { granted: true, version: 'skip-disclosure' }));
 });
+
+
+test('handle setup uses authenticated existing routes and canonical input', async () => {
+  const calls: { url: string; method?: string; body?: unknown }[] = [];
+  const service = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId: alice, credential: 'alice-only' }),
+    fetch: async (url, init) => {
+      assert.equal((init!.headers as Record<string, string>).Authorization, 'Bearer alice-only');
+      calls.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return Response.json(init?.method === 'PATCH' ? { id: alice, handle: 'alice' } : { available: true, handle: 'alice' });
+    } });
+  assert.deepEqual(await service.call('chatHandleAvailable', { handle: '@Alice' }), { available: true, handle: 'alice' });
+  assert.deepEqual(await service.call('chatClaimHandle', { handle: '@Alice' }), { id: alice, handle: 'alice' });
+  assert.equal(calls[0].url, 'https://fixture.invalid/api/users/handle-available?handle=alice');
+  assert.deepEqual(calls[1], { url: 'https://fixture.invalid/api/users/me/handle', method: 'PATCH', body: { handle: 'alice' } });
+  await assert.rejects(service.call('chatClaimHandle', { handle: 'a' }));
+  assert.equal(calls.length, 2);
+});
+
+test('handle conflicts remain actionable and a late claim cannot cross accounts', async () => {
+  let accountId = alice;
+  const conflict = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId, credential: accountId }),
+    fetch: async () => Response.json({ error: 'That handle is taken' }, { status: 409 }) });
+  await assert.rejects(conflict.call('chatClaimHandle', { handle: 'alice' }), /That handle is taken/);
+  const late = new ChatService({ apiUrl: 'https://fixture.invalid', session: () => ({ accountId, credential: accountId }),
+    fetch: async () => { accountId = bob; return Response.json({ id: alice, handle: 'alice' }); } });
+  await assert.rejects(late.call('chatClaimHandle', { handle: 'alice' }), /account changed/);
+});
