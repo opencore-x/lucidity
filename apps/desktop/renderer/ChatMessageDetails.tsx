@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { LockKeyhole, Share2 } from 'lucide-react';
+import { CircleAlert, Clock3, LockKeyhole, Share2 } from 'lucide-react';
 import type { MessageWithAuthor } from '@lucidity/shared';
 import { api, errorText } from './api';
 import { ChatFollowup, ChatRouting } from './ChatLucidActions';
 import { TaskDetail } from './Tasks';
+import { ThinkingOrb } from './ThinkingOrb';
+import { lucidChatStatus } from '../src/lucidChatStatus';
 
 export function ChatLucidStatus({ message, myId, accountId, active, recipient, onCode, onLayout, onRefresh }: { message: MessageWithAuthor; myId?: string; accountId: string; active: boolean; recipient: string; onCode: () => void; onLayout: () => void; onRefresh: () => void }) {
   const run = message.lucidInvocation!;
@@ -12,20 +14,26 @@ export function ChatLucidStatus({ message, myId, accountId, active, recipient, o
   if (run.invokerId !== myId || message.id === (run.sharedReplyId ?? run.replyId)) return null;
   const failed = run.status === 'failed' || run.status === 'invalidated';
   const pending = run.status === 'queued' || run.status === 'running';
+  const status = lucidChatStatus(run);
   const needsRepository = run.routingState === 'needs_consent' || run.routingState === 'needs_repository';
   return <>
     {run.status === 'completed' && run.hasPrivateReply && !run.sharedReplyId &&
       <PrivateReply key={`${accountId}:${run.id}`} id={run.id} myId={myId!} active={active} recipient={recipient} onLayout={onLayout} onRefresh={onRefresh} />}
-    {failed && <p className="chat-error" role="alert">{run.detail || 'Lucid couldn’t reply. Send a new message to try again.'}</p>}
-    {(pending || run.hasFollowup || needsRepository || run.routingState === 'code') && <div className="chat-lucid-actions">
-      {run.hasFollowup && <button onClick={() => setFollowup(true)}>Private follow-up</button>}
-      {needsRepository && <button onClick={() => setRouting(true)}>Choose repository</button>}
-      {run.routingState === 'code' && <button onClick={() => setRouting(true)}>View Code</button>}
-      {pending && <button className="chat-lucid-stop" disabled={busy} onClick={() => { if (busy) return; setBusy(true); setError(''); void api.request('chatStopLucid', { id: run.id }).then(onRefresh).catch(cause => setError(errorText(cause))).finally(() => setBusy(false)); }}>Stop Lucid</button>}
+    {(status || run.hasFollowup || needsRepository || run.routingState === 'code' || error) && <div className="chat-lucid-status">
+      {status && <div className={`chat-lucid-feedback ${failed ? 'failed' : ''}`} role={failed ? 'alert' : 'status'}>
+        {status.working ? <ThinkingOrb size={20} paused={!active} /> : failed ? <CircleAlert size={14} aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
+        <span>{status.text}</span>
+      </div>}
+      {(pending || run.hasFollowup || needsRepository || run.routingState === 'code') && <div className="chat-lucid-actions">
+        {run.hasFollowup && <button onClick={() => setFollowup(true)}>Private follow-up</button>}
+        {needsRepository && <button onClick={() => setRouting(true)}>Choose repository</button>}
+        {run.routingState === 'code' && <button onClick={() => setRouting(true)}>View Code</button>}
+        {pending && <button className="chat-lucid-stop" disabled={busy} onClick={() => { if (busy) return; setBusy(true); setError(''); void api.request('chatStopLucid', { id: run.id }).then(onRefresh).catch(cause => setError(errorText(cause))).finally(() => setBusy(false)); }}>Stop Lucid</button>}
+      </div>}
+      {error && <p className="chat-error" role="alert">{error}</p>}
     </div>}
     {followup && <ChatFollowup id={run.id} myId={myId!} accountId={accountId} onClose={() => setFollowup(false)} />}
     {routing && <ChatRouting id={run.id} myId={myId!} onCode={onCode} onClose={() => setRouting(false)} />}
-    {error && <p className="chat-error" role="alert">{error}</p>}
   </>;
 }
 function PrivateReply({ id, myId, active, recipient, onLayout, onRefresh }: { id: string; myId: string; active: boolean; recipient: string; onLayout: () => void; onRefresh: () => void }) {

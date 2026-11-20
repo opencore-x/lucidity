@@ -54,6 +54,7 @@ export function Chat({ accountId, active, onCode, onUnread, onOpenProject }: { o
   return <div className={`chat-workspace ${conversation ? 'has-thread' : ''} ${task || person ? 'has-detail' : ''}`}>
     <aside className="chat-sidebar" aria-label="Conversations">
       <div className="file-filter chat-search"><Search size={14} aria-hidden="true" /><input ref={search} aria-label="Search conversations" placeholder="Search conversations" value={query} onChange={event => setQuery(event.target.value)} />
+        <IconButton label="Clear conversation search" disabled={!query} onClick={() => { setQuery(''); search.current?.focus(); }}><X size={14} /></IconButton>
         <IconButton label="Refresh conversations" onClick={() => void store.refresh()}><RefreshCw size={14} /></IconButton>
         <IconButton label="New chat" onClick={() => setContacts(true)}><Plus size={15} /></IconButton></div>
       {state.error && <div className="chat-error" role="alert">{state.error}<button onClick={() => void store.refresh()}>Try again</button></div>}

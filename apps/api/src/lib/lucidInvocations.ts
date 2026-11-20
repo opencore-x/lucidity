@@ -59,29 +59,31 @@ export async function invocationContext(row: InvocationRow): Promise<LucidInvoca
   if (!(await lucidIdentityAvailable())) throw unavailable();
   const [invoker] = await db.select({ id: users.id, name: users.name, handle: users.handle }).from(users).where(eq(users.id, row.userId));
   if (!invoker) throw unavailable();
-  const common = { invocationId: row.id, invoker, source: invocationSource(row) };
+  const common = { invocationId: row.id, invoker, requestedAt: row.createdAt.toISOString(), source: invocationSource(row) };
   if (row.commentId) {
     const [source] = await db.select().from(comments).where(and(eq(comments.id, row.commentId), eq(comments.taskId, row.taskId!)));
     if (!source || source.userId !== row.userId || source.authorKind !== 'human' || isObjectionableMessage(source.content) ||
       hash([source.content, source.updatedAt]) !== row.sourceRevision) throw unavailable();
     const [task] = await db.select().from(tasks).where(eq(tasks.id, row.taskId!));
-    const history = await db.select({ id: comments.id, author: users.name, kind: comments.authorKind, content: comments.content })
+    const history = await db.select({ id: comments.id, author: users.name, kind: comments.authorKind, content: comments.content, authorId: comments.userId, authorHandle: users.handle, createdAt: comments.createdAt, replyToId: comments.replyToId })
       .from(comments).innerJoin(users, eq(users.id, comments.userId))
-      .where(and(eq(comments.taskId, row.taskId!), sql`${comments.id} < ${source.id}::uuid`)).orderBy(desc(comments.id)).limit(30);
+      .where(and(eq(comments.taskId, row.taskId!), sql`${comments.id} < ${source.id}::uuid`)).orderBy(desc(comments.id)).limit(31);
     return { ...common, instruction: source.content.slice(0, 16_000),
       task: { ...task!, description: task!.description?.slice(0, 16_000) ?? null },
-      discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
+      discussionHasMore: history.length > 30,
+      discussion: history.slice(0, 30).reverse().map((item) => ({ ...item, createdAt: item.createdAt?.toISOString(), content: item.content.slice(0, 4000) })) };
   }
   const [source] = await db.select().from(messages).where(and(eq(messages.id, row.messageId!), eq(messages.conversationId, row.conversationId!)));
   if (!source || source.senderUserId !== row.userId || source.senderKind !== 'human' || source.taskId || source.commentId || isObjectionableMessage(source.content) ||
     hash([source.content, source.createdAt]) !== row.sourceRevision) throw unavailable();
-  const history = await db.select({ id: messages.id, author: users.name, kind: messages.senderKind, content: messages.content })
+  const history = await db.select({ id: messages.id, author: users.name, kind: messages.senderKind, content: messages.content, authorId: messages.senderUserId, authorHandle: users.handle, createdAt: messages.createdAt, replyToId: messages.replyToId })
     .from(messages).innerJoin(users, eq(users.id, messages.senderUserId))
-    .where(and(eq(messages.conversationId, row.conversationId!), sql`${messages.id} < ${source.id}::uuid`)).orderBy(desc(messages.id)).limit(30);
+    .where(and(eq(messages.conversationId, row.conversationId!), sql`${messages.id} < ${source.id}::uuid`)).orderBy(desc(messages.id)).limit(31);
   const participants = await db.select({ id: users.id, name: users.name, handle: users.handle })
     .from(conversationParticipants).innerJoin(users, eq(users.id, conversationParticipants.userId))
     .where(eq(conversationParticipants.conversationId, row.conversationId!)).orderBy(users.id);
-  return { ...common, participants, instruction: source.content, discussion: history.reverse().map((item) => ({ ...item, content: item.content.slice(0, 4000) })) };
+  return { ...common, participants, instruction: source.content, discussionHasMore: history.length > 30,
+      discussion: history.slice(0, 30).reverse().map((item) => ({ ...item, createdAt: item.createdAt?.toISOString(), content: item.content.slice(0, 4000) })) };
 }
 
 export async function enqueueLucid(source: typeof comments.$inferSelect | typeof messages.$inferSelect, requested: boolean, timeZone?: string) {
