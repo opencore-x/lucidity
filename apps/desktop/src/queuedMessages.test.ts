@@ -17,7 +17,7 @@ before(async () => {
 });
 after(() => { delete (globalThis as any).window; });
 
-test('queued attachments lead the preview with type icons and counts instead of filenames', () => {
+test('queued attachments have readable labels even without a caption', () => {
   const render = (queue: Workspace['queue']) => renderToStaticMarkup(createElement(QueuedMessages, {
     workspace: { queue } as Workspace, onAction: async () => {}, onQueuePaused: async () => {}, batchMode: false, onBatchMode: async () => {},
   }));
@@ -28,6 +28,7 @@ test('queued attachments lead the preview with type icons and counts instead of 
   assert.ok(mixed.indexOf('queue-attachments') < mixed.indexOf('Review these attachments'));
   assert.doesNotMatch(mixed, /report\.PDF|notes\.txt/);
   assert.match(render([{ id: 'image-only', text: '', imageCount: 1 }]), /aria-label="1 image"/);
+  assert.match(render([{ id: 'image-only', text: '', imageCount: 1 }]), />1 image<\/span>/);
   assert.doesNotMatch(render([{ id: 'text', text: 'No attachment' }]), /queue-attachments/);
 });
 

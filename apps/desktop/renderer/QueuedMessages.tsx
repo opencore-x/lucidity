@@ -23,7 +23,7 @@ function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
   return <span className="queue-attachments">{groups.map(({ Icon, count, singular, plural }) => {
     const label = `${count} ${count === 1 ? singular : plural}`;
     return <span key={singular} role="img" aria-label={label} title={label}>
-      <Icon size={15} aria-hidden="true" />{count > 1 && <small aria-hidden="true">{count}</small>}
+      <Icon size={15} aria-hidden="true" /><span aria-hidden="true">{label}</span>
     </span>;
   })}</span>;
 }
