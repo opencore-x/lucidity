@@ -213,8 +213,9 @@ export class RemoteWorkbench {
   }
   private background(operation: Promise<unknown>, entry?: Conversation): void {
     const epoch = this.epoch;
+    const generation = this.historyGeneration;
     void operation.catch((error) => {
-      if (epoch !== this.epoch || this.closed) return;
+      if (epoch !== this.epoch || generation !== this.historyGeneration || this.closed) return;
       if (entry && this.entries.get(entry.workspace.id) !== entry) return;
       this.emit({ type: 'hostError', message: error instanceof Error ? error.message : String(error),
         ...(error && typeof error.code === 'string' ? { code: error.code } : {}),
