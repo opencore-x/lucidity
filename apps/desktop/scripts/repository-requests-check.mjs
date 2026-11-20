@@ -158,6 +158,9 @@ try {
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:400});
   await writeFile(path.join(output,'repository-pending-badge.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await click('.repository-inbox-button.has-pending');
+  await until(()=>evaluate(`!!document.querySelector('.repository-inbox[open]')`));
+  assert.equal(await evaluate(`document.querySelector('.repository-inbox').closest('.titlebar')`), null, 'request review stays outside the draggable, nonselectable titlebar');
+  assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.repository-inbox')).userSelect`), 'none');
   await until(()=>evaluate(`!!document.querySelector('.request-approval')`)); // Single request opens directly.
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`),'false');
   await click('.request-back'); await evaluate('window.pollInbox()');

@@ -658,3 +658,8 @@ below it. The expandable-text wrapper kept its final paragraph's 9 px margin,
 which the bubble's direct-child reset did not reach. Trim the content wrapper's
 trailing margin and measure both pending and delivered messages, including the
 Tag action, before changing the bubble's shared padding.
+
+When moving a dialog trigger into the desktop title bar, render its dialog outside
+that header. The header disables text selection and defines a native drag region;
+those semantics must not follow the review content. Check both text selection and
+focus restoration, including when the sidebar is hidden.
