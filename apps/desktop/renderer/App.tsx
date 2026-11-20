@@ -1416,7 +1416,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     {ws.activity && !ws.messages.some(message => message.live) && (
                       <ConversationActivity key={ws.id} text={ws.activity} />
                     )}
-                    {ws.error && <InlineNotice className="turn-error" text={ws.error} />}
                   </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>
