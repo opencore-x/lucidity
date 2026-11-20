@@ -122,6 +122,6 @@ export function interruptTurn(message: AskMessage, note?: string): AskMessage {
 
 /** Uncertain side effects require a new instruction after reviewing the workspace. */
 export function canResendTurn(message: AskMessage | undefined): boolean {
-  return !!message && (message.state === 'incomplete' || message.state === 'error') &&
+  return !!message && message.state === 'error' &&
     !message.resent && message.errorCode !== 'interrupted_unknown';
 }

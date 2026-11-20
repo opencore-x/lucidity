@@ -490,11 +490,8 @@ const UserBubble = React.memo(function UserBubble({
   );
 });
 
-/** The status line for a turn that was interrupted, cut off, or errored. An 'interrupted' turn
- *  is actively recovering — the client is reconnecting and/or pulling the tail from the daemon's
- *  turn log — so it keeps the thinking orb; once settled ('incomplete'/'error') it reads as
- *  a calm amber note, never the loud red failure text we used to flash. Any partial reply is
- *  rendered above it, unchanged. */
+/** Keep cached output readable while automatic reads recover missing frames.
+ * Only a confirmed execution error gets warning styling. */
 function TurnStatus({
   state,
   note,
@@ -506,12 +503,17 @@ function TurnStatus({
   hasBody: boolean;
   elapsed: number;
 }) {
+  if (state === 'incomplete') {
+    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
+      Waiting to sync messages…
+    </UIText>;
+  }
   if (state === 'interrupted') {
     return (
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
         <WorkingGlyph />
         <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
-          Reconnecting to finish Lucid’s reply…
+          Fetching messages…
         </UIText>
         <ElapsedLabel secs={elapsed} />
       </HStack>
@@ -706,9 +708,8 @@ const LucidBubble = React.memo(function LucidBubble({
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
   const abnormal =
     msg.state === 'interrupted' || msg.state === 'incomplete' || msg.state === 'error';
-  // Once a turn has SETTLED as unrecoverable (auto-recovery gave up, or a real error), offer a
-  // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
-  // reconnect/recover on its own, so a manual resend would race it.
+  // Missing output is recovered by reads, never by replaying the prompt.
+  // Keep explicit failure/review actions separate from connection recovery.
   const resendButton =
     msg.errorCode === 'interrupted_unknown' && msg.requestId && onReview ? (
       <Button label="Review interrupted work" onPress={() => onReview(msg.requestId!)} modifiers={[buttonStyle('borderless'), controlSize('small')]} />
