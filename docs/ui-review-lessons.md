@@ -6,6 +6,8 @@ I caught these mistakes while reviewing the recovery and saved-workflow screens 
 
 A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.
 
+The 21 November mobile sync review found that applying the first page early still left later refreshes waiting behind the archive. Keep head reads independent, reuse loaded cursor ranges, and test invalidations during both failed reads and the microtask that releases a completed read. An observer read also must not mark legacy import complete: preserve its original resume separately, recheck identity before writing, and reconcile uncertain imports from saved history. The regression fixtures cover these races without claiming physical-phone acceptance.
+
 ## Verify status events through the durable transport
 
 The 20 November compaction report exposed a missing daemon stream-event entry. Mobile accepted the unsequenced event, while desktop correctly ignored it; neither client could restore it from history. Renderer and executor tests alone missed this. Test new turn statuses through the real daemon socket, including sequence numbers, persistence before delivery, and reconnecting while the status is active.

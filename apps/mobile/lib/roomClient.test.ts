@@ -17,6 +17,7 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
+import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
@@ -90,6 +91,48 @@ test('remote Code receipts target their history and live replay does not lose in
   socket().message({ type: 'done', requestId, text: 'Finished', seq: 4 });
   assert.deepEqual(text, ['Between receipt and history', ' live']);
   assert.deepEqual(scopes, [scope], 'a subscribed turn does not need another history fetch'); stop();
+});
+
+test('an observing phone loads current messages and queue before slow history, then streams without taking control', async t => {
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ ...client.getComputerPresence(), automaticControl: 1, controlRevision: 2,
+    deviceId: 'phone', controllerId: 'mac', readOnly: false });
+  const runningId = '01900000-0000-7000-8000-000000000077';
+  const queuedId = '01900000-0000-7000-8000-000000000078';
+  let messages: ReturnType<typeof checkoutMessages> = [];
+  const deltas: string[] = [];
+  const loading = loadWorkspaceHistory(command => client.workspaces(command),
+    { action: 'history', checkout: true, repoId: 'repo', open: true }, undefined, page => {
+      messages = checkoutMessages(page, messages, { computerId: 'mac', revision: '0' }, 'mac');
+      for (const message of messages) {
+        if (message.role === 'lucid' && message.state === 'streaming' && !client.hasSubscription(message.requestId!))
+          client.pull(message.requestId!, message.lastSeq ?? 0, { ...NOOP, onDelta: delta => deltas.push(delta) });
+      }
+    });
+  const historyRequest = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(historyRequest.type, undefined, 'history reads do not claim control');
+  socket().message({ kind: 'workspaces', requestId: historyRequest.id, snapshot: { workers: [],
+    checkout: { repoId: 'repo', conversationId: 'main', revision: '0' }, nextBefore: 'older', runs: [
+      { requestId: runningId, prompt: 'From desktop', terminated: false, frames: [
+        { type: 'queue_state', state: 'running', seq: 1 }, { type: 'delta', text: 'Working', seq: 2 },
+      ] },
+      { requestId: queuedId, prompt: 'Desktop follow-up', terminated: false, frames: [{ type: 'queue_state', state: 'queued', seq: 1 }] },
+    ] } });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.text), ['From desktop', 'Desktop follow-up']);
+  assert.equal(messages.at(-1)?.state, 'queued');
+  assert.equal(client.hasSubscription(runningId), true);
+  socket().message({ requestId: runningId, type: 'delta', seq: 3, text: ' live' });
+  assert.deepEqual(deltas, [' live']);
+  const older = socket().sent.map(frame => JSON.parse(frame)).find(frame => frame.command?.before === 'older');
+  assert.ok(older);
+  socket().message({ requestId: older.id, type: 'error', message: 'Older page unavailable' });
+  await assert.rejects(loading, /Older page unavailable/);
+  assert.equal(messages.at(-1)?.state, 'queued');
+  assert.equal(sockets.length, 1);
+  assert.equal(socket().sent.some(frame => JSON.parse(frame).type === 'client_command'), false);
 });
 
 test('device metadata is encoded and a rename does not interrupt the current socket', async t => {

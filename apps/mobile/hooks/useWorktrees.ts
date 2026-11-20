@@ -29,7 +29,9 @@ import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
 import { deleteWorktreePrompt } from '@/lib/worktree-menu';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { workerHistory } from '@/lib/workerHistory';
-import { loadWorkspaceHistory } from '@/lib/checkoutHistory';
+import { HistoryPages } from '@/lib/historyPages';
+import { HistoryReads } from '@/lib/historyReads';
+import { useConversationRefresh } from './useConversationRefresh';
 import { healLanes } from '@/lib/worktreeHeal';
 import { workingLogText } from '@/lib/workingLog';
 import { loadWorktrees, saveWorktrees } from '@/lib/worktreeStore';
@@ -109,6 +111,8 @@ export function useWorktrees() {
   const hydratedRef = React.useRef(false);
   const [hydrated, setHydrated] = React.useState(false);
   const [viewingWorker, setViewingWorker] = React.useState<string | null>(null);
+  const historyReads = React.useRef(new HistoryReads());
+  const historyPages = React.useRef(new HistoryPages());
 
   // LucidProvider is keyed by account, so hydration captures one signed-in identity.
   React.useEffect(() => {
@@ -842,66 +846,68 @@ export function useWorktrees() {
       const sourceComputer = useComputerStore.getState().presence?.computer?.id;
       if (lane?.computerId && lane.computerId !== sourceComputer) return;
       const catalogRevision = workspaceRevisions.current.get(sourceComputer ?? '');
-      try {
-        const complete = await loadWorkspaceHistory((command) => client.workspaces(command), {
-          action: 'history',
-          repoId,
-          workerId,
-        });
+      const key = JSON.stringify([sourceComputer, repoId, workerId]);
+      return historyReads.current.run(key, async () => {
         if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
-        setState((s) => {
-          if (sourceComputer && complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
-          const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer ?? '');
-          if (catalogChanged && !s.workers[workerId]) return s;
-          const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
-          if (!worker) return s;
-          const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
-          const messages = workerHistory(complete, current.messages);
-          const running = messages.findLast(
-            (m) => m.role === 'lucid' && m.state === 'streaming',
-          );
-          const queued = messages.some((m) =>
-            ['queued', 'sending', 'interrupted'].includes(m.state ?? ''),
-          );
-          return {
-            ...s,
-            workers: {
-              ...s.workers,
-              [workerId]: {
-                ...(catalogChanged ? current : workspaceLane(worker, current)),
-                messages,
-                sending: !!running,
-                turnId: running?.requestId,
-                status: running
-                  ? 'working'
-                  : queued
-                    ? 'queued'
-                    : worker.state === 'setup_failed'
-                      ? 'failed'
-                      : 'review',
-              },
-            },
-          };
-        });
-      } catch (error) {
-        if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
-        patchWorker(workerId, { detail: (error as Error).message });
-      }
+        try {
+          const command = { action: 'history' as const, repoId, workerId };
+          const head = await client.workspaces(command);
+          historyPages.current.update(key, head, (command) => client.workspaces(command), command, (complete) => {
+            if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return false;
+            setState((s) => {
+              if (sourceComputer && complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
+              const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer ?? '');
+              if (catalogChanged && !s.workers[workerId]) return s;
+              const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
+              if (!worker) return s;
+              const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
+              const messages = workerHistory(complete, current.messages);
+              const running = messages.findLast(
+                (m) => m.role === 'lucid' && m.state === 'streaming',
+              );
+              const queued = messages.some((m) =>
+                ['queued', 'sending', 'interrupted'].includes(m.state ?? ''),
+              );
+              return {
+                ...s,
+                workers: {
+                  ...s.workers,
+                  [workerId]: {
+                    ...(catalogChanged ? current : workspaceLane(worker, current)),
+                    messages,
+                    sending: !!running,
+                    turnId: running?.requestId,
+                    status: running
+                      ? 'working'
+                      : queued
+                        ? 'queued'
+                        : worker.state === 'setup_failed'
+                          ? 'failed'
+                          : 'review',
+                  },
+                },
+              };
+            });
+          }, () => client === getSharedRoomClient() && sourceComputer === useComputerStore.getState().presence?.computer?.id);
+        } catch (error) {
+          if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
+          patchWorker(workerId, { detail: (error as Error).message });
+          throw error;
+        }
+      });
     },
     [patchWorker],
   );
 
   const viewedWorkerRegistered = !!(viewingWorker && state.workers[viewingWorker]?.registered && state.workers[viewingWorker]?.setupState !== 'creating');
-  React.useEffect(() => {
-    // Focus can precede hydration or the room handshake on a cold launch.
-    // Re-read the selected history when either prerequisite becomes available.
-    if (hydrated && viewingWorker && viewedWorkerRegistered) void loadWorker(viewingWorker);
-  }, [viewingWorker, viewedWorkerRegistered, hydrated, roomStatus, computerPresence, loadWorker]);
+  useConversationRefresh(hydrated && viewingWorker && viewedWorkerRegistered
+    ? JSON.stringify([accountId, computerId, viewingWorker]) : null, canRecover,
+  React.useCallback(async () => { if (viewingWorker) await loadWorker(viewingWorker); }, [viewingWorker, loadWorker]));
 
   React.useEffect(() => {
     if (!hydrated) return;
     return getSharedRoomClient()?.subscribeCodeHistory((scope) => {
-      if (scope.workerId && scope.repoId) void loadWorker(scope.workerId, scope.repoId);
+      if (scope.workerId && scope.repoId) void loadWorker(scope.workerId, scope.repoId).catch(() => {});
     });
   }, [hydrated, roomStatus, computerId, loadWorker]);
 
