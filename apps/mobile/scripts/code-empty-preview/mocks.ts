@@ -5,6 +5,6 @@ export const useComputerUpdates = () => ({ connection: 'offline', remote: null, 
 const client = {
   ...modelClient(),
   snapshot: () => ({ yielded: false }),
-  availability: () => ({ canSend: true, state: 'ready', title: 'Connected', detail: '' }),
+  availability: (feature?: string) => ({ canSend: feature !== 'image-uploads', state: 'ready', title: 'Connected', detail: '' }),
 };
 export const getSharedRoomClient = () => client;

@@ -10,6 +10,7 @@ import {
   Spacer,
   Menu,
   Divider,
+  ScrollView,
 } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -28,6 +29,7 @@ import {
   accessibilityHint,
   accessibilityValue,
   rotationEffect,
+  onGeometryChange,
 } from '@/lib/ui/modifiers';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
@@ -40,14 +42,18 @@ export function QueueStrip({
   onDrop,
   onEdit,
   onSteer,
+  maxHeight = 180,
 }: {
   messages: AskMessage[];
   scheme: 'dark' | 'light';
   onDrop?: (lucidId: string) => Promise<void>;
   onEdit?: (lucidId: string) => Promise<void>;
   onSteer?: (lucidId: string) => Promise<void>;
+  /** Keep the queue scrollable within the space left above the composer/keyboard. */
+  maxHeight?: number;
 }) {
   const [open, setOpen] = React.useState(true);
+  const [contentHeight, setContentHeight] = React.useState(maxHeight);
   const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer });
   const queued = useVisibleQueue(messages);
   const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
@@ -90,7 +96,13 @@ export function QueueStrip({
         </HStack>
       </Button>
       {open ? (
-        <VStack spacing={2} modifiers={[padding({ leading: 14, trailing: 6, bottom: 4 })]}>
+        <ScrollView modifiers={[frame({ height: Math.min(contentHeight, maxHeight) })]}>
+        <VStack spacing={2} modifiers={[
+          padding({ leading: 14, trailing: 6, bottom: 4 }),
+          onGeometryChange(({ height }) => {
+            if (height > 0) setContentHeight(previous => Math.abs(previous - height) > 1 ? height : previous);
+          }),
+        ]}>
           {queued.map((message, index) => {
             const textOnly = canSteerQueued(messages, message.id);
             const canSend = !!running && !running.observed && textOnly && pending === null;
@@ -190,6 +202,7 @@ export function QueueStrip({
             );
           })}
         </VStack>
+        </ScrollView>
       ) : null}
     </VStack>
   );

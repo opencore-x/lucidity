@@ -1451,7 +1451,9 @@ export function ChatSurface({
             {/* Keep the same view tree when resizing: drafts, focus and native menus survive.
                 Wide layouts place controls beside the composer; phones retain the row above it. */}
             <VStack spacing={0}>
-              <Spacer modifiers={[frame({ height: wide ? 0 : fabStackHeight + 12 })]} />
+              {/* This reserve must compress before the input. A fixed height plus a queue,
+                  attachment and multiline draft can exceed the keyboard-safe proposal. */}
+              <Spacer minLength={0} modifiers={[frame({ maxHeight: wide ? 0 : fabStackHeight + 12 })]} />
               <VStack
                 spacing={0}
                 modifiers={[
@@ -1476,6 +1478,7 @@ export function ChatSurface({
                   onDrop={onDropQueued}
                   onEdit={onDropQueued ? edit : undefined}
                   onSteer={onSteerQueued}
+                  maxHeight={keyboardUp ? 100 : 180}
                 />
                 <LucidComposer
                   ref={composerRef}

@@ -101,6 +101,38 @@ final class CodeKeyboardUITests: XCTestCase {
     }
   }
 
+  func testQueuedImageAndMultilineDraftClearKeyboard() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app.dev")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:4381"]
+    app.launch()
+    XCTAssertTrue(app.buttons["Queued image"].waitForExistence(timeout: 90))
+    for appearance in ["dark", "light"] {
+      app.buttons["Queued image"].tap()
+      let image = app.buttons["Remove photo"]
+      XCTAssertTrue(image.waitForExistence(timeout: 15), app.debugDescription)
+      let field = app.textFields.firstMatch
+      field.tap()
+      let text = String(repeating: "Keep this image with the queued draft. ", count: 7)
+      field.typeText(text)
+      let keyboard = app.keyboards.firstMatch
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      let send = app.buttons["Send message"]
+      XCTAssertTrue(send.waitForExistence(timeout: 5))
+      capture(app, "queued-image-\(appearance)-keyboard")
+      XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY - 44, app.debugDescription)
+      XCTAssertLessThanOrEqual(image.frame.maxY, keyboard.frame.minY - 44)
+      XCTAssertGreaterThanOrEqual(image.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+      XCTAssertTrue(send.isHittable)
+      XCTAssertTrue(image.isHittable)
+      send.tap()
+      XCTAssertTrue(app.staticTexts[text.trimmingCharacters(in: .whitespacesAndNewlines)].waitForExistence(timeout: 10))
+      XCTAssertTrue(image.waitForNonExistence(timeout: 5), "The attachment draft must clear after sending")
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      app.buttons["Appearance"].tap()
+    }
+  }
+
   private func verifySend(_ app: XCUIApplication, text: String, capture: String) {
     let field = app.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)
