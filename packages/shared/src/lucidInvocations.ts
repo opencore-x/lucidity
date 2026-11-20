@@ -57,6 +57,8 @@ export type LucidInvocationContext = {
   invoker: { id: string; name: string; handle: string | null };
   participants?: Array<{ id: string; name: string; handle: string | null }>;
   instruction: string;
+  requestedAt?: string;
+  discussionHasMore?: boolean;
   task?: { title: string; description: string | null; [field: string]: unknown };
-  discussion: Array<{ id: string; author: string; kind: 'human' | 'agent'; content: string }>;
+  discussion: Array<{ id: string; author: string; kind: 'human' | 'agent'; content: string; authorId?: string; authorHandle?: string | null; createdAt?: string; replyToId?: string | null }>;
 };

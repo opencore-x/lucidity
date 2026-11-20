@@ -144,6 +144,28 @@ describe('explicit Lucid invocations', { skip: !hasDb && 'set TEST_DATABASE_URL'
     assert.equal((await action(changed.id, 'complete', next, { content: 'Stale reply' })).body.invocation.status, 'invalidated');
   });
 
+  test('DM context includes dated sender identities, reply references and bounded history coverage', async () => {
+    const first = await bob('POST', `/api/conversations/${conversationId}/messages`, { id: uuidv7(), content: 'Earlier reply' });
+    const reply = await alice('POST', `/api/conversations/${conversationId}/messages`, { id: uuidv7(), content: 'Thanks', replyToId: first.body.id });
+    const run = (await message()).body.lucidInvocation;
+    const claim = await action(run.id, 'claim', uuidv7());
+    assert.equal(claim.body.context.source.kind, 'message');
+    assert.equal(claim.body.context.requestedAt, run.createdAt);
+    assert.equal(claim.body.context.discussionHasMore, false);
+    assert.deepEqual(claim.body.context.discussion[0], {
+      id: first.body.id, author: BOB.name, authorId: BOB.id, authorHandle: BOB.handle,
+      kind: 'human', content: 'Earlier reply', createdAt: first.body.createdAt, replyToId: null,
+    });
+    assert.equal(claim.body.context.discussion[1].replyToId, first.body.id);
+    assert.equal(claim.body.context.discussion[1].id, reply.body.id);
+    await db.insert(messages).values(Array.from({ length: 31 }, () => ({ id: uuidv7(), conversationId,
+      senderUserId: ALICE.id, senderKind: 'human' as const, content: 'More discussion' })));
+    const next = (await message()).body.lucidInvocation;
+    const nextClaim = await action(next.id, 'claim', uuidv7());
+    assert.equal(nextClaim.body.context.discussionHasMore, true);
+    assert.equal(nextClaim.body.context.discussion.length, 30);
+    assert.ok(!nextClaim.body.context.discussion.some((entry: { id: string }) => entry.id === first.body.id));
+  });
   test('DM context supplies participant identities for assignee lookups', async () => {
     const run = (await message()).body.lucidInvocation;
     const claimed = await action(run.id, 'claim', uuidv7());
