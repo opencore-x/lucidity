@@ -12,6 +12,41 @@ The Play tester CLI now passes live acceptance; npm trusted-publisher setup rema
 
 [PR #476](https://github.com/opencore-x/lucidity/pull/476) added the Playwright tester CLI in `b4367890`, merged as `1ff7ff87`. [PR #477](https://github.com/opencore-x/lucidity/pull/477) added npm trusted publishing in `c8ca5a4f`, merged as `b446058d`. Both preserve commit history. Do not recreate these changes.
 
+## 20 November 2026: verified 0.9.6 archive, npm authentication blocked
+
+[PR #590](https://github.com/opencore-x/lucidity/pull/590) fixes the missing Linux
+terminal prebuilds and was promoted through the guard to main
+`dd65dd29c167558d2134b6740d80e6aa191aced1` after
+[exact-candidate Prerelease approval](https://github.com/opencore-x/lucidity/actions/runs/44797596868).
+[PR #630](https://github.com/opencore-x/lucidity/pull/630) also integrated it into dev.
+The approved [0.9.6 publishing run](https://github.com/opencore-x/lucidity/actions/runs/44813903538)
+built the Apple Silicon speech helper and passed all six global/local install
+checks on Linux, Windows and macOS. Its publish job failed with `ENEEDAUTH`;
+publication and npm OIDC acceptance remain unverified. Public npm still lists
+0.9.5, and local `npm whoami` also returns HTTP 401. This is an authentication
+blocker, not a remaining native build failure. Package-side trust has not been
+inspected, so do not assume whether it is absent, expired or mismatched.
+
+After npm account sign-in, inspect and correct the existing trusted publisher
+using the commands below, preserving unrelated publishers. The expected GitHub
+repository is `opencore-x/lucidity`, workflow `npm-package.yml`, with direct
+publishing allowed and no environment. The failed publish job is `136561065844`;
+it can be retried against the retained tested archive while main and the artifact
+are unchanged. If the artifact expires or the source changes, use a fresh guarded
+release run. Do not rebuild or publish a different archive as though it passed
+these installation checks.
+
+The tested archive is `opencorelabs-lucidity-0.9.6.tgz`, 5,637,479 bytes, from clean
+source tree `9a1b5c72ec2d3d9f87d0f4ed9ee1f9ac2aec9e0c`. Its verified integrity is
+`sha512-ifBUPMjrq0oLmZadydB0JnnrN8JJvqIAaiKtTmq50eP4ZOPG9Ci5CbdCgHxpuifmiyakGCI/iO/teD02SugwEQ==`.
+
+The Mac runner is online. A redundant 706 MB remote pnpm cache restore caused a
+15-minute desktop-job timeout; [PR #629](https://github.com/opencore-x/lucidity/pull/629)
+uses its persistent local store instead. [Mac and Windows desktop acceptance](https://github.com/opencore-x/lucidity/actions/runs/44804949270)
+passed on that dev change; the Mac job took 1m34s, including all 282 tests,
+packaging, isolated renderer/IPC checks and OS encryption. Task #549 remains open
+with timings and the unchanged Windows/Android retries recorded.
+
 ## Playwright live test completed
 
 Himanshu (`hy897433@gmail.com`) was added to the selected `neucleosoft` internal-testing list on 23 October. The list was reloaded and verified, and the invitation email was verified in Gmail Sent. That used the existing signed-in Chrome session, not the new Playwright CLI. Do not resend the invitation. The verified opt-in URL was <https://play.google.com/apps/internaltest/4701680750401863998>.
