@@ -162,6 +162,7 @@ export type SaveResult =
   | { ok: true; file: FileContent }
   | { ok: false; disk: FileContent | null };
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  prepareImages: { input: { workspaceId: string; images: HarnessImage[] }; output: void };
   providerMcpStatus: { input: { workspaceId: string; refresh?: boolean }; output: import('@lucidity/shared').AgentMcpServer[] };
   notificationHealth: { input: void; output: { available: boolean; issue?: 'daemon_updating' } };
   conversationOverview: { input: { workspaceId: string; retry?: boolean }; output: ConversationOverviewState };

@@ -9,6 +9,7 @@ import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDeli
 import { conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
+import { ImageUploads } from './imageUploads.js';
 import { McpInventoryCache } from './mcpInventory.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
@@ -45,6 +46,11 @@ type Repo = Extract<HarnessResponse, { kind: 'repos' }>['repos'][number];
  * executable queues belong to the paired daemon, including while this is closed. */
 export class RemoteWorkbench {
   private identity?: string;
+  private imageUploads = new ImageUploads(() => this.closed ? undefined : this.identity, async command => {
+    const response = await this.request({ id: uuidv7(), kind: 'file-upload', command });
+    if (response.kind !== 'file-upload') throw new Error('Unexpected image upload response.');
+    return response.receipt;
+  });
   private epoch = 0;
   private mcp = new McpInventoryCache(() => this.publish());
   private revision = 0;
@@ -58,6 +64,7 @@ export class RemoteWorkbench {
   private receipts = new Map<string, Receipt>();
   private stops = new Map<string, { promise: Promise<void>; finish(error?: Error): void }>();
   private deliveries = new Map<string, StoredDelivery>();
+  private savingDeliveries = new Set<string>();
   private deliveryBusy = new Set<string>();
   private deliveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private deliveriesLoaded?: string;
@@ -256,8 +263,9 @@ export class RemoteWorkbench {
         continue;
       }
       const { request } = item;
+      const previewImages = item.previewImages ?? request.images;
       const projected = conversationView(entry.workspace.id, [{ requestId: request.id, prompt: request.prompt, replyTo: request.replyTo,
-        files: request.files, images: request.images, imageOnly: request.imageOnly, fileNames: request.files?.map(file => file.name),
+        files: request.files, images: previewImages, imageOnly: request.imageOnly, fileNames: request.files?.map(file => file.name),
         frames: [], terminated: false, submittedWhileIdle: item.submittedWhileIdle ?? !request.afterRequestId }], [], entry.workspace.provider);
       const delivery = { id: request.id, retryable: !!item.error,
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
@@ -381,7 +389,7 @@ export class RemoteWorkbench {
       entry.workspace.opened = true;
       if (isShellDelivery(item)) { this.scheduleDelivery(item); continue; }
       entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, replyTo: item.request.replyTo, frames: [], terminated: false,
-        files: item.request.files, images: item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name),
+        files: item.request.files, images: item.previewImages ?? item.request.images, imageOnly: item.request.imageOnly, fileNames: item.request.files?.map(file => file.name),
         submittedWhileIdle: item.submittedWhileIdle ?? !item.request.afterRequestId, localDraft: true });
       this.runOwners.set(item.request.id, entry);
       this.scheduleDelivery(item);
@@ -420,7 +428,7 @@ export class RemoteWorkbench {
   private async deliver(item: StoredDelivery): Promise<void> {
     if (isShellDelivery(item)) return this.deliverShell(item);
     const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
-    if (item.error || !entry || this.closed || this.deliveries.get(id) !== item) return;
+    if (item.error || !entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     if (!this.ready) { this.scheduleDelivery(item); return; }
     if (!this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
@@ -428,6 +436,9 @@ export class RemoteWorkbench {
     }
     if (item.request.replyTo && !this.connection.view.presence?.runtime?.features.includes('message-replies')) {
       this.failDelivery(item, 'Update Lucidity on your computer to send this message with its tagged reference.'); return;
+    }
+    if (item.request.uploadedImages?.length && !this.connection.view.presence?.runtime?.features.includes('image-uploads')) {
+      this.failDelivery(item, 'Update Lucidity on your computer to finish sending these prepared images.'); return;
     }
     this.deliveryBusy.add(id);
     const current = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === item && this.entries.get(item.workspaceId) === entry;
@@ -1017,8 +1028,9 @@ export class RemoteWorkbench {
     const transcript = view.messages.map((m) => `${m.role}:\n${m.text}`).join('\n\n').slice(-100_000);
     const handoff = provider && provider !== from && transcript ? { from, transcript } : undefined;
     if (handoff && previous) throw new Error('Wait for the current queue to finish before switching providers.');
+    const uploadedImages = images && this.connection.view.presence?.runtime?.features.includes('image-uploads') ? this.imageUploads.ready(images) : undefined;
     const request: HarnessRequestInput = { id, kind: 'code', stream: true, repoId: entry.workspace.repoId!,
-      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images, files, imageOnly, replyTo, queue: true,
+      workerId: entry.workspace.workerId, mode: entry.workspace.mode, prompt: text, images: uploadedImages ? undefined : images, uploadedImages, files, imageOnly, replyTo, queue: true,
       expectedBranch: entry.workspace.isolated ? undefined : entry.workspace.branch || undefined,
       ...(this.connection.view.presence?.runtime?.features.includes('durable-delivery') ? { expectedConversationRevision: entry.revision ?? '0' } : {}),
       afterRequestId: recovery ? undefined : previous?.requestId, ...(provider ? { provider, handoff } : {}),
@@ -1030,9 +1042,13 @@ export class RemoteWorkbench {
     this.runOwners.set(id, entry);
     if (this.connection.view.presence?.runtime?.features.includes('durable-delivery')) {
       const delivery: Delivery = { identity: this.identity!, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
-        request: CodeRequestSchema.parse(request), submittedWhileIdle };
+        request: CodeRequestSchema.parse(request), submittedWhileIdle, ...(uploadedImages ? { previewImages: images } : {}) };
+      this.savingDeliveries.add(id); this.deliveries.set(id, delivery); this.publish();
       try { await this.deliveryStore.put(delivery); }
-      catch { entry.runs.delete(id); this.runOwners.delete(id); throw new Error('Could not save this message on your device. Your draft is kept.'); }
+      catch {
+        this.deliveries.delete(id); entry.runs.delete(id); this.runOwners.delete(id);
+        throw new Error('Could not save this message on your device. Your draft is kept.');
+      } finally { this.savingDeliveries.delete(id); }
       if (this.identity !== delivery.identity || this.entries.get(entry.workspace.id) !== entry || this.closed) throw new Error('Connection changed. Check saved delivery before sending again.');
       this.deliveries.set(id, delivery); this.publish();
       void this.deliver(delivery);
@@ -1104,6 +1120,11 @@ export class RemoteWorkbench {
       return { requestId };
     }
     if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.refreshHistory(entry, true); }
+    else if (method === 'prepareImages') {
+      if (this.ready && this.connection.view.presence?.readOnly === false && this.connection.view.presence.runtime?.features.includes('image-uploads'))
+        await this.imageUploads.prepare(CodeRequestSchema.shape.images.parse(args.images) ?? []);
+      return;
+    }
     else if (method === 'olderHistory') await this.history(entry, true);
     else if (method === 'discardDelivery') {
       const delivery = this.deliveries.get(String(args.id));

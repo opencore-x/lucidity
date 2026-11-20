@@ -793,6 +793,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         else prepared.push(await prepareComposerFile(file));
       }
       setImages(current => ({ ...current, [id]: [...(current[id] ?? []), ...prepared] }));
+      const photos = prepared.filter((item): item is ComposerImage => !isComposerDocument(item));
+      if (photos.length) void api.request('prepareImages', { workspaceId: id, images: photos }).catch(() => {
+        // Keep original bytes in the composer; Send can use the ordinary delivery path.
+      });
       if (activeWorkspace.current === id) textarea.current?.focus();
     } catch (cause) { setError(errorText(cause)); }
     finally {
@@ -1562,6 +1566,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
                         onChange={(text, nextImages, tag) => {
+                          const added = nextImages.filter((item): item is ComposerImage => !isComposerDocument(item) &&
+                            !(images[ws.id] ?? []).some(previous => previous.id === item.id));
+                          if (added.length) void api.request('prepareImages', { workspaceId: ws.id, images: added }).catch(() => {});
                           setUI(current => ({ ...current, drafts: { ...current.drafts, [ws.id]: text },
                             messageTags: { ...current.messageTags, [ws.id]: tag },
                           }));
