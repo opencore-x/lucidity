@@ -22,6 +22,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 /** Opens the sheet on its own when the rules in `shouldOfferHandle` allow it. */
 export function useHandleOffer() {
   const me = useMe();
+  const { refetch } = me;
   const loaded = me.isSuccess;
   const hasHandle = Boolean(me.data?.handle);
   const navReady = useNavPrefsStore((s) => s.hasHydrated);
@@ -30,9 +31,9 @@ export function useHandleOffer() {
     useHandlePromptStore();
 
   React.useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => { if (state === 'active') void me.refetch(); });
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') void refetch(); });
     return () => subscription.remove();
-  }, [me.refetch]);
+  }, [refetch]);
   React.useEffect(() => {
     if (hasHydrated && me.data?.id) activate(me.data.id);
   }, [hasHydrated, me.data?.id, activate]);
