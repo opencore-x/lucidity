@@ -66,6 +66,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
   let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false;
   const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(item => item.id)));
+  const runsById = new Map(runs.map(run => [run.requestId, run]));
   for (const run of [...runs].sort((a, b) => a.requestId.localeCompare(b.requestId))) {
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false;
@@ -82,9 +83,12 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const splitBefore = (seq: number) => {
       while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
         const instruction = instructions[nextInstruction++];
+        const agentHandoff = instruction.agentHandoff ?? runsById.get(instruction.id)?.agentHandoff;
         if (text || tools.length) segments.push({ id: `${run.requestId}:before:${instruction.id}`, role: 'assistant',
           text, tools, provider, at: timestamp(run.requestId), live: false, canReply: run.terminated && !!text.trim() });
-        segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated, ...userContent(instruction, run.requestId, instruction.id), at: timestamp(instruction.id) });
+        segments.push({ id: `${instruction.id}:user`, role: 'user', canReply: run.terminated,
+          ...userContent(instruction, run.requestId, instruction.id),
+          ...(agentHandoff ? { text: agentHandoff.message, agentHandoff } : {}), at: timestamp(instruction.id) });
         text = ''; tools = [];
       }
     };
