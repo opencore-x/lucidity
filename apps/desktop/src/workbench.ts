@@ -8,6 +8,7 @@ import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type Ro
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
 import { conversationView, createConversationProjector, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
+import { RecoveryRead } from './recoveryRead.js';
 import { McpInventoryCache } from './mcpInventory.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests } from './protocol.js';
 
@@ -62,6 +63,8 @@ export class RemoteWorkbench {
   private deliveriesLoaded?: string;
   private readonly deliveryStore: DeliveryStore;
   private queueControls = new Set<Conversation>();
+  private historyRecovery = new Map<Conversation, RecoveryRead>();
+  private queueRecovery = new Map<Conversation, { read: RecoveryRead; cancel(): void }>();
   private sending = new Set<Conversation>();
   private archiving = new Set<Conversation>();
   private archiveAttempts = new Map<Conversation, { confirmed: boolean; doctor?: ArchiveDoctor }>();
@@ -86,7 +89,7 @@ export class RemoteWorkbench {
     this.poll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId) return;
       const entry = this.entry(this.activeId);
-      if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.history(entry), entry);
+      if ([...entry.runs.values()].some(run => !run.terminated)) this.background(this.refreshHistory(entry), entry);
     }, 60_000);
     this.poll.unref?.();
     this.shellPoll = setInterval(() => {
@@ -95,12 +98,16 @@ export class RemoteWorkbench {
       if (!entry.loaded || entry.workspace.preparing || entry.shellLoading || this.sending.has(entry)) return;
       const running = entry.shell?.some(command => ['running', 'stopping'].includes(command.state));
       if (Date.now() - (entry.shellReadAt ?? 0) >= (running ? 450 : 5000))
-        this.background(this.readShell(entry), entry);
+        this.background(this.readShell(entry).catch(error => {
+          // The poll already retries this read; a missed reply needs no user action.
+          if (!(error instanceof RoomRequestTimeoutError) || !error.readOnly) throw error;
+        }), entry);
     }, 500);
     this.shellPoll.unref?.();
   }
   close(): void {
     this.closed = true;
+    this.clearRecovery();
     this.historyPreloadQueue = [];
     this.mcp.clear();
     for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
@@ -125,6 +132,7 @@ export class RemoteWorkbench {
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) })),
+        queueChecking: this.queueRecovery.has(entry),
         toolsAvailable: !entry.workspace.preparing && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         messageRepliesAvailable: this.connection.view.presence?.runtime?.features.includes('message-replies') ?? false,
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
@@ -157,7 +165,7 @@ export class RemoteWorkbench {
           : !entry.loaded ? 'Loading saved conversation…'
           : view.activeId && this.stops.has(view.activeId) ? 'Stopping…'
           : this.sending.has(entry) ? 'Sending…' : undefined,
-        historyLoading: !!entry.loading && !entry.loaded };
+        historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
     return { version: 1, revision: this.revision, workReady: this.ready, activeId: this.activeId, workspaces, approvals };
   }
@@ -167,6 +175,7 @@ export class RemoteWorkbench {
     const identity = view.auth === 'signed-in' && view.account && view.presence?.computer
       ? JSON.stringify([view.account.id, view.presence.computer.id]) : undefined;
     if (view.auth !== 'signed-in' || (identity && identity !== this.identity)) {
+      this.clearRecovery();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.close();
       this.archiveAttempts.clear(); this.archiving.clear();
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
@@ -197,6 +206,8 @@ export class RemoteWorkbench {
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery);
     this.publish();
     if (cameOnline) {
+      for (const read of this.historyRecovery.values()) read.resume();
+      for (const check of this.queueRecovery.values()) check.read.resume();
       for (const attempt of this.archiveAttempts.values()) attempt.doctor?.resume();
       // A pre-disconnect refresh cannot establish that the reconnected history is current.
       const previous = this.listing;
@@ -561,7 +572,7 @@ export class RemoteWorkbench {
     this.applyList(saved);
     await this.restoreDeliveries();
     try {
-      if (this.activeId) await this.history(this.entry(this.activeId));
+      if (this.activeId) await this.refreshHistory(this.entry(this.activeId));
     } finally {
       if (epoch === this.epoch && generation === this.historyGeneration && this.ready && !this.closed) {
         this.historyPreloadQueue = [...this.entries.values()].filter(entry => entry.workspace.opened);
@@ -642,6 +653,8 @@ export class RemoteWorkbench {
     for (const [id, entry] of this.entries) {
       if (archived.has(id) || (saved.scope?.repoIds.includes(entry.workspace.repoId!) && !retained.has(id))) {
         for (const runId of entry.runs.keys()) { this.connection.client?.unwatchTurn(runId); this.watches.delete(runId); this.runOwners.delete(runId); }
+        this.historyRecovery.get(entry)?.close(); this.historyRecovery.delete(entry);
+        this.queueRecovery.get(entry)?.cancel();
         this.entries.delete(id);
       }
     }
@@ -653,10 +666,86 @@ export class RemoteWorkbench {
       // another device archives the selected worktree. Load the fallback here.
       if (previous && this.activeId) {
         const fallback = this.entry(this.activeId);
-        this.background(this.history(fallback), fallback);
+        this.background(this.refreshHistory(fallback), fallback);
       }
     }
     this.publish();
+  }
+  private clearRecovery(): void {
+    for (const read of this.historyRecovery.values()) read.close();
+    this.historyRecovery.clear();
+    for (const check of this.queueRecovery.values()) check.cancel();
+  }
+  /** Navigation and refresh timeouts are recoverable reads, including a lost
+   * acknowledgement of opening a tab. Retry without repeating the open action. */
+  private async refreshHistory(entry: Conversation, open = false): Promise<void> {
+    const epoch = this.epoch, generation = this.historyGeneration;
+    try {
+      await this.history(entry, false, open);
+      if (this.closed || epoch !== this.epoch || generation !== this.historyGeneration) return;
+      this.historyRecovery.get(entry)?.close(); this.historyRecovery.delete(entry);
+    } catch (error) {
+      if (this.closed || epoch !== this.epoch || generation !== this.historyGeneration || this.entries.get(entry.workspace.id) !== entry) return;
+      if (!(error instanceof RoomRequestTimeoutError)) throw error;
+      if (!this.historyRecovery.has(entry)) {
+        const read = new RecoveryRead(async () => {
+          const generation = this.historyGeneration;
+          try { await this.history(entry); }
+          catch (error) {
+            if (error instanceof RoomRequestTimeoutError) throw error;
+            if (this.ready && epoch === this.epoch && generation === this.historyGeneration && this.entries.get(entry.workspace.id) === entry) {
+              this.historyRecovery.delete(entry); this.background(Promise.reject(error), entry); this.publish();
+              return true;
+            }
+            return false;
+          }
+          if (!this.ready || generation !== this.historyGeneration || entry.historyGeneration !== this.historyGeneration || this.entries.get(entry.workspace.id) !== entry) return false;
+          this.historyRecovery.delete(entry); this.publish(); return true;
+        }, () => !this.closed && epoch === this.epoch && this.ready && this.entries.get(entry.workspace.id) === entry,
+        this.deliveryOptions.retryMs);
+        this.historyRecovery.set(entry, read);
+        void read.check();
+      }
+    } finally { this.publish(); }
+  }
+  private async queueControl(entry: Conversation, input: Extract<HarnessRequestInput, { kind: 'queue-control' }>): Promise<HarnessResponse> {
+    const epoch = this.epoch;
+    try { return await this.request(input); }
+    catch (error) {
+      if (!(error instanceof RoomRequestTimeoutError) || input.action === 'draft' || this.closed || epoch !== this.epoch || this.entries.get(entry.workspace.id) !== entry) throw error;
+      return new Promise((resolve, reject) => {
+        const finish = (error?: Error) => {
+          if (this.queueRecovery.get(entry) !== check) return;
+          check.read.close(); this.queueRecovery.delete(entry); this.publish();
+          if (error) reject(error); else resolve({ kind: 'control', requestId: input.id, accepted: true });
+        };
+        const confirmed = () => {
+          if (this.closed || epoch !== this.epoch || !this.ready || this.entries.get(entry.workspace.id) !== entry) return false;
+          const run = entry.runs.get(input.targetId);
+          const terminal = run?.frames.find(frame => ['done', 'error', 'cancelled'].includes(String(frame.type)));
+          const state = run?.frames.slice().reverse().find(frame => frame.type === 'queue_state');
+          const matches = input.action === 'pause' || input.action === 'resume'
+            ? state?.paused === (input.action === 'pause')
+            : terminal?.type === 'cancelled' && terminal.queueAction === input.action;
+          if (matches) { finish(); return true; }
+          if (terminal) {
+            finish(new Error('The queued message changed before this update could be confirmed. Review the conversation before trying again.'));
+            return true;
+          }
+          return false;
+        };
+        const check = { cancel: () => finish(new Error('The conversation changed before the queue update could be confirmed.')),
+          read: new RecoveryRead(async () => {
+            if (confirmed()) return true;
+            // The live event or saved queue state is enough evidence even when
+            // an optional settings read at the end of history fails.
+            try { await this.history(entry); } catch { /* Keep reconciling without replay. */ }
+            return confirmed();
+          }, () => !this.closed && epoch === this.epoch && this.ready && this.entries.get(entry.workspace.id) === entry,
+          this.deliveryOptions.retryMs) };
+        this.queueRecovery.set(entry, check); this.publish(); void check.read.check();
+      });
+    }
   }
   private async history(entry: Conversation, older = false, open = false): Promise<void> {
     if (!this.ready || this.closed) return;
@@ -753,7 +842,7 @@ export class RemoteWorkbench {
     if (this.refreshes.has(entry.workspace.id)) return;
     this.refreshes.set(entry.workspace.id, setTimeout(() => {
       this.refreshes.delete(entry.workspace.id);
-      if (this.entries.get(entry.workspace.id) === entry && this.online) this.background(this.history(entry), entry);
+      if (this.entries.get(entry.workspace.id) === entry && this.online) this.background(this.refreshHistory(entry), entry);
     }, 100));
   }
   private receive(event: RoomClientEvent): void {
@@ -1009,7 +1098,7 @@ export class RemoteWorkbench {
       const requestId = await this.send(entry, args.text.trim());
       return { requestId };
     }
-    if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.history(entry, false, true); }
+    if (method === 'activate') { this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true; this.watchActive(); this.publish(); await this.refreshHistory(entry, true); }
     else if (method === 'olderHistory') await this.history(entry, true);
     else if (method === 'discardDelivery') {
       const delivery = this.deliveries.get(String(args.id));
@@ -1214,9 +1303,9 @@ export class RemoteWorkbench {
       if (!target) throw new Error('No received messages are waiting in the queue.');
       this.queueControls.add(entry);
       try {
-        const response = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: target.id, action: args.paused ? 'pause' : 'resume' });
+        const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId: target.id, action: args.paused ? 'pause' : 'resume' });
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
-        await this.history(entry);
+        await this.refreshHistory(entry);
       } finally { this.queueControls.delete(entry); }
     } else if (method === 'dropQueued' || method === 'steerQueued' || method === 'editQueued') {
       this.requireControl(entry);
@@ -1242,21 +1331,21 @@ export class RemoteWorkbench {
           draft = prepared.queuedDraft;
           this.requireControl(entry);
         }
-        const response = await this.request({ id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),
+        const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),
           action: method === 'steerQueued' ? 'steer' : 'cancel', ...(method === 'steerQueued' ? { activeId: view.activeId } : {}) });
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
         if (method === 'steerQueued' && view.activeId) {
           const run = entry.runs.get(view.activeId);
           const prompt = entry.runs.get(String(args.promptId));
           if (run && prompt) entry.runs.set(view.activeId, mergeRun(run, { ...run, steering: [{ id: prompt.requestId, prompt: prompt.prompt,
-            images: prompt.images, imageCount: prompt.imageCount, imageOnly: prompt.imageOnly }] }));
+            agentHandoff: prompt.agentHandoff, images: prompt.images, imageCount: prompt.imageCount, imageOnly: prompt.imageOnly }] }));
         }
         if (draft) {
           // An accepted withdrawal must return its draft even if history is unavailable.
           this.scheduleHistory(entry);
           return { snapshot: this.snapshot, ...draft };
         }
-        await this.history(entry);
+        await this.refreshHistory(entry);
       } finally { this.queueControls.delete(entry); }
     } else {
       if (method === 'createFolder' && !this.connection.view.presence?.runtime?.features.includes('workspace-folders'))

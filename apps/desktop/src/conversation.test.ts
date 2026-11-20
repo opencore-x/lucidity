@@ -252,6 +252,29 @@ test('handoff attribution survives queue, execution and history reload without r
   assert.equal(human.messages[0]?.agentHandoff, undefined);
 });
 
+test('manually steered agent messages retain their identity and display text across history versions', () => {
+  const agentHandoff = { sender: 'Desktop Chat', message: 'Review the shared task sidebar.',
+    sourceConversationId: '["code","repo","worker"]',
+    owner: { id: '01900000-0000-7000-8000-000000000003', name: 'Fixture owner', handle: 'fixture', avatarUrl: 'https://example.com/avatar.png' } };
+  const queued = { requestId: second, prompt: 'Canonical execution instructions', agentHandoff, terminated: true,
+    frames: [{ seq: 1, type: 'cancelled', queueAction: 'steer' }] };
+  const active = run([{ seq: 1, type: 'delta', text: 'Before' }, { seq: 2, type: 'done', text: 'After' }], true);
+  for (const savedMetadata of [false, true]) {
+    const current = { ...active, steering: [{ id: second, prompt: queued.prompt, afterSeq: 1,
+      ...(savedMetadata ? { agentHandoff } : {}) }] };
+    // New history is self-contained; older hosts still send the original queue record.
+    const view = conversationView('workspace', savedMetadata ? [current] : [current, queued]);
+    const message = view.messages.find(item => item.id === `${second}:user`)!;
+    assert.deepEqual(message.agentHandoff, agentHandoff);
+    assert.equal(message.text, agentHandoff.message);
+    assert.equal(view.messages.filter(item => item.id === message.id).length, 1);
+    assert.equal(view.messages.some(item => item.text === queued.prompt), false);
+  }
+  const human = conversationView('workspace', [{ ...active, steering: [{ id: second,
+    prompt: 'Agent message from Desktop Chat', afterSeq: 1 }] }]);
+  assert.equal(human.messages.find(item => item.id === `${second}:user`)?.agentHandoff, undefined);
+});
+
 
 test('saved message reply actions and references survive projection without treating notices or live text as replyable', () => {
   const replyTo = { version: 1 as const, conversationId: 'saved', messageId: 'old', kind: 'legacy' as const, revision: 'a'.repeat(64) };

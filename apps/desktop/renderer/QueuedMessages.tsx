@@ -62,7 +62,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     : `Send to current turn · ${steerShortcut} in the composer`;
 
   const finishingBatch = workspace.queue.some(prompt => prompt.text === BATCH_OFF);
-  const batchDisabled = !!pending || changingBatch || changingPause || finishingBatch || !workspace.canSend || !workspace.writable
+  const batchDisabled = workspace.queueChecking || !!pending || changingBatch || changingPause || finishingBatch || !workspace.canSend || !workspace.writable
     || workspace.queuePaused || !!workspace.reviewRequestId
     || (!batchMode && (workspace.hasActiveTurn ? !workspace.canSteerQueued : workspace.queue.length > 0));
   const batchHint = finishingBatch ? 'Validation and focused commits are queued after your edits.'
@@ -73,8 +73,8 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
 
   if (!workspace.queue.length) return null;
 
-  return <div className="queue" aria-busy={!!pending || changingBatch || changingPause}>
-    <div className="queue-heading">{workspace.queue.length > 0 && <span>{workspace.queuePaused ? 'Paused queue' : 'Up next'} · {workspace.queue.length}</span>}
+  return <div className="queue" aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
+    <div className="queue-heading">{workspace.queue.length > 0 && <span>{workspace.queueChecking ? <span role="status">Updating queue…</span> : workspace.queuePaused ? 'Paused queue' : 'Up next'} · {workspace.queue.length}</span>}
       <div className="queue-header-controls">
         <span className="queue-batch-control"
           onMouseEnter={event => showTooltip(event.currentTarget)} onMouseLeave={() => setTooltip(undefined)}
@@ -91,7 +91,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         <IconButton label={workspace.queueManuallyPaused ? 'Resume queue' : 'Pause queue'}
           title={!workspace.canPauseQueue ? 'Connect to an updated computer to pause the queue.'
             : workspace.queueManuallyPaused ? 'Resume automatic sending of queued messages.' : 'Pause queued messages. The current turn will finish.'}
-          disabled={!workspace.canPauseQueue || !!pending || changingBatch || changingPause || workspace.queue.every(prompt => prompt.pending)}
+          disabled={workspace.queueChecking || !workspace.canPauseQueue || !!pending || changingBatch || changingPause || workspace.queue.every(prompt => prompt.pending)}
           onClick={() => {
             if (busy.current) return;
             busy.current = true; setChangingPause(true);
@@ -115,14 +115,14 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
           <IconButton label="Edit queued message"
             title={prompt.agentHandoff?.kind === 'team-request' ? 'This exact prompt was approved. Cancel it to request a change.' : prompt.replyTo ? 'Cancel this message and tag the original again to keep its reference.' : editBlocked ? 'Send or clear your draft before editing a queued message.'
               : !workspace.canEditQueued ? 'Connect to an updated paired computer to edit queued messages.' : 'Edit queued message'}
-            disabled={prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
+            disabled={workspace.queueChecking || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canEditQueued || editBlocked}
             onClick={() => void run('editQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'editQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Pencil size={15} />}
           </IconButton>
         </span>
         <span className="queue-remove">
-          <IconButton label="Remove queued message" disabled={prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable}
+          <IconButton label="Remove queued message" disabled={workspace.queueChecking || prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable}
             onClick={() => void run('dropQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'dropQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <Trash2 size={15} />}
@@ -130,7 +130,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         </span>
         <span className="queue-send">
           <IconButton label="Send to current turn" title={prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
-            disabled={prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
+            disabled={workspace.queueChecking || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <ArrowUp size={15} />}

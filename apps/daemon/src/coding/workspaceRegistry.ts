@@ -23,6 +23,18 @@ function imageMetadata(input?: { images?: HarnessImage[]; imageOnly?: boolean })
     ...(input.imageOnly !== undefined ? { imageOnly: input.imageOnly } : {}) } : {};
 }
 
+function agentMetadata(request: ReturnType<RuntimeStore['command']>) {
+  return {
+    ...(request?.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
+      ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message,
+        ...(request.agentMessage.dispatch?.source.conversationId ? { sourceConversationId: request.agentMessage.dispatch.source.conversationId } : {}),
+        ...(request.agentMessage.dispatch?.owner ? { owner: request.agentMessage.dispatch.owner } : {}) } } : {}),
+    ...(request?.kind === 'code' && request.teamRequest ? { agentHandoff: { kind: 'team-request' as const,
+      sender: request.teamRequest.sender.name, message: request.teamRequest.prompt, owner: request.teamRequest.sender,
+      approvedBy: request.teamRequest.recipient } } : {}),
+  };
+}
+
 /** "Worktree 3": the next number this repository has not used. */
 export function nextWorkerTitle(titles: string[]): string {
   const used = titles.map((title) => (title.startsWith('Worktree ') ? Number(title.slice(9)) : 0));
@@ -904,13 +916,7 @@ export class WorkspaceRegistry {
 
   private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
-      ...(request.kind === 'code' && request.senderKind === 'agent' && request.agentMessage
-        ? { agentHandoff: { sender: request.agentMessage.dispatch?.source.title || 'Another agent', message: request.agentMessage.message,
-          ...(request.agentMessage.dispatch?.source.conversationId ? { sourceConversationId: request.agentMessage.dispatch.source.conversationId } : {}),
-          ...(request.agentMessage.dispatch?.owner ? { owner: request.agentMessage.dispatch.owner } : {}) } } : {}),
-      ...(request.kind === 'code' && request.teamRequest ? { agentHandoff: { kind: 'team-request' as const,
-        sender: request.teamRequest.sender.name, message: request.teamRequest.prompt, owner: request.teamRequest.sender,
-        approvedBy: request.teamRequest.recipient } } : {}),
+      ...agentMetadata(request),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
       ...imageMetadata(request.kind === 'code' ? request : undefined),
       ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
@@ -921,7 +927,7 @@ export class WorkspaceRegistry {
         ...Object.entries(this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', request.id) ?? {})
           .map(([id, instruction]) => {
             const queued = this.store.command(id);
-            return { id, ...instruction, ...imageMetadata(queued?.kind === 'code' ? queued : undefined) };
+            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? queued : undefined) };
           })],
       ...(this.store.get<RunReview>('run-reviews', request.id)?.continuedAt
         ? { reviewedContinuationId: this.store.get<RunReview>('run-reviews', request.id)!.continuationId } : {}),
