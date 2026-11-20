@@ -6,7 +6,7 @@ import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestS
   type WorkspaceRun, type WorkspaceSnapshot as SavedWorkspace, type WorkerWorkspace, type WorkspaceIOOperation, type WorkspaceIOCommand, type ShellCommand } from '@lucidity/shared';
 import { RoomRequestTimeoutError, type RoomClient, type RoomClientEvent, type RoomFrame } from '@lucidity/shared/room-client';
 import { MemoryDeliveryStore, type DeliveryStore, type Delivery, type StoredDelivery, type ShellDelivery, isShellDelivery } from './deliveryStore.js';
-import { conversationView, createConversationProjector, mergeRun, type ConversationRun } from './conversation.js';
+import { conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
 import { ArchiveDoctor } from './archiveDoctor.js';
 import { RecoveryRead } from './recoveryRead.js';
 import { McpInventoryCache } from './mcpInventory.js';
@@ -242,6 +242,7 @@ export class RemoteWorkbench {
     entry.project ??= createConversationProjector(entry.workspace.id);
     const view = entry.project([...entry.runs.values()].filter(run => !this.deliveries.has(run.requestId)), entry.legacy, entry.workspace.provider);
     const computer = this.connection.view.presence?.computer?.name || 'your computer';
+    const overlays: typeof view.messages = [];
     for (const item of pending) {
       if (isShellDelivery(item)) {
         const progress = this.connection.doctorProgress?.(item.request.id);
@@ -250,7 +251,7 @@ export class RemoteWorkbench {
           progress?.phase === 'needs_action' ? this.doctorProblem(progress.problem) :
           this.connection.view.presence?.readOnly !== false ? 'Use on this device to run this command' :
           'Preparing your computer to run this command…');
-        view.messages.push({ id: `pending-shell:${item.request.id}`, role: 'notice', text: `!${item.request.command}`, at: item.createdAt,
+        overlays.push({ id: `pending-shell:${item.request.id}`, role: 'notice', text: `!${item.request.command}`, at: item.createdAt,
           delivery: { id: item.request.id, retryable: !!item.error, label } });
         continue;
       }
@@ -261,13 +262,13 @@ export class RemoteWorkbench {
       const delivery = { id: request.id, retryable: !!item.error,
         label: item.error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
           : this.connection.view.presence?.readOnly !== false ? 'Use on this device to finish sending' : `Sending to ${computer}…`) };
-      view.messages.push(...projected.messages.map(message => ({ ...message, delivery })));
+      overlays.push(...projected.messages.map(message => ({ ...message, delivery })));
       view.queue.push(...projected.queue.map(prompt => ({ ...prompt, delivery })));
     }
-    if (pending.length) view.messages.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-    if (entry.shell?.length) view.messages = [...view.messages, ...entry.shell.map(shell => ({
+    if (entry.shell?.length) overlays.push(...entry.shell.map(shell => ({
       id: `shell:${shell.id}`, role: 'notice' as const, text: '', at: shell.startedAt, shell,
-    }))].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    })));
+    if (overlays.length) view.messages = insertConversationOverlays(view.messages, overlays);
     return view;
   }
   private get shellAvailable() { return this.connection.view.presence?.runtime?.features.includes('shell-commands') ?? false; }

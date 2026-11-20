@@ -10,6 +10,20 @@ export interface ConversationRun extends WorkspaceRun {
   submittedWhileIdle?: boolean;
 }
 
+/** Insert local delivery and shell entries without reordering provider output.
+ * A reply's segments share the original turn timestamp; their sequence, including
+ * accepted instructions between segments, is more precise than that timestamp. */
+export function insertConversationOverlays(messages: Message[], overlays: Message[]): Message[] {
+  const result: Message[] = [];
+  const ordered = [...overlays].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  let next = 0;
+  for (const message of messages) {
+    while (next < ordered.length && (ordered[next].at ?? 0) < (message.at ?? 0)) result.push(ordered[next++]);
+    result.push(message);
+  }
+  return result.concat(ordered.slice(next));
+}
+
 /** Runs are replaced by mergeRun when history or live frames change. Reuse the
  * projection of unchanged histories instead of replaying every background turn
  * on every snapshot. The caller may append local delivery/shell messages. */
