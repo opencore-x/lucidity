@@ -675,6 +675,13 @@ All tasks or create in Inbox. Keep rows mounted while access refreshes so an
 existing task opener can receive focus. The native profile-context fixture
 checks read-only projects, lost access, retries and retained task/comment drafts.
 
+When replacing a modal with a sidebar, update acceptance waits to observe that
+sidebar closing. Waiting for the removed modal passes immediately and lets the
+next click race an unfinished navigation; it does not verify the new surface.
+Use browser wheel input for scroll anchoring checks so the component receives the
+scroll event before checking its position, rather than assigning `scrollTop`
+while background layout effects can still treat the thread as pinned.
+
 ## Measure message spacing after delivery changes
 
 The 20 November desktop check found 13 px above a sent one-line prompt and 22 px

@@ -280,7 +280,8 @@ try {
   assert.equal(chat.history.filter(row => row.content === chat.privateText).length, 1);
   assert.equal(await evaluate(`document.querySelectorAll('.chat-bubble').length > 0 && document.querySelector('.chat-history').textContent.includes(${JSON.stringify(chat.privateText)})`), true);
   await screenshot('chat-shared-reply');
-  await evaluate(`document.querySelector('.chat-history').scrollTop = 0`);
+  const historyPoint = await evaluate(`(() => { const r = document.querySelector('.chat-history').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...historyPoint, deltaX: 0, deltaY: -100000 });
   await until(() => evaluate(`document.querySelector('.chat-history').scrollTop === 0 && !document.querySelector('.chat-history-more').disabled`));
   const historyAnchor = await evaluate(`(() => { const first = document.querySelector('.chat-message'); return { id: first.dataset.messageId, top: first.getBoundingClientRect().top, count: document.querySelectorAll('.chat-message').length }; })()`);
   await button('Load earlier messages'); await until(() => evaluate(`document.querySelectorAll('.chat-message').length > ${historyAnchor.count}`));
@@ -309,7 +310,7 @@ try {
   // The peer accepts outside this client; the next profile refresh reads the live relationship.
   chat.connections.find(row => row.user.id === chat.bob.id).status = 'accepted';
   await click('[aria-label="Close profile"]'); await button('Profile'); await button('Message');
-  await until(() => evaluate(`!document.querySelector('dialog[open]')`));
+  await until(() => evaluate(`!document.querySelector('.chat-profile-panel')`));
   await click('[aria-label="New chat"]'); await button('Accept'); await until(() => chat.connections.find(row => row.user.id === chat.dana.id).status === 'accepted');
   await text('#chat-find-handle', '@sam'); await button('Find'); await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('Shared projects')`));
   await click('[aria-label="Close profile"]');
