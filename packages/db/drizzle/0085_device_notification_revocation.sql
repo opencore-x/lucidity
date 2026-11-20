@@ -1,0 +1,1 @@
+ALTER TABLE "reminder_devices" ADD COLUMN "session_principal" varchar(64);

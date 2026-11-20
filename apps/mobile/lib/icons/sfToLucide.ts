@@ -35,6 +35,8 @@ import { AppleMark } from '@/components/native/AppleMark';
 type LucideIcon = React.ComponentType<{ size?: number; color?: string }>;
 
 const MAP: Record<string, LucideIcon> = {
+  desktopcomputer: Lucide.Monitor,
+  ipad: Lucide.Tablet,
   // navigation and disclosure
   'chevron.right': Lucide.ChevronRight,
   'chevron.left': Lucide.ChevronLeft,
@@ -112,6 +114,7 @@ const MAP: Record<string, LucideIcon> = {
   'arrow.left.arrow.right': Lucide.ArrowLeftRight,
   'text.alignleft': Lucide.AlignLeft,
   'square.stack': Lucide.Layers,
+  tray: Lucide.Inbox,
   'tray.full': Lucide.Inbox,
   archivebox: Lucide.Archive,
   'chart.bar': Lucide.ChartColumn,

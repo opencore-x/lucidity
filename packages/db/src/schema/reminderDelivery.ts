@@ -7,6 +7,7 @@ import { notifications } from './notifications.js';
 import { lucidFollowups } from './lucidFollowups.js';
 
 export const reminderDevices = pgTable('reminder_devices', {
+  sessionPrincipal: varchar('session_principal', { length: 64 }),
   id: uuid('id').primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   pushToken: varchar('push_token', { length: 200 }).notNull().unique(),

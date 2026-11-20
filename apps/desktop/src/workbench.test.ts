@@ -37,6 +37,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let shellHandler: ((op: any) => unknown) | undefined;
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
+  let workspaceRevision = 0;
+  const workspaceScope = (repoIds = ['repo', 'unused']) => ({ repoIds, revision: workspaceRevision });
   let archiveError: string | undefined;
   let inspectError: string | undefined;
   let deliveryCheck: ((finish: (state?: 'accepted' | 'missing' | 'unavailable', revision?: string, error?: string) => void) => void) | undefined;
@@ -54,12 +56,13 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let holdModelPreferences: ((release: () => void) => void) | undefined;
   let holdCreate: ((release: () => void) => void) | undefined;
   let failUnusedHistory = false;
-  let repliesAvailable = true;
+  let repliesAvailable = true, queuePauseAvailable = true;
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
+  let cancelHandler: ((targetId: string) => void) | undefined;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
-    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
+    runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
   const broadcast = (frame: RoomFrame) => { for (const socket of wss.clients) if (socket.readyState === 1) socket.send(JSON.stringify(frame)); };
   const append = (id: string, event: RoomFrame) => {
@@ -88,7 +91,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     const takeover = new URL(request.url!, 'http://fixture').searchParams.get('takeover') === '1';
     socket.send(JSON.stringify(presence(!takeover)));
     socket.on('message', (raw) => {
-      const request = JSON.parse(raw.toString()); requests.push(request);
+      const envelope = JSON.parse(raw.toString());
+      if (envelope.type === 'client_activity') return;
+      const request = envelope.type === 'client_command' ? envelope.request : envelope; requests.push(request);
       const reply = (body: RoomFrame) => { if (socket.readyState === 1) socket.send(JSON.stringify({ requestId: request.id, ...body })); };
       if (request.t === 'ka') { reply({ t: 'kb' }); return; }
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
@@ -136,22 +141,24 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           if (historyHandler) historyHandler(command, release);
           else if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
         } else if (command.action === 'create') {
+          workspaceRevision++;
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
             createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
           if (holdCreate) {
             workers.at(-1)!.state = 'creating';
-            broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers } });
+            broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
             const hold = holdCreate; holdCreate = undefined;
-            hold(() => reply({ kind: 'workspaces', snapshot: { workers } }));
-          } else reply({ kind: 'workspaces', snapshot: { workers } });
+            hold(() => reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope() } }));
+          } else reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope() } });
         } else if (command.action === 'archive') {
           if (archiveError) { reply({ type: 'error', message: archiveError }); return; }
           const worker = workers.find(worker => worker.workerId === command.workerId && worker.repoId === command.repoId)!;
           worker.state = 'archived';
-          broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 } } });
-          reply({ kind: 'workspaces', snapshot: { workers: workers.filter(worker => worker.repoId === command.repoId) } });
-        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 }, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
+          workspaceRevision++;
+          broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
+          reply({ kind: 'workspaces', snapshot: { workers: workers.filter(worker => worker.repoId === command.repoId), scope: workspaceScope([command.repoId]) } });
+        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
           const snapshot = structuredClone({ workers: [], modelPreferences: preferences.get(command.provider) ?? null });
@@ -193,7 +200,10 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'pull') for (const frame of runs.get(request.targetId)?.frames ?? []) {
         if (Number(frame.seq) > request.sinceSeq) socket.send(JSON.stringify(frame));
       }
-      if (request.kind === 'cancel') append(request.targetId, { type: 'cancelled' });
+      if (request.kind === 'cancel') {
+        if (cancelHandler) cancelHandler(request.targetId);
+        else append(request.targetId, { type: 'cancelled' });
+      }
       if (request.kind === 'permission') {
         append(request.targetId, { type: 'approval_resolved', id: request.approvalId }); reply({ kind: 'control', accepted: true });
       }
@@ -209,7 +219,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           return;
         }
         const finish = (accepted: boolean, message?: string) => {
-          if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
+          if (accepted && (request.action === 'pause' || request.action === 'resume')) {
+            for (const run of runs.values()) if (!run.terminated) {
+              const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
+              append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', paused: request.action === 'pause' });
+            }
+          } else if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
           reply({ kind: 'control', accepted, message });
         };
         if (holdQueueControl) { const hold = holdQueueControl; holdQueueControl = undefined; hold(finish); }
@@ -229,6 +244,9 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
+    onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
+    setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
     setRepliesAvailable(value: boolean) { repliesAvailable = value; broadcast(presence(false)); },
     setReplySourceAvailable(value: boolean) { replySourceAvailable = value; },
     onShell: (callback: typeof shellHandler) => { shellHandler = callback; },
@@ -246,7 +264,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     setArchiveError: (message?: string) => { archiveError = message; },
     archiveRemotely: (workerId: string) => {
       workers.find(worker => worker.workerId === workerId)!.state = 'archived';
-      broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 } } });
+      workspaceRevision++;
+      broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
     },
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
@@ -415,6 +434,98 @@ test('initial history loads visibly but refreshing saved history keeps the compo
   } finally { await f.close(); }
 });
 
+test('loaded conversations stay sendable while reconnect history is slow or fails', async () => {
+  for (const interruption of ['daemon', 'compatibility', 'socket'] as const) {
+    const f = await fixture(true);
+    try {
+      const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+      f.automaticControl(); await until(() => !!d.current().canSend);
+      await d.workbench.refresh();
+      let release: ((error?: string) => void) | undefined;
+      f.onHistory((_command, finish) => { release = finish; });
+      if (interruption === 'daemon') f.daemonOffline();
+      else if (interruption === 'compatibility') d.setWorkReady(false);
+      else d.client.close();
+      await until(() => !d.workbench.snapshot.workReady);
+      assert.equal(d.current().canSend, false, 'offline clients still cannot send');
+      assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+      if (interruption === 'daemon') f.daemonOnline();
+      else if (interruption === 'compatibility') d.setWorkReady(true);
+      else {
+        d.client.start(); await until(() => d.client.connected && !!d.client.presence);
+        f.automaticControl();
+      }
+      await until(() => !!release && d.client.presence?.readOnly === false);
+      assert.equal(d.current().historyLoading, false);
+      assert.equal(d.current().composerNotice, undefined);
+      assert.equal(d.current().canSend, true);
+      const text = `Continue after ${interruption}`;
+      await d.workbench.call('send', { workspaceId: d.current().id, text });
+      assert.equal(f.requests.filter(request => request.kind === 'code' && request.prompt === text).length, 1);
+      f.onHistory((_command, finish) => finish('History unavailable'));
+      release!('History unavailable');
+      await until(() => !(d.workbench as any).listing);
+      assert.equal(d.current().canSend, true);
+      assert.equal(d.current().composerNotice, undefined);
+      assert.equal(d.current().messages.some(message => message.text === 'Saved answer from mobile'), true);
+    } finally { await f.close(); }
+  }
+});
+
+test('loaded history reaches the renderer before optional settings finish loading', async () => {
+  const f = await fixture(true);
+  let releaseHistory: (() => void) | undefined, releaseSettings: (() => void) | undefined;
+  try {
+    f.holdHistory(finish => { releaseHistory = finish; });
+    f.holdModelPreferences(finish => { releaseSettings = finish; });
+    const d = f.desktop(); await until(() => !!releaseHistory);
+    f.automaticControl(); await until(() => d.client.presence?.readOnly === false);
+    await until(() => d.events.some(event => event.type === 'snapshot' && event.snapshot.workspaces[0]?.historyLoading));
+    assert.equal(d.current().canSend, false, 'the first saved transcript is still required');
+    releaseHistory!(); await until(() => !!releaseSettings);
+    await until(() => d.events.some(event => event.type === 'snapshot' && event.snapshot.workspaces[0]?.canSend));
+    const view = d.events.filter((event): event is Extract<HostEvent, { type: 'snapshot' }> => event.type === 'snapshot').at(-1)!.snapshot.workspaces[0]!;
+    assert.equal(view.messages.at(-1)?.text, 'Saved answer from mobile');
+    assert.equal(view.historyLoading, false);
+    assert.equal(view.composerNotice, undefined);
+  } finally { releaseHistory?.(); releaseSettings?.(); await f.close(); }
+});
+
+test('taking control while optional history settings are pending retires the old background error', async () => {
+  const f = await fixture(true);
+  let releaseSettings: (() => void) | undefined;
+  try {
+    f.holdModelPreferences(finish => { releaseSettings = finish; });
+    const d = f.desktop();
+    await until(() => !!releaseSettings && !!d.current()?.messages.length);
+    d.client.takeControl();
+    await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { releaseSettings?.(); await f.close(); }
+});
+
+test('sending during reconnect still checks the saved conversation revision', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    f.holdHistory(finish => { release = finish; });
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => !!release);
+    f.onDeliveryCheck(finish => finish('missing', 'reset-on-phone'));
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Keep this draft' });
+    await until(() => !!d.current().messages.find(message => message.text === 'Keep this draft')?.delivery?.retryable);
+    assert.equal(f.requests.some(request => request.kind === 'code'), false, 'a reset conversation must not receive a stale message');
+    const message = d.current().messages.find(message => message.text === 'Keep this draft')!;
+    assert.equal(message.text, 'Keep this draft');
+    assert.match(message.delivery!.label, /conversation changed/);
+  } finally { release?.(); await f.close(); }
+});
+
 const preloadId = (i: number) => `01900000-0000-7000-8000-${String(i).padStart(12, '0')}`;
 function preloadWorkers(f: Awaited<ReturnType<typeof fixture>>, count = 4) {
   for (let i = 0; i < count; i++) f.workers.push({ workerId: preloadId(i), repoId: 'repo',
@@ -558,6 +669,52 @@ test('reconnecting history ignores late preloads and loads focus before starting
   } finally { await f.close(); }
 });
 
+test('reconnect refreshes previously loaded tabs even when an older refresh finishes late', async () => {
+  const f = await fixture(true); preloadWorkers(f, 1);
+  const held: Array<() => void> = [];
+  try {
+    const d = f.desktop();
+    await until(() => historyRequests(f).some(command => command.workerId === preloadId(0)));
+    await until(() => (d.workbench as any).historyPreloads.size === 0 && !(d.workbench as any).listing);
+    f.onHistory((_command, release) => held.push(release));
+    const refreshing = d.workbench.refresh();
+    await until(() => held.length === 1);
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => !!d.workbench.snapshot.workReady);
+    held.shift()!(); await refreshing;
+    await until(() => held.length === 1);
+    assert.equal(historyRequests(f).filter(command => !command.workerId).length, 3, 'the old refresh cannot satisfy the new connection');
+    held.shift()!();
+    await until(() => held.length === 1);
+    assert.equal(historyRequests(f).filter(command => command.workerId === preloadId(0)).length, 2, 'loaded background tabs also catch up');
+    held.shift()!();
+    await until(() => (d.workbench as any).historyPreloads.size === 0);
+  } finally { for (const release of held) release(); await f.close(); }
+});
+
+test('a failed history read from the previous connection cannot abort reconnect catch-up', async () => {
+  const f = await fixture(true);
+  const held: Array<(error?: string) => void> = [];
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    await d.workbench.refresh();
+    const historyCount = historyRequests(f).filter(command => !command.workerId).length;
+    f.onHistory((_command, release) => held.push(release));
+    const selecting = d.workbench.call('activate', { workspaceId: d.current().id }).catch(error => error);
+    await until(() => held.length === 1);
+    const listCount = () => f.requests.filter(request => request.kind === 'workspaces' && (request.command as any).action === 'list').length;
+    const before = listCount();
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline(); await until(() => listCount() > before);
+    held.shift()!('Old connection lost'); await selecting;
+    await until(() => held.length === 1);
+    held.shift()!(); await d.workbench.refresh();
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().composerNotice, undefined);
+    assert.equal(historyRequests(f).filter(command => !command.workerId).length, historyCount + 2);
+  } finally { for (const release of held) release(); await f.close(); }
+});
+
 test('history preloads skip removed and preparing worktrees before starting the next read', async () => {
   const f = await fixture(true); preloadWorkers(f);
   f.workers[3]!.state = 'creating';
@@ -639,7 +796,7 @@ test('composer notices distinguish a lost connection from another device owning 
     assert.equal(d.current().canSend, false);
     assert.equal(d.current().composerNotice, 'Checking computer compatibility…');
     d.setWorkReady(true);
-    assert.equal(d.current().canSend, false, 'reconnecting must refresh saved history before sending');
+    assert.equal(d.current().canSend, true, 'loaded conversations can send while saved history refreshes');
     await until(() => !!d.current().canSend);
     f.daemonOffline();
     await until(() => !d.current().canSend);
@@ -681,6 +838,20 @@ test('navigation separates saved work from the repository catalog, including old
   }
 });
 
+test('an automatic desktop creates on the first click while another device has attention', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => d.client.presence?.automaticControl === 1);
+    assert.equal(d.current().canSend, true);
+    assert.equal(d.current().composerNotice, undefined);
+    await d.workbench.call('newTask', { workspaceId: d.current().id });
+    assert.equal(f.requests.filter(r => r.kind === 'workspaces' && (r.command as any).action === 'create').length, 1);
+    assert.equal(d.client.connected, true);
+    assert.equal(f.requests.some(r => r.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
 test('new worktrees use the paired computer sequence and preserve Main without running a prompt', async () => {
   const f = await fixture(true);
   try {
@@ -712,6 +883,32 @@ test('new worktrees use the paired computer sequence and preserve Main without r
   } finally { await f.close(); }
 });
 
+test('a list captured before creation cannot remove the newly selected worktree', async () => {
+  const f = await fixture(true);
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    const request = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      const saved = await request(input);
+      if (input.kind === 'workspaces' && input.command.action === 'list')
+        await new Promise<void>(resolve => { release = resolve; });
+      return saved;
+    };
+    const refreshing = d.workbench.refresh();
+    await until(() => !!release);
+    const created = await d.workbench.call('newTask', { workspaceId: d.current().id }) as Snapshot;
+    const worker = created.workspaces.find(item => item.id === created.activeId)!;
+    assert.equal(worker.isolated, true);
+    release!(); await refreshing;
+    assert.equal(d.workbench.snapshot.activeId, worker.id);
+    assert.ok(d.workbench.snapshot.workspaces.some(item => item.id === worker.id));
+  } finally { release?.(); await f.close(); }
+});
+
 test('repository-scoped snapshots retain other repositories and their selected worktrees', async () => {
   const f = await fixture(true);
   try {
@@ -725,16 +922,16 @@ test('repository-scoped snapshots retain other repositories and their selected w
     await d.workbench.call('activate', { workspaceId: retained });
     const otherWorkers = f.workers.filter(w => w.repoId === 'unused');
     f.workspaceUpdate({ workers: otherWorkers.map(w => ({ ...w, title: 'Renamed elsewhere' })),
-      scope: { repoIds: ['unused'], revision: 1 } });
+      scope: { repoIds: ['unused'], revision: 3 } });
     await until(() => d.workbench.snapshot.workspaces.some(w => w.name === 'Renamed elsewhere'));
     assert.equal(d.workbench.snapshot.activeId, retained);
     assert.ok(d.workbench.snapshot.workspaces.some(w => w.id === retained));
     // An authoritative empty list removes only worktrees in its own repository.
-    f.workspaceUpdate({ workers: [], scope: { repoIds: ['unused'], revision: 2 } });
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['unused'], revision: 4 } });
     await until(() => !d.workbench.snapshot.workspaces.some(w => w.repoId === 'unused' && w.isolated));
     assert.ok(d.workbench.snapshot.workspaces.some(w => w.id === retained));
     assert.equal(d.workbench.snapshot.activeId, retained);
-    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo', 'unused'], revision: 3 } });
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo', 'unused'], revision: 5 } });
     await until(() => !d.workbench.snapshot.workspaces.some(w => w.isolated));
     assert.equal(d.workbench.snapshot.activeId, main.id);
   } finally { await f.close(); }
@@ -1106,7 +1303,7 @@ test('sends wait for reconnect, then automatically inspect an interrupted run', 
     f.holdHistory(value => { release = value; });
     d.setWorkReady(true);
     await until(() => !!release);
-    await assert.rejects(d.workbench.call('send', input), /reconnect/);
+    assert.equal(d.current().canSend, true, 'the reconnected chat stays usable during catch-up');
     release!(); await until(() => !!d.current().canSend);
     const interrupted = uuidv7();
     f.accept({ id: interrupted, prompt: 'Interrupted elsewhere' });
@@ -1463,7 +1660,7 @@ for (const confirmation of ['push', 'read', 'later'] as const) test(`Doctor reco
     await until(() => !d.workbench.snapshot.workspaces.some(item => item.id === worker.id));
     assert.equal(archives, 1);
     assert.equal(reads, confirmation === 'push' ? 0 : 1);
-    assert.equal(d.events.filter(event => event.type === 'hostError').length, 0);
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
   } finally { await f.close(); }
 });
 
@@ -2188,5 +2385,108 @@ test('replies persist their source through sending and history and reject unsupp
     f.append(String(sent.id), { type: 'done', text: 'Explained' });
     await d.workbench.refresh();
     assert.deepEqual(d.current().messages.find(message => message.text === input.text)?.replyTo, result.source);
+  } finally { await f.close(); }
+});
+
+
+test('Stop gives immediate feedback, retries lost delivery and shares repeated clicks until confirmation', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    let attempts = 0;
+    f.onCancel(id => { if (++attempts === 2) f.append(id, { type: 'cancelled' }); });
+    const stop = d.workbench.call('stop', { workspaceId: d.current().id });
+    assert.equal(d.current().stopping, true);
+    assert.equal(d.current().composerNotice, 'Stopping…');
+    assert.equal(d.current().hasActiveTurn, true, 'must not claim stopped before confirmation');
+    const again = d.workbench.call('stop', { workspaceId: d.current().id });
+    await Promise.all([stop, again]);
+    assert.equal(attempts, 2, 'one initial send and one automatic retry');
+    const cancels = f.requests.filter(r => r.kind === 'cancel');
+    assert.equal(cancels[0]!.id, cancels[1]!.id);
+    assert.equal(cancels[0]!.targetId, cancels[1]!.targetId);
+    assert.equal(d.current().stopping, false);
+    assert.equal(d.current().hasActiveTurn, false);
+  } finally { await f.close(); }
+});
+
+for (const outcome of ['done', 'offline', 'computer'] as const) test(`pending Stop settles on ${outcome} without claiming a different result`, async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Work' });
+    f.onCancel(() => {});
+    const stop = d.workbench.call('stop', { workspaceId: d.current().id });
+    const settled = outcome === 'done' ? stop : assert.rejects(stop, /confirmed|changed/);
+    await until(() => f.requests.some(r => r.kind === 'cancel'));
+    const target = String(f.requests.find(r => r.kind === 'cancel')!.targetId);
+    if (outcome === 'done') f.append(target, { type: 'done', text: 'Finished before Stop' });
+    else if (outcome === 'offline') f.daemonOffline();
+    else f.switchComputer();
+    await settled;
+    assert.equal(d.current()?.stopping ?? false, false);
+    if (outcome === 'done') assert.equal(d.current().messages.at(-1)?.text, 'Finished before Stop');
+  } finally { await f.close(); }
+});
+
+test('queue pause is acknowledged, survives history reload and rejects conflicting actions', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Next work' });
+    await until(() => d.current().queue.length === 1);
+    const queuedId = d.current().queue[0].id;
+    assert.equal(d.current().queueManuallyPaused, false);
+    let finish!: (accepted: boolean, message?: string) => void;
+    f.holdQueueControl(release => { finish = release; });
+    const pausing = d.workbench.call('setQueuePaused', { workspaceId, paused: true });
+    await until(() => !!finish);
+    assert.equal(d.current().queueManuallyPaused, false);
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /action to finish/);
+    await assert.rejects(d.workbench.call('dropQueued', { workspaceId, promptId: queuedId }), /action to finish/);
+    finish(true); await pausing;
+    assert.equal(d.current().queueManuallyPaused, true);
+    assert.equal(d.current().queuePaused, true);
+    assert.equal(d.current().hasActiveTurn, true, 'pause leaves the current turn running');
+    assert.equal(d.current().queue[0].id, queuedId);
+    const observer = f.desktop(); await until(() => !!observer.current() && !observer.current().historyLoading);
+    assert.equal(observer.current().queueManuallyPaused, true, 'fresh clients get the durable state');
+    assert.equal(observer.current().canPauseQueue, false);
+    await assert.rejects(observer.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Use on this device|control/i);
+    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId: queuedId }), /Resume the queue/);
+    f.holdQueueControl(release => release(false, 'Try again'));
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: false }), /Try again/);
+    assert.equal(d.current().queueManuallyPaused, true);
+    await d.workbench.call('setQueuePaused', { workspaceId, paused: false });
+    assert.equal(d.current().queuePaused, false);
+    f.setQueuePauseAvailable(false);
+    await until(() => !d.current().canPauseQueue);
+    await assert.rejects(d.workbench.call('setQueuePaused', { workspaceId, paused: true }), /Update Lucidity/);
+  } finally { await f.close(); }
+});
+
+test('notification recovery probes work admission with a read, never retrying a user action', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const requests: string[] = []; let paused = true;
+    d.client.request = async input => {
+      requests.push(input.kind);
+      if (paused) throw Object.assign(new Error('Update underway'), { code: 'daemon_updating' });
+      return { kind: 'repos', repos: [], requestId: input.id };
+    };
+    assert.deepEqual(await d.workbench.call('notificationHealth'), { available: false, issue: 'daemon_updating' });
+    paused = false;
+    assert.deepEqual(await d.workbench.call('notificationHealth'), { available: true });
+    assert.deepEqual(requests, ['repos', 'repos']);
+    d.setWorkReady(false);
+    assert.deepEqual(await d.workbench.call('notificationHealth'), { available: false });
+    assert.equal(requests.length, 2);
   } finally { await f.close(); }
 });

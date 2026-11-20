@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { useRouter } from 'expo-router';
+import { useRepositoryRequestCount } from '@/hooks/useRepositoryRequestCount';
 import { Linking, StyleSheet, View } from 'react-native';
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 
@@ -57,6 +59,8 @@ export function SessionActionsMenu({
   onClose,
   closeLabel = 'Close',
 }: SessionActionsProps) {
+  const router = useRouter();
+  const pendingRequests = useRepositoryRequestCount();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const prNumber = pr?.number;
@@ -82,6 +86,7 @@ export function SessionActionsMenu({
     github.push({ id: 'issues', title: 'Issues', attributes: { disabled: !githubBase } });
     items.push({ id: 'github', title: 'GitHub', displayInline: true, subactions: github });
     if (onSettings) items.push({ id: 'settings', title: 'Repo settings' });
+    items.push({ id: 'requests', title: `Repository requests${pendingRequests ? ` · ${pendingRequests}` : ''}` });
 
     const trailing: MenuAction[] = [];
     if (onClear) trailing.push({ id: 'clear', title: clearLabel, attributes: { disabled: clearDisabled } });
@@ -90,11 +95,14 @@ export function SessionActionsMenu({
     items.push({ id: 'session', title: 'Session', displayInline: true, subactions: trailing });
 
     return items;
-  }, [githubBase, pr, prOpen, prNumber, onClear, onClose, onSettings, closeLabel, clearLabel, clearDisabled]);
+  }, [githubBase, pr, prOpen, prNumber, onClear, onClose, onSettings, closeLabel, clearLabel, clearDisabled, pendingRequests]);
 
   const onPressAction = React.useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
       switch (nativeEvent.event) {
+        case 'requests':
+          router.push('/repository-requests');
+          return;
         case 'repo':
           if (githubBase) void Linking.openURL(githubBase);
           return;
@@ -118,7 +126,7 @@ export function SessionActionsMenu({
           return;
       }
     },
-    [githubBase, pr, onClear, onSettings, onShare, onClose, clearDisabled]
+    [githubBase, pr, onClear, onSettings, onShare, onClose, clearDisabled, router]
   );
 
   return (
@@ -137,7 +145,7 @@ export function SessionActionsMenu({
         <SfIcon
           name="ellipsis"
           size={FAB_ICON_SIZE}
-          color={prOpen ? ATTENTION_YELLOW : ANDROID_ACCENT[scheme]}
+          color={prOpen || pendingRequests > 0 ? ATTENTION_YELLOW : ANDROID_ACCENT[scheme]}
         />
       </View>
     </MenuView>

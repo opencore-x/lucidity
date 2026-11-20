@@ -228,7 +228,7 @@ export function promptFor(messages: AskMessage[], lucidId: string): string {
 export function canSteerQueued(messages: AskMessage[], lucidId: string): boolean {
   const at = messages.findIndex((message) => message.id === lucidId && message.state === 'queued');
   const user = at > 0 ? messages[at - 1] : undefined;
-  return !messages[at]?.blockedBy && user?.role === 'user' && !!user.text.trim() && !user.images?.length;
+  return messages[at]?.agentHandoff?.kind !== 'team-request' && !messages[at]?.blockedBy && user?.role === 'user' && !!user.text.trim() && !user.images?.length;
 }
 
 /** One control at a time: editing, deleting and steering must not race each other. */

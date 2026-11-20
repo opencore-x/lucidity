@@ -318,3 +318,24 @@ test('development maintenance authenticates, rejects browser origins and is abse
   assert.equal((await send({ Origin: 'https://untrusted.invalid' })).status, 403);
   assert.equal(calls, 0); assert.equal((await send()).status, 200); assert.equal(calls, 1);
 });
+
+test('memory source binding comes from scoped transport, not model-supplied command fields', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'memory-http-'));
+  const config = { vaultPath: root, apiUrl: 'https://fixture.invalid', apiKey: 'fixture' } as DaemonConfig;
+  const calls: Array<string | undefined> = [];
+  const server = createChatServer({ config, token: 'token',
+    executor: { name: 'unused', run: async () => { throw new Error('No inference'); } },
+    recall: { search: () => ({ hits: [], coverage: [] }), read: () => ({ status: 'unavailable', message: 'No source' }),
+      memory: async (_input, turn) => { calls.push(turn); return { memories: [] }; } } });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(root, { recursive: true, force: true }); });
+  const account = createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex');
+  for (const bound of [false, true]) {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/recall`, { method: 'POST',
+      headers: { Authorization: 'Bearer token', 'X-Lucidity-Account': account,
+        ...(bound ? { 'X-Lucidity-Memory-Turn': 'trusted-turn' } : {}) },
+      body: JSON.stringify({ action: 'memory', requestId: 'guessed-turn', command: { action: 'list', requestId: 'guessed-turn' } }) });
+    assert.equal(response.status, 200);
+  }
+  assert.deepEqual(calls, [undefined, 'trusted-turn']);
+});

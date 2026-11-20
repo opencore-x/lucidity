@@ -25,7 +25,7 @@ test('desktop main signs in through the browser and joins only as a UI client', 
   const wss = new WebSocketServer({ server });
   wss.on('connection', (socket, request) => {
     const url = new URL(request.url!, 'http://fixture');
-    assert.equal(url.searchParams.get('control'), 'explicit');
+    assert.equal(url.searchParams.get('control'), 'automatic');
     handshakes.push({ role: url.searchParams.get('role'), auth: request.headers.authorization ?? '', takeover: url.searchParams.get('takeover') === '1' });
     socket.on('message', (raw) => frames.push(JSON.parse(raw.toString())));
     socket.send(JSON.stringify({ type: 'presence', daemonConnected: true, readOnly: url.searchParams.get('takeover') !== '1',

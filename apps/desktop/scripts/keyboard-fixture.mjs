@@ -1,14 +1,16 @@
 import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { applicationMenu } from '../src/menu.ts';
+import { chatFixture } from './chat-fixture.mjs';
+import { uuidv7 } from 'uuidv7';
 
 const [root, directory] = process.argv.slice(2);
 app.setPath('userData', path.join(directory, 'profile'));
 app.setName('Lucidity keyboard check');
-const connection = { auth: 'signed-in', account: { id: 'keyboard-fixture', name: 'Fixture' }, connected: true,
+const connection = { auth: 'signed-in', account: { id: uuidv7(), name: 'Fixture' }, connected: true,
   presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture' } } };
 const workspace = { id: 'fixture-main', name: 'Fixture', path: '/fixture', repoPath: '/fixture', repoId: 'fixture/repo',
   branch: 'main', baseBranch: 'main', baseSha: '', isolated: false, provider: 'codex', permissionMode: 'auto', model: 'Fixture',
@@ -18,6 +20,7 @@ const snapshot = { version: 1, revision: 1, activeId: workspace.id, workspaces: 
 const files = new Map([['a.txt', 'alpha'], ['b.txt', 'bravo'], ['changes', 'a file named changes']]);
 const calls = [], dispatched = [];
 let window, closed = false, server;
+const chat = chatFixture(connection.account.id, event => window?.webContents.send('code:event', event));
 const evaluate = expression => window.webContents.executeJavaScript(expression, true);
 const until = async (expression, description = expression) => {
   for (let n = 0; n < 200; n++) { if (await evaluate(expression)) return; await new Promise(resolve => setTimeout(resolve, 25)); }
@@ -36,7 +39,11 @@ async function run() {
     await app.whenReady();
     ipcMain.handle('code:request', (_event, method, input) => {
       calls.push({ method, input });
+      if (method.startsWith('chat')) return chat.service.call(method, input);
       switch (method) {
+        case 'deviceActivity': return;
+        case 'repositoryPendingCount': return { pending: 0 };
+        case 'conversationOverview': return { status: 'empty' };
         case 'windowState': return { fullscreen: false };
         case 'connection': return connection;
         case 'snapshot': return snapshot;
@@ -128,8 +135,43 @@ async function run() {
     menu('search');
     await until(`document.activeElement?.getAttribute('aria-label') === 'Search all tasks'`);
     assert.equal(await evaluate(`document.querySelectorAll('.tab-select').length`), 2, 'personal modes never close hidden Code tabs');
+    window.show(); window.focus();
+    await click('.mode-switcher button:nth-child(3)');
+    await until(`!!document.querySelector('.chat-conversation')`); await click('.chat-conversation');
+    await until(`!!document.querySelector('.chat-message')`);
+    await evaluate(`document.querySelector('.chat-composer textarea').focus()`);
+    await window.webContents.insertText('Native chat draft');
+    await key('Enter', ['shift']);
+    window.webContents.sendInputEvent({ type: 'char', keyCode: '\r', modifiers: ['shift'] });
+    await until(`document.querySelector('.chat-composer textarea').value.endsWith('\\n')`);
+    assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), 'Native chat draft\n');
+    await key('Enter');
+    await until(`document.querySelector('.chat-history').textContent.includes('Native chat draft') && !document.querySelector('.chat-outgoing')`);
+    assert.equal(chat.history.filter(row => row.content === 'Native chat draft').length, 1);
+    await window.webContents.insertText('Retained native draft');
+    menu('search'); await until(`document.activeElement?.getAttribute('aria-label') === 'Search conversations'`);
+    await click('.chat-conversation');
+    await until(`document.querySelector('.chat-composer textarea')?.value === 'Retained native draft'`);
+    const output = path.resolve(root, '../../.context/chat-check'); await mkdir(output, { recursive: true });
+    for (const [width, height, zoom, name] of [[1440, 960, 1, 'chat-native-wide'], [1000, 650, 1.3, 'chat-native-zoom']]) {
+      window.setContentSize(width, height);
+      await new Promise(resolve => setTimeout(resolve, 200));
+      window.webContents.setZoomFactor(zoom);
+      await until(`Math.abs(innerWidth - ${width / zoom}) < 2`, 'native zoom changes the CSS viewport');
+      await evaluate(`document.querySelector('.chat-history').scrollTop = document.querySelector('.chat-history').scrollHeight`);
+      const bounds = await evaluate(`(() => { const c=document.querySelector('.chat-composer').getBoundingClientRect(), b=document.querySelector('[aria-label="Send message"]').getBoundingClientRect(); return {right:c.right,bottom:c.bottom,sendBottom:b.bottom,width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth > innerWidth}; })()`);
+      assert.equal(bounds.overflow, false); assert.ok(bounds.right <= bounds.width + 1 && bounds.bottom <= bounds.height + 1 && bounds.sendBottom <= bounds.height + 1, JSON.stringify(bounds));
+      await new Promise(resolve => setTimeout(resolve, 250)); // Let the compositor present the resized, zoomed frame.
+      await writeFile(path.join(output, name + '.png'), (await window.webContents.capturePage()).toPNG());
+    }
+    window.webContents.setZoomFactor(1);
+    menu('closeTab'); await until(`!document.querySelector('.chat-thread')`);
+    assert.equal(closed, false, 'native close returns from Chat without closing the window');
+    await click('.mode-switcher button:first-child');
+    assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'chat draft');
+    assert.equal(await evaluate(`document.querySelectorAll('.tab-select').length`), 2);
     assert.equal(calls.some(call => ['confirmClose', 'stop', 'archiveWorkspace'].includes(call.method)), false);
-    console.log('PASS: native close and tab cycling; dirty-buffer reopen/save; dialog focus/close; search focus and active-mode routing.');
+    console.log('PASS: native close and tab cycling; dirty-buffer reopen/save; dialog focus/close; search focus and active-mode routing; native Chat send/newline/drafts and 100%/130% window bounds.');
   } catch (error) {
     console.error(error);
     if (window && !window.isDestroyed()) console.error(await evaluate(`({focus: document.activeElement?.outerHTML?.slice(0, 300), text: document.body.innerText.slice(-1500)})`));

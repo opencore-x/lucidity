@@ -74,6 +74,11 @@ export class MemoryStore {
           certainty: command.certainty, sources: command.sources, version: 1, state: 'active',
           provenance: command.sources.length ? 'source' : 'user', createdAt: at, updatedAt: at, history: [],
           ...(command.pinned !== undefined ? { pinned: command.pinned } : {}) };
+        if (existing && !existing.sources.length && command.sources.length) {
+          memory = { ...existing, sources: command.sources, provenance: 'source', version: existing.version + 1, updatedAt: at,
+            history: [...existing.history, { text: existing.text, certainty: existing.certainty, sources: existing.sources,
+              pinned: existing.pinned, version: existing.version, at: existing.updatedAt }] };
+        }
         if (command.reRemember) for (const t of tombstones) {
           this.store.delete('memory-tombstones', t.id);
           for (const conversation of t.conversations ?? []) {

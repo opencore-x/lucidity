@@ -2,6 +2,16 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Clear account settings when authentication changes
+
+The 20 November Chat simplification moves private replies into the requester's transcript and shares them only through an explicit action. Inline placement must not turn a private read into a shared message. Keep the response in account-scoped component memory, ignore late reads after navigation/sign-out, and retain the server's idempotent share identity when a response is lost. The browser fixture now checks delayed optimistic sends without warning text, inline private answers, lost-share retries, recipient visibility and a private read finishing after account switching. Routine computer status stays out of the conversation; failures and choices that need input remain available.
+
+The 17 November Devices settings review found that a list loaded into component state could remain visible after sign-out. Clear the list, open rename/removal dialogs and pending state when the account changes; ignore late responses from the previous account or an unmounted screen. The [desktop device check](../apps/desktop/scripts/devices-check.mjs) now signs out after loading the real settings component and verifies that its old device rows disappear. Mobile uses the existing account-keyed provider to replace the query cache and consumer tree. The browser check does not establish native mobile acceptance.
+
+## Clamp the message body separately from its identity
+
+The 17 November repository-request review found that a two-line queue clamp also clipped the avatar and sender row. Keep identity above the clamped prompt, and suppress an internal pasted-text preview when the approved message already supplies the complete text. The [request browser check](../apps/desktop/scripts/repository-requests-check.mjs) measures the two-line body below its identity and checks that approved prompts cannot be edited. Mobile layout previews must load the app fonts and clearly identify any native-control stand-ins; they do not establish native touch, keyboard or accessibility acceptance.
+
 ## Match parsed Markdown blocks to native renderers
 
 The 11 November mobile report showed an entire table missing between two visible
@@ -20,6 +30,27 @@ keeps a short cell left-aligned even when its paragraph alignment is centered.
 The 8 November desktop review caught “Workspaces” and “New task” where mobile uses “Worktrees” and “New worktree”. Follow the [mobile Code menu](../apps/mobile/lib/worktree-menu.ts): Repositories, Main, Worktrees and New worktree. Use conversation for the chat and working folder for a filesystem path. Check Main and isolated worktrees separately, including settings, empty states, tooltips, dialogs and error messages. Internal protocol names do not determine product labels.
 
 ## Review the real host's unavailable states
+
+The 20 November desktop Chat failure came from a fixture adding conversation
+`createdAt` even though the API list omits it. Validation passed in fixtures but
+rejected every real conversation. Match response fixtures to the route's actual
+projection, including omitted fields and empty threads; keep message timestamps
+required. Test that wire shape through the client service, not only a richer
+schema-shaped object.
+
+The same review found POST /messages returns a saved message without the author
+join that GET /messages supplies. Validate creation acknowledgements and reads
+as separate contracts, including idempotent retry responses. Render a confirmed
+send using the signed-in profile immediately; do not report failure until polling
+repairs a successfully saved message. Browser fixtures must exercise this wire
+shape as well as lost-response retries.
+
+For matching Code and Chat composers, share the surface and spacing component,
+but keep editor-specific hooks separate: Code's contenteditable and Chat's plain
+textarea have different draft/keyboard behavior. Check both modes after sharing
+styles. Put optional hints below the composer in reserved space, show one briefly
+while idle, and keep private AI reply status, privacy context and its action
+together instead of repeating the same status across several lines.
 
 The 8 November [Conductor comparison](design-references/conductor.md) found that Lucidity's paired computer could load conversations but did not advertise the new editor/Git/terminal capability. Files stayed blank and Changes claimed the tree was clean; only Terminal explained that the computer needed an update. The earlier fixture supplied every capability and missed this state. Treat unknown Git status separately from a clean result, show the missing capability beside its tools, and test a connected older host alongside a fully capable fixture. The subsequent desktop simplification fixes the display and clears stale file state when capabilities change. Its fixture checks the unavailable state and recovery; that does not replace or authorize updating the paired daemon.
 
@@ -89,6 +120,8 @@ as evidence of a new disconnect.
 ## Make the next decision easy to find
 
 I initially put the original prompt, response, tool evidence and workspace details ahead of the instruction field. A long interrupted run pushed the useful action far down the screen. The corrected review opens with what happened and what needs checking, groups supporting evidence into expandable rows, then offers one new instruction. Keep blocking errors and the reason an action needs care visible outside collapsed details. Put a failed save beside the field or action that failed; leave connection and loading errors with the screen's availability state.
+
+The 19 November repository-request review found a successful inbox poll clearing a failed approval message. Keep read and mutation errors separate: background refresh must preserve the failed action, draft and selected worktree until retry or deliberate navigation. Check failure, refresh and retry in sequence, including that retry keeps the same prompt and submission ID. Desktop browser checks cover that sequence; phone/tablet browser previews do not establish native acceptance.
 
 I also placed saved workflow steps above the overall result on iOS and rendered internal status strings directly. Show the outcome and summary first, then explain the steps. Labels such as “Completed” and “Needs checking” communicate more than a raw enum. Use a symbol and text alongside status color, and keep attempts and possible additional usage secondary. An uncertain action must stay visibly uncertain after a continuation is accepted. See [the review screen](../apps/mobile/components/code/run-review-screen.tsx) and [workflow status labels](../apps/mobile/components/automations/workflowProgressShared.ts).
 
@@ -545,3 +578,65 @@ The 12 November turn-timer review found both chat clients starting their clocks 
 ## Bound desktop capture checks and render a Windows window
 
 On 13 November, the packaged Windows app answered renderer and IPC checks while its hidden test window left `Page.captureScreenshot` pending indefinitely. A visible isolated test window captured successfully through both SSH and an interactive scheduled task. Show the Windows smoke window, bound DevTools connection/command waits and local HTTP requests, and retain logs on failure. A responsive DOM does not prove screenshot capture completed; keep both assertions. These functional captures do not establish interactive frame pacing.
+
+## Keep social chat history and unread state tied to visibility
+
+The 19 November desktop Chat review caught history loading that doubled the browser's scroll adjustment and jumped toward the latest messages. Preserve both scroll height and scroll position before loading an older page, then restore their delta after rendering and disable automatic scroll anchoring for that container. A hidden, unfocused or scrolled-up thread must not clear incoming unread counts. The production-renderer [chat acceptance check](../apps/desktop/scripts/chat-check.mjs) verifies those states alongside account switching, private replies and the retained Code/Tasks drafts. Check the real toolbar and composer at narrow widths and enlarged app zoom; a correct split view alone does not prove the entire window fits. Use native Electron zoom for the final check; CSS body zoom does not change viewport units the same way. The [native keyboard fixture](../apps/desktop/scripts/keyboard-fixture.mjs) checks the production preload/menu, Chat keyboard input and composer bounds at 100% and 130%.
+
+## Resolve the condition, not just the connection
+
+The 19 November desktop notification review found a computer update represented
+once per worktree and an Activity read failure that stopped polling. Use stable
+issue identity and computer/worktree scope, preserve dismissal through repeated
+failures, and require a successful relevant read before clearing a condition.
+Reconnection is not evidence that a rejected user action succeeded. Exercise a
+failed Activity read alongside an older summary warning: the actionable read
+notice must remain reachable without creating another independent portal stack.
+The sidebar browser fixture covers these states; it does not establish installed
+Electron or physical-device acceptance.
+
+A recovery probe can cover several computer conditions. A later failure of any
+covered kind must invalidate all their pending recovery timestamps, including
+notices hidden during a brief interruption. Test an update followed by an
+offline failure while presence stays online, and the reverse order. Neither
+the notices nor their diagnostics should record recovery until a fresh probe
+survives the full settling window.
+
+Clearing a shared store does not clear snapshots already held by a mounted
+panel. Publish an explicit reset revision and invalidate both displayed and
+copyable reports when the computer changes. Check the mounted panel without
+reopening or refreshing it, including an old clipboard promise completing after
+the switch. Use a fixed clock in the regression so timestamp equality cannot
+hide a missing reset signal.
+
+## Keep persistent row controls at the edge and decisions below scrolling content
+
+The 19 November repository-request review found the yellow inbox badge floating inward because invisible hover actions still reserved space after it. Place persistent controls last in the row and keep their position stable when hover actions appear. Approval and decline belong in a separate modal footer so long prompts and short windows cannot push them out of view. The repository request browser fixture checks the resting and hovered badge position, wide/narrow/short-window footer visibility, selection, failed-action retry and opener focus restoration. Its screenshots use synthetic accounts, not live delivery.
+
+## Retain attention styling when adding row metadata
+
+The 20 November Main branch-label check caught a new label wrapper dropping the shared worktree-title class, which also carries approval, failure and interruption emphasis. Preserve the existing state hooks when changing label markup. Verify the live state matrix as well as alignment, truncation and keyboard actions; a correct resting screenshot alone misses this regression.
+
+## Keep task actions reachable without changing navigation
+
+The 20 November Tasks review found Save/Reset and completion below the fold in
+short windows at 130% zoom. Put the editor's primary actions outside its scrolling
+content, let titles and descriptions grow with their content, and keep a visible
+link to failed-action details when the user has scrolled away. When a narrow
+layout replaces the list with details, search must reveal and focus the list;
+closing details should restore the opening row. Check these paths with native
+zoom and keyboard events, not just CSS scaling. The Tasks Electron fixture covers
+wide/narrow/short windows, drafts, conflicts, permissions and account switching.
+Its optional baseline comparison checks unchanged sidebar markup, computed styles
+and bounds; rendered captures remain synthetic-account evidence.
+
+The integration review also caught sidebar navigation updating an invisible list
+while the previous task remained selected. Every sidebar destination must dismiss
+the detail panel; test a project change and Inbox at narrow native zoom, then
+reopen the original task to confirm its task and comment drafts survived.
+
+Use the same TaskDetail presentation in Tasks and Chat, including its loading,
+error and footer states. A nonmodal panel must restore focus to its opening link
+and preserve the conversation while narrow layouts hide it. The Chat task fixture
+checks incoming messages while the thread is hidden, reopening drafts, close/search
+commands and native wide/narrow/short layouts at 100% and 130% zoom.

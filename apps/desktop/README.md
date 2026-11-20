@@ -41,6 +41,14 @@ context. Up to six attachments fit in one message; each document can be up to
 can be queued and restored for editing; Ctrl/Cmd+Enter steering requires sending
 documents with normal Enter instead. Files are never executed just by attaching them.
 
+Pastes that exceed the 8,000-character inline prompt budget become UTF-8 text
+attachments, with a four-line preview, character count and Read more control.
+The complete text is retained, up to the existing 10 MB file limit. Long restored
+or typed drafts also use a text attachment when sent. This uses one of the six
+attachment slots and needs file support on the paired computer; use Enter to
+queue it rather than steering a running turn. Long user prompts and agent
+handoffs in the transcript collapse to ten visible lines with Read more.
+
 Batch mode groups queued edits. The daemon supplies the pending follow-up count
 when a turn starts, so the last queued message can validate and commit the batch.
 The toggle stays on for future batches. This count is a start-of-turn snapshot,
@@ -194,3 +202,12 @@ and Lucidity tasks #550/#557 for verified evidence and remaining acceptance.
 
 Monaco is pinned to 0.55.1 with the existing cancellation workaround. A VS Code
 extension host and full project LSP are outside this implementation.
+
+Queued generated pastes show the original text in the normal two-line preview.
+Sent generated pastes appear as their original text, folded to ten lines with
+Read more. Generic attachment prompts and generated filenames are hidden for
+these pastes; ordinary documents retain their file chips. The desktop can preview
+new sends from its local run data. Reopened history uses the paired computer's
+`pasted-text-previews` reader, fetching bounded text chunks only when needed.
+This requires the updated desktop main process, daemon and relay schema; older
+paired computers show an update notice for historical pastes.

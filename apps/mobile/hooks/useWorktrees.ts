@@ -782,13 +782,13 @@ export function useWorktrees() {
 
   const refreshWorkers = React.useCallback(async () => {
     const client = getSharedRoomClient();
-    if (!hydratedRef.current || !client?.availability('workspaces').canSend)
+    if (!hydratedRef.current || !client?.availability('workspaces', undefined, true).canSend)
       return;
     const computerId = useComputerStore.getState().presence?.computer?.id;
     try {
       for (const lane of Object.values(stateRef.current.workers)) {
         if (
-          lane.registered || lane.setupState ||
+          lane.registered || lane.setupState || !client.availability('workspaces').canSend ||
           (lane.computerId && lane.computerId !== computerId)
         )
           continue;
@@ -834,19 +834,28 @@ export function useWorktrees() {
   }, [preparing, roomStatus, refreshWorkers]);
 
   const loadWorker = React.useCallback(
-    async (workerId: string) => {
+    async (workerId: string, observedRepo?: string) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
-      if (!lane || lane.setupState === 'creating' || !client?.availability('workspaces').canSend) return;
+      const repoId = lane?.repoId ?? observedRepo;
+      if (!repoId || lane?.setupState === 'creating' || !client?.availability('workspaces', undefined, true).canSend) return;
+      const sourceComputer = useComputerStore.getState().presence?.computer?.id;
+      if (lane?.computerId && lane.computerId !== sourceComputer) return;
+      const catalogRevision = workspaceRevisions.current.get(sourceComputer ?? '');
       try {
         const complete = await loadWorkspaceHistory((command) => client.workspaces(command), {
           action: 'history',
-          repoId: lane.repoId,
+          repoId,
           workerId,
         });
+        if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
         setState((s) => {
-          const current = s.workers[workerId];
-          if (!current) return s;
+          if (sourceComputer && complete.scope && complete.scope.revision < (workspaceRevisions.current.get(sourceComputer) ?? -1)) return s;
+          const catalogChanged = catalogRevision !== workspaceRevisions.current.get(sourceComputer ?? '');
+          if (catalogChanged && !s.workers[workerId]) return s;
+          const worker = complete.workers.find(worker => worker.workerId === workerId && worker.repoId === repoId);
+          if (!worker) return s;
+          const current = s.workers[workerId] ?? { ...workspaceLane(worker), computerId: sourceComputer };
           const messages = workerHistory(complete, current.messages);
           const running = messages.findLast(
             (m) => m.role === 'lucid' && m.state === 'streaming',
@@ -859,7 +868,7 @@ export function useWorktrees() {
             workers: {
               ...s.workers,
               [workerId]: {
-                ...workspaceLane(complete.workers[0]!, current),
+                ...(catalogChanged ? current : workspaceLane(worker, current)),
                 messages,
                 sending: !!running,
                 turnId: running?.requestId,
@@ -867,7 +876,7 @@ export function useWorktrees() {
                   ? 'working'
                   : queued
                     ? 'queued'
-                    : complete.workers[0]?.state === 'setup_failed'
+                    : worker.state === 'setup_failed'
                       ? 'failed'
                       : 'review',
               },
@@ -875,6 +884,7 @@ export function useWorktrees() {
           };
         });
       } catch (error) {
+        if (client !== getSharedRoomClient() || sourceComputer !== useComputerStore.getState().presence?.computer?.id) return;
         patchWorker(workerId, { detail: (error as Error).message });
       }
     },
@@ -887,6 +897,13 @@ export function useWorktrees() {
     // Re-read the selected history when either prerequisite becomes available.
     if (hydrated && viewingWorker && viewedWorkerRegistered) void loadWorker(viewingWorker);
   }, [viewingWorker, viewedWorkerRegistered, hydrated, roomStatus, computerPresence, loadWorker]);
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    return getSharedRoomClient()?.subscribeCodeHistory((scope) => {
+      if (scope.workerId && scope.repoId) void loadWorker(scope.workerId, scope.repoId);
+    });
+  }, [hydrated, roomStatus, computerId, loadWorker]);
 
   const reset = React.useCallback(() => {
     activeFollowups.current.clear();

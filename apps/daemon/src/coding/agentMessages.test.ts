@@ -42,9 +42,11 @@ function fixture(t: TestContext) {
   let catalog = [{ id: 'opus', label: 'Opus', efforts: ['high', 'max'], isDefault: true },
     { id: 'gpt-fixture', label: 'Codex fixture', efforts: ['high', 'low'], isDefault: false }];
   let discover = async () => catalog;
+  let identity = async (): Promise<import('@lucidity/shared').ParticipantIdentity | undefined> => undefined;
   const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
   let queue: DurableTurnQueue;
   const service = new AgentMessages({ store: logs.runtime, workspaces: registry, account: () => recall.binding(),
+    identity: () => identity(),
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
     models: () => discover(),
@@ -67,6 +69,7 @@ function fixture(t: TestContext) {
   return { service, registry, logs, ids, send, calls, requests, repos, admission, start, root,
     setCatalog: (value: typeof catalog) => { catalog = value; },
     setDiscovery: (value: typeof discover) => { discover = value; },
+    setIdentity: (value: typeof identity) => { identity = value; },
     setModel: (model: string) => { settings = { ...settings, model }; },
     stop: () => queue.stop(), setAccount: (value: string) => { account = value; },
     disableInPlace: () => { allowInPlace = false; } };
@@ -109,6 +112,63 @@ test('explicit first-turn settings persist across queue restart and exact retrie
   assert.deepEqual(restarted.modelPreferences({ ...request, agentMessage: undefined }, 'codex'), initialSettings);
   assert.equal((await f.service.command(send) as any).status, 'done');
   await assert.rejects(f.service.command({ ...send, requestId: uuidv7() }), /new worktree/);
+});
+
+test('agent discovery exposes verified requester identity without private profile fields or starting work', async t => {
+  const f = fixture(t);
+  const owner = { id: uuidv7(), name: 'Alice Example', handle: 'alice', avatarUrl: 'https://fixture.invalid/avatar' };
+  f.setIdentity(async () => ({ ...owner, email: 'private@example.test' }));
+  const result = await f.service.command({ action: 'list', sourceId: f.ids[0] });
+  assert.deepEqual(result.currentOwner, { id: owner.id, name: owner.name, handle: owner.handle });
+  assert.doesNotMatch(JSON.stringify(result), /private@example|fixture.invalid\/avatar/);
+  assert.equal(f.calls.length, 0);
+  f.setIdentity(async () => ({ ...owner, name: 'Renamed', handle: null }));
+  assert.deepEqual((await f.service.command({ action: 'list', sourceId: f.ids[0] })).currentOwner,
+    { id: owner.id, name: 'Renamed', handle: null });
+});
+
+test('agent discovery tolerates missing identity and rejects an account change during lookup', async t => {
+  const f = fixture(t);
+  const command = { action: 'list', sourceId: f.ids[0] };
+  assert.equal((await f.service.command(command)).currentOwner, undefined);
+  f.setIdentity(async () => { throw Error('Offline'); });
+  assert.equal((await f.service.command(command)).currentOwner, undefined);
+  f.setIdentity(async () => {
+    f.setAccount('other');
+    return { id: uuidv7(), name: 'Other', handle: null, avatarUrl: null };
+  });
+  await assert.rejects(f.service.command(command), /unavailable|changed/);
+  assert.equal(f.calls.length, 0);
+});
+
+test('handoffs carry authenticated identity without treating an agent as its owner', async t => {
+  const f = fixture(t);
+  const owner = { id: uuidv7(), name: 'Alice', handle: 'alice', avatarUrl: null };
+  f.setIdentity(async () => ({ ...owner, email: 'private@example.test' }));
+  await f.admission.pause();
+  const sent = await f.service.command(f.send) as any;
+  assert.deepEqual(sent.dispatch.owner, owner);
+  const request = f.logs.runtime.command(f.send.requestId) as CodeRequest;
+  assert.equal(request.senderKind, 'agent');
+  assert.match(request.prompt, /"authoredBy":"agent"/);
+  assert.doesNotMatch(JSON.stringify(request), /private@example/);
+  await assert.rejects(f.service.command({ ...f.send, requestId: uuidv7(), dispatch: { owner } }));
+  f.setIdentity(async () => ({ ...owner, name: 'Renamed' }));
+  assert.deepEqual((await f.service.command(f.send) as any).dispatch.owner, owner, 'exact retry keeps its admitted identity');
+});
+
+test('unavailable identity stays unknown and account changes during lookup prevent delivery', async t => {
+  const f = fixture(t);
+  await f.admission.pause();
+  f.setIdentity(async () => { throw Error('Offline'); });
+  assert.equal((await f.service.command(f.send) as any).dispatch.owner, undefined);
+  f.setIdentity(async () => {
+    f.setAccount('other');
+    return { id: uuidv7(), name: 'Other', handle: null, avatarUrl: null };
+  });
+  const id = uuidv7();
+  await assert.rejects(f.service.command({ ...f.send, requestId: id }), /unavailable|changed/);
+  assert.equal(f.logs.runtime.command(id), undefined);
 });
 
 test('catalog reads start no work and unsupported settings never enter the queue', async t => {
@@ -192,7 +252,10 @@ test('busy target queues one attributed turn, survives restart, and returns the 
   assert.equal(f.calls.length, 0);
   const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
   assert.equal(saved.senderKind, 'agent'); assert.equal(saved.afterRequestId, busy.id);
-  assert.equal(saved.expectedBranch, 'dev'); assert.match(saved.prompt, /not a new instruction from the user/);
+  assert.equal(saved.expectedBranch, 'dev');
+  const handoff = JSON.parse(saved.prompt.split('\n').at(-1)!);
+  assert.equal(handoff.source.agentId, f.ids[0]);
+  assert.equal(handoff.target.agentId, f.ids[1]);
   assert.equal(saved.agentMessage?.message, f.send.message);
   await assert.rejects(f.service.command({ ...f.send, message: 'Different' }), /already belongs/);
   await assert.rejects(f.service.command({ action: 'read', sourceId: f.ids[2], requestId: saved.id }), /unavailable/);

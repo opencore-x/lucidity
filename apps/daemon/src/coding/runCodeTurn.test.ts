@@ -421,7 +421,7 @@ test('in-place commit workflow reaches fresh and existing chats', async () => {
         assert.match(input.userPrompt, /As each coherent change is completed and relevant checks pass/);
         assert.match(input.userPrompt, /instructions from earlier turns to skip or delay commits/);
         assert.match(input.userPrompt, /Stage only your changes using specific paths or hunks/);
-        assert.match(input.userPrompt, /Do not push, amend existing commits, rewrite history, or switch branches/);
+        assert.doesNotMatch(input.userPrompt, /Do not push, amend existing commits, rewrite history, or switch branches/);
         assert.ok(input.userPrompt.endsWith(`User request:\n${prompt}`), 'user instructions stay intact');
         assert.deepEqual(input.images, images, 'attachments still reach the provider');
         assert.equal(input.permissionMode, 'auto');

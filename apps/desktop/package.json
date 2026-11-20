@@ -16,13 +16,15 @@
     "test:composer": "node --import tsx scripts/composer-check.mjs",
     "test:announcements": "node scripts/announcement-check.mjs",
     "test:sidebar": "node --import tsx scripts/sidebar-check.mjs",
+    "test:tasks": "node scripts/tasks-check.mjs",
     "test:personal": "node --import tsx scripts/personal-check.mjs",
     "test:keyboard": "node scripts/keyboard-check.mjs",
     "package": "node scripts/package.mjs",
     "package:installer": "node scripts/installer.mjs",
     "test:installer": "node --test scripts/installer-config.test.mjs scripts/release-assets.test.mjs",
     "release:assemble": "node scripts/release-assets.mjs",
-    "test:installer-security": "node scripts/installer-security-check.mjs"
+    "test:installer-security": "node scripts/installer-security-check.mjs",
+    "test:chat": "node --import tsx scripts/chat-check.mjs"
   },
   "devDependencies": {
     "@electron/get": "5.0.0",

@@ -23,10 +23,13 @@ const commands = [];
 let overviewUpdating = true;
 let activityRecovery;
 let failActivityRead = false;
+let pauseAdmission = false;
 let finishActivityRetry;
+let holdActivityRead = false, finishHeldActivityRead;
 let finishNameRefresh;
 let rejectNameRefresh = false;
 let interceptedDrag;
+let handoffState;
 const source = { version: 1, conversationId: 'fixture-main', messageId: 'fixture-message', kind: 'prompt', revision: 'a'.repeat(64) };
 const overview = { title: 'Improve the sidebar', summary: 'You refined worktree labels and archive feedback. You are now improving the Activity panel so a compact overview leaves more room for the conversation timeline and its recent topics.', sourceVersion: 1, updatedAt: new Date().toISOString(),
   topics: [{ id: 'labels', title: 'Worktree labels', summary: 'Keep descriptive names stable.', decisions: ['Keep the label on hover.', 'Add a rename control.'], sources: [source], decisionSources: [[source], [source]],
@@ -42,12 +45,14 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
-  if (request.kind === 'repos') return { kind: 'repos', repos: repos.map(id => ({id, branch: 'main', allowInPlace: true,
+  if (pauseAdmission && request.kind === 'repos') throw Object.assign(new Error('Computer update in progress; new work is paused'), { code: 'daemon_updating' });
+  if (request.kind === 'repos') return { kind: 'repos', repos: repos.map((id, index) => ({id, branch: index === 0 ? 'dev' : 'feature/a-long-working-branch-name', allowInPlace: true,
     htmlUrl: id === repos[0] ? 'https://github.com/example-owner/lucidity' : undefined })) };
   if (request.kind === 'getConfig') return { kind: 'config', config: { repos: [], codeProvider: 'claude' } };
   if (request.kind === 'workspaces') {
     const command = request.command; commands.push(command);
     if (command.action === 'overview') {
+      if (holdActivityRead) await new Promise(resolve => { finishHeldActivityRead = resolve; });
       if (failActivityRead) throw new Error('SECRET provider raw output');
       if (command.retry) await new Promise(resolve => { finishActivityRetry = resolve; });
       if (activityRecovery) return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status: 'error', overview, recovery: activityRecovery } } };
@@ -58,6 +63,11 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
     if (command.action === 'history') return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
       { requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Keep the sidebar tidy.', terminated: true,
         frames: [{seq: 1, type: 'done', text: 'Your saved conversation stays available when you close and reopen the repository.'}] },
+      ...(handoffState && !command.workerId ? [{ requestId: '01900000-0000-7000-8000-000000000006', prompt: 'Canonical handoff', terminated: false,
+        agentHandoff: { sender: 'Seamless device switching', message: 'Alice asked me to keep working with Main.',
+          owner: { id: '01900000-0000-7000-8000-000000000010', name: 'Alice Morgan', handle: 'alice', avatarUrl: null },
+          sourceConversationId: JSON.stringify(['code', workers[0].repoId, workers[0].workerId]) },
+        frames: [{seq: 1, type: 'queue_state', state: handoffState}] }] : []),
     ] } };
     if (command.action === 'archive') {
       await new Promise(resolve => { finishArchive = resolve; });
@@ -151,6 +161,36 @@ try {
     const point = await evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}; })()`);
     await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
   };
+  const originalWorkspace = workbench.snapshot.activeId;
+  const sourceWorkspace = workbench.snapshot.workspaces.find(workspace => workspace.workerId === workers[0].workerId);
+  for (const state of ['running', 'queued']) {
+    handoffState = state;
+    await workbench.refresh();
+    const selector = `${state === 'queued' ? '.queue-message' : '.message'}.agent-handoff .agent-worktree-link`;
+    await until(() => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`));
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`), 'Seamless device switching');
+    if (state === 'running') {
+      await writeFile(path.join(output, 'handoff-worktree-link.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+      await click(selector);
+    } else {
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    }
+    await until(() => workbench.snapshot.activeId === sourceWorkspace.id).catch(async error => {
+      console.error('Handoff navigation', { state, expected: sourceWorkspace.id, actual: workbench.snapshot.activeId,
+        notice: await evaluate(`document.querySelector('.notice-stack')?.textContent`),
+        link: await evaluate(`document.querySelector(${JSON.stringify(selector)})?.outerHTML`), commands: commands.slice(-5) });
+      throw error;
+    });
+    await until(() => evaluate(`document.querySelector('.workspace-row.selected .worktree-title')?.textContent === ${JSON.stringify(sourceWorkspace.name)}`));
+    assert.equal(await evaluate(`!!document.querySelector('.messages')`), true, 'source opens its conversation');
+    await click('.repository-group:first-child .workspace-row:first-child .workspace-select');
+    await until(() => workbench.snapshot.activeId === originalWorkspace);
+  }
+  handoffState = undefined; await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('.agent-worktree-link')`));
+  console.log('PASS: handoff titles open the recorded source worktree by mouse and keyboard from history and queue, despite different current names.');
   // A device roster is metadata, never a request to transfer control to a remote device.
   connection.view.device = { id: 'desktop', name: 'Mac mini', kind: 'desktop' };
   Object.assign(connection.view.presence, { deviceId: 'desktop', controllerId: 'ipad', readOnly: true,
@@ -233,6 +273,10 @@ try {
   const row = '.repository-group:first-child .repository-row';
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await until(() => evaluate(`document.querySelectorAll('.repository-group').length === 2`));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.main-branch > span')].map(node => node.textContent)`), ['dev', 'feature/a-long-working-branch-name'], 'Main labels use each repository branch');
+  assert.ok(await evaluate(`(() => { const request = document.querySelector('.repository-requests-entry > svg').getBoundingClientRect(), heading = document.querySelector('.repository-heading > svg').getBoundingClientRect(); return Math.abs(request.left - heading.left) < 1 && request.width === heading.width; })()`), 'Requests and Repositories share the same icon column');
+  assert.ok(await evaluate(`(() => { const request=document.querySelector('.repository-requests-entry').getBoundingClientRect(), heading=document.querySelector('.repository-heading').getBoundingClientRect(); return heading.top - request.bottom >= 0 && heading.top - request.bottom <= 4; })()`), 'Requests and Repositories read as adjacent rows');
+  await writeFile(path.join(output, 'sidebar-rows.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await until(() => evaluate(`document.querySelector('.repository-avatar img')?.naturalWidth > 0`));
   assert.equal(avatarRequests[0].url, 'https://github.com/example-owner.png?size=40', 'avatar follows the actual remote owner, not the configured repository label');
   assert.equal(avatarRequests.some(request => Object.keys(request.headers).some(key => key.toLowerCase() === 'referer')), false, 'avatar requests do not disclose the app or repository URL');
@@ -321,7 +365,7 @@ try {
   await hover(row);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
   assert.equal(await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`), before);
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity']);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .repository-inbox-button, ${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity', 'Requests for lucidity']);
   await hover(action('New worktree in lucidity'));
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('${row}')).backgroundColor`), 'rgba(0, 0, 0, 0)', 'plus shares the full row hover');
   for (const [width, zoom] of [[1280, 1], [1000, 1.3]]) {
@@ -329,6 +373,9 @@ try {
     await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.workbench').style.setProperty('--sidebar-width', '180px')`);
     await hover(row);
     assert.equal(await evaluate(`(() => { const list=document.querySelector('.workspace-list'); return list.scrollWidth <= list.clientWidth; })()`), true, 'sidebar never overflows');
+    assert.ok(await evaluate(`(() => { const heading=document.querySelector('.repository-heading'); return heading.scrollWidth <= heading.clientWidth; })()`), 'Repositories controls fit the narrow sidebar');
+    assert.ok(await evaluate(`(() => { const branch=document.querySelector('.repository-group:nth-child(2) .main-branch > span'); return branch.scrollWidth > branch.clientWidth && branch.getBoundingClientRect().width > 8; })()`), 'long branches truncate without hiding Main');
+    assert.ok(await evaluate(`document.querySelector('.repository-group:nth-child(2) .workspace-select').title.includes('feature/a-long-working-branch-name')`), 'the complete branch remains available in the tooltip');
     assert.equal(await evaluate(`(() => { const row=document.querySelector('${row}').getBoundingClientRect(); return [...document.querySelectorAll('${row} button')].every(button => {const box=button.getBoundingClientRect(); return box.x>=row.x && box.right<=row.right+1 && box.width>20;}); })()`), true);
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -390,7 +437,7 @@ try {
   await click(archive);
   await until(() => !!finishArchive);
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(archive)}).disabled`), true);
-  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Main');
+  assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"] .main-worktree-label > span').textContent`), 'Main');
   assert.equal(await evaluate(`document.querySelector('.chat-aurora')?.dataset.variant ?? null`), null, 'background archive does not glow on Main');
   finishArchive(); finishArchive = undefined;
   await until(() => evaluate(`Boolean(document.querySelector('.error-toast'))`));
@@ -566,7 +613,7 @@ try {
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Couldn’t update the summary. Showing the last saved version.')`));
   assert.ok(await evaluate(`Math.abs(document.querySelector('.activity-notice .inline-notice-actions button').getBoundingClientRect().left - document.querySelector('.activity-notice .inline-notice-text').getBoundingClientRect().left) < 1`), 'retry action aligns with the message text');
-  const notify = message => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'hostError', message })}\n\n`); };
+  const notify = (message, extra = {}) => { for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'hostError', message, ...extra })}\n\n`); };
   notify('Couldn’t open the file. Try again.');
   notify('Couldn’t connect to your computer.');
   notify('Couldn’t open the file. Try again.');
@@ -610,15 +657,69 @@ try {
   await until(() => evaluate(`document.querySelector('.activity-notice .inline-notice-actions button')?.disabled === false`));
   failActivityRead = true;
   await click('.activity-notice .inline-notice-actions button');
-  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('computer connection')`));
+  await until(() => evaluate(`document.querySelector('.activity-notice')?.textContent.includes('Retrying automatically')`));
   assert.doesNotMatch(await evaluate(`document.querySelector('.notification-stack').textContent`), /SECRET/);
   assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  holdActivityRead = true;
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => finishHeldActivityRead);
+  assert.equal(await evaluate(`document.querySelector('.activity-notice button:not(.notice-dismiss)')?.disabled`), true, 'old Activity handlers cannot be used during remount');
+  holdActivityRead = false; finishHeldActivityRead(); finishHeldActivityRead = undefined;
+  await until(() => evaluate(`document.querySelector('.activity-notice button:not(.notice-dismiss)')?.disabled === false`));
   const retries = commands.filter(command => command.action === 'overview' && command.retry).length;
   failActivityRead = false; activityRecovery = undefined;
-  await click('.activity-notice .inline-notice-actions button');
-  await until(() => evaluate(`!document.querySelector('.activity-notice')`));
+  // Recovery is a read, without a second click or another generation request.
+  for (let n = 0; n < 400 && await evaluate(`Boolean(document.querySelector('.activity-notice'))`); n++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(await evaluate(`Boolean(document.querySelector('.activity-notice'))`), false);
   assert.equal(commands.filter(command => command.action === 'overview' && command.retry).length, retries);
   console.log('PASS: Bottom notification stack preserves scrolling, clears resolved summary failures, polls safely and redacts transport failures.');
+  pauseAdmission = true;
+  for (const workspace of workbench.snapshot.workspaces) notify('Computer update in progress; new work is paused', { code: 'daemon_updating', workspaceId: workspace.id });
+  await until(() => evaluate(`document.querySelectorAll('.error-toast').length === 1`));
+  notify('An unsaved file could not be written. Keep this draft open and retry the save.');
+  await until(() => evaluate(`document.querySelectorAll('.error-toast').length === 2`));
+  const firstNotice = await evaluate(`document.querySelector('.error-toast').textContent`);
+  notify('Computer update in progress; new work is paused');
+  assert.equal(await evaluate(`document.querySelector('.error-toast').textContent`), firstNotice, 'repeat does not reorder cards');
+  await call('Emulation.setDeviceMetricsOverride', { width: 1080, height: 620, deviceScaleFactor: 1, mobile: false });
+  await writeFile(path.join(output, 'notification-update.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  assert.ok(await evaluate(`(() => { const stack = document.querySelector('.notification-stack'); return stack.scrollWidth <= stack.clientWidth && [...stack.querySelectorAll('button')].every(b => b.getBoundingClientRect().width >= 20); })()`), 'narrow stack keeps text and dismissal controls inside');
+  pauseAdmission = false;
+  for (let n = 0; n < 1000 && await evaluate(`document.querySelector('.notification-stack').textContent.includes('Computer update in progress')`); n++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(await evaluate(`document.querySelectorAll('.error-toast').length`), 1, 'only the recovered condition clears');
+  assert.match(await evaluate(`document.querySelector('.error-toast').textContent`), /unsaved file/);
+  await writeFile(path.join(output, 'notification-recovered.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.error-toast .notice-dismiss');
+  console.log('PASS: computer-wide update warnings coalesce across worktrees, keep order and recover without hiding unrelated failures.');
+  for (const response of clients) response.write(`data: ${JSON.stringify({ type: 'command', command: 'settings' })}\n\n`);
+  await until(() => evaluate(`Boolean(document.querySelector('.settings-page[open]'))`));
+  await click('.settings-sidebar nav > div:last-child button');
+  await until(() => evaluate(`Boolean(document.querySelector('.notification-health textarea'))`));
+  const health = await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value)`);
+  assert.ok(health.incidents.some(item => item.type === 'computer-update' && item.occurrences > 1 && item.recoveredAt !== undefined));
+  assert.doesNotMatch(JSON.stringify(health), /SECRET|fixture-computer|fixture\/lucidity|unsaved file/);
+  assert.ok(await evaluate(`document.querySelector('.settings-main').scrollWidth <= document.querySelector('.settings-main').clientWidth`));
+  await writeFile(path.join(output, 'notification-health.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await evaluate(`window.healthPanel = document.querySelector('.notification-health textarea'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(text) { window.copiedHealthReport = text; } } })`);
+  connection.view.presence.computer.id = 'fixture-other-computer'; publishConnection();
+  await until(() => evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length === 0`));
+  assert.equal(await evaluate(`window.healthPanel === document.querySelector('.notification-health textarea')`), true, 'computer switching resets the report while the panel stays mounted');
+  await writeFile(path.join(output, 'notification-health-switched.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('.notification-health-actions button:nth-child(2)');
+  await until(() => evaluate(`Boolean(window.copiedHealthReport)`));
+  assert.equal(await evaluate(`JSON.parse(window.copiedHealthReport).incidents.length`), 0, 'copy cannot export the previous computer snapshot');
+  notify('New computer action failed');
+  await until(() => evaluate(`document.querySelector('.notification-stack').textContent.includes('New computer action failed')`));
+  await click('.notification-health-actions button:first-child');
+  assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 1);
+  await click('.notification-health-actions button:last-child');
+  assert.equal(await evaluate(`JSON.parse(document.querySelector('.notification-health textarea').value).incidents.length`), 0);
+  connection.view.presence.computer.id = 'fixture-computer'; publishConnection();
+  await click('.settings-back');
+  console.log('PASS: bounded notification health report excludes payloads, clears on request and resets displayed/copied incidents across a mounted computer switch.');
+
   connection.view.presence.readOnly = true; workbench.reconcile();
   await until(() => evaluate(`document.querySelector('[aria-label="Archive Worktree 2"]').disabled`));
   connection.view.presence.daemonConnected = false; workbench.reconcile();

@@ -6,6 +6,8 @@ import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
 import { apiKeys, users, eq } from '@lucidity/db';
 import { hashApiKey } from '../lib/apiKeyAuth.js';
+import { devicePrincipal } from '../lib/devicePrincipal.js';
+import { assertDeviceAllowed } from '../lib/accountDevices.js';
 import { unauthorizedError } from '../lib/errors.js';
 
 const router = new Hono();
@@ -13,6 +15,8 @@ const router = new Hono();
 async function getClerkUser(c: Context) {
   const auth = getAuth(c);
   if (!auth?.userId) throw unauthorizedError();
+  const principal = devicePrincipal(c);
+  if (principal) await assertDeviceAllowed(principal.principal);
 
   const [user] = await db
     .select()

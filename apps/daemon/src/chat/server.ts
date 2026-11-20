@@ -172,7 +172,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
       }
       if (!deps.recall) { res.writeHead(503); res.end(JSON.stringify({ error: 'Recall is unavailable on this computer.' })); return; }
       try {
-        const result = await recallCommand(deps.recall, JSON.parse(await readBody(req)));
+        const turn = req.headers['x-lucidity-memory-turn'];
+        const result = await recallCommand(deps.recall, JSON.parse(await readBody(req)), typeof turn === 'string' ? turn : undefined);
         if (account !== createHash('sha256').update(`${config.apiUrl}\n${config.apiKey}`).digest('hex'))
           throw new Error('The account changed during recall.');
         res.writeHead(200); res.end(JSON.stringify(result));

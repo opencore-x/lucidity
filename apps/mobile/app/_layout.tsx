@@ -159,6 +159,7 @@ function Routes() {
           <Stack.Screen name="messaging-safety" options={{ title: 'Messaging safety', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="ai-features" options={{ title: 'AI features', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="account/delete" options={{ title: 'Delete account', headerBackButtonDisplayMode: 'minimal' }} />
+          <Stack.Screen name="devices" options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Devices' }} />
           <Stack.Screen name="connect-computer" options={{ title: 'Connect a computer' }} />
           <Stack.Screen name="welcome" options={{ headerShown: false }} />
           <Stack.Screen name="lucid/[id]" options={{ title: 'Private reply', headerBackButtonDisplayMode: 'minimal' }} />

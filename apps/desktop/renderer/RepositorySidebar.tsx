@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ChevronDown, ChevronRight, FolderOpen, GitBranch, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, GitBranch, House, Inbox, LoaderCircle, Megaphone, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
+import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
 import { workspaceNeedsAttention, workspaceStatusLabel } from './workspaceStatus';
 import { RepositoryAvatar } from './RepositoryAvatar';
@@ -18,7 +19,7 @@ export function worktreeName(workspace: Workspace) {
   return workspace.name.startsWith(prefix) ? workspace.name.slice(prefix.length) : workspace.name;
 }
 
-export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onClose, onArchive }: {
+export function RepositorySidebar({ workspaces, selected, collapsed, repositoryOrder, worktreeOrder, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive }: {
   workspaces: Workspace[]; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
@@ -26,6 +27,8 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
   archiving: ReadonlySet<string>;
   onToggle: (repo: string) => void; onSelect: (workspace: Workspace) => void;
   onNew: (workspace: Workspace) => void; onBrowse: () => void; onAnnounce?: () => void;
+  onRequests?: (repoId: string) => void;
+  requestCounts?: RepositoryPendingCount;
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
 }) {
   const reorder = useSidebarReorder(onReorder);
@@ -68,7 +71,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
   const groups = groupIds.map(id => [id, groupMap.get(id)!] as const);
   const names = groups.map(([, items]) => repositoryName(items[0]));
   return <>
-    <div className="repository-heading"><span>Repositories</span><div className="spacer" />
+    <div className="repository-heading"><Folders size={16} aria-hidden="true" /><span>Repositories</span>
       {onAnnounce && <IconButton label="Announce to agents" onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
       <IconButton label="Open repository" onClick={onBrowse}><FolderOpen size={16} /></IconButton>
     </div>
@@ -77,6 +80,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
         const name = repositoryName(items[0]);
         const duplicate = names.filter(value => value === name).length > 1;
         const main = items.find(item => !item.isolated) || items[0];
+        const requestCount = requestCounts?.repositories?.find(row => row.repoId === main.repoId)?.pending ?? 0;
         const hasWorktrees = items.some(item => item.isolated && motion.get(item.id) !== 'exit');
         const pending = creatingRepository === id || items.some(item => archiving.has(item.id));
         const expanded = !collapsed[id];
@@ -100,6 +104,10 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                 {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
               </IconButton>
             </div>
+            {main.repoId && onRequests && <button className={`repository-inbox-button${requestCount > 0 ? ' has-pending' : ''}`}
+              title={`Requests for ${name}${requestCount > 0 ? ` · ${requestCount} awaiting approval` : ''}`}
+              aria-label={`Requests for ${name}${requestCount > 0 ? `, ${requestCount} awaiting approval` : ''}`}
+              onClick={() => onRequests(main.repoId!)}><Inbox size={15} />{requestCount > 0 && <span aria-hidden="true">{requestCount > 99 ? '99+' : requestCount}</span>}</button>}
           </div>
           {expanded && <div className="repository-worktrees">
             {itemIds.map(itemId => items.find(item => item.id === itemId)!).map(item =>
@@ -117,7 +125,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                 <button className="workspace-select"
                   {...reorder.props(id, item.id, itemIds, worktreeName(item))}
                   title={`${id} / ${item.shortName ?? worktreeName(item)}${item.shortName && item.shortName !== worktreeName(item) ? `\n${worktreeName(item)}` : ''}\n${item.branch}\n${workspaceStatusLabel[item.status]}\nDrag to reorder · Alt+↑/↓`}
-                  aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}`}
+                  aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
                   aria-current={item.id === selected ? 'page' : undefined}
                   aria-haspopup={item.isolated ? 'menu' : undefined}
                   onKeyDown={event => {
@@ -129,8 +137,11 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                     }
                   }}
                   onClick={() => onSelect(item)}>
-                  <GitBranch size={14} aria-hidden="true" />
-                  <WorktreeTitle name={worktreeName(item)} />
+                  {item.isolated ? <GitBranch size={14} aria-hidden="true" /> : <House size={14} aria-hidden="true" />}
+                  {item.isolated ? <WorktreeTitle name={worktreeName(item)} /> : <span className="worktree-title main-worktree-label" aria-hidden="true">
+                    <span>Main</span>
+                    {item.branch && <><span className="main-branch-separator">·</span><span className="main-branch"><GitBranch size={13} /><span>{item.branch}</span></span></>}
+                  </span>}
                 </button>
                 {(item.isolated || !hasWorktrees) && <div className="sidebar-row-actions">
                   {item.isolated && <IconButton label={`Refresh name for ${worktreeName(item)}`} title="Refresh name from conversation"

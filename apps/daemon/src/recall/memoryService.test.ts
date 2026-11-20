@@ -142,3 +142,33 @@ test('slow evidence does not discard a usable pinned preference', async t => {
   assert.deepEqual(packet.memories.map((m: any) => m.id), [pinned.id]);
   assert.equal(packet.omittedRecords, 1);
 });
+
+test('selected memory carries the verified original, never a generated paraphrase as evidence', async t => {
+  const f = fixture(t);
+  f.change({ status: 'available', document: { id: 'original', revision: 'one',
+    kind: 'message', authority: 'original', speaker: 'user', title: 'Visit',
+    text: 'Yesterday at Acme we serviced seven machines.', location: {}, repoId: 'visits/log' } });
+  await f.service.command(remember({ text: 'Acme visit: seven machines' }));
+  const packet = JSON.parse((await f.service.context('How many machines at Acme?'))!);
+  assert.deepEqual(packet.memories[0].sources, [{ id: 'original', revision: 'one',
+    authority: 'original', kind: 'message', speaker: 'user', repoId: 'visits/log',
+    excerpt: 'Yesterday at Acme we serviced seven machines.', excerptTruncated: false }]);
+  f.change({ status: 'available', document: { id: 'original', revision: 'one', kind: 'note',
+    authority: 'original', title: 'Long note', text: 'x'.repeat(701), location: {} } });
+  const long = JSON.parse((await f.service.context())!).memories[0].sources[0];
+  assert.equal(long.excerpt.length, 700);
+  assert.equal(long.excerptTruncated, true);
+});
+
+test('explicit note evidence is kept without substituting the current prompt', async t => {
+  const f = fixture(t);
+  const doc: RecallDocument = { id: 'note', revision: 'note-v1', kind: 'note', authority: 'original',
+    title: 'Visit record', text: 'Acme: seven machines.', location: { path: 'Visits/Acme.md' } };
+  const service = new MemoryService(f.store, { authorize() {}, project: async () => {},
+    read: async () => ({ status: 'available', document: doc }),
+    current: () => { throw new Error('Must not substitute current turn for explicit note evidence'); } }, f.root);
+  const saved = (await service.command(remember({ text: doc.text, sources: [{ id: doc.id, revision: doc.revision }] }), 'current-turn')).memories[0]!;
+  assert.deepEqual(saved.sources, [{ id: doc.id, revision: doc.revision }]);
+  const source = JSON.parse((await service.context('Acme'))!).memories[0].sources[0];
+  assert.equal(source.kind, 'note'); assert.equal(source.excerpt, doc.text);
+});

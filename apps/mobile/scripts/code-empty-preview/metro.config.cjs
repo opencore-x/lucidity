@@ -9,6 +9,15 @@ config.resolver.resolveRequest = (context, name, platform) => {
   return resolve(context, name, platform);
 };
 config.server.port = Number(process.env.LUCIDITY_PORT || 4380) + 1;
+if (process.env.CI === 'true') {
+  const reporter = config.reporter;
+  const stages = new Set(['dep_graph_loading', 'dep_graph_loaded', 'bundle_build_started', 'bundle_build_done', 'bundle_build_failed']);
+  config.reporter = { update(event) {
+    reporter.update(event);
+    if (stages.has(event.type)) console.log(`[keyboard-preview ${new Date().toISOString()}] ${event.type}`);
+    if (event.type === 'bundling_error') console.error(event.error);
+  } };
+}
 const rewrite = config.server.rewriteRequestUrl;
 config.server.rewriteRequestUrl = (url) =>
   rewrite(url).replace(
