@@ -34,9 +34,10 @@ import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
 import { ComputerUpdateProvider } from './useComputerUpdates';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
-import { checkoutMessages, checkoutCacheMatches, type CheckoutContext } from '@/lib/checkoutHistory';
+import { checkoutMessages, type CheckoutContext } from '@/lib/checkoutHistory';
 import { HistoryReads } from '@/lib/historyReads';
 import { HistoryPages } from '@/lib/historyPages';
+import { readCheckoutHead } from '@/lib/checkoutMigration';
 import { useConversationRefresh } from './useConversationRefresh';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
@@ -265,13 +266,13 @@ function useLucidAskState() {
   // (resend reads the user prompt behind a settled turn).
   const sessionsRef = React.useRef(sessions);
   sessionsRef.current = sessions;
-  const persistRef = React.useRef(() => {});
+  const persistRef = React.useRef((_contexts?: Record<string, CheckoutContext>): Promise<void> => Promise.resolve());
   const [checkoutContexts, setCheckoutContexts] = React.useState<Record<string, CheckoutContext>>({});
   const checkoutContextsRef = React.useRef(checkoutContexts);
   checkoutContextsRef.current = checkoutContexts;
   const mainLoads = React.useRef(new HistoryReads());
   const mainPages = React.useRef(new HistoryPages());
-  const mainImports = React.useRef(new Set<string>());
+  const mainReadTokens = React.useRef(new Map<string, symbol>());
   const mainVersions = React.useRef(new Map<string, number>());
   const mainClearing = React.useRef(new Set<string>());
   // The Code tab's current repo (null = show the repo wheel). The Lucid pod is always
@@ -524,9 +525,10 @@ function useLucidAskState() {
   // Persist request IDs and receipts immediately, so locking the phone cannot leave
   // accepted work without a local recovery handle. Streamed prose remains debounced.
   React.useLayoutEffect(() => {
-    persistRef.current = () => {
+    persistRef.current = async (contexts) => {
       if (hydratedRef.current)
-        void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }, accountId ?? '');
+        await saveSessions({ sessions: sessionsRef.current, sessionIds: sessionIdsRef.current, activeRepo, openRepos, modes, turnBranches,
+          checkoutContexts: contexts ?? checkoutContextsRef.current }, accountId ?? '');
     };
   }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
   const receiptKey = perf.time('receiptKey', () =>
@@ -1443,25 +1445,33 @@ function useLucidAskState() {
     return mainLoads.current.run(key, async () => {
       if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
           version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return;
-      const context = checkoutContextsRef.current[repoId];
+      const token = Symbol();
+      mainReadTokens.current.set(key, token);
+      const active = () => client === clientRef.current && computerId === useComputerStore.getState().presence?.computer?.id &&
+        version === (mainVersions.current.get(repoId) ?? 0) && !mainClearing.current.has(repoId) && mainReadTokens.current.get(key) === token;
       const command = { action: 'history' as const, checkout: true, repoId, open: true };
-      let snapshot = await client.workspaces(command);
       const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
-      if (!context && cached.length && checkoutCacheMatches(snapshot, context, computerId) &&
-          client.availability('workspaces').canSend && !mainImports.current.has(key)) {
-        // Migration is a write. If its acknowledgement is lost, subsequent reads
-        // reconcile saved history rather than automatically submitting it again.
-        mainImports.current.add(key);
-        snapshot = await client.workspaces({ action: 'import', checkout: true, repoId, revision: snapshot.checkout!.revision,
-          legacy: { messages: cached.map((message) => ({ ...message })), resume: sessionIdsRef.current[repoId] } });
-      }
+      const head = await readCheckoutHead({ command, fetch: command => client.workspaces(command), active,
+        canImport: () => client.availability('workspaces').canSend, computerId,
+        context: checkoutContextsRef.current[repoId], cached, resume: sessionIdsRef.current[repoId],
+        preserve: async context => {
+          checkoutContextsRef.current = { ...checkoutContextsRef.current, [repoId]: context };
+          setCheckoutContexts(checkoutContextsRef.current);
+          await persistRef.current(checkoutContextsRef.current);
+          const saved = await loadSessions(accountId ?? '');
+          if (JSON.stringify(saved?.checkoutContexts?.[repoId]) !== JSON.stringify(context))
+            throw new Error('Could not preserve the pending history import. Your local history is kept.');
+        },
+      });
+      if (!head || !active()) return;
+      const { snapshot } = head;
       mainPages.current.update(key, snapshot, (command) => client.workspaces(command), command, (page) => {
         if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
             version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return false;
         const pageContext = checkoutContextsRef.current[repoId];
         const messages = checkoutMessages(page, sessionsRef.current[repoId] ?? cached, pageContext, computerId);
         const resume = pendingSwitch(messages) ? undefined : page.checkout?.resume;
-        const nextContext = { computerId, revision: page.checkout!.revision };
+        const nextContext = { ...head.context, revision: page.checkout!.revision };
         checkoutContextsRef.current = { ...checkoutContextsRef.current, [repoId]: nextContext };
         setCheckoutContexts(checkoutContextsRef.current);
         setSessions((current) => {
@@ -1473,10 +1483,9 @@ function useLucidAskState() {
         if (resume) ids[repoId] = resume; else delete ids[repoId];
         sessionIdsRef.current = ids;
         setSessionIds(ids);
-      }, () => client === clientRef.current && computerId === useComputerStore.getState().presence?.computer?.id &&
-        version === (mainVersions.current.get(repoId) ?? 0) && !mainClearing.current.has(repoId));
+      }, active);
     });
-  }, []);
+  }, [accountId]);
 
   const historyComputer = useComputerStore(s => s.presence?.computer?.id);
   const canReadHistory = useComputerAvailability('pull').canSend;

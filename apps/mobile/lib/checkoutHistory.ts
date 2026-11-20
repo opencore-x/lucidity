@@ -2,7 +2,11 @@ import type { WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { workerHistory } from './workerHistory';
 
-export interface CheckoutContext { computerId: string; revision: string }
+export interface CheckoutContext {
+  computerId: string;
+  revision: string;
+  legacyImport?: { messages: AskMessage[]; resume?: string; attempted?: boolean };
+}
 
 export function checkoutCacheMatches(snapshot: WorkspaceSnapshot, context: CheckoutContext | undefined, computerId: string): boolean {
   return context
