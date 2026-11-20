@@ -258,6 +258,7 @@ export {
   BriefingRequestSchema,
   JournalRequestSchema,
   CodeRequestSchema,
+  HarnessImageSchema,
   RepoListRequestSchema,
   ListPrsRequestSchema,
   GetConfigRequestSchema,

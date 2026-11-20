@@ -16,6 +16,8 @@ test('outbox preserves exact message IDs and attachment bytes across restarts an
       id: uuidv7(), kind: 'code', senderKind: 'human', repoId: 'repo', mode: 'in-place', prompt: 'Private draft', stream: true, queue: true,
       files: [{ name: 'Report.pdf', mediaType: 'application/pdf', dataBase64: 'JVBERg==' }],
     } };
+    record.request.uploadedImages = [uuidv7()];
+    record.previewImages = [{ name: 'Screenshot.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }];
     const first = new FileDeliveryStore(directory, encryption);
     await first.put(record);
     const reopened = new FileDeliveryStore(directory, encryption);

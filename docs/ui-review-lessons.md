@@ -707,3 +707,15 @@ When moving a dialog trigger into the desktop title bar, render its dialog outsi
 that header. The header disables text selection and defines a native drag region;
 those semantics must not follow the review content. Check both text selection and
 focus restoration, including when the sidebar is hidden.
+
+## Preserve message placement through delivery
+
+The 20 November composer review found that durable outbox entries forced every
+pending send into the transcript, even when the confirmed message belonged in
+the queue. Persist the chosen placement and test delayed acceptance, reconnect,
+and predecessor completion. Keep provider segment order when inserting shell or
+delivery entries; turn timestamps cannot order segments around an accepted
+instruction. Show local image previews during persistence, but exercise the
+reconnect retry path while the save is held to prove nothing dispatches early.
+Pre-uploaded image references must retain vision bytes with the accepted turn,
+so temporary upload expiry cannot remove history previews or queued drafts.

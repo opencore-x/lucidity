@@ -783,13 +783,13 @@ test('steering history retains acknowledgement boundaries across later output an
   } finally { f.close(); }
 });
 
-test('message images survive history and steering without embedding bytes in history or crossing scope', async () => {
+for (const uploaded of [false, true]) test(`${uploaded ? 'Uploaded' : 'Inline'} message images survive history and steering without embedding bytes in history or crossing scope`, async () => {
   const f = fixture();
   try {
     const image = { name: 'Screenshot.png', mediaType: 'image/png' as const, dataBase64: 'cGljdHVyZQ==' };
     const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
-      repoId: 'repo', prompt: 'Please look at the attached images.', images: [image], imageOnly: true, stream: true };
-    f.store.accept(request);
+      repoId: 'repo', prompt: 'Please look at the attached images.', ...(uploaded ? { uploadedImages: [uuidv7()] } : { images: [image] }), imageOnly: true, stream: true };
+    f.store.accept(request, undefined, uploaded ? [image] : undefined);
     f.store.append(request.id, { type: 'done', requestId: request.id, text: 'Seen.' });
     const correction = uuidv7();
     f.registry.recordOverviewSteering(request.id, correction, request.prompt, [image], true);

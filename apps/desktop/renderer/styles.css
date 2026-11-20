@@ -1321,7 +1321,7 @@ kbd {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  white-space: pre-wrap;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .queue-message .icon-button {
@@ -1329,9 +1329,8 @@ kbd {
   width: 28px;
   height: 28px;
 }
-.queue-attachments { display: inline-flex; gap: 7px; margin-right: 7px; vertical-align: -2px; color: var(--muted); }
+.queue-attachments { display: inline-flex; gap: 7px; margin-right: 7px; vertical-align: -2px; color: var(--muted); font-size: 0.85em; }
 .queue-attachments > span { display: inline-flex; align-items: center; gap: 3px; }
-.queue-attachments small { font-size: 11px; line-height: 1; }
 .queue-actions,
 .workspace-row > .sidebar-row-actions {
   position: absolute;
@@ -2249,4 +2248,4 @@ kbd {
 .pasted-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pasted-message-status { color: var(--muted); font-size: 13px; }
 
-.queued-pasted-text { display: inline; white-space: pre-wrap; }
+.queued-pasted-text { display: inline; white-space: normal; }

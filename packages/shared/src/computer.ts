@@ -69,6 +69,7 @@ export type ComputerFeature =
   | 'file-attachments'
   | 'pasted-text-previews'
   | 'file-upload'
+  | 'image-uploads'
   | 'video-upload'
   | 'checkout-history'
   | 'workspaces'

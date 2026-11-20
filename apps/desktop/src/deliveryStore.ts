@@ -8,6 +8,8 @@ import type { CredentialEncryption } from './auth.js';
 const CodeDeliverySchema = z.object({
   identity: z.string(), workspaceId: z.string(), revision: z.string(),
   request: CodeRequestSchema, error: z.string().optional(),
+  submittedWhileIdle: z.boolean().optional(),
+  previewImages: CodeRequestSchema.shape.images,
 });
 export type Delivery = z.infer<typeof CodeDeliverySchema>;
 const ShellDeliverySchema = z.object({

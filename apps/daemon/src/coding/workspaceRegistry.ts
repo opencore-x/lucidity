@@ -918,7 +918,7 @@ export class WorkspaceRegistry {
     return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
       ...agentMetadata(request),
       ...(request.kind === 'code' && request.replyTo ? { replyTo: request.replyTo } : {}),
-      ...imageMetadata(request.kind === 'code' ? request : undefined),
+      ...imageMetadata(request.kind === 'code' ? { images: this.store.images(request), imageOnly: request.imageOnly } : undefined),
       ...(request.kind === 'code' && request.files?.length ? { fileNames: request.files.map(file => file.name) } : {}),
       steering: [...Object.entries(this.store.get<Record<string, string>>('overview-steering', request.id) ?? {})
         .map(([id, prompt]) => ({ id, prompt,
@@ -927,7 +927,7 @@ export class WorkspaceRegistry {
         ...Object.entries(this.store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', request.id) ?? {})
           .map(([id, instruction]) => {
             const queued = this.store.command(id);
-            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? queued : undefined) };
+            return { id, ...instruction, ...agentMetadata(queued), ...imageMetadata(queued?.kind === 'code' ? { images: this.store.images(queued), imageOnly: queued.imageOnly } : undefined) };
           })],
       ...(this.store.get<RunReview>('run-reviews', request.id)?.continuedAt
         ? { reviewedContinuationId: this.store.get<RunReview>('run-reviews', request.id)!.continuationId } : {}),
@@ -953,7 +953,7 @@ export class WorkspaceRegistry {
 
   private messageImages(command: WorkspaceCommand): HarnessImage[] {
     const request = this.messageRequest(command);
-    let images = request.images;
+    let images = this.store.images(request);
     if (command.steeringId) {
       const id = command.steeringId;
       const direct = this.store.get<Record<string, string>>('overview-steering', request.id);
@@ -961,7 +961,7 @@ export class WorkspaceRegistry {
       if (direct && Object.hasOwn(direct, id)) images = this.store.get<{ images: HarnessImage[] }>('steering-images', id)?.images;
       else if (queued && Object.hasOwn(queued, id)) {
         const instruction = this.store.command(id);
-        images = instruction?.kind === 'code' ? instruction.images : undefined;
+        images = instruction?.kind === 'code' ? this.store.images(instruction) : undefined;
       } else throw new Error('This image is unavailable in this conversation.');
     }
     return images ?? [];

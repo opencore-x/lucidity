@@ -35,3 +35,11 @@ test('uploaded documents keep metadata in history and only send an ID over the c
   assert.deepEqual(attachmentEcho(attachment).upload, upload);
   assert.equal(JSON.stringify(attachmentEcho(attachment)).includes('dataBase64'), false);
 });
+
+test('prepared photos send ordered vision references while retaining their local bubble preview', () => {
+  const photos = ['first', 'second'].map(fileId => ({ uri: `file://${fileId}.jpg`, mediaType: 'image/jpeg' as const,
+    dataBase64: 'cGhvdG8=', imageUpload: { fileId } }));
+  assert.deepEqual(attachmentPayload(photos), { images: [], videos: [], files: [], uploadedImages: ['first', 'second'] });
+  assert.equal(attachmentEcho(photos[0]).uri, 'file://first.jpg');
+  assert.equal(JSON.stringify(attachmentEcho(photos[0])).includes('dataBase64'), false);
+});
