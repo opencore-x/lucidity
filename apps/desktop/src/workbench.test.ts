@@ -486,6 +486,21 @@ test('loaded history reaches the renderer before optional settings finish loadin
   } finally { releaseHistory?.(); releaseSettings?.(); await f.close(); }
 });
 
+test('taking control while optional history settings are pending retires the old background error', async () => {
+  const f = await fixture(true);
+  let releaseSettings: (() => void) | undefined;
+  try {
+    f.holdModelPreferences(finish => { releaseSettings = finish; });
+    const d = f.desktop();
+    await until(() => !!releaseSettings && !!d.current()?.messages.length);
+    d.client.takeControl();
+    await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { releaseSettings?.(); await f.close(); }
+});
+
 test('sending during reconnect still checks the saved conversation revision', async () => {
   const f = await fixture(true, false, undefined, false, true);
   let release: (() => void) | undefined;
@@ -1614,7 +1629,7 @@ for (const confirmation of ['push', 'read', 'later'] as const) test(`Doctor reco
     await until(() => !d.workbench.snapshot.workspaces.some(item => item.id === worker.id));
     assert.equal(archives, 1);
     assert.equal(reads, confirmation === 'push' ? 0 : 1);
-    assert.equal(d.events.filter(event => event.type === 'hostError').length, 0);
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
   } finally { await f.close(); }
 });
 
