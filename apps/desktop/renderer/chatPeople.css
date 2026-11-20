@@ -29,3 +29,18 @@
 .chat-dialog .chat-profile-heading h2 { font-size:22px; }
 .chat-dialog .person-avatar { background:#ffffff0a; color:var(--text); }
 .chat-report fieldset { border:0; padding:0; margin:0; min-width:0; }
+
+.chat-profile-panel { flex-direction:column; background:var(--surface); border-left:1px solid var(--line); }
+.chat-context-header { flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; min-height:52px; border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; }
+.chat-context-header button { display:flex; align-items:center; justify-content:center; min-width:28px; min-height:28px; border-radius:5px; }
+.chat-context-header button:hover { background:#ffffff09; color:var(--text); }
+.chat-context-content { flex:1; min-height:0; overflow:auto; padding:24px; overflow-wrap:anywhere; }
+.chat-context-content h3 { font-size:12px; font-weight:500; color:var(--muted); margin:26px 0 10px; }
+.chat-context-content .chat-profile-heading { align-items:flex-start; }
+.chat-context-content .chat-profile-heading h2 { font-size:21px; line-height:1.3; }
+.chat-context-content .person-avatar { background:#ffffff0a; color:var(--text); }
+.chat-context-content .chat-connection-state { font-size:12px; color:var(--muted); margin:16px 0; }
+.chat-context-content .chat-bio { font-size:13px; }
+.chat-context-content button { padding:8px 12px; border:1px solid var(--line); border-radius:6px; margin:4px 4px 4px 0; }
+.chat-context-content button:hover { background:#ffffff08; }
+.chat-context-content .chat-profile-actions { display:flex; flex-wrap:wrap; gap:4px; }

@@ -650,3 +650,10 @@ exercise. A tap-only check does not cover typing: inspect JavaScript errors and 
 native UI hierarchy before treating a disappeared keyboard as a geometry failure.
 Repair the fixture contract and rerun the unchanged native assertions rather than
 relaxing their deadlines or accepting an earlier passing screenshot.
+
+The 20 November profile-sidebar check found that restoring keyboard focus to a
+message link could scroll away from newer arrivals when the panel closed. Restore
+focus with `preventScroll` and ignore scroll events from a hidden thread. Test
+with several messages after the opening link, not only a link at the very bottom.
+Profiles and tasks share the same narrow-layout rules; check both with retained
+drafts, hidden incoming messages and native close/search commands.

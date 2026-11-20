@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { uuidv7 } from 'uuidv7';
 import { MESSAGE_REPORT_REASONS, type MessageWithAuthor, type ParticipantIdentity, type PublicProfile } from '@lucidity/shared';
 import type { ChatRequests } from '../src/chatService';
@@ -67,9 +68,16 @@ export function ChatProfile({ person, onClose, onOpen, onChanged }: { person: Pa
     catch (cause) { if (mounted.current) setActionError(errorText(cause)); }
     finally { mutation.current = false; if (mounted.current) setBusy(false); }
   };
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { closeButton.current?.focus(); }, []);
   const shown = profile ?? person, connection = connections.find(row => row.user.id === person.id), self = me === person.id;
-  return <Modal title="Profile" onClose={onClose} className="chat-dialog">
+  return <aside className="chat-profile-panel" aria-label="Profile" onKeyDown={event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element).closest('dialog')) { event.stopPropagation(); onClose(); }
+  }}>
+    <header className="chat-context-header"><span>Profile</span><button ref={closeButton} aria-label="Close profile" title="Close profile" onClick={onClose}><X size={16} /></button></header>
+    <div className="chat-context-content">
     <div className="chat-profile-heading"><PersonAvatar person={shown} large /><div><h2>{shown.name}</h2>{shown.handle && <p>@{shown.handle}</p>}</div></div>
+    {!loading && !error && <p className="chat-connection-state">{self ? 'Your profile' : safety?.blockedByMe ? 'Blocked' : connection?.status === 'accepted' ? 'Connected' : connection?.status === 'pending' ? 'Connection pending' : 'Not connected'}</p>}
     {profile?.bio && <p className="chat-bio">{profile.bio}</p>}
     {!person.handle && <p>No public handle yet. This is the identity saved with the conversation.</p>}
     {loading && <p role="status">Loading profile…</p>}
@@ -90,8 +98,9 @@ export function ChatProfile({ person, onClose, onOpen, onChanged }: { person: Pa
         {!safety?.blockedByMe && <button disabled={busy} onClick={() => setConfirm('block')}>Block</button>}<button disabled={busy} onClick={() => setReport(true)}>Report profile</button></div>}</>}
     {confirm && <div className="chat-confirm" role="group" aria-label={confirm === 'block' ? 'Confirm block' : 'Confirm removal'}><p>{confirm === 'block' ? 'Block this person? This removes your connection and stops messages and connection requests. Unblocking will not restore the connection.' : 'Remove this connection? Existing messages remain. You must reconnect before sending more messages. Use Block to also stop new connection requests.'}</p>
       <button disabled={busy} onClick={() => void act(() => confirm === 'block' ? api.request('chatBlock', { id: person.id }) : api.request('chatRemove', { id: connection!.id }))}>{confirm === 'block' ? 'Confirm block' : 'Remove connection now'}</button><button disabled={busy} onClick={() => setConfirm(undefined)}>Cancel</button></div>}
+    </div>
     {report && <ChatReport person={person} onClose={() => setReport(false)} />}
-  </Modal>;
+  </aside>;
 }
 
 export function ChatReport({ message, person, onClose }: { message?: MessageWithAuthor; person?: ParticipantIdentity; onClose: () => void }) {

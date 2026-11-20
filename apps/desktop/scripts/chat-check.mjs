@@ -293,20 +293,20 @@ try {
   await mode('Code'); const hiddenReads = chat.reads; chat.incoming('Waiting while you code.');
   await new Promise(resolve => setTimeout(resolve, 1700)); assert.equal(chat.reads, hiddenReads);
   await mode('Chat'); await until(() => chat.reads > hiddenReads);
-  await button('Profile'); await until(() => evaluate(`document.querySelector('dialog')?.textContent.includes('Example Studio')`));
+  await button('Profile'); await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('Example Studio')`));
   await screenshot('chat-profile');
   await button('Block'); assert.equal(await evaluate(`document.querySelector('.chat-confirm').textContent.includes('removes your connection')`), true);
-  await button('Confirm block'); await until(() => evaluate(`document.querySelector('dialog')?.textContent.includes('You blocked this person')`));
-  await click('dialog [aria-label="Close dialog"]');
+  await button('Confirm block'); await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('You blocked this person')`));
+  await click('[aria-label="Close profile"]');
   await until(() => evaluate(`document.querySelector('[aria-label="Send message"]').disabled && document.querySelector('.chat-thread').textContent.includes('You blocked this person')`));
-  await button('Profile'); await button('Unblock'); await button('Connect'); await until(() => evaluate(`document.querySelector('dialog').textContent.includes('Cancel pending request')`));
+  await button('Profile'); await button('Unblock'); await button('Connect'); await until(() => evaluate(`document.querySelector('.chat-profile-panel').textContent.includes('Cancel pending request')`));
   // The peer accepts outside this client; the next profile refresh reads the live relationship.
   chat.connections.find(row => row.user.id === chat.bob.id).status = 'accepted';
-  await click('dialog [aria-label="Close dialog"]'); await button('Profile'); await button('Message');
+  await click('[aria-label="Close profile"]'); await button('Profile'); await button('Message');
   await until(() => evaluate(`!document.querySelector('dialog[open]')`));
   await click('[aria-label="New chat"]'); await button('Accept'); await until(() => chat.connections.find(row => row.user.id === chat.dana.id).status === 'accepted');
-  await text('#chat-find-handle', '@sam'); await button('Find'); await until(() => evaluate(`document.querySelector('dialog')?.textContent.includes('Shared projects')`));
-  await click('dialog [aria-label="Close dialog"]');
+  await text('#chat-find-handle', '@sam'); await button('Find'); await until(() => evaluate(`document.querySelector('.chat-profile-panel')?.textContent.includes('Shared projects')`));
+  await click('[aria-label="Close profile"]');
   await text('.chat-composer textarea', 'Saved for later');
   await call('Page.reload'); await waitFor('.chat-conversation'); await click('.chat-conversation');
   await until(() => evaluate(`document.querySelector('.chat-composer textarea')?.value === 'Saved for later'`));
