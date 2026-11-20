@@ -47,7 +47,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          # Publication uses the Mac mini's persistent local pnpm store.
+          cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
       - run: npm run test:npm-release
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/daemon...
       - name: Build Apple Silicon speech helper for publication

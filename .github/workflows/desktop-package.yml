@@ -23,7 +23,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          # Remote restores duplicate the persistent store on the Mac mini.
+          cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       - run: pnpm --filter @lucidity/shared build
       - run: pnpm --filter @lucidity/desktop check-types
