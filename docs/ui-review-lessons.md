@@ -589,6 +589,15 @@ On 13 November, the packaged Windows app answered renderer and IPC checks while 
 
 ## Keep social chat history and unread state tied to visibility
 
+The 20 November Lucid feedback review found request failures rendered at the
+opposite edge of their outgoing message, with no visible working state. Keep
+progress, failure and Stop attached below their exact source message. Distinguish
+queued, working and input-required states, preserve specific server explanations,
+and use user-facing words such as reply instead of run or turn. Reuse the
+visibility-aware, reduced-motion thinking orb without per-frame React updates.
+Native checks must wait for the exact message's transition and inspect both
+working and failure states above the composer at enlarged zoom.
+
 The 19 November desktop Chat review caught history loading that doubled the browser's scroll adjustment and jumped toward the latest messages. Preserve both scroll height and scroll position before loading an older page, then restore their delta after rendering and disable automatic scroll anchoring for that container. A hidden, unfocused or scrolled-up thread must not clear incoming unread counts. The production-renderer [chat acceptance check](../apps/desktop/scripts/chat-check.mjs) verifies those states alongside account switching, private replies and the retained Code/Tasks drafts. Check the real toolbar and composer at narrow widths and enlarged app zoom; a correct split view alone does not prove the entire window fits. Use native Electron zoom for the final check; CSS body zoom does not change viewport units the same way. The [native keyboard fixture](../apps/desktop/scripts/keyboard-fixture.mjs) checks the production preload/menu, Chat keyboard input and composer bounds at 100% and 130%.
 
 ## Resolve the condition, not just the connection
