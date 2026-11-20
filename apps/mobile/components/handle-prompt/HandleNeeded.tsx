@@ -12,13 +12,13 @@ export function HandleNeeded({ message }: { message: string }) {
   const open = useHandlePromptStore((s) => s.open);
   return (
     <View style={[styles.root, { backgroundColor: COLORS[scheme].background }]}>
-      <Text style={[styles.title, { color: COLORS[scheme].foreground }]}>Pick a handle first</Text>
+      <Text style={[styles.title, { color: COLORS[scheme].foreground }]}>A conversation away</Text>
       <Text style={styles.message}>{message}</Text>
       <Pressable
         accessibilityRole="button"
         onPress={open}
         style={({ pressed }) => [styles.button, { opacity: pressed ? 0.7 : 1 }]}>
-        <Text style={styles.buttonLabel}>Pick a handle</Text>
+        <Text style={styles.buttonLabel}>Choose your @handle</Text>
       </Pressable>
     </View>
   );
