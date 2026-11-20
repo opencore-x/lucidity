@@ -54,6 +54,7 @@ import {
   Pencil,
   Trash2,
   Search,
+  ScanSearch,
   Settings2,
   Square,
   TerminalSquare,
@@ -911,6 +912,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
             {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
+          <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <ConnectionBar compact />
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
@@ -919,7 +921,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
           <aside className="sidebar">
-            <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
@@ -1067,20 +1068,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 </div>
                 <div className="editor-toolbar-actions">
                   <IconButton
-                    label="Toggle terminal · ⌘`"
-                    onClick={() => updateUI({ terminal: !ui.terminal })}
-                    active={ui.terminal}
-                  >
-                    <TerminalSquare size={14} />
-                  </IconButton>
-                  <IconButton
                     label="Quick Open · ⌘P"
                     onClick={() => {
                       setQuick(true);
                       setQuickQuery('');
                     }}
                   >
-                    <Search size={14} />
+                    <ScanSearch size={17} />
                   </IconButton>
                   {sidebarControls}
                 </div>

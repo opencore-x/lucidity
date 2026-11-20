@@ -61,6 +61,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let cancelHandler: ((targetId: string) => void) | undefined;
   let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
+  let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
     runtime: { protocol: 1, features: ['code', ...(repliesAvailable ? ['message-replies'] : []), 'file-attachments', 'models', 'workspace-io', 'queue-control', 'queue-status', ...(queuePauseAvailable ? ['queue-pause'] : []), ...(deliverySupport ? ['durable-delivery'] : []), ...(shellSupport ? ['shell-commands', 'shell-receipts'] : []), ...(draftsAvailable ? ['queue-draft'] : []), ...(steeringAvailable ? ['steer'] : []), ...(imageSteeringAvailable ? ['steer-images'] : []), ...(imagePreviews ? ['image-preview'] : [])], permissions: ['coding'], defaults: { chat: 'claude' as const, code: 'claude' as const }, providers },
     computer: { id: computer, name: 'Fixture host', pairedAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() } });
@@ -69,7 +70,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     const run = runs.get(id)!;
     const frame = { ...event, requestId: id, seq: run.frames.length + 1 };
     run.frames.push(frame); run.terminated ||= ['done', 'error', 'cancelled'].includes(String(event.type));
-    broadcast(frame); return frame;
+    if (!muteQueuePush || (event.type !== 'queue_state' && !event.queueAction)) broadcast(frame);
+    return frame;
   };
   const accept = (request: RoomFrame, state = request.afterRequestId ? 'queued' : 'running') => {
     const id = String(request.id);
@@ -268,6 +270,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
     },
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
+    muteQueuePush: () => { muteQueuePush = true; },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
     setImageSteeringAvailable: (value: boolean) => { imageSteeringAvailable = value; broadcast(presence(false)); },
     setSteeringAvailable: (value: boolean) => { steeringAvailable = value; broadcast(presence(false)); },
@@ -1436,6 +1439,189 @@ test('editor adapter reads as observer, preserves stale saves, and never opens a
   } finally { await f.close(); }
 });
 
+
+
+for (const cold of [false, true]) test(`history timeouts recover quietly with ${cold ? 'no' : 'existing'} content`, async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop();
+    if (!cold) await until(() => !!d.current() && !d.current().historyLoading);
+    const original = d.client.request.bind(d.client);
+    let blocked = true, attempts = 0, opens = 0;
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'history' && input.command.repoId === 'repo') {
+        attempts++; if (input.command.open) opens++;
+        if (blocked) throw new RoomRequestTimeoutError(input);
+      }
+      return original(input);
+    };
+    if (!cold) await d.workbench.call('activate', { workspaceId: d.current().id });
+    await until(() => attempts >= 3 && !!d.current());
+    assert.equal(d.current().historyLoading, cold);
+    if (!cold) assert.equal(d.current().messages.at(-1)?.text, 'Saved answer from mobile');
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+    blocked = false;
+    await until(() => d.current().messages.at(-1)?.text === 'Saved answer from mobile' && !(d.workbench as any).historyRecovery.size);
+    assert.equal(d.current().historyLoading, false);
+    assert.equal(opens, cold ? 0 : 1, 'recovery reads do not repeat the open action');
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
+
+test('history recovery retires on computer change and surfaces explicit read failures', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    const original = d.client.request.bind(d.client);
+    let mode = 'timeout';
+    d.client.request = async input => {
+      if (input.kind === 'workspaces' && input.command.action === 'history') {
+        if (mode === 'timeout') throw new RoomRequestTimeoutError(input);
+        if (mode === 'failure') throw new Error('Saved history needs repair');
+      }
+      return original(input);
+    };
+    await d.workbench.call('activate', { workspaceId: d.current().id });
+    await until(() => (d.workbench as any).historyRecovery.size === 1);
+    mode = 'failure';
+    await until(() => d.events.some(event => event.type === 'hostError' && event.message === 'Saved history needs repair'));
+    assert.equal((d.workbench as any).historyRecovery.size, 0);
+    mode = 'timeout';
+    await d.workbench.call('activate', { workspaceId: d.current().id });
+    assert.equal((d.workbench as any).historyRecovery.size, 1);
+    mode = 'healthy'; const previous = d.current().id;
+    f.switchComputer(); await until(() => d.current()?.id !== previous && !d.current()?.historyLoading);
+    assert.equal((d.workbench as any).historyRecovery.size, 0);
+  } finally { await f.close(); }
+});
+
+for (const action of ['cancel', 'steer', 'pause', 'resume', 'edit'] as const) test(`lost ${action} acknowledgement reconciles queue state without replay or warning`, async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Follow-up draft' });
+    const promptId = d.current().queue[0].id;
+    if (action === 'resume') await d.workbench.call('setQueuePaused', { workspaceId, paused: true });
+    f.muteQueuePush();
+    const original = d.client.request.bind(d.client);
+    let blocked = true;
+    const controls = f.requests.filter(request => request.kind === 'queue-control').length;
+    d.client.request = async input => {
+      if (input.kind === 'queue-control' && input.action !== 'draft') {
+        await original(input); throw new RoomRequestTimeoutError(input);
+      }
+      if (blocked && input.kind === 'workspaces' && input.command.action === 'history') throw new RoomRequestTimeoutError(input);
+      return original(input);
+    };
+    const change = action === 'pause' || action === 'resume'
+      ? d.workbench.call('setQueuePaused', { workspaceId, paused: action === 'pause' })
+      : d.workbench.call(action === 'steer' ? 'steerQueued' : action === 'edit' ? 'editQueued' : 'dropQueued', { workspaceId, promptId });
+    await until(() => !!d.current().queueChecking);
+    assert.equal(d.current().messages.some(message => message.text === 'Current work'), true);
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+    blocked = false;
+    const result = await change;
+    assert.equal(d.current().queueChecking, false);
+    if (action === 'edit') assert.equal((result as any).text, 'Follow-up draft');
+    if (action === 'steer') assert.equal(d.current().messages.filter(message => message.text === 'Follow-up draft').length, 1);
+    if (action === 'pause' || action === 'resume') assert.equal(d.current().queueManuallyPaused, action === 'pause');
+    const mutations = f.requests.slice().filter(request => request.kind === 'queue-control' && request.action !== 'draft');
+    assert.equal(mutations.length, controls + 1, 'the uncertain queue mutation is never sent twice');
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
+
+test('an unchanged queue stays pending until confirmed and can recover after reconnect', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Follow-up' });
+    const promptId = d.current().queue[0].id;
+    let finish!: (accepted: boolean) => void;
+    f.holdQueueControl(callback => { finish = callback; });
+    const original = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind === 'queue-control') {
+        void original(input).catch(() => {});
+        throw new RoomRequestTimeoutError(input);
+      }
+      return original(input);
+    };
+    let completed = false;
+    const change = d.workbench.call('dropQueued', { workspaceId, promptId }).then(() => { completed = true; });
+    await until(() => !!finish && !!d.current().queueChecking);
+    await new Promise(resolve => setTimeout(resolve, 90));
+    assert.equal(completed, false, 'a readable unchanged queue is not confirmation');
+    await assert.rejects(d.workbench.call('dropQueued', { workspaceId, promptId }), /action to finish/);
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    finish(true); f.daemonOnline();
+    await change;
+    assert.equal(d.current().queueChecking, false);
+    assert.equal(f.requests.filter(request => request.kind === 'queue-control').length, 1);
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
+
+test('queue reconciliation ends on scope change and explicit refusals are not retried', async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Follow-up' });
+    const promptId = d.current().queue[0].id;
+    f.holdQueueControl(finish => finish(false, 'This queued message cannot be changed.'));
+    await assert.rejects(d.workbench.call('dropQueued', { workspaceId, promptId }), /cannot be changed/);
+    assert.equal(d.current().queueChecking, false);
+    const original = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind === 'queue-control') throw new RoomRequestTimeoutError(input);
+      return original(input);
+    };
+    const change = assert.rejects(d.workbench.call('dropQueued', { workspaceId, promptId }), /conversation changed/);
+    await until(() => !!d.current().queueChecking);
+    f.switchComputer(); await change;
+    assert.equal((d.workbench as any).queueRecovery.size, 0);
+  } finally { await f.close(); }
+});
+
+
+for (const outcome of ['confirmed', 'changed'] as const) test(`queue recovery uses ${outcome} terminal evidence without relying on an optional refresh`, async () => {
+  const f = await fixture(true);
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Follow-up' });
+    const promptId = d.current().queue[0].id;
+    const original = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      if (input.kind === 'queue-control') {
+        if (outcome === 'confirmed') await original(input);
+        else {
+          f.append(promptId, { type: 'done', text: 'Finished elsewhere' });
+          await until(() => !d.current().queue.length);
+        }
+        throw new RoomRequestTimeoutError(input);
+      }
+      if (input.kind === 'workspaces' && input.command.action === 'history') throw new RoomRequestTimeoutError(input);
+      return original(input);
+    };
+    const change = d.workbench.call('dropQueued', { workspaceId, promptId });
+    if (outcome === 'confirmed') await change;
+    else await assert.rejects(change, /queued message changed/);
+    assert.equal(d.current().queueChecking, false);
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+  } finally { await f.close(); }
+});
 
 test('queued steering targets the current turn and excludes simultaneous queue actions', async () => {
   const f = await fixture();

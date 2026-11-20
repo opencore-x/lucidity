@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { CodeRequestSchema, type WorkerWorkspace } from '@lucidity/shared';
+import { CodeRequestSchema, WorkspaceSnapshotSchema, type WorkerWorkspace } from '@lucidity/shared';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,6 +51,34 @@ test('history carries agent attribution without classifying human text as a hand
     assert.equal(runs.find(run => run.requestId === humanId)?.agentHandoff, undefined);
     assert.equal(runs.find(run => run.requestId === agentId)?.prompt, base.prompt);
     assert.equal(f.store.command(agentId)?.kind, 'code');
+  } finally { f.close(); }
+});
+
+test('queued agent steering restores trusted attribution after restart and history parsing', async () => {
+  const f = fixture();
+  try {
+    const active = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const,
+      mode: 'in-place' as const, repoId: 'repo', stream: true, prompt: 'Current work' };
+    const owner = { id: uuidv7(), name: 'Fixture owner', handle: 'fixture', avatarUrl: 'https://example.com/avatar.png' };
+    const agentMessage = { sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Review the shared task sidebar.',
+      dispatch: { at: '2026-11-20', source: { title: 'Desktop Chat', conversationId: '["code","repo","worker"]' },
+        target: { title: 'Main', conversationId: 'target', revision: 'revision' }, owner, resolved: null } };
+    const queued = { ...active, id: uuidv7(), senderKind: 'agent' as const,
+      prompt: 'Canonical execution instructions', agentMessage };
+    f.store.accept(active);
+    const before = f.store.append(active.id, { type: 'delta', text: 'Before' });
+    f.store.accept(queued);
+    f.registry.recordQueuedSteering(active.id, queued.id);
+    f.store.append(queued.id, { type: 'cancelled', queueAction: 'steer' });
+    f.store.append(active.id, { type: 'done', text: 'After' });
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
+    const history = WorkspaceSnapshotSchema.parse(await restored.command({ action: 'history', repoId: 'repo', checkout: true }));
+    assert.deepEqual(history.runs?.find(run => run.requestId === active.id)?.steering, [{
+      id: queued.id, prompt: queued.prompt, afterSeq: before.seq,
+      agentHandoff: { sender: 'Desktop Chat', message: agentMessage.message, sourceConversationId: agentMessage.dispatch.source.conversationId, owner },
+    }]);
+    const saved = f.store.command(queued.id);
+    assert.equal(saved?.kind === 'code' ? saved.prompt : undefined, queued.prompt);
   } finally { f.close(); }
 });
 

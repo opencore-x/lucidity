@@ -36,7 +36,7 @@ const root=createRoot(document.getElementById('root'));
 window.showQueuedRequest=async()=>{const {QueuedMessages}=await import('./renderer/QueuedMessages');root.render(<div style={{maxWidth:700,margin:30}}><QueuedMessages workspace={{id:'w49',queue:[{id:request.id,text:request.prompt,agentHandoff:{kind:'team-request',owner:sender,approvedBy:owner,sender:sender.name,message:request.prompt},fileNames:['Pasted text (12097 characters).txt']}],writable:true,canEditQueued:true,canSteerQueued:true}} onAction={async()=>{}} onBatchMode={async()=>{}} onQueuePaused={async()=>{}} /></div>);};
 function SidebarFixture(){
  const [repository,setRepository]=React.useState(),[counts,setCounts]=React.useState(),[collapsed,setCollapsed]=React.useState({'opencore/lucidity':true});
- return <aside className="sidebar" style={{width:300,height:'100vh'}}><RepositoryRequests workspaces={workspaces} repository={repository} clearRepository={()=>setRepository(undefined)} onPendingChange={setCounts}/><RepositorySidebar workspaces={workspaces} collapsed={collapsed} repositoryOrder={[]} worktreeOrder={{}} archiving={new Set()} onReorder={()=>{}} onToggle={id=>setCollapsed(value=>({...value,[id]:!value[id]}))} onRequests={setRepository} requestCounts={counts} onSelect={()=>{}} onNew={()=>{}} onClose={()=>{}} onArchive={()=>{}} onBrowse={()=>{}} /></aside>;
+ return <><header className="titlebar"><div className="window-actions"><RepositoryRequests workspaces={workspaces} repository={repository} clearRepository={()=>setRepository(undefined)} onPendingChange={setCounts}/></div></header><aside className="sidebar" style={{width:300,height:'calc(100vh - 48px)'}}><RepositorySidebar workspaces={workspaces} collapsed={collapsed} repositoryOrder={[]} worktreeOrder={{}} archiving={new Set()} onReorder={()=>{}} onToggle={id=>setCollapsed(value=>({...value,[id]:!value[id]}))} onRequests={setRepository} requestCounts={counts} onSelect={()=>{}} onNew={()=>{}} onClose={()=>{}} onArchive={()=>{}} onBrowse={()=>{}} /></aside></>;
 }
 window.showSidebar=()=>{request.status='pending';window.failAction=false;window.requests=[request];root.render(<SidebarFixture/>);};
 root.render(<RepositoryInboxDialog accountId={owner.id} computerId="mac" deliveryReady onClose={()=>{}} workspaces={[{id:'worktree-49',repoId:'opencore/lucidity',workerId:'019c3705-bee7-7d39-aed8-18bfd0344ae5',shortName:'Worktree 49',name:'Sign-in refinements',branch:'feature/sign-in',mode:'worktree',writable:true,conversationRevision:'0',status:'running',queuePaused:true}]} />);
@@ -158,6 +158,9 @@ try {
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:400});
   await writeFile(path.join(output,'repository-pending-badge.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'));
   await click('.repository-inbox-button.has-pending');
+  await until(()=>evaluate(`!!document.querySelector('.repository-inbox[open]')`));
+  assert.equal(await evaluate(`document.querySelector('.repository-inbox').closest('.titlebar')`), null, 'request review stays outside the draggable, nonselectable titlebar');
+  assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.repository-inbox')).userSelect`), 'none');
   await until(()=>evaluate(`!!document.querySelector('.request-approval')`)); // Single request opens directly.
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`),'false');
   await click('.request-back'); await evaluate('window.pollInbox()');
@@ -203,7 +206,7 @@ try {
   await evaluate(`window.failInbox=''`); await click('[role="alert"] button');
   await until(()=>evaluate(`!!document.querySelector('.request-approval')`));
   await evaluate('window.signOut()');
-  await until(()=>evaluate(`!document.querySelector('dialog') && !document.querySelector('.request-count') && !document.querySelector('.repository-inbox-button.has-pending')`));
+  await until(()=>evaluate(`!document.querySelector('dialog') && document.querySelector('.request-count')?.textContent === '0' && !document.querySelector('.repository-inbox-button.has-pending')`));
   await evaluate('window.showQueuedRequest()');
   await until(()=>evaluate(`!!document.querySelector('.queue-message-content')`));
   assert.match(await evaluate(`document.querySelector('.agent-handoff-label').textContent`),/Vikas Sharma.*Approved by Ankit/);

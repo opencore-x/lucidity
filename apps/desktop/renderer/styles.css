@@ -930,6 +930,7 @@ kbd {
   color: var(--text);
 }
 .message.user > :last-child { margin-bottom: 0; }
+.message.user > .expandable-message > :last-child { margin-bottom: 0; }
 .message.user.message-entering { animation: message-enter 350ms cubic-bezier(.2,.8,.2,1); }
 @keyframes message-enter {
   from { opacity: 0; transform: translateY(10px); }
@@ -2044,7 +2045,7 @@ kbd {
 .repository-heading > .icon-button { flex-shrink: 0; width: 28px; height: 28px; color: var(--muted); }
 .main-worktree-label { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; white-space: nowrap; }
 .main-worktree-label > span:first-child, .main-branch-separator { flex-shrink: 0; }
-.main-branch-separator, .main-branch { color: var(--muted); }
+.main-branch-separator, .main-branch { color: var(--muted); opacity: .7; }
 .main-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; }
 .main-branch > svg { flex-shrink: 0; }
 .main-branch > span { overflow: hidden; text-overflow: ellipsis; }
