@@ -37,6 +37,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let shellHandler: ((op: any) => unknown) | undefined;
   const openedCheckouts = new Set(['repo']);
   const workers: WorkerWorkspace[] = [];
+  let workspaceRevision = 0;
+  const workspaceScope = (repoIds = ['repo', 'unused']) => ({ repoIds, revision: workspaceRevision });
   let archiveError: string | undefined;
   let inspectError: string | undefined;
   let deliveryCheck: ((finish: (state?: 'accepted' | 'missing' | 'unavailable', revision?: string, error?: string) => void) => void) | undefined;
@@ -139,22 +141,24 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           if (historyHandler) historyHandler(command, release);
           else if (holdHistory) { const hold = holdHistory; holdHistory = undefined; hold(release); } else release();
         } else if (command.action === 'create') {
+          workspaceRevision++;
           workers.push({ workerId: command.workerId, repoId: command.repoId, title: `Worktree ${7 + workers.length}`,
             brief: '', workspaceId: command.workerId, conversationId: `worker:${command.workerId}`, state: 'ready',
             createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
           if (holdCreate) {
             workers.at(-1)!.state = 'creating';
-            broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers } });
+            broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
             const hold = holdCreate; holdCreate = undefined;
-            hold(() => reply({ kind: 'workspaces', snapshot: { workers } }));
-          } else reply({ kind: 'workspaces', snapshot: { workers } });
+            hold(() => reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope() } }));
+          } else reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope() } });
         } else if (command.action === 'archive') {
           if (archiveError) { reply({ type: 'error', message: archiveError }); return; }
           const worker = workers.find(worker => worker.workerId === command.workerId && worker.repoId === command.repoId)!;
           worker.state = 'archived';
-          broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 } } });
-          reply({ kind: 'workspaces', snapshot: { workers: workers.filter(worker => worker.repoId === command.repoId) } });
-        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 }, ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
+          workspaceRevision++;
+          broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
+          reply({ kind: 'workspaces', snapshot: { workers: workers.filter(worker => worker.repoId === command.repoId), scope: workspaceScope([command.repoId]) } });
+        } else if (command.action === 'list') reply({ kind: 'workspaces', snapshot: { workers, scope: workspaceScope(), ...(navigation ? { openedCheckouts: [...openedCheckouts] } : {}) } });
         else if (command.action === 'model-settings' || command.action === 'save-model-settings') {
           if (command.modelPreferences) preferences.set(command.provider, command.modelPreferences);
           const snapshot = structuredClone({ workers: [], modelPreferences: preferences.get(command.provider) ?? null });
@@ -260,7 +264,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     setArchiveError: (message?: string) => { archiveError = message; },
     archiveRemotely: (workerId: string) => {
       workers.find(worker => worker.workerId === workerId)!.state = 'archived';
-      broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: { repoIds: ['repo', 'unused'], revision: 0 } } });
+      workspaceRevision++;
+      broadcast({ kind: 'workspace-update', computerId: computer, snapshot: { workers, scope: workspaceScope() } });
     },
     holdQueueControl: (hold: NonNullable<typeof holdQueueControl>) => { holdQueueControl = hold; },
     setDraftsAvailable: (value: boolean) => { draftsAvailable = value; broadcast(presence(false)); },
@@ -878,6 +883,32 @@ test('new worktrees use the paired computer sequence and preserve Main without r
   } finally { await f.close(); }
 });
 
+test('a list captured before creation cannot remove the newly selected worktree', async () => {
+  const f = await fixture(true);
+  let release: (() => void) | undefined;
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await d.workbench.refresh();
+    const request = d.client.request.bind(d.client);
+    d.client.request = async input => {
+      const saved = await request(input);
+      if (input.kind === 'workspaces' && input.command.action === 'list')
+        await new Promise<void>(resolve => { release = resolve; });
+      return saved;
+    };
+    const refreshing = d.workbench.refresh();
+    await until(() => !!release);
+    const created = await d.workbench.call('newTask', { workspaceId: d.current().id }) as Snapshot;
+    const worker = created.workspaces.find(item => item.id === created.activeId)!;
+    assert.equal(worker.isolated, true);
+    release!(); await refreshing;
+    assert.equal(d.workbench.snapshot.activeId, worker.id);
+    assert.ok(d.workbench.snapshot.workspaces.some(item => item.id === worker.id));
+  } finally { release?.(); await f.close(); }
+});
+
 test('repository-scoped snapshots retain other repositories and their selected worktrees', async () => {
   const f = await fixture(true);
   try {
@@ -891,16 +922,16 @@ test('repository-scoped snapshots retain other repositories and their selected w
     await d.workbench.call('activate', { workspaceId: retained });
     const otherWorkers = f.workers.filter(w => w.repoId === 'unused');
     f.workspaceUpdate({ workers: otherWorkers.map(w => ({ ...w, title: 'Renamed elsewhere' })),
-      scope: { repoIds: ['unused'], revision: 1 } });
+      scope: { repoIds: ['unused'], revision: 3 } });
     await until(() => d.workbench.snapshot.workspaces.some(w => w.name === 'Renamed elsewhere'));
     assert.equal(d.workbench.snapshot.activeId, retained);
     assert.ok(d.workbench.snapshot.workspaces.some(w => w.id === retained));
     // An authoritative empty list removes only worktrees in its own repository.
-    f.workspaceUpdate({ workers: [], scope: { repoIds: ['unused'], revision: 2 } });
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['unused'], revision: 4 } });
     await until(() => !d.workbench.snapshot.workspaces.some(w => w.repoId === 'unused' && w.isolated));
     assert.ok(d.workbench.snapshot.workspaces.some(w => w.id === retained));
     assert.equal(d.workbench.snapshot.activeId, retained);
-    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo', 'unused'], revision: 3 } });
+    f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo', 'unused'], revision: 5 } });
     await until(() => !d.workbench.snapshot.workspaces.some(w => w.isolated));
     assert.equal(d.workbench.snapshot.activeId, main.id);
   } finally { await f.close(); }
