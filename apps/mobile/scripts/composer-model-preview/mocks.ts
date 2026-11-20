@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { WorkspaceCommand, WorkspaceModelPreferences, AgentModelOption, DaemonConfigPatch, DaemonConfigView } from '@lucidity/shared';
+import type { WorkspaceCommand, WorkspaceModelPreferences, AgentModelOption, DaemonConfigPatch, DaemonConfigView, DeviceActivity } from '@lucidity/shared';
 
 export const catalogs: Record<'codex' | 'claude', AgentModelOption[]> = {
   codex: [
@@ -77,6 +77,9 @@ export function useComputerAvailability() {
 }
 const workspaceModels = new Map<string, WorkspaceModelPreferences>();
 export const getSharedRoomClient = () => ({
+  activity(_state: DeviceActivity) {
+    // Production composers announce typing; previews keep that activity local.
+  },
   async workspaces(command: WorkspaceCommand) {
     const { account, presence } = useComputerStore.getState();
     const key = JSON.stringify([account, presence.computer.id, command.repoId, command.workerId ?? 'main', command.provider]);
