@@ -15,12 +15,12 @@ const workers = {
   delhi: lane('delhi', 'jaquar'),
   chicago: lane('chicago', 'lucidity'),
 };
-test('descriptive menu titles include the stable compact worktree name', () => {
+test('renamed worktrees show their title without repeating the generated worktree name', () => {
   const worker = { ...lane('doctor', 'lucidity'), title: 'Lucidity Doctor', shortName: 'Worktree 44' };
   const groups = workspaceMenuGroups({ repoId: 'lucidity', repoLabel: 'Lucidity', workers: [worker],
     selectedWorker: 'doctor', repos: [], attention: [], onWorker() {},
     onMain() {}, onNewWorker() {}, onRepo() {}, onChooseRepo() {} });
-  assert.equal(groups[1]!.items[1]!.title, 'Lucidity Doctor · Worktree 44');
+  assert.equal(groups[1]!.items[1]!.title, 'Lucidity Doctor');
 });
 test('worktree labels keep their full name while the overview title evolves', () => {
   const worker = { ...lane('one', 'lucidity'), title: 'Worktree 12', overview: {
