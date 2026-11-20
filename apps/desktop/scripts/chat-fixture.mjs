@@ -11,6 +11,7 @@ export function chatFixture(accountId, emit) {
   const organizations = [{ id: uuidv7(), name: 'Example Studio', handle: 'studio', avatarUrl: null, role: 'member' }];
   const people = [me, bob, carol, dana], thread = uuidv7(), second = uuidv7();
   let account = me, blocked = false, fail = false, invalidList = false, lost = false, privateReads = 0, shares = 0, reads = 0;
+  let handleConflict = false, availabilityGate, releaseAvailability;
   let sendGate, releaseSend, privateGate, releasePrivate, shareLost = false;
   const privateText = 'Private synthesis: keep Code, Tasks and Chat together, preserve drafts, and use a quiet split view.';
   const calls = [], unread = new Map([[thread, 2], [second, 1]]), receipts = [];
@@ -41,6 +42,16 @@ export function chatFixture(accountId, emit) {
     const u = new URL(url), path = u.pathname, method = init.method, body = init.body ? JSON.parse(init.body) : {};
     calls.push({ path, method, body });
     if (fail) return Response.json({ error: 'Fixture connection interrupted.' }, { status: 503 });
+    if (path === '/api/users/handle-available') {
+      const handle = new URL(url).searchParams.get('handle');
+      if (handle === 'slowname' && availabilityGate) await availabilityGate;
+      return Response.json({ handle, available: handle !== 'taken' });
+    }
+    if (path === '/api/users/me/handle') {
+      if (handleConflict) return Response.json({ error: 'That handle was just taken. Choose another.' }, { status: 409 });
+      account.handle = body.handle;
+      return Response.json(account);
+    }
     if (path === '/api/users/me') return Response.json(account);
     if (path === '/api/conversations') {
       if (method === 'POST') return Response.json({ id: body.handle === bob.handle ? thread : second, otherUser: people.find(person => person.handle === body.handle), existing: true });
@@ -131,6 +142,10 @@ export function chatFixture(accountId, emit) {
       history.push(row); events({ type: 'message', conversationId: thread, message: row });
       return row;
     },
+    setHandle(handle) { account.handle = handle; },
+    handleConflict(value) { handleConflict = value; },
+    holdAvailability() { availabilityGate = new Promise(resolve => { releaseAvailability = resolve; }); },
+    releaseAvailability() { releaseAvailability?.(); availabilityGate = undefined; },
     lose() { lost = true; }, fail(value) { fail = value; }, invalidList(value) { invalidList = value; }, switchAccount() { account = bob; },
     incoming(content) { const row = make(bob, content); history.push(row); unread.set(thread, (unread.get(thread) ?? 0) + 1); events({ type: 'message', conversationId: thread, message: row }); return row; },
     typing() { events({ type: 'typing', conversationId: thread, userId: bob.id, handle: bob.handle }); },

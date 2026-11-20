@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { applicationMenu } from '../src/menu.ts';
+import { checkHandles } from './handle-check.mjs';
 import { chatFixture } from './chat-fixture.mjs';
 import { uuidv7 } from 'uuidv7';
 
@@ -79,6 +80,7 @@ async function run() {
     })));
     await window.loadURL(`http://127.0.0.1:${server.address().port}`);
     await until(`!!document.querySelector('.composer-editor')`);
+    if (process.env.LUCIDITY_HANDLES_ONLY) { await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary }); return; }
     await until(`!!document.querySelector('.file-tree') || document.body.textContent.includes('a.txt')`);
     await evaluate(`document.querySelector('.composer-editor').focus()`);
     await window.webContents.insertText('chat draft');
@@ -186,6 +188,7 @@ async function run() {
     assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'chat draft');
     assert.equal(await evaluate(`document.querySelectorAll('.tab-select').length`), 2);
     assert.equal(calls.some(call => ['confirmClose', 'stop', 'archiveWorkspace'].includes(call.method)), false);
+    await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary });
     console.log('PASS: native close and tab cycling; dirty-buffer reopen/save; dialog focus/close; search focus and active-mode routing; native Chat send/newline/drafts and 100%/130% window bounds.');
   } catch (error) {
     console.error(error);
