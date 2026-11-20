@@ -38,7 +38,7 @@ export function RepositoryRequests({ workspaces, repository, clearRepository, on
     return () => { active = false; refreshCounts.current = () => {}; clearInterval(timer); };
   }, [connection?.account?.id, connection?.auth]);
   return <>
-    <button className="repository-requests-entry" title="Repository requests" onClick={() => { clearRepository?.(); setOpen(true); }}><span className="requests-button-icon"><Inbox size={15} aria-hidden="true" /></span><span className="requests-button-label">Requests</span><span className={`request-count${pending > 0 ? ' has-pending' : ''}`} aria-label={`${pending} awaiting approval`}>{pending}</span></button>
+    <button className="repository-requests-entry" title="Repository requests" aria-label={`Repository requests, ${pending} awaiting approval`} onClick={() => { clearRepository?.(); setOpen(true); }}><span className="requests-button-icon"><Inbox size={15} aria-hidden="true" /></span><span className="requests-button-label">Requests</span><span className={`request-count${pending > 0 ? ' has-pending' : ''}`} aria-label={`${pending} awaiting approval`}>{pending}</span></button>
     {(open || repository) && connection?.account && createPortal(<RepositoryInboxDialog key={`${connection.account.id}:${repository ?? ''}`} accountId={connection.account.id} repository={repository}
       computerId={connection.presence?.computer?.id} deliveryReady={connection.connected && connection.presence?.daemonConnected && connection.workReady !== false && connection.presence.runtime?.features.includes('repository-requests')} workspaces={workspaces}
       onChanged={() => refreshCounts.current()} onClose={() => { setOpen(false); clearRepository?.(); }} />, document.body)}
