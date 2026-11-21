@@ -654,6 +654,15 @@ try {
   workbench.reconcile(); await workbench.refresh();
   const edit = `document.querySelector('[aria-label="Edit queued message"]')`;
   await until(() => evaluate(`Boolean(${edit})`));
+  await evaluate(`document.querySelector('[aria-label="Hide queued messages"]').click()`);
+  assert.equal(await evaluate(`document.querySelector('.queue-messages').getBoundingClientRect().height`), 0, 'collapsed messages leave only the header');
+  assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), 'Up next · 2');
+  assert.equal(await evaluate(`!!document.querySelector('.queue-header-controls [role="switch"]') && !!document.querySelector('[aria-label="Pause queue"]')`), true);
+  await evaluate(`document.querySelector('[aria-label="Show queued messages"]').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => evaluate(`document.querySelector('.queue-toggle').getAttribute('aria-expanded') === 'true'`));
+  assert.ok(await evaluate(`document.querySelector('.queue-messages').getBoundingClientRect().height`) > 0, 'keyboard activation expands the retained queue');
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), false, 'waiting follow-ups do not expose Stop');
   assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true);
   queuedRuns.unshift({ requestId: '01900000-0000-7000-8000-000000000010', prompt: 'Current work', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
@@ -688,7 +697,7 @@ try {
   await evaluate(`${edit}.click()`);
   await until(() => finishWithdrawal);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('aria-readonly') === 'true'`), true);
-  assert.equal(await evaluate(`[...document.querySelectorAll('.queue button')].every(b => b.disabled)`), true);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.queue button:not(.queue-toggle)')].every(b => b.disabled)`), true);
   finishWithdrawal(); finishWithdrawal = undefined;
   await until(() => evaluate(`document.body.textContent.includes('Fixture withdrawal rejected')`));
   assert.equal((await measure()).draft, '');
