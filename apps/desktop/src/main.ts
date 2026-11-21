@@ -31,6 +31,7 @@ import { FileDeliveryStore } from './deliveryStore.js';
 import { developmentOrigin } from './development.js';
 import { browserLink } from './messageLinks.js';
 import { applicationIdentity } from './applicationIdentity.js';
+import { popupApplicationMenu, windowChrome } from './windowsChrome.js';
 import { RepositoryFolders } from './repositoryFolders.js';
 import { LocalWorkspaceReader } from './localWorkspace.js';
 
@@ -169,7 +170,7 @@ async function createWindow() {
     // background later leaves stale Chromium pixels in the translucent sidebar.
     transparent: process.platform === 'darwin',
     icon,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...windowChrome(process.platform),
     trafficLightPosition: { x: 17, y: 17 },
     visualEffectState: 'followWindow',
     webPreferences: {
@@ -181,6 +182,7 @@ async function createWindow() {
     },
   });
   const currentWindow = window;
+  if (process.platform === 'win32') currentWindow.setMenuBarVisibility(false);
   const updateWindowState = () => broadcast({ type: 'windowState', fullscreen: currentWindow.isFullScreen() });
   currentWindow.on('enter-full-screen', updateWindowState);
   currentWindow.on('leave-full-screen', updateWindowState);
@@ -272,6 +274,10 @@ app.whenReady().then(async () => {
         return;
       }
       if (method === 'windowState') return { fullscreen: window?.isFullScreen() ?? false };
+      if (method === 'applicationMenu') {
+        if (process.platform !== 'win32') throw Error('Use the system menu on this platform.');
+        return popupApplicationMenu(window, Menu.getApplicationMenu(), input);
+      }
       if (method === 'connection') {
         devRendererReady = true;
         if (devClosePending) setImmediate(requestClose);

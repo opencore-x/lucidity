@@ -762,3 +762,12 @@ the compound field while retaining visible keyboard focus on its save button.
 An actionable-looking trailing tick should perform the save, with an accessible
 name and disabled state, rather than duplicating a separate bottom action.
 Exercise this inside Settings as well as onboarding; their focus rules differ.
+
+## Keep Windows caption controls native
+
+When combining application menus with the Windows title row, use Electron's
+native controls overlay and reserve its reported area, including at zoomed sizes.
+Keep menu triggers outside drag regions and open the existing native submenus.
+Restore the editor's focus before invoking Edit actions. Modal Settings needs
+its own menu surface because the dialog makes the underlying header inert;
+Escape from menu navigation must not also dismiss Settings.
