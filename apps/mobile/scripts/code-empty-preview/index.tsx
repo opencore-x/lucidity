@@ -12,7 +12,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Image, VStack } from '@expo/ui/swift-ui';
+import { Image } from '@expo/ui/swift-ui';
 import {
   ChatSurface,
   HeaderTitle,
@@ -145,7 +145,7 @@ function Chat({ navigation, route }: any) {
                 : 'You are working in a worktree'
             }
             fab={
-              <VStack spacing={12}>
+              <>
                 <Image
                   systemName="square.stack"
                   size={24}
@@ -158,7 +158,7 @@ function Chat({ navigation, route }: any) {
                   color="#0A84FF"
                   modifiers={fabGlass(56)}
                 />
-              </VStack>
+              </>
             }
           />
         )}

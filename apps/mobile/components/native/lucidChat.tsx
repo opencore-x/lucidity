@@ -71,6 +71,8 @@ import {
   clipShape,
   resizable,
   aspectRatio,
+  accessibilityElement,
+  accessibilityIdentifier,
 } from '@/lib/ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import {
@@ -1100,6 +1102,10 @@ export function ChatSurface({
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
 
   const keyboardUp = useDockedKeyboard(bottomInset);
+  // A horizontal row keeps both menus below the header when the keyboard,
+  // queue and image draft share a phone's remaining height. Only the menu
+  // containers change layout; the composer keeps its native field and focus.
+  const FabStack = keyboardUp && !wide ? HStack : VStack;
   const liftInset = keyboardUp ? 0 : bottomInset;
   const navbarHasStop = useChatStopStore((state) => state.onStop !== null);
   const stopInNavbar = wide && bottomInset > 0 && !keyboardUp && navbarHasStop;
@@ -1507,6 +1513,8 @@ export function ChatSurface({
                 padding({ horizontal: wide ? 0 : gutter }),
                 offset({ y: wide ? 0 : -(composerHidden ? 12 : composerHeight + 12) }),
                 animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
+                accessibilityElement('contain'),
+                accessibilityIdentifier('chat-floating-controls'),
                 // Half of the transcript's end reserve. Guarded against no-op writes: geometry fires
                 // on every layout pass, and an unconditional setState would re-render the transcript
                 // each time. Unaffected by the x-hide, which offsets without changing layout.
@@ -1516,9 +1524,9 @@ export function ChatSurface({
               ]}>
               {/* Silence on the left, sliding off the LEFT edge when the transcript scrolls —
                 mirror of the session column's exit, so neither crosses the other on its way out. */}
-              <VStack
+              <FabStack
                 spacing={12}
-                alignment="leading"
+                alignment="center"
                 modifiers={[
                   padding({ leading: 16 }),
                   offset({ x: fabHidden ? -FAB_HIDE_OFFSET : 0 }),
@@ -1532,11 +1540,11 @@ export function ChatSurface({
                 {transcriptOverride ? null : (
                   <JumpToNewestFab endInView={endInView} onPress={scrollToBottom} />
                 )}
-              </VStack>
+              </FabStack>
               <Spacer />
-              <VStack
+              <FabStack
                 spacing={12}
-                alignment="trailing"
+                alignment="center"
                 modifiers={[
                   padding({ trailing: 16 }),
                   offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
@@ -1544,7 +1552,7 @@ export function ChatSurface({
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
                 {fab}
-              </VStack>
+              </FabStack>
             </HStack>
           </ZStack>
         )}

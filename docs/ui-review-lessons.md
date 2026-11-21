@@ -244,6 +244,12 @@ frames separately in the native fixture and inspect the pixels; a tappable Send
 button alone does not establish that the draft is readable. The failing visual
 evidence is retained in run 44879987101's `code-keyboard-ios` artifact.
 
+The follow-up run 44884936870 separated the draft correctly but pushed the vertical
+menu stack into the header. Include floating controls in the geometry assertions,
+and make the fixture supply the same unwrapped menu children as the real screen.
+On a phone with the keyboard open, place those controls in a row and reserve image
+height by reducing the editor's visible lines; keep its text and focus intact.
+
 The 30 October iPhone report reproduced Send underneath the prediction strip on an empty Code conversation. `CodeEmptyState` contributed its mark, tip and large bottom padding to the containing ZStack's minimum height, preventing SwiftUI from shrinking the chat above the keyboard. Render that decoration with `Overlay` so it cannot size the composer container. The [native regression](../apps/mobile/scripts/code-empty-preview/CodeKeyboardUITests.swift) failed before the fix: Send ended at 565.7 points while the prediction strip began at 539. Afterward it ended at 527.7 and an actual tap submitted the local message. UIKit's keyboard accessibility frame excludes the prediction strip, so testing only against that frame would have accepted the overlap. Include empty Main/worktrees as well as populated conversations, long drafts, larger text and both themes before releasing chat layout changes or an OTA. Keep scroll dismissal as an interaction to test, never a prerequisite for reaching Send.
 
 Code's iOS and Android chat surfaces own separate keyboard state. When changing empty-state visibility, update and exercise both platform files: tips must disappear with the software keyboard, return after dismissal, and leave the draft and Send usable. The first Android run had an incomplete draft after rapid whole-string ADB input. The runner now paces words and verifies the exact text before dismissal, so incomplete input cannot be mistaken for draft loss during dismissal.

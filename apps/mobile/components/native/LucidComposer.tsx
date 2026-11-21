@@ -423,7 +423,7 @@ export const LucidComposer = React.forwardRef<
   const { width: windowWidth, fontScale } = useWindowDimensions();
   // Keep the editor's line budget usable at Dynamic Type sizes without asking the
   // keyboard-safe stack to squeeze its glyphs into a shorter layout frame.
-  const codeDraftLines = Math.max(2, Math.floor(6 / Math.max(1, fontScale)));
+  const codeDraftLines = Math.max(2, Math.floor((images.length ? 4 : 6) / Math.max(1, fontScale)));
   const thumbSize = images.length
     ? Math.max(
         40,

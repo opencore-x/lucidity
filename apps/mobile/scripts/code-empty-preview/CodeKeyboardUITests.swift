@@ -125,6 +125,10 @@ final class CodeKeyboardUITests: XCTestCase {
       XCTAssertGreaterThanOrEqual(image.frame.minY, app.navigationBars.firstMatch.frame.maxY)
       XCTAssertTrue(send.isHittable)
       XCTAssertTrue(image.isHittable)
+      let floatingControls = app.descendants(matching: .any).matching(identifier: "chat-floating-controls").firstMatch
+      XCTAssertTrue(floatingControls.exists, app.debugDescription)
+      XCTAssertGreaterThanOrEqual(floatingControls.frame.minY, app.navigationBars.firstMatch.frame.maxY,
+        "Floating controls must clear the header: \(app.debugDescription)")
       let attachments = app.descendants(matching: .any).matching(identifier: "composer-attachments").firstMatch
       let controls = app.descendants(matching: .any).matching(identifier: "composer-controls").firstMatch
       XCTAssertTrue(attachments.exists && controls.exists, app.debugDescription)
