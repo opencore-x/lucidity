@@ -16,7 +16,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
   const channel = `${windowsTester ? "tester" : "stable"}-${platform}-${arch}`;
   return {
     appId: windowsTester ? 'com.opencore.lucidity.code.tester' : 'com.opencore.lucidity.code',
-    productName: windowsTester ? 'Lucidity Code Tester' : 'Lucidity Code', electronVersion,
+    productName: windowsTester ? 'Lucidity . Beta' : 'Lucidity Code', electronVersion,
+    ...(windowsTester ? { executableName: 'Lucidity Code Tester' } : {}),
     directories: { app: application, output },
     files: ['dist/**/*', 'dist-main/**/*', 'assets/**/*', 'build.json', 'package.json', 'LICENSE', '!**/*.map', '!**/node_modules/**'],
     // All dependencies are bundled by Vite/esbuild. This hook tells the pinned
@@ -40,7 +41,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
       verifyUpdateCodeSignature: !unsignedTest,
       ...(platform === 'win32' && !unsignedTest ? { signtoolOptions: { publisherName: publisher.trim() } } : {}),
     },
-    nsis: { oneClick: true, perMachine: false, allowElevation: false, deleteAppDataOnUninstall: false },
+    nsis: { oneClick: true, perMachine: false, allowElevation: false, deleteAppDataOnUninstall: false,
+      ...(windowsTester ? { shortcutName: 'Lucidity . Beta' } : {}) },
     mac: {
       target: ['dmg', 'zip'], icon: path.join(desktop, 'assets/icon.icns'),
       category: 'public.app-category.developer-tools', hardenedRuntime: true,

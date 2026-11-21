@@ -30,14 +30,15 @@ import { applicationMenu } from './menu.js';
 import { FileDeliveryStore } from './deliveryStore.js';
 import { developmentOrigin } from './development.js';
 import { browserLink } from './messageLinks.js';
+import { applicationIdentity } from './applicationIdentity.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
-const applicationName = app.isPackaged && app.getName() === 'Lucidity Code Tester' ? 'Lucidity Code Tester' : 'Lucidity Code';
-app.setName(applicationName);
+const identity = applicationIdentity(app.isPackaged, app.getName());
+app.setName(identity.name);
 if (process.env.LUCIDITY_CODE_DATA)
   app.setPath('userData', path.resolve(process.env.LUCIDITY_CODE_DATA));
 else
-  app.setPath('userData', path.join(app.getPath('appData'), applicationName));
+  app.setPath('userData', path.join(app.getPath('appData'), identity.profile));
 if (!app.requestSingleInstanceLock()) app.exit(0);
 protocol.registerSchemesAsPrivileged([
   {
