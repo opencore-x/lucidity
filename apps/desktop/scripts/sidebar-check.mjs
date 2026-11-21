@@ -364,6 +364,8 @@ try {
   const before = await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`);
   await hover(row);
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${row} .sidebar-row-actions')).opacity`), '1');
+  assert.equal(await evaluate(`document.querySelector('${row} .repository-toggle').title`), 'fixture/lucidity', 'repository tooltip keeps the owner without reorder instructions');
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(workerSelect)}).title`), 'Sidebar navigation and archive controls', 'worktree tooltip reveals the full name without generated identifiers or repeated metadata');
   assert.equal(await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`), before);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .repository-inbox-button, ${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity', 'Requests for lucidity']);
   await hover(action('New worktree in lucidity'));
@@ -419,11 +421,15 @@ try {
     return { labelWidth: label.width, unusedRight: bounds.right - label.right,
       height: bounds.height, overlayHeight: overlay.height, right: bounds.right - overlay.right,
       position: getComputedStyle(actions).position, blur: getComputedStyle(actions, '::before').backdropFilter,
-      mask: getComputedStyle(actions, '::before').maskImage };
+      mask: getComputedStyle(actions, '::before').maskImage,
+      overlayColor: getComputedStyle(actions, '::before').backgroundColor,
+      overlayImage: getComputedStyle(actions, '::before').backgroundImage,
+      labelMask: getComputedStyle(row.querySelector('.worktree-title')).maskImage };
   })()`);
   await hover('.composer-editor');
   const restingLayout = await worktreeLayout();
   assert.ok(restingLayout.unusedRight <= 5, 'hidden controls leave the label the full row width');
+  assert.equal(restingLayout.labelMask, 'none', 'the resting label uses its full width');
   await hover(archive);
   const hoveredLayout = await worktreeLayout();
   assert.equal(hoveredLayout.labelWidth, restingLayout.labelWidth, 'hover overlays controls without shortening the label');
@@ -432,6 +438,9 @@ try {
   assert.equal(hoveredLayout.right, 0, 'overlay sits at the right edge');
   assert.match(hoveredLayout.blur, /blur/);
   assert.match(hoveredLayout.mask, /linear-gradient/);
+  assert.equal(hoveredLayout.overlayColor, 'rgba(255, 255, 255, 0.03)', 'hover actions use the white sidebar highlight');
+  assert.equal(hoveredLayout.overlayImage, 'none', 'hover actions do not add a dark gradient over the row');
+  assert.match(hoveredLayout.labelMask, /linear-gradient/, 'the label fades before the hover buttons so their icons remain readable');
   const capture = await call('Page.captureScreenshot', {format:'png'});
   await writeFile(path.join(output, 'worktree-hover.png'), Buffer.from(capture.data, 'base64'));
   await click(archive);
@@ -494,7 +503,7 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Agent-created worktree"]'))`));
   assert.equal(workbench.snapshot.activeId, activeBeforeAgent, 'agent creation does not steal selection');
   assert.equal(workbench.snapshot.workspaces.find(workspace => workspace.name === 'Agent-created worktree')?.shortName, 'Worktree 44');
-  assert.match(await evaluate(`document.querySelector('[aria-label="Archive Agent-created worktree"]').closest('.workspace-row').querySelector('.workspace-select').title`), /Worktree 44\nAgent-created worktree/);
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Agent-created worktree"]').closest('.workspace-row').querySelector('.workspace-select').title`), 'Agent-created worktree');
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
   assert.equal(await evaluate(`document.querySelector('[aria-label="Archive Agent-created worktree"]').closest('.workspace-motion').classList.contains('workspace-enter')`), true);
   await call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
