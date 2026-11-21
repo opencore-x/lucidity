@@ -91,7 +91,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
               {...reorder.props(undefined, id, groupIds, name)}
-              title={`${id}${statusSummary ? `\n${statusSummary}` : ''}\nDrag to reorder · Alt+↑/↓`}
+              title={`${id}${statusSummary ? `\n${statusSummary}` : ''}`}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -124,7 +124,7 @@ export function RepositorySidebar({ workspaces, selected, collapsed, repositoryO
                 }}>
                 <button className="workspace-select"
                   {...reorder.props(id, item.id, itemIds, worktreeName(item))}
-                  title={`${id} / ${item.shortName ?? worktreeName(item)}${item.shortName && item.shortName !== worktreeName(item) ? `\n${worktreeName(item)}` : ''}\n${item.branch}\n${workspaceStatusLabel[item.status]}\nDrag to reorder · Alt+↑/↓`}
+                  title={[item.isolated ? worktreeName(item) : item.branch, item.status !== 'idle' && workspaceStatusLabel[item.status]].filter(Boolean).join(' · ')}
                   aria-label={`${worktreeName(item)}, ${workspaceStatusLabel[item.status]}${!item.isolated && item.branch ? `, branch ${item.branch}` : ''}`}
                   aria-current={item.id === selected ? 'page' : undefined}
                   aria-haspopup={item.isolated ? 'menu' : undefined}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Palette, Cpu, Mic, Clock, Monitor } from 'lucide-react';
+import { ArrowLeft, Palette, Cpu, Mic, Clock, Monitor, UserRound } from 'lucide-react';
+import { ProfileSettings } from './AccountProfile';
 import { DevicesSettings } from './DevicesSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ComputerSettings, type ComputerPage } from './ComputerSettings';
@@ -10,7 +11,7 @@ import type { NoticeDiagnostics } from '../src/noticeDiagnostics';
 import './settings.css';
 
 const pages = [
-  ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['models', 'Default models', Cpu],
+  ['profile', 'Profile', UserRound], ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['models', 'Default models', Cpu],
   ['voice', 'Voice', Mic], ['schedule', 'Schedule', Clock], ['computer', 'Computer', Monitor], ['health', 'Notification health', Monitor],
 ] as const;
 type Page = typeof pages[number][0];
@@ -20,14 +21,18 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
   const scrollRef = useRef<HTMLDivElement>(null), headingRef = useRef<HTMLHeadingElement>(null);
   const [page, setPage] = useState<Page>(initialPage);
   const [computerPage, setComputerPage] = useState<ComputerPage>('models');
+  const [visitedProfile, setVisitedProfile] = useState(initialPage === 'profile');
+  const [profileBusy, setProfileBusy] = useState(false);
   const [visitedComputer, setVisitedComputer] = useState(false);
   const [pending, setPending] = useState({ dirty: false, busy: false });
   const [confirmClose, setConfirmClose] = useState(false);
   const onPendingChange = useCallback((dirty: boolean, busy: boolean) => setPending({ dirty, busy }), []);
-  const close = () => { if (!pending.busy) { if (pending.dirty) setConfirmClose(true); else onClose(); } };
+  const close = () => { if (!pending.busy && !profileBusy) { if (pending.dirty) setConfirmClose(true); else onClose(); } };
   const select = (next: Page) => {
+    if (profileBusy) return;
     setPage(next);
-    if (next !== 'appearance' && next !== 'devices' && next !== 'health') { setComputerPage(next); setVisitedComputer(true); }
+    if (next === 'profile') setVisitedProfile(true);
+    if (next !== 'profile' && next !== 'appearance' && next !== 'devices' && next !== 'health') { setComputerPage(next); setVisitedComputer(true); }
   };
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -52,13 +57,13 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
     }}
     onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }}>
     <aside className="settings-sidebar">
-      <header><button className="settings-back" disabled={pending.busy} onClick={close}><ArrowLeft size={16} />Back</button></header>
+      <header><button className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
       <h1>Settings</h1>
       <nav aria-label="Settings categories">
         <p className="settings-group-label">Personal</p>
         {pages.map(([id, label, Icon]) => <div key={id}>
           {id === 'models' && <p className="settings-group-label">Lucid</p>}
-          <button aria-current={page === id ? 'page' : undefined} onClick={() => select(id)}><Icon size={17} />{label}</button>
+          <button disabled={profileBusy} aria-current={page === id ? 'page' : undefined} onClick={() => select(id)}><Icon size={17} />{label}</button>
         </div>)}
       </nav>
       <p className="settings-sidebar-footer">Lucidity</p>
@@ -67,11 +72,12 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
       <div className="settings-titlebar" />
       <div className="settings-scroll" ref={scrollRef}><section className="settings-content" aria-labelledby="settings-heading">
         <h2 id="settings-heading" tabIndex={-1} ref={headingRef}>{pages.find(([id]) => id === page)?.[1]}</h2>
-        <p className="settings-intro">{page === 'health' ? 'Local information to help improve notification reliability.' : page === 'devices' ? 'Manage access to your Lucidity account.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+        <p className="settings-intro">{page === 'profile' ? 'How people find you across Lucidity. Shared with your phone.' : page === 'health' ? 'Local information to help improve notification reliability.' : page === 'devices' ? 'Manage access to your Lucidity account.' : page === 'appearance' ? 'Choose how Lucidity looks. Saved on this desktop.' : 'Shared with your iPhone and saved on your paired computer.'}</p>
+        {visitedProfile && <div hidden={page !== 'profile'}><ProfileSettings onBusy={setProfileBusy} /></div>}
         <div hidden={page !== 'appearance'}><AppearanceSettings /></div>
         {page === 'devices' && <DevicesSettings />}
         {page === 'health' && <NotificationHealth diagnostics={diagnostics} />}
-        {visitedComputer && <div hidden={page === 'appearance' || page === 'devices' || page === 'health'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
+        {visitedComputer && <div hidden={page === 'profile' || page === 'appearance' || page === 'devices' || page === 'health'}><ComputerSettings page={computerPage} onPendingChange={onPendingChange} /></div>}
       </section></div>
     </main>
     {confirmClose && <Modal title="Discard unsaved computer settings?" className="settings-confirm" onClose={() => setConfirmClose(false)}>

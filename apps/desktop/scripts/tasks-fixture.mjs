@@ -7,6 +7,7 @@ import path from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { applicationMenu } from '../src/menu.ts';
 import { TaskService } from '../src/taskService.ts';
+import { checkProfileContext } from './profile-context-check.mjs';
 import { chatFixture } from './chat-fixture.mjs';
 const [root, directory, phase = 'after'] = process.argv.slice(2);
 app.setPath('userData', path.join(directory, 'profile'));
@@ -14,6 +15,7 @@ app.setName('Lucidity Tasks review');
 const owner = uuidv7(),
   projectId = uuidv7(),
   milestoneId = uuidv7();
+let projectsAvailable = true;
 const now = '2026-11-20T09:00:00.000Z';
 const project = {
   id: projectId,
@@ -164,7 +166,7 @@ const taskService = new TaskService({
         projects.push(created);
         return Response.json(created);
       }
-      return Response.json(projects);
+      return Response.json(projectsAvailable ? projects : []);
     }
     if (u.pathname === '/api/milestones')
       return Response.json(
@@ -282,6 +284,8 @@ const connection = {
 const chat = chatFixture(owner, (event) =>
   window?.webContents.send('code:event', event),
 );
+project.organizationId = chat.organizations[0].id;
+chat.sharedProjects.splice(0, chat.sharedProjects.length, ...[project, readonly].map(p => ({ id: p.id, name: p.name, color: p.color, access: p.userAccess })));
 chat.history.push({
   ...chat.history[0],
   id: uuidv7(),
@@ -291,7 +295,7 @@ chat.history.push({
   createdAt: now,
 });
 const evaluate = (expression) =>
-  window.webContents.executeJavaScript(expression, true);
+  window.webContents.executeJavaScript(expression, true).catch(cause => { throw new Error(`Renderer action failed: ${expression}`, { cause }); });
 const until = async (expression) => {
   for (let n = 0; n < 300; n++) {
     if (await evaluate(expression)) return;
@@ -875,6 +879,36 @@ async function run() {
     await mode('Chat');
     await until(`!!document.querySelector('.chat-conversation')`);
     await click('.chat-conversation');
+    await text('.chat-composer textarea', 'Draft retained with profile open');
+    await evaluate(`document.querySelector('.chat-profile-link').focus()`);
+    await button('Profile');
+    await until(`document.querySelector('.chat-profile-panel')?.textContent.includes('Example Studio')`);
+    assert.equal(await evaluate(`!!document.querySelector('dialog[open]')`), false);
+    for (const [width, height, zoom] of [[1480,960,1],[1480,960,1.3],[1000,650,1],[1000,650,1.3],[1280,560,1],[1280,560,1.3]]) {
+      await resize(width, height, zoom);
+      const bounds = await evaluate(`(()=>{const p=document.querySelector('.chat-profile-panel'), c=p.querySelector('.chat-context-content'), r=p.getBoundingClientRect();return {right:r.right,bottom:r.bottom,width:innerWidth,height:innerHeight,overflow:c.scrollWidth>c.clientWidth,thread:document.querySelector('.chat-thread').getBoundingClientRect().width};})()`);
+      assert.ok(bounds.right<=bounds.width+1 && bounds.bottom<=bounds.height+1 && !bounds.overflow, JSON.stringify(bounds));
+      assert.equal(bounds.thread>0, bounds.width>1100);
+      await screenshot(`chat-profile-${width}-${height}-${zoom}`);
+    }
+    const profileReads = chat.reads;
+    chat.incoming('An update while the profile is open');
+    await new Promise(r=>setTimeout(r,1700));
+    assert.equal(chat.reads, profileReads, 'hidden thread does not mark profile-time messages read');
+    await mode('Code'); await mode('Chat');
+    assert.equal(await evaluate(`!!document.querySelector('.chat-profile-panel')`), true);
+    menu('closeTab');
+    await until(`!document.querySelector('.chat-profile-panel')`);
+    assert.equal(await evaluate(`document.activeElement.className`), 'chat-profile-link');
+    assert.equal(await evaluate(`document.querySelector('.chat-composer textarea').value`), 'Draft retained with profile open');
+    await resize(1480,960,1);
+    await click('.chat-message:not(.mine) .person-button');
+    await until(`!!document.querySelector('.chat-profile-panel')`);
+    await evaluate(`document.querySelector('[aria-label="Close profile"]').focus()`);
+    window.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});
+    window.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'});
+    await until(`!document.querySelector('.chat-profile-panel')`);
+    await evaluate(`document.querySelector('.chat-history').scrollTop=document.querySelector('.chat-history').scrollHeight`);
     await until(`!!document.querySelector('.chat-task-link')`);
     await click('.chat-task-link');
     await until(
@@ -1031,6 +1065,7 @@ async function run() {
       await evaluate(`document.activeElement.getAttribute('aria-label')`),
       'Search conversations',
     );
+    await checkProfileContext({ evaluate, click, button, text, until, mode, resize, screenshot, chat, project, readonly, setProjectsAvailable: value => { projectsAvailable = value; } });
     await writeFile(
       path.join(output, 'result.json'),
       JSON.stringify(
@@ -1038,6 +1073,7 @@ async function run() {
           passed: true,
           sidebarComparisons,
           chatTaskPanel: true,
+          profileContextNavigation: true,
           nativeZoom: [1, 1.3],
           windows: [
             [1480, 960],

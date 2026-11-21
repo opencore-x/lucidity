@@ -2,7 +2,30 @@
 
 I caught these mistakes while reviewing the recovery and saved-workflow screens in [PR #444](https://github.com/opencore-x/lucidity/pull/444) on 6 October 2026. The first implementation worked, but it needed a separate native design pass. Keep improving this guide when a review exposes another repeatable mistake. These are implementation lessons; confirmed aesthetic preferences stay in [taste.md](taste.md), and dated screenshots stay in [the native UI reference](design-references/lucidity-ui.md).
 
+## Recover operation timeouts before asking the user to investigate
+
+A missing response is not proof that an operation failed. Background history and shell reads should retry quietly while preserving loaded content. For queue changes, reconcile live events or saved queue state without replaying the mutation; an unchanged queue or a successful unrelated read is not confirmation. Keep pending status in the queue, stop recovery on scope changes, and surface explicit refusals or conflicting terminal outcomes. Exercise lost acknowledgement plus lost push, reconnect, draft restoration and stale recovery completion.
+
+The 21 November mobile sync review found that applying the first page early still left later refreshes waiting behind the archive. Keep head reads independent, reuse loaded cursor ranges, and test invalidations during both failed reads and the microtask that releases a completed read. An observer read also must not mark legacy import complete: preserve its original resume separately, recheck identity before writing, and reconcile uncertain imports from saved history. The regression fixtures cover these races without claiming physical-phone acceptance.
+
+## Verify status events through the durable transport
+
+The 20 November compaction report exposed a missing daemon stream-event entry. Mobile accepted the unsequenced event, while desktop correctly ignored it; neither client could restore it from history. Renderer and executor tests alone missed this. Test new turn statuses through the real daemon socket, including sequence numbers, persistence before delivery, and reconnecting while the status is active.
+
+## Preserve agent identity when moving a queued message into a running turn
+
+Manual queue steering must carry the same trusted handoff metadata as a normal turn. Copying only the execution prompt exposes the routing instructions and loses the avatar, source link and agent border. Check both the immediate transcript and restored history, including when the original queue record is outside the loaded page; never infer agent identity from message text.
+
 ## Clear account settings when authentication changes
+
+The 21 November handle setup check found a hidden Chat picker mounted beneath the
+first-login dialog. Mount one setup form at a time: hidden modes must not compete
+for focus or start duplicate availability requests. Scope dismissal preferences
+to the signed-in account, ignore late saves after sign-out, and recheck identity
+when the app returns to the foreground so a claim on another device is recognized.
+At native zoom, allow the setup page to fill its flex container and scroll to its
+primary action. The desktop handle fixture checks these paths with synthetic
+accounts; mobile hook checks do not establish native keyboard or visual acceptance.
 
 The 20 November Chat simplification moves private replies into the requester's transcript and shares them only through an explicit action. Inline placement must not turn a private read into a shared message. Keep the response in account-scoped component memory, ignore late reads after navigation/sign-out, and retain the server's idempotent share identity when a response is lost. The browser fixture now checks delayed optimistic sends without warning text, inline private answers, lost-share retries, recipient visibility and a private read finishing after account switching. Routine computer status stays out of the conversation; failures and choices that need input remain available.
 
@@ -212,6 +235,20 @@ Mobile type checking and the contrast test pass. Full mobile lint reports zero e
 A native usage-sheet test found all expected labels and passed, but its largest-text screenshots showed “Claude” wrapping one letter onto a new line and the title truncated beside Refresh. Presence and tappability assertions do not prove a readable layout. Switch label/value rows to a vertical arrangement at accessibility sizes, give the sheet a large detent, and keep the header action compact. Inspect both the initial viewport and a scrolled screenshot before treating a native interaction pass as visual approval.
 
 ## Chat keyboard offsets
+
+The 21 November PR #632 screenshots showed accessibility-size draft glyphs touching
+the image above and model picker below, despite passing Send-above-keyboard checks.
+Protect the editor's natural vertical size and reduce its visible line budget as
+Dynamic Type grows, keeping longer text scrollable. Check attachment/editor/control
+frames separately in the native fixture and inspect the pixels; a tappable Send
+button alone does not establish that the draft is readable. The failing visual
+evidence is retained in run 44879987101's `code-keyboard-ios` artifact.
+
+The follow-up run 44884936870 separated the draft correctly but pushed the vertical
+menu stack into the header. Include floating controls in the geometry assertions,
+and make the fixture supply the same unwrapped menu children as the real screen.
+On a phone with the keyboard open, place those controls in a row and reserve image
+height by reducing the editor's visible lines; keep its text and focus intact.
 
 The 30 October iPhone report reproduced Send underneath the prediction strip on an empty Code conversation. `CodeEmptyState` contributed its mark, tip and large bottom padding to the containing ZStack's minimum height, preventing SwiftUI from shrinking the chat above the keyboard. Render that decoration with `Overlay` so it cannot size the composer container. The [native regression](../apps/mobile/scripts/code-empty-preview/CodeKeyboardUITests.swift) failed before the fix: Send ended at 565.7 points while the prediction strip began at 539. Afterward it ended at 527.7 and an actual tap submitted the local message. UIKit's keyboard accessibility frame excludes the prediction strip, so testing only against that frame would have accepted the overlap. Include empty Main/worktrees as well as populated conversations, long drafts, larger text and both themes before releasing chat layout changes or an OTA. Keep scroll dismissal as an interaction to test, never a prerequisite for reaching Send.
 
@@ -581,6 +618,15 @@ On 13 November, the packaged Windows app answered renderer and IPC checks while 
 
 ## Keep social chat history and unread state tied to visibility
 
+The 20 November Lucid feedback review found request failures rendered at the
+opposite edge of their outgoing message, with no visible working state. Keep
+progress, failure and Stop attached below their exact source message. Distinguish
+queued, working and input-required states, preserve specific server explanations,
+and use user-facing words such as reply instead of run or turn. Reuse the
+visibility-aware, reduced-motion thinking orb without per-frame React updates.
+Native checks must wait for the exact message's transition and inspect both
+working and failure states above the composer at enlarged zoom.
+
 The 19 November desktop Chat review caught history loading that doubled the browser's scroll adjustment and jumped toward the latest messages. Preserve both scroll height and scroll position before loading an older page, then restore their delta after rendering and disable automatic scroll anchoring for that container. A hidden, unfocused or scrolled-up thread must not clear incoming unread counts. The production-renderer [chat acceptance check](../apps/desktop/scripts/chat-check.mjs) verifies those states alongside account switching, private replies and the retained Code/Tasks drafts. Check the real toolbar and composer at narrow widths and enlarged app zoom; a correct split view alone does not prove the entire window fits. Use native Electron zoom for the final check; CSS body zoom does not change viewport units the same way. The [native keyboard fixture](../apps/desktop/scripts/keyboard-fixture.mjs) checks the production preload/menu, Chat keyboard input and composer bounds at 100% and 130%.
 
 ## Resolve the condition, not just the connection
@@ -640,3 +686,61 @@ error and footer states. A nonmodal panel must restore focus to its opening link
 and preserve the conversation while narrow layouts hide it. The Chat task fixture
 checks incoming messages while the thread is hidden, reopening drafts, close/search
 commands and native wide/narrow/short layouts at 100% and 130% zoom.
+
+## Keep native preview clients compatible with production input
+
+The 20 November mobile release checks opened the keyboard successfully but crashed
+when typing because the preview room client lacked the composer's input-activity
+method. Keep shared preview clients compatible with the production components they
+exercise. A tap-only check does not cover typing: inspect JavaScript errors and the
+native UI hierarchy before treating a disappeared keyboard as a geometry failure.
+Repair the fixture contract and rerun the unchanged native assertions rather than
+relaxing their deadlines or accepting an earlier passing screenshot.
+
+## Preserve navigation context across desktop sidebars
+
+The 20 November profile-sidebar check found that restoring keyboard focus to a
+message link could scroll away from newer arrivals when the panel closed. Restore
+focus with `preventScroll` and ignore scroll events from a hidden thread. Test
+with several messages after the opening link, not only a link at the very bottom.
+Profiles and tasks share the same narrow-layout rules; check both with retained
+drafts, hidden incoming messages and native close/search commands.
+
+Project links from Chat must select the requested Tasks project, clear stale
+search and milestone filters, and reveal the list at narrow zoom. Recheck access
+and show an unavailable state if the project disappeared; never fall back to
+All tasks or create in Inbox. Keep rows mounted while access refreshes so an
+existing task opener can receive focus. The native profile-context fixture
+checks read-only projects, lost access, retries and retained task/comment drafts.
+
+When replacing a modal with a sidebar, update acceptance waits to observe that
+sidebar closing. Waiting for the removed modal passes immediately and lets the
+next click race an unfinished navigation; it does not verify the new surface.
+Use browser wheel input for scroll anchoring checks so the component receives the
+scroll event before checking its position, rather than assigning `scrollTop`
+while background layout effects can still treat the thread as pinned.
+
+## Measure message spacing after delivery changes
+
+The 20 November desktop check found 13 px above a sent one-line prompt and 22 px
+below it. The expandable-text wrapper kept its final paragraph's 9 px margin,
+which the bubble's direct-child reset did not reach. Trim the content wrapper's
+trailing margin and measure both pending and delivered messages, including the
+Tag action, before changing the bubble's shared padding.
+
+When moving a dialog trigger into the desktop title bar, render its dialog outside
+that header. The header disables text selection and defines a native drag region;
+those semantics must not follow the review content. Check both text selection and
+focus restoration, including when the sidebar is hidden.
+
+## Preserve message placement through delivery
+
+The 20 November composer review found that durable outbox entries forced every
+pending send into the transcript, even when the confirmed message belonged in
+the queue. Persist the chosen placement and test delayed acceptance, reconnect,
+and predecessor completion. Keep provider segment order when inserting shell or
+delivery entries; turn timestamps cannot order segments around an accepted
+instruction. Show local image previews during persistence, but exercise the
+reconnect retry path while the save is held to prove nothing dispatches early.
+Pre-uploaded image references must retain vision bytes with the accepted turn,
+so temporary upload expiry cannot remove history previews or queued drafts.

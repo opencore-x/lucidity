@@ -1,4 +1,8 @@
+import { useAccountProfile } from './AccountProfile';
 import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ChevronRight, EllipsisVertical, X } from 'lucide-react';
+import { Popover } from './Popover';
+import { ChatContextDetails, projectAccess, type ProfileContext } from './ChatContextDetails';
 import { uuidv7 } from 'uuidv7';
 import { MESSAGE_REPORT_REASONS, type MessageWithAuthor, type ParticipantIdentity, type PublicProfile } from '@lucidity/shared';
 import type { ChatRequests } from '../src/chatService';
@@ -43,7 +47,10 @@ export function ChatContacts({ onClose, onOpen, onProfile }: { onClose: () => vo
   </Modal>;
 }
 
-export function ChatProfile({ person, onClose, onOpen, onChanged }: { person: ParticipantIdentity; onClose: () => void; onOpen: (id: string) => Promise<void>; onChanged: () => void }) {
+export function ChatProfile({ person, onClose, onOpen, onChanged, onOpenProject }: { onOpenProject: (id: string) => void; person: ParticipantIdentity; onClose: () => void; onOpen: (id: string) => Promise<void>; onChanged: () => void }) {
+  const accountProfile = useAccountProfile();
+  const ownProfile = accountProfile?.me?.id === person.id ? accountProfile.me : undefined;
+  const lookupHandle = ownProfile?.handle ?? person.handle;
   const [profile, setProfile] = useState<PublicProfile>(), [connections, setConnections] = useState<Connections>([]);
   const [projects, setProjects] = useState<ChatRequests['chatProjects']['output']>([]), [organizations, setOrganizations] = useState<ChatRequests['chatOrganizations']['output']>([]);
   const [safety, setSafety] = useState<ChatRequests['chatSafety']['output']>(), [me, setMe] = useState('');
@@ -53,25 +60,55 @@ export function ChatProfile({ person, onClose, onOpen, onChanged }: { person: Pa
   useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => {
     let current = true; setError(''); setLoading(true);
-    void Promise.all([person.handle ? api.request('chatProfile', { id: person.id, handle: person.handle }) : Promise.resolve(undefined),
+    void Promise.all([lookupHandle ? api.request('chatProfile', { id: person.id, handle: lookupHandle }) : Promise.resolve(undefined),
       api.request('chatConnections', { kind: 'accepted' }), api.request('chatConnections', { kind: 'pending' }), api.request('chatConnections', { kind: 'outgoing' }),
-      person.handle ? api.request('chatProjects', { handle: person.handle }) : Promise.resolve([]), person.handle ? api.request('chatOrganizations', { handle: person.handle }) : Promise.resolve([]),
+      lookupHandle ? api.request('chatProjects', { handle: lookupHandle }) : Promise.resolve([]), lookupHandle ? api.request('chatOrganizations', { handle: lookupHandle }) : Promise.resolve([]),
       api.request('chatSafety', { id: person.id }), api.request('chatMe', undefined)])
       .then(([p, a, i, o, shared, orgs, safe, self]) => { if (current) { setProfile(p); setConnections([...a, ...i, ...o]); setProjects(shared); setOrganizations(orgs); setSafety(safe); setMe(self.id); } })
       .catch(cause => { if (current) setError(errorText(cause)); }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [person.id, person.handle, revision]);
+  }, [person.id, lookupHandle, revision]);
   const act = async (action: () => Promise<unknown>) => {
     if (mutation.current) return; mutation.current = true; setBusy(true); setActionError('');
     try { await action(); if (mounted.current) { setConfirm(undefined); setRevision(value => value + 1); onChanged(); } }
     catch (cause) { if (mounted.current) setActionError(errorText(cause)); }
     finally { mutation.current = false; if (mounted.current) setBusy(false); }
   };
-  const shown = profile ?? person, connection = connections.find(row => row.user.id === person.id), self = me === person.id;
-  return <Modal title="Profile" onClose={onClose} className="chat-dialog">
+  const confirmation = useRef<HTMLDivElement>(null);
+  useEffect(() => { confirmation.current?.focus(); }, [confirm]);
+  const [stack, setStack] = useState<{ context: ProfileContext; opener: HTMLElement | null }[]>([]);
+  const [restore, setRestore] = useState<HTMLElement | null>(null);
+  const entry = stack.at(-1)?.context;
+  const closeButton = useRef<HTMLButtonElement>(null), backButton = useRef<HTMLButtonElement>(null);
+  const push = (context: ProfileContext) => setStack(items => [...items, { context, opener: document.activeElement instanceof HTMLElement ? document.activeElement : null }]);
+  const back = () => { setRestore(stack.at(-1)?.opener ?? null); setStack(items => items.slice(0, -1)); };
+  useEffect(() => {
+    if (restore?.isConnected) restore.focus({ preventScroll: true });
+    else if (entry) backButton.current?.focus();
+    setRestore(null);
+  }, [entry]);
+  useEffect(() => { closeButton.current?.focus(); }, []);
+  const shown = profile ?? ownProfile ?? person, connection = connections.find(row => row.user.id === person.id), self = !!ownProfile || me === person.id;
+  return <aside className="chat-profile-panel" aria-label="Profile" onKeyDown={event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element).closest('dialog')) { event.stopPropagation(); if (entry) back(); else onClose(); }
+  }}>
+    <header className="chat-context-header">
+      {entry ? <button ref={backButton} aria-label={stack.length > 1 ? 'Back to organization' : 'Back to profile'} onClick={back}><ArrowLeft size={15} /><span>Back</span></button> : <span>Profile</span>}
+      {entry && <span>{entry.kind === 'project' ? 'Project' : 'Organization'}</span>}
+      <div className="chat-context-header-actions">
+        {!entry && !loading && !error && !self && <Popover label="Profile actions" trigger={<EllipsisVertical size={16} />}>
+          {close => <>{connection?.status === 'accepted' && <button disabled={busy} onClick={() => { close(); setConfirm('remove'); }}>Remove connection</button>}
+            {!safety?.blockedByMe && <button disabled={busy} onClick={() => { close(); setConfirm('block'); }}>Block</button>}<button disabled={busy} onClick={() => { close(); setReport(true); }}>Report profile</button></>}
+        </Popover>}
+        <button ref={closeButton} aria-label="Close profile" title="Close profile" onClick={onClose}><X size={16} /></button>
+      </div>
+    </header>
+    <div className="chat-context-content" hidden={!!entry}>
     <div className="chat-profile-heading"><PersonAvatar person={shown} large /><div><h2>{shown.name}</h2>{shown.handle && <p>@{shown.handle}</p>}</div></div>
+    {!loading && !error && <p className="chat-connection-state">{self ? 'Your profile' : safety?.blockedByMe ? 'Blocked' : connection?.status === 'accepted' ? 'Connected' : connection?.status === 'pending' ? 'Connection pending' : 'Not connected'}</p>}
+    {self && accountProfile && <button className="chat-profile-edit" onClick={() => { onClose(); accountProfile.edit(); }}>Edit your handle</button>}
     {profile?.bio && <p className="chat-bio">{profile.bio}</p>}
-    {!person.handle && <p>No public handle yet. This is the identity saved with the conversation.</p>}
+    {!lookupHandle && <p>No public handle yet. This is the identity saved with the conversation.</p>}
     {loading && <p role="status">Loading profile…</p>}
     {error && <div className="chat-error" role="alert">{error}<button onClick={() => setRevision(value => value + 1)}>Try again</button></div>}
     {actionError && <p className="chat-error" role="alert">{actionError}</p>}
@@ -84,14 +121,20 @@ export function ChatProfile({ person, onClose, onOpen, onChanged }: { person: Pa
           {connection?.status === 'accepted' && !safety?.canMessage && <p>Messaging is unavailable for this person.</p>}
         </>}
     </div>}
-    {!loading && !error && <><section><h3>Shared organizations</h3>{organizations.length ? organizations.map(org => <p className="chat-context-row" key={org.id}><strong>{org.name}</strong><span>{org.role}</span></p>) : <p className="chat-muted">No shared organizations.</p>}</section>
-      <section><h3>Shared projects</h3>{projects.length ? projects.map(project => <p className="chat-context-row" key={project.id}><strong>{project.name}</strong><span>{project.access === 'owner' ? 'You own this' : project.access === 'edit' ? 'You can edit' : 'You can view'}</span></p>) : <p className="chat-muted">No shared projects.</p>}</section>
-      {!self && <div className="chat-safety-actions">{connection?.status === 'accepted' && <button disabled={busy} onClick={() => setConfirm('remove')}>Remove connection</button>}
-        {!safety?.blockedByMe && <button disabled={busy} onClick={() => setConfirm('block')}>Block</button>}<button disabled={busy} onClick={() => setReport(true)}>Report profile</button></div>}</>}
-    {confirm && <div className="chat-confirm" role="group" aria-label={confirm === 'block' ? 'Confirm block' : 'Confirm removal'}><p>{confirm === 'block' ? 'Block this person? This removes your connection and stops messages and connection requests. Unblocking will not restore the connection.' : 'Remove this connection? Existing messages remain. You must reconnect before sending more messages. Use Block to also stop new connection requests.'}</p>
+    {!loading && !error && <>
+      <section><h3>Shared projects</h3>{projects.length ? projects.map(project => <button className="chat-context-row" data-project={project.id} key={project.id} onClick={event => { event.currentTarget.focus(); push({ kind: 'project', value: project }); }}>
+        <span className="project-color" style={{ background: project.color ?? 'var(--muted)' }} /><span className="chat-context-row-copy"><strong>{project.name}</strong><small>{projectAccess(project.access)}</small></span><ChevronRight size={14} />
+      </button>) : <p className="chat-muted">No shared projects.</p>}</section>
+      <section><h3>Organizations in common</h3>{organizations.length ? organizations.map(org => <button className="chat-context-row" data-organization={org.id} key={org.id} onClick={event => { event.currentTarget.focus(); push({ kind: 'organization', value: org }); }}>
+        <PersonAvatar person={org} /><span className="chat-context-row-copy"><strong>{org.name}</strong><small>@{org.handle}</small></span><ChevronRight size={14} />
+      </button>) : <p className="chat-muted">No shared organizations.</p>}</section>
+    </>}
+    {confirm && <div ref={confirmation} tabIndex={-1} className="chat-confirm" role="group" aria-label={confirm === 'block' ? 'Confirm block' : 'Confirm removal'}><p>{confirm === 'block' ? 'Block this person? This removes your connection and stops messages and connection requests. Unblocking will not restore the connection.' : 'Remove this connection? Existing messages remain. You must reconnect before sending more messages. Use Block to also stop new connection requests.'}</p>
       <button disabled={busy} onClick={() => void act(() => confirm === 'block' ? api.request('chatBlock', { id: person.id }) : api.request('chatRemove', { id: connection!.id }))}>{confirm === 'block' ? 'Confirm block' : 'Remove connection now'}</button><button disabled={busy} onClick={() => setConfirm(undefined)}>Cancel</button></div>}
+    </div>
+    {entry && <div className="chat-context-content" key={`${entry.kind}:${entry.value.id}`}><ChatContextDetails context={entry} person={shown} sharedProjects={projects} onProject={value => push({ kind: 'project', value })} onOpenProject={onOpenProject} /></div>}
     {report && <ChatReport person={person} onClose={() => setReport(false)} />}
-  </Modal>;
+  </aside>;
 }
 
 export function ChatReport({ message, person, onClose }: { message?: MessageWithAuthor; person?: ParticipantIdentity; onClose: () => void }) {

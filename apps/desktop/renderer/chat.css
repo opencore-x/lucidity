@@ -75,9 +75,13 @@
 .chat-private-actions button, .chat-lucid-actions button { display:inline-flex; align-items:center; gap:6px; padding:5px 0; font-size:12px; color:var(--muted); }
 .chat-private-actions button:hover, .chat-lucid-actions button:hover { color:var(--text); }
 .chat-private-actions small { font-size:12px; }
-.chat-lucid-actions { margin:-12px 0 20px; justify-content:flex-end; }
-.chat-lucid-stop { opacity:0; }
-.chat-history-inner > div:hover .chat-lucid-stop, .chat-lucid-stop:focus-visible { opacity:1; }
+.chat-lucid-status { max-width:90%; width:fit-content; margin:-12px 0 20px auto; }
+.chat-lucid-feedback { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1.5; }
+.chat-lucid-feedback > svg, .chat-lucid-feedback > canvas { flex-shrink:0; }
+.chat-lucid-feedback.failed { color:var(--warning, #e6c65b); }
+.chat-lucid-actions { flex-wrap:wrap; justify-content:flex-end; gap:12px; }
+.chat-search button:disabled { visibility:hidden; }
+@media (max-width:900px) { .chat-lucid-status { max-width:94%; } }
 .chat-task-link { padding:5px 0; margin-right:12px; text-decoration:underline; font-size:12px!important; }
 @media (max-width:900px) {
   .chat-sidebar { width:100%; flex-basis:100%; }
@@ -92,9 +96,11 @@
 }
 @media (prefers-contrast:more) { .chat-bubble, .chat-composer { border-color:var(--text); }.chat-message-actions button { opacity:1; } }
 
-.chat-task-panel { display:flex; flex:0 0 clamp(360px, 32vw, 480px); min-width:0; min-height:0; }
+.chat-task-panel, .chat-profile-panel { display:flex; flex:0 0 clamp(360px, 32vw, 480px); min-width:0; min-height:0; }
 .chat-task-panel .tasks-detail-panel { flex:1; }
 @media (max-width:1100px) {
-  .chat-workspace.has-task .chat-thread { display:none; }
-  .chat-task-panel { flex:1; }
+  .chat-workspace.has-detail .chat-thread, .chat-workspace.has-detail .chat-welcome { display:none; }
+  .chat-task-panel, .chat-profile-panel { flex:1; }
 }
+
+@media (max-width:900px) { .chat-workspace.has-detail .chat-sidebar { display:none; } }

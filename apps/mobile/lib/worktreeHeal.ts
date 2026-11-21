@@ -51,7 +51,7 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
         return [
           {
             ...m,
-            state: 'incomplete' as const,
+            state: 'error' as const,
             note: 'This queued message was not sent before Lucidity restarted.',
           },
         ];

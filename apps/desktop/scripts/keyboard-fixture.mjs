@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { applicationMenu } from '../src/menu.ts';
+import { checkHandles } from './handle-check.mjs';
 import { chatFixture } from './chat-fixture.mjs';
 import { uuidv7 } from 'uuidv7';
 
@@ -79,6 +80,7 @@ async function run() {
     })));
     await window.loadURL(`http://127.0.0.1:${server.address().port}`);
     await until(`!!document.querySelector('.composer-editor')`);
+    if (process.env.LUCIDITY_HANDLES_ONLY) { await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary }); return; }
     await until(`!!document.querySelector('.file-tree') || document.body.textContent.includes('a.txt')`);
     await evaluate(`document.querySelector('.composer-editor').focus()`);
     await window.webContents.insertText('chat draft');
@@ -152,6 +154,8 @@ async function run() {
     menu('search'); await until(`document.activeElement?.getAttribute('aria-label') === 'Search conversations'`);
     await click('.chat-conversation');
     await until(`document.querySelector('.chat-composer textarea')?.value === 'Retained native draft'`);
+    chat.updateInvocation(chat.waitingMessage, { status: 'running', detail: 'Working' });
+    await until(`!!document.querySelector('.chat-lucid-feedback canvas')`);
     const output = path.resolve(root, '../../.context/chat-check'); await mkdir(output, { recursive: true });
     for (const [width, height, zoom, name] of [[1440, 960, 1, 'chat-native-wide'], [1000, 650, 1.3, 'chat-native-zoom']]) {
       window.setContentSize(width, height);
@@ -159,10 +163,23 @@ async function run() {
       window.webContents.setZoomFactor(zoom);
       await until(`Math.abs(innerWidth - ${width / zoom}) < 2`, 'native zoom changes the CSS viewport');
       await evaluate(`document.querySelector('.chat-history').scrollTop = document.querySelector('.chat-history').scrollHeight`);
+      const statusBounds = await evaluate(`(() => { const row = document.querySelector('[data-message-id="${chat.waitingMessage.id}"] + .chat-lucid-status'); const r = row.getBoundingClientRect(), s = row.previousElementSibling.getBoundingClientRect(); return { right: r.right, left: r.left, top: r.top, sourceBottom: s.bottom, sourceRight: s.right, width: innerWidth }; })()`);
+      assert.ok(statusBounds.left >= 0 && statusBounds.right <= statusBounds.width && Math.abs(statusBounds.right - statusBounds.sourceRight) < 2 && statusBounds.top >= statusBounds.sourceBottom, JSON.stringify(statusBounds));
       const bounds = await evaluate(`(() => { const c=document.querySelector('.chat-composer').getBoundingClientRect(), b=document.querySelector('[aria-label="Send message"]').getBoundingClientRect(); return {right:c.right,bottom:c.bottom,sendBottom:b.bottom,width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth > innerWidth}; })()`);
       assert.equal(bounds.overflow, false); assert.ok(bounds.right <= bounds.width + 1 && bounds.bottom <= bounds.height + 1 && bounds.sendBottom <= bounds.height + 1, JSON.stringify(bounds));
       await new Promise(resolve => setTimeout(resolve, 250)); // Let the compositor present the resized, zoomed frame.
       await writeFile(path.join(output, name + '.png'), (await window.webContents.capturePage()).toPNG());
+      for (const status of ['running', 'failed']) {
+        chat.updateInvocation(chat.waitingMessage, { status, detail: status === 'running' ? 'Working' : 'Lucid could not finish this turn. Send a new request to try again.' });
+        await until(`document.querySelector('[data-message-id="${chat.waitingMessage.id}"] + .chat-lucid-status')?.textContent.includes(${JSON.stringify(status === 'running' ? 'Lucid is working' : 'could not finish this reply')})`);
+        await evaluate(`document.querySelector('[data-message-id="${chat.waitingMessage.id}"] + .chat-lucid-status').scrollIntoView({block:'center'})`);
+        await new Promise(resolve => setTimeout(resolve, 250));
+        const feedback = await evaluate(`(() => { const row = document.querySelector('[data-message-id="${chat.waitingMessage.id}"] + .chat-lucid-status'); const r = row.getBoundingClientRect(), c = document.querySelector('.chat-composer').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: innerWidth, composerTop: c.top }; })()`);
+        assert.ok(feedback.left >= 0 && feedback.right <= feedback.width && feedback.top >= 0 && feedback.bottom <= feedback.composerTop, JSON.stringify(feedback));
+        await writeFile(path.join(output, `${name}-${status}.png`), (await window.webContents.capturePage()).toPNG());
+      }
+      chat.updateInvocation(chat.waitingMessage, { status: 'running', detail: 'Working' });
+      await until(`!!document.querySelector('.chat-lucid-feedback canvas')`);
     }
     window.webContents.setZoomFactor(1);
     menu('closeTab'); await until(`!document.querySelector('.chat-thread')`);
@@ -171,6 +188,7 @@ async function run() {
     assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'chat draft');
     assert.equal(await evaluate(`document.querySelectorAll('.tab-select').length`), 2);
     assert.equal(calls.some(call => ['confirmClose', 'stop', 'archiveWorkspace'].includes(call.method)), false);
+    await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary });
     console.log('PASS: native close and tab cycling; dirty-buffer reopen/save; dialog focus/close; search focus and active-mode routing; native Chat send/newline/drafts and 100%/130% window bounds.');
   } catch (error) {
     console.error(error);

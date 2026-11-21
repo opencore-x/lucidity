@@ -21,7 +21,10 @@ const dateInput = (value: Date | null | undefined) => {
 function canEdit(task: Task, projects: Project[]) {
   return !task.projectId || ['owner', 'edit'].includes(projects.find(p => p.id === task.projectId)?.userAccess ?? '');
 }
-export function Tasks({ accountId, active }: { accountId: string; active: boolean }) {
+export function Tasks({ accountId, active, projectRequest }: { projectRequest?: { id: string; sequence: number }; accountId: string; active: boolean }) {
+  const [projectsLoading, setProjectsLoading] = useState(true), [projectsError, setProjectsError] = useState('');
+  const handledProject = useRef<number | undefined>(undefined);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [projects, setProjects] = useState<Project[]>([]), [milestones, setMilestones] = useState<Milestone[]>([]);
   const [view, setView] = useState('inbox'), [milestone, setMilestone] = useState('');
   const [query, setQuery] = useState(''), [search, setSearch] = useState(''), [showCompleted, setShowCompleted] = useState(false);
@@ -33,11 +36,11 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
   const request = useRef(0), mutation = useRef(false);
   const groupInput = useRef<HTMLInputElement>(null);
   const searchInput = useRef<HTMLInputElement>(null), opener = useRef<HTMLButtonElement | null>(null);
-  const [focusRequest, requestFocus] = useState<'search' | 'opener' | null>(null);
+  const [focusRequest, requestFocus] = useState<'search' | 'opener' | 'heading' | null>(null);
   const closeDetail = () => { setSelected(''); requestFocus('opener'); };
   useEffect(() => {
     if (!focusRequest) return;
-    const target = focusRequest === 'opener' && opener.current?.isConnected ? opener.current : searchInput.current;
+    const target = focusRequest === 'heading' ? heading.current : focusRequest === 'opener' && opener.current?.isConnected ? opener.current : searchInput.current;
     target?.focus(); if (focusRequest === 'search') searchInput.current?.select(); requestFocus(null);
   }, [focusRequest]);
   useDesktopCommands(command => {
@@ -48,18 +51,19 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
   });
   useEffect(() => { if (newGroup) { if (selected) setSelected(''); else groupInput.current?.focus(); } }, [newGroup, selected]);
   const project = projects.find(p => p.id === view);
-  const writable = !project || ['owner', 'edit'].includes(project.userAccess ?? '');
+  const builtInView = ['inbox', 'today', 'all'].includes(view);
+  const writable = builtInView || !!project && ['owner', 'edit'].includes(project.userAccess ?? '');
   const end = new Date(); end.setHours(23, 59, 59, 999);
-  const filter: TaskFilter = { ...(view === 'inbox' ? { projectId: null } : project ? { projectId: project.id } : {}),
+  const filter: TaskFilter = { ...(view === 'inbox' ? { projectId: null } : !builtInView ? { projectId: view } : {}),
     ...(view === 'today' ? { dueBefore: end.toISOString() } : {}), ...(milestone ? { milestoneId: milestone } : {}), open: !showCompleted };
   const refreshList = () => refresh(n => n + 1);
   useEffect(() => { const timer = setTimeout(() => setSearch(query.trim()), 250); return () => clearTimeout(timer); }, [query]);
   useEffect(() => {
     if (!active) return;
-    let stale = false;
-    void api.request('taskProjects', undefined).then(items => { if (!stale) setProjects(items.filter(p => !p.isArchived)); }, cause => { if (!stale) setError(errorText(cause)); });
+    let stale = false; setProjectsLoading(true); setProjectsError('');
+    void api.request('taskProjects', undefined).then(items => { if (!stale) setProjects(items.filter(p => !p.isArchived)); }, cause => { if (!stale) { setProjects([]); setProjectsError(errorText(cause)); } }).finally(() => { if (!stale) setProjectsLoading(false); });
     return () => { stale = true; };
-  }, [active, revision]);
+  }, [active, revision, projectRequest]);
   useEffect(() => {
     setMilestones([]); if (!project) return;
     let stale = false;
@@ -77,15 +81,24 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
     finally { if (version === request.current) setLoading(false); }
   }
   useEffect(() => {
-    if (active) void load();
+    if (active) {
+      if (!search && !builtInView && projectsLoading) { setLoading(true); }
+      else if (!search && !builtInView && !project) { setPage({ tasks: [], total: 0, hasMore: false }); setLoading(false); }
+      else void load();
+    }
     return () => { request.current++; };
-  }, [active, view, milestone, search, showCompleted, revision, project?.id]);
+  }, [active, view, milestone, search, showCompleted, revision, project?.id, projectsLoading]);
   async function mutate(action: () => Promise<void>) {
     if (mutation.current) return; mutation.current = true; setBusy(true); setError('');
     try { await action(); refreshList(); } catch (cause) { setError(errorText(cause)); }
     finally { mutation.current = false; setBusy(false); }
   }
   const navigate = (next: string) => { setSelected(''); setView(next); setMilestone(''); setQuery(''); setSearch(''); setPage({ tasks: [], total: 0, hasMore: false }); };
+  useEffect(() => {
+    if (!active || !projectRequest || handledProject.current === projectRequest.sequence) return;
+    handledProject.current = projectRequest.sequence;
+    navigate(projectRequest.id); setShowCompleted(false); setNewGroup(undefined); requestFocus('heading');
+  }, [active, projectRequest]);
   return <div className="personal-layout tasks-mode">
     <aside className="personal-sidebar">
       <div className="personal-section-label">Tasks</div>
@@ -96,7 +109,7 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
     </aside>
     <main className="personal-main task-list-panel">
       <header className="tasks-list-header">
-        <div className="tasks-heading"><h1>{search ? 'Search results' : project?.name ?? ({ inbox: 'Inbox', today: 'Today', all: 'All tasks' }[view] ?? 'Tasks')}</h1><span className="tasks-count" aria-live="polite">{loading ? 'Loading…' : `${page.total}${search && page.total >= 50 ? '+' : ''} tasks`}</span></div>
+        <div className="tasks-heading"><h1 ref={heading} tabIndex={-1}>{search ? 'Search results' : project?.name ?? ({ inbox: 'Inbox', today: 'Today', all: 'All tasks' }[view] ?? (projectsLoading ? 'Project' : 'Project unavailable'))}</h1><span className="tasks-count" aria-live="polite">{loading ? 'Loading…' : `${page.total}${search && page.total >= 50 ? '+' : ''} tasks`}</span></div>
         <div className="tasks-list-tools"><label className="personal-search"><Search size={15} /><input ref={searchInput} aria-label="Search all tasks" placeholder="Search all tasks" value={query} onChange={e => setQuery(e.target.value)} />{query && <button aria-label="Clear search" onClick={() => { setQuery(''); searchInput.current?.focus(); }}><X size={14} /></button>}</label><button aria-label="Refresh tasks" title="Refresh tasks" disabled={loading} onClick={refreshList}><RefreshCw size={15} /></button></div>
       </header>
       <div className="personal-filters tasks-list-filters">
@@ -114,7 +127,8 @@ export function Tasks({ accountId, active }: { accountId: string; active: boolea
           ...(view === 'today' ? { dueDate: new Date() } : {}), captureContext: { capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'app' } });
         setCapture(emptyCapture()); setSelected(created.id);
       }); }}><Plus size={17} /><input aria-label="New task" placeholder="Add a task…" maxLength={500} disabled={busy} value={capture.text} onChange={e => setCapture({ ...capture, text: e.target.value })} /><button disabled={busy || !capture.text.trim()}>Add</button></form>}
-      {(error || draftError) && <p className="personal-error" role="alert">{error || draftError}</p>}
+      {!search && !builtInView && !projectsLoading && !project && <p className="personal-error" role="alert">{projectsError || 'This project is unavailable. Your access may have changed or the project may be archived.'}</p>}
+      {(error || draftError || (builtInView && projectsError)) && <p className="personal-error" role="alert">{error || draftError || projectsError}</p>}
       <div className="personal-scroll tasks-list-scroll" aria-label="Task list" aria-busy={loading}>
         {!page.tasks.length && <p className="personal-empty">{loading ? 'Loading tasks…' : error ? 'Tasks could not load. Try Refresh.' : search ? 'No matching tasks.' : !writable ? 'No tasks are visible in this project.' : showCompleted ? 'No tasks here yet. Add your first task above.' : 'No open tasks. Add a task or show completed work.'}</p>}
         {page.tasks.map(task => <div className={`task-row ${selected === task.id ? 'selected' : ''}`} key={task.id}>

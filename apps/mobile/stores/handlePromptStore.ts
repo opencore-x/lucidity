@@ -8,7 +8,11 @@ const secureStorage = {
   removeItem: (name: string) => SecureStore.deleteItemAsync(name),
 };
 
+type Dismissal = { dismissCount: number; lastDismissedAt: number | null };
 interface HandlePromptState {
+  accountId: string | null;
+  accounts: Record<string, Dismissal>;
+  activate: (accountId: string | null) => void;
   isPresented: boolean;
   /** One offer per launch, whether it came from us or from a button. */
   shownThisSession: boolean;
@@ -25,6 +29,13 @@ interface HandlePromptState {
 export const useHandlePromptStore = create<HandlePromptState>()(
   persist(
     (set) => ({
+      accountId: null,
+      accounts: {},
+      activate: (accountId) => set(s => s.accountId === accountId ? s : ({
+        accountId, isPresented: false, shownThisSession: false,
+        dismissCount: accountId ? s.accounts[accountId]?.dismissCount ?? 0 : 0,
+        lastDismissedAt: accountId ? s.accounts[accountId]?.lastDismissedAt ?? null : null,
+      })),
       isPresented: false,
       shownThisSession: false,
       dismissCount: 0,
@@ -36,14 +47,15 @@ export const useHandlePromptStore = create<HandlePromptState>()(
           !s.isPresented
             ? s
             : dismissed
-              ? { isPresented: false, dismissCount: s.dismissCount + 1, lastDismissedAt: Date.now() }
+              ? { isPresented: false, dismissCount: s.dismissCount + 1, lastDismissedAt: Date.now(),
+                  accounts: s.accountId ? { ...s.accounts, [s.accountId]: { dismissCount: s.dismissCount + 1, lastDismissedAt: Date.now() } } : s.accounts }
               : { isPresented: false },
         ),
     }),
     {
       name: 'lucidity-handle-prompt',
       storage: createJSONStorage(() => secureStorage),
-      partialize: ({ dismissCount, lastDismissedAt }) => ({ dismissCount, lastDismissedAt }),
+      partialize: ({ accounts }) => ({ accounts }),
       // On failure too: an offer that waits for a read which never lands just never shows,
       // but the flag is also what lets a button open the sheet with honest counts.
       onRehydrateStorage: () => () => {

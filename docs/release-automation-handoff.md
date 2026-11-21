@@ -8,9 +8,49 @@ Use `pnpm --filter @lucidity/mobile release:beta` or
 submission, and the `update:beta`/`update:production` wrappers for OTA. Raw EAS
 workflow commands below are historical setup details, not approval bypasses.
 
-The Play tester CLI now passes live acceptance; npm trusted-publisher setup remains. The original CLI and npm workflow are merged. The 25 October credential-store and account-selection fixes are verified below. I want future tester additions and npm releases to work from the terminal without repeating browser operations. This checkpoint records that work, not a request to publish a new package.
+The Play tester CLI passes live acceptance, and npm OIDC publication succeeded for
+0.9.6 on 21 November after renewing its unused trust registration. Repeatable
+publishing diagnostics remain deferred in Lucidity task #589, under #549. The
+original CLI and npm workflow are merged; do not recreate them. This checkpoint
+records verified work, not authorization to publish another version.
 
 [PR #476](https://github.com/opencore-x/lucidity/pull/476) added the Playwright tester CLI in `b4367890`, merged as `1ff7ff87`. [PR #477](https://github.com/opencore-x/lucidity/pull/477) added npm trusted publishing in `c8ca5a4f`, merged as `b446058d`. Both preserve commit history. Do not recreate these changes.
+
+## 21 November 2026: npm 0.9.6 published and verified
+
+[PR #590](https://github.com/opencore-x/lucidity/pull/590) fixes the missing Linux
+terminal prebuilds and was promoted through the guard to main
+`dd65dd29c167558d2134b6740d80e6aa191aced1` after
+[exact-candidate Prerelease approval](https://github.com/opencore-x/lucidity/actions/runs/44797596868).
+[PR #630](https://github.com/opencore-x/lucidity/pull/630) also integrated it into dev.
+The approved [0.9.6 publishing run](https://github.com/opencore-x/lucidity/actions/runs/44813903538)
+built the Apple Silicon speech helper and passed all six global/local install
+checks on Linux, Windows and macOS. Publication attempts 1 and 2 failed with
+`ENEEDAUTH`, including after Ankit completed browser login. The matching trust
+entry had been created on 24 October, after the last package publication on
+13 October. npm documents a two-day expiry for an unused new registration.
+Renewing only that entry, preserving the repository `opencore-x/lucidity`, workflow
+`npm-package.yml`, existing publish permissions and no environment, recovered
+OIDC publication. No stored npm token was added to GitHub.
+
+Attempt 3's [publish job](https://github.com/opencore-x/lucidity/actions/runs/44813903538/job/136780207097)
+succeeded at 07:54 UTC on 21 November against the same retained tested archive.
+npm initially reported processing; the registry served 0.9.6 several minutes
+later. Its `dist.integrity` matches the archive below. Do not retry an accepted
+upload while registry processing is pending, or republish this version.
+This verifies one real OIDC publication after trust renewal, not the future
+reliability of the workflow. Task #589 retains that follow-up.
+
+The tested archive is `opencorelabs-lucidity-0.9.6.tgz`, 5,637,479 bytes, from clean
+source tree `9a1b5c72ec2d3d9f87d0f4ed9ee1f9ac2aec9e0c`. Its verified integrity is
+`sha512-ifBUPMjrq0oLmZadydB0JnnrN8JJvqIAaiKtTmq50eP4ZOPG9Ci5CbdCgHxpuifmiyakGCI/iO/teD02SugwEQ==`.
+
+The Mac runner is online. A redundant 706 MB remote pnpm cache restore caused a
+15-minute desktop-job timeout; [PR #629](https://github.com/opencore-x/lucidity/pull/629)
+uses its persistent local store instead. [Mac and Windows desktop acceptance](https://github.com/opencore-x/lucidity/actions/runs/44804949270)
+passed on that dev change; the Mac job took 1m34s, including all 282 tests,
+packaging, isolated renderer/IPC checks and OS encryption. Task #549 remains open
+with timings and the unchanged Windows/Android retries recorded.
 
 ## Playwright live test completed
 
@@ -33,11 +73,15 @@ The saved session lives at `~/.lucidity/browser/play-console` outside the checko
 
 Archiving this worktree does not remove the saved browser profile. Once these fixes are on `main`, any up-to-date checkout on this Mac can reuse it. The signed mobile 0.12.0 artifacts and store receipts are also outside this checkout at `~/.lucidity/releases/0.12.0-eas-2026-10-24/`; see the [release receipt](mobile-release-2026-10-24.md).
 
-## Activate npm trusted publishing for the next approved release
+## Original 25 October setup and commands for future approved releases
 
-The [workflow](../.github/workflows/npm-package.yml) uses npm OIDC authentication. Package-side trusted-publisher configuration was not inspected or changed: local `npm whoami` returned HTTP 401. No npm version was approved or published during this work. `0.9.5` was the source version and is only an example in the runbook, not an instruction to republish it.
+The [workflow](../.github/workflows/npm-package.yml) uses npm OIDC authentication.
+The historical checks below predate the successful 21 November publication above.
+On 25 October package-side trust was not inspected: local `npm whoami` returned
+HTTP 401, and no package publication was performed. `0.9.5` was the source version
+then and is only a historical example, not an instruction to republish it.
 
-GitHub-hosted jobs also could not start because account payments failed or the spending limit needed increasing. Both PRs had this infrastructure failure before any steps ran; see [the npm PR's failed job](https://github.com/opencore-x/lucidity/actions/runs/40006564034/job/120595865041). Recheck runner availability before attempting a release. Local validation passed five archive tests, source-version and syntax checks, and actionlint 1.7.12. The hosted install matrix and real OIDC publication remain unverified.
+GitHub-hosted jobs also could not start then because account payments failed or the spending limit needed increasing. Both PRs had this infrastructure failure before any steps ran; see [the npm PR's failed job](https://github.com/opencore-x/lucidity/actions/runs/40006564034/job/120595865041). Recheck runner availability before attempting a release. Local validation passed five archive tests, source-version and syntax checks, and actionlint 1.7.12. The hosted install matrix and real OIDC publication were unverified at that point; the 21 November evidence supersedes that limitation.
 
 When an approved release is ready and runners are available, authenticate to npm and inspect existing trust. The local npm was 10.9.2, so use a compatible newer CLI for `npm trust`; this invocation uses the version pinned in the workflow without replacing the global npm:
 

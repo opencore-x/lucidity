@@ -54,6 +54,7 @@ import {
   Pencil,
   Trash2,
   Search,
+  ScanSearch,
   Settings2,
   Square,
   TerminalSquare,
@@ -792,6 +793,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
         else prepared.push(await prepareComposerFile(file));
       }
       setImages(current => ({ ...current, [id]: [...(current[id] ?? []), ...prepared] }));
+      const photos = prepared.filter((item): item is ComposerImage => !isComposerDocument(item));
+      if (photos.length) void api.request('prepareImages', { workspaceId: id, images: photos }).catch(() => {
+        // Keep original bytes in the composer; Send can use the ordinary delivery path.
+      });
       if (activeWorkspace.current === id) textarea.current?.focus();
     } catch (cause) { setError(errorText(cause)); }
     finally {
@@ -911,6 +916,7 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
             {needsAttention && <span className={`status-label ${ws.status}`} title={statusLabel[ws.status]}><span className={`workspace-dot ${ws.status}`} /><span>{statusLabel[ws.status]}</span></span>}
             <IconButton label={ws.isolated ? 'Worktree settings' : 'Main settings'} onClick={() => setModal('settings')}><Settings2 size={16} /></IconButton>
           </>}
+          <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <ConnectionBar compact />
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
@@ -919,7 +925,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       <div className="workspace-layout" style={active ? undefined : { display: 'none' }} inert={!active}>
         {ui.left && (
           <aside className="sidebar">
-            <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
@@ -1067,20 +1072,13 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                 </div>
                 <div className="editor-toolbar-actions">
                   <IconButton
-                    label="Toggle terminal · ⌘`"
-                    onClick={() => updateUI({ terminal: !ui.terminal })}
-                    active={ui.terminal}
-                  >
-                    <TerminalSquare size={14} />
-                  </IconButton>
-                  <IconButton
                     label="Quick Open · ⌘P"
                     onClick={() => {
                       setQuick(true);
                       setQuickQuery('');
                     }}
                   >
-                    <Search size={14} />
+                    <ScanSearch size={17} />
                   </IconButton>
                   {sidebarControls}
                 </div>
@@ -1422,7 +1420,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                     {ws.activity && !ws.messages.some(message => message.live) && (
                       <ConversationActivity key={ws.id} text={ws.activity} />
                     )}
-                    {ws.error && <InlineNotice className="turn-error" text={ws.error} />}
                   </div>
                 </div>
                 <div className="chat-dock" ref={chatDock}>
@@ -1515,7 +1512,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                           return;
                         }
                         await act(async () => {
-                          const state = await api.request(action, { workspaceId: ws.id, promptId });
+                          const state = action === 'retryDelivery' || action === 'discardDelivery'
+                            ? await api.request(action, { workspaceId: ws.id, id: promptId })
+                            : await api.request(action, { workspaceId: ws.id, promptId });
                           setSnapshot(state);
                           if (action === 'dropQueued' && ws.queue.find(prompt => prompt.id === promptId)?.text === BATCH_OFF)
                             setUI(current => ({ ...current, batchModes: { ...current.batchModes, [ws.id]: true } }));
@@ -1567,6 +1566,9 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         readOnly={editingQueueWorkspace === ws.id} busy={busy}
                         placeholder={working ? 'Add a follow-up…' : 'Ask, build, or explore…'}
                         onChange={(text, nextImages, tag) => {
+                          const added = nextImages.filter((item): item is ComposerImage => !isComposerDocument(item) &&
+                            !(images[ws.id] ?? []).some(previous => previous.id === item.id));
+                          if (added.length) void api.request('prepareImages', { workspaceId: ws.id, images: added }).catch(() => {});
                           setUI(current => ({ ...current, drafts: { ...current.drafts, [ws.id]: text },
                             messageTags: { ...current.messageTags, [ws.id]: tag },
                           }));

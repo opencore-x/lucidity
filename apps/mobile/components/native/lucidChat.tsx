@@ -71,6 +71,8 @@ import {
   clipShape,
   resizable,
   aspectRatio,
+  accessibilityElement,
+  accessibilityIdentifier,
 } from '@/lib/ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import {
@@ -490,11 +492,8 @@ const UserBubble = React.memo(function UserBubble({
   );
 });
 
-/** The status line for a turn that was interrupted, cut off, or errored. An 'interrupted' turn
- *  is actively recovering — the client is reconnecting and/or pulling the tail from the daemon's
- *  turn log — so it keeps the thinking orb; once settled ('incomplete'/'error') it reads as
- *  a calm amber note, never the loud red failure text we used to flash. Any partial reply is
- *  rendered above it, unchanged. */
+/** Keep cached output readable while automatic reads recover missing frames.
+ * Only a confirmed execution error gets warning styling. */
 function TurnStatus({
   state,
   note,
@@ -506,12 +505,17 @@ function TurnStatus({
   hasBody: boolean;
   elapsed: number;
 }) {
+  if (state === 'incomplete') {
+    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
+      Waiting to sync messages…
+    </UIText>;
+  }
   if (state === 'interrupted') {
     return (
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
         <WorkingGlyph />
         <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
-          Reconnecting to finish Lucid’s reply…
+          Fetching messages…
         </UIText>
         <ElapsedLabel secs={elapsed} />
       </HStack>
@@ -706,9 +710,8 @@ const LucidBubble = React.memo(function LucidBubble({
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
   const abnormal =
     msg.state === 'interrupted' || msg.state === 'incomplete' || msg.state === 'error';
-  // Once a turn has SETTLED as unrecoverable (auto-recovery gave up, or a real error), offer a
-  // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
-  // reconnect/recover on its own, so a manual resend would race it.
+  // Missing output is recovered by reads, never by replaying the prompt.
+  // Keep explicit failure/review actions separate from connection recovery.
   const resendButton =
     msg.errorCode === 'interrupted_unknown' && msg.requestId && onReview ? (
       <Button label="Review interrupted work" onPress={() => onReview(msg.requestId!)} modifiers={[buttonStyle('borderless'), controlSize('small')]} />
@@ -1099,6 +1102,10 @@ export function ChatSurface({
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
 
   const keyboardUp = useDockedKeyboard(bottomInset);
+  // A horizontal row keeps both menus below the header when the keyboard,
+  // queue and image draft share a phone's remaining height. Only the menu
+  // containers change layout; the composer keeps its native field and focus.
+  const FabStack = keyboardUp && !wide ? HStack : VStack;
   const liftInset = keyboardUp ? 0 : bottomInset;
   const navbarHasStop = useChatStopStore((state) => state.onStop !== null);
   const stopInNavbar = wide && bottomInset > 0 && !keyboardUp && navbarHasStop;
@@ -1450,7 +1457,9 @@ export function ChatSurface({
             {/* Keep the same view tree when resizing: drafts, focus and native menus survive.
                 Wide layouts place controls beside the composer; phones retain the row above it. */}
             <VStack spacing={0}>
-              <Spacer modifiers={[frame({ height: wide ? 0 : fabStackHeight + 12 })]} />
+              {/* This reserve must compress before the input. A fixed height plus a queue,
+                  attachment and multiline draft can exceed the keyboard-safe proposal. */}
+              <Spacer minLength={0} modifiers={[frame({ maxHeight: wide ? 0 : fabStackHeight + 12 })]} />
               <VStack
                 spacing={0}
                 modifiers={[
@@ -1475,6 +1484,7 @@ export function ChatSurface({
                   onDrop={onDropQueued}
                   onEdit={onDropQueued ? edit : undefined}
                   onSteer={onSteerQueued}
+                  maxHeight={keyboardUp ? 100 : 180}
                 />
                 <LucidComposer
                   ref={composerRef}
@@ -1503,6 +1513,8 @@ export function ChatSurface({
                 padding({ horizontal: wide ? 0 : gutter }),
                 offset({ y: wide ? 0 : -(composerHidden ? 12 : composerHeight + 12) }),
                 animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
+                accessibilityElement('contain'),
+                accessibilityIdentifier('chat-floating-controls'),
                 // Half of the transcript's end reserve. Guarded against no-op writes: geometry fires
                 // on every layout pass, and an unconditional setState would re-render the transcript
                 // each time. Unaffected by the x-hide, which offsets without changing layout.
@@ -1512,9 +1524,9 @@ export function ChatSurface({
               ]}>
               {/* Silence on the left, sliding off the LEFT edge when the transcript scrolls —
                 mirror of the session column's exit, so neither crosses the other on its way out. */}
-              <VStack
+              <FabStack
                 spacing={12}
-                alignment="leading"
+                alignment="center"
                 modifiers={[
                   padding({ leading: 16 }),
                   offset({ x: fabHidden ? -FAB_HIDE_OFFSET : 0 }),
@@ -1528,11 +1540,11 @@ export function ChatSurface({
                 {transcriptOverride ? null : (
                   <JumpToNewestFab endInView={endInView} onPress={scrollToBottom} />
                 )}
-              </VStack>
+              </FabStack>
               <Spacer />
-              <VStack
+              <FabStack
                 spacing={12}
-                alignment="trailing"
+                alignment="center"
                 modifiers={[
                   padding({ trailing: 16 }),
                   offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
@@ -1540,7 +1552,7 @@ export function ChatSurface({
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
                 {fab}
-              </VStack>
+              </FabStack>
             </HStack>
           </ZStack>
         )}

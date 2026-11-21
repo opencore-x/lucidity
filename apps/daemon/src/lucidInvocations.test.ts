@@ -20,7 +20,10 @@ function fixture(admission?: WorkAdmission) {
   const invocation: LucidInvocation = { id: uuidv7(), invokerId: uuidv7(), source, status: 'queued',
     detail: 'Waiting', replyId: uuidv7(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
   const context: LucidInvocationContext = { invocationId: invocation.id, source,
-    invoker: { id: invocation.invokerId, name: 'Alice', handle: 'alice' }, instruction: '@lucid summarize this', discussion: [] };
+    invoker: { id: invocation.invokerId, name: 'Alice', handle: 'alice' }, instruction: '@lucid when did Bob last reply?',
+    requestedAt: '2026-11-20T17:00:00.000Z', discussionHasMore: true,
+    participants: [{ id: 'bob', name: 'Bob', handle: 'bob' }],
+    discussion: [{ id: 'prior', author: 'Bob', authorId: 'bob', authorHandle: 'bob', kind: 'human', content: 'See you soon', createdAt: '2026-11-19T12:00:00.000Z', replyToId: null }] };
   const calls: { account: string; action: string }[] = [];
   const inputs: ExecutorRunInput[] = [];
   let claimed: string | undefined, published = 0;
@@ -91,6 +94,11 @@ test('shared requests get the invoker MCP catalog with writes and deletes and ne
         assert.deepEqual(input.mcp, mcp);
         assert.equal(input.resume, undefined);
         assert.match(input.systemPrompt!, /explicitly requested writes and deletes/);
+        assert.match(input.systemPrompt!, /request was sent with @lucid from Lucidity Chat/);
+        assert.match(input.systemPrompt!, /Agent-authored messages are not human replies/);
+        assert.match(input.systemPrompt!, /missing entries do not prove somebody never replied/);
+        assert.match(input.systemPrompt!, /search_conversations searches saved Code history/);
+        assert.deepEqual(JSON.parse(input.userPrompt), f.context);
         assert.match(input.systemPrompt!, /final answer is private to the invoking user/);
         assert.match(input.systemPrompt!, /Only create a shared message or comment when the user explicitly asks/);
         return { text: 'Moved the requested task to Trash.' };

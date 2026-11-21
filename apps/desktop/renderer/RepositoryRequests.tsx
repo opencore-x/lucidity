@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Inbox, Plus, RefreshCw } from 'lucide-react';
 import { uuidv7 } from 'uuidv7';
 import { repositoryRequestStatus, type RepositoryInbox, type RepositoryRequest, type RepositoryPendingCount } from '@lucidity/shared';
@@ -37,10 +38,10 @@ export function RepositoryRequests({ workspaces, repository, clearRepository, on
     return () => { active = false; refreshCounts.current = () => {}; clearInterval(timer); };
   }, [connection?.account?.id, connection?.auth]);
   return <>
-    <button className="repository-requests-entry" onClick={() => { clearRepository?.(); setOpen(true); }}><Inbox size={16} /><span>Requests</span><span className={`request-count${pending > 0 ? ' has-pending' : ''}`} aria-label={`${pending} awaiting approval`}>{pending}</span></button>
-    {(open || repository) && connection?.account && <RepositoryInboxDialog key={`${connection.account.id}:${repository ?? ''}`} accountId={connection.account.id} repository={repository}
+    <button className="repository-requests-entry" title="Repository requests" aria-label={`Repository requests, ${pending} awaiting approval`} onClick={() => { clearRepository?.(); setOpen(true); }}><span className="requests-button-icon"><Inbox size={15} aria-hidden="true" /></span><span className="requests-button-label">Requests</span><span className={`request-count${pending > 0 ? ' has-pending' : ''}`} aria-label={`${pending} awaiting approval`}>{pending}</span></button>
+    {(open || repository) && connection?.account && createPortal(<RepositoryInboxDialog key={`${connection.account.id}:${repository ?? ''}`} accountId={connection.account.id} repository={repository}
       computerId={connection.presence?.computer?.id} deliveryReady={connection.connected && connection.presence?.daemonConnected && connection.workReady !== false && connection.presence.runtime?.features.includes('repository-requests')} workspaces={workspaces}
-      onChanged={() => refreshCounts.current()} onClose={() => { setOpen(false); clearRepository?.(); }} />}
+      onChanged={() => refreshCounts.current()} onClose={() => { setOpen(false); clearRepository?.(); }} />, document.body)}
   </>;
 }
 export function RepositoryInboxDialog({ accountId, computerId, deliveryReady = false, repository, workspaces, onClose, onChanged }: {

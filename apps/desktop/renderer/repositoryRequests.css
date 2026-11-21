@@ -1,5 +1,8 @@
-.repository-requests-entry { display:flex; flex-shrink:0; align-items:center; min-height:32px; gap:8px; color:var(--muted); background:transparent; border:0; margin:4px 10px 0; padding:0 2px 0 8px; text-align:left; border-radius:6px; }
-.repository-requests-entry > svg { flex-shrink:0; }
+.repository-requests-entry { display:inline-flex; flex-shrink:0; align-items:stretch; min-height:28px; gap:0; color:var(--muted); background:var(--surface); border:1px solid var(--overlay-border); padding:0; font-size:12px; border-radius:5px; overflow:hidden; -webkit-app-region:no-drag; }
+.requests-button-icon { display:flex; align-items:center; justify-content:center; padding:4px 7px; border-right:1px solid var(--overlay-border); }
+.requests-button-label { align-self:center; padding:4px 7px; }
+.repository-requests-entry .request-count { align-self:center; min-width:18px; height:20px; margin:0 5px 0 0; padding:0 3px; border-radius:3px; background:transparent; font-size:11px; }
+.repository-requests-entry .request-count.has-pending { background:#e6b94a18; }
 .repository-requests-entry:hover { background:var(--surface-raised); color:var(--text); }
 .modal.repository-inbox { width:min(1100px, calc(100vw - 40px)); --accent:#e6b94a; --accent-soft:#e6b94a14; --accent-border:#e6b94a66; }
 .modal.repository-inbox[open] { display:flex; flex-direction:column; overflow:hidden; }

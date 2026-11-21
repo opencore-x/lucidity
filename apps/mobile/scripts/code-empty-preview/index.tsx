@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { registerRootComponent } from 'expo';
 import * as SplashScreen from 'expo-splash-screen';
+import * as FileSystem from 'expo-file-system/legacy';
 import { useFonts } from 'expo-font';
-import { Button, Text, View } from 'react-native';
+import { Button, ScrollView, Text, View } from 'react-native';
 import {
   SafeAreaProvider,
   useSafeAreaInsets,
@@ -11,7 +12,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Image, VStack } from '@expo/ui/swift-ui';
+import { Image } from '@expo/ui/swift-ui';
 import {
   ChatSurface,
   HeaderTitle,
@@ -24,8 +25,13 @@ import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
 import { BAR_RESERVED, BAR_SAFE_AREA_OVERLAP, TAB_BAR_BOTTOM_PADDING } from '../../components/tabbar/barGeometry';
 import { PILL_HEIGHT } from '../../components/tabbar/theme';
+import { useComputerDraftStore } from '../../stores/computerDraftStore';
+import type { ComposerImage } from '../../lib/imageAttachments';
 const Stack = createNativeStackNavigator();
 const client = new QueryClient();
+// Synthetic account only. Exercise the real composer draft hydration without real services.
+useComputerDraftStore.setState({ account: 'preview-account', hydrated: true, drafts: {} });
+const imageBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAApElEQVR4nO3QQQ0AIBDAsJOCVKQiBQd82aPJBCydtY8ezfeDeIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQD+76LADK6a6FXMAAAAASUVORK5CYII=';
 const origin = 'http://127.0.0.1:4381';
 const fonts = Object.fromEntries(
   ['400Regular', '500Medium', '600SemiBold', '700Bold', '800ExtraBold'].map(
@@ -35,21 +41,21 @@ const fonts = Object.fromEntries(
 function Menu({ navigation }: any) {
   const { colorScheme, setColorScheme } = useColorScheme();
   return (
-    <View style={{ flex: 1, justifyContent: 'center' }}>
+    <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
       <Button
         title="Appearance"
         onPress={() =>
           setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')
         }
       />
-      {['Main', 'Worktree', 'Loading Main', 'Creating worktree', 'Running setup', 'Setup failed', 'History'].map((state) => (
+      {['Main', 'Worktree', 'Loading Main', 'Creating worktree', 'Running setup', 'Setup failed', 'History', 'Queued image'].map((state) => (
         <Button
           key={state}
           title={state}
           onPress={() => navigation.navigate('chat', { state })}
         />
       ))}
-    </View>
+    </ScrollView>
   );
 }
 function Chat({ navigation, route }: any) {
@@ -58,8 +64,28 @@ function Chat({ navigation, route }: any) {
   const state = route.params.state;
   const main = state === 'Main' || state === 'Loading Main';
   const preparing = state === 'Creating worktree' || state === 'Running setup';
+  const queuedImage = state === 'Queued image';
+  const draftKey = queuedImage ? 'keyboard-image' : `empty-${main ? 'main' : 'worktree'}`;
+  const [imageReady, setImageReady] = React.useState(!queuedImage);
+  React.useEffect(() => {
+    if (!queuedImage) return;
+    let current = true;
+    void (async () => {
+      const uri = `${FileSystem.cacheDirectory}keyboard-preview.png`;
+      await FileSystem.writeAsStringAsync(uri, imageBase64, { encoding: FileSystem.EncodingType.Base64 });
+      if (!current) return;
+      const image: ComposerImage = { uri, mediaType: 'image/png', dataBase64: imageBase64 };
+      useComputerDraftStore.getState().put(draftKey, { text: '', images: [image] });
+      setImageReady(true);
+    })();
+    return () => { current = false; };
+  }, [queuedImage, draftKey]);
   const [messages, setMessages] = React.useState<any[]>(() => state === 'History'
-    ? Array.from({ length: 30 }, (_, i) => ({ id: `history-${i}`, role: 'user', state: 'done', text: `Earlier message ${i}. Review the keyboard and keep the draft while scrolling.` })) : []);
+    ? Array.from({ length: 30 }, (_, i) => ({ id: `history-${i}`, role: 'user', state: 'done', text: `Earlier message ${i}. Review the keyboard and keep the draft while scrolling.` }))
+    : queuedImage ? Array.from({ length: 3 }, (_, i) => [
+      { id: `prompt-${i}`, role: 'user', text: `Queued request ${i + 1}: review the pending changes and preserve this draft.` },
+      { id: `queued-${i}`, role: 'lucid', text: '', state: 'queued', requestId: `receipt-${i}` },
+    ]).flat() : []);
   React.useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: () => (
@@ -71,6 +97,7 @@ function Chat({ navigation, route }: any) {
       ),
     });
   }, [main, colorScheme, navigation]);
+  if (!imageReady) return <Text>Preparing image fixture</Text>;
   return (
     <View style={{ flex: 1 }}>
       <ChatGlow active={preparing} scheme={colorScheme} variant="create" />
@@ -81,7 +108,7 @@ function Chat({ navigation, route }: any) {
             messages={messages}
             sending={false}
             emptyHint=""
-            draftKey={`empty-${main ? 'main' : 'worktree'}`}
+            draftKey={draftKey}
             emptyTip={
               state === 'Setup failed'
                 ? undefined
@@ -105,9 +132,9 @@ function Chat({ navigation, route }: any) {
             dark={colorScheme === 'dark'}
             scheme={colorScheme}
             composerRole="code"
-            onSubmit={(text) =>
+            onSubmit={(text, images) =>
               setMessages([
-                { id: 'preview-user', role: 'user', text, state: 'done' },
+                { id: 'preview-user', role: 'user', text, images: images?.map(image => image.uri), state: 'done' },
               ])
             }
             topInset={insets.top + 44}
@@ -118,7 +145,7 @@ function Chat({ navigation, route }: any) {
                 : 'You are working in a worktree'
             }
             fab={
-              <VStack spacing={12}>
+              <>
                 <Image
                   systemName="square.stack"
                   size={24}
@@ -131,7 +158,7 @@ function Chat({ navigation, route }: any) {
                   color="#0A84FF"
                   modifiers={fabGlass(56)}
                 />
-              </VStack>
+              </>
             }
           />
         )}

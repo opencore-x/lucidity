@@ -1,11 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
-import { conversationView, createConversationProjector, mergeRun, type ConversationRun } from './conversation.js';
+import { conversationView, createConversationProjector, insertConversationOverlays, mergeRun, type ConversationRun } from './conversation.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('delivery and shell overlays preserve accepted instructions between streamed segments', () => {
+  const instructionId = '01900000-0010-7000-8000-000000000001';
+  const current: ConversationRun = { ...run([{ seq: 1, type: 'delta', text: 'Before instruction' },
+    { seq: 2, type: 'delta', text: 'After instruction' }]),
+    steering: [{ id: instructionId, prompt: 'Correction', afterSeq: 1 }] };
+  const messages = conversationView('workspace', [current]).messages;
+  const at = messages[0].at!;
+  const merged = insertConversationOverlays(messages, [
+    { id: 'pending', role: 'user', text: 'Sending next message', at: at + 32 },
+    { id: 'shell', role: 'notice', text: 'Shell output', at: at + 8 },
+  ]);
+  assert.deepEqual(merged.map(message => message.text), ['Started on mobile', 'Before instruction', 'Shell output',
+    'Correction', 'After instruction', 'Sending next message']);
+  assert.deepEqual(merged.filter(message => messages.includes(message)), messages);
+  assert.equal(messages.length, 4, 'overlays do not mutate cached history');
+});
 
 test('cached histories avoid frame replay and still reflect live updates, removal and provider changes', () => {
   const project = createConversationProjector('workspace');
@@ -250,6 +267,29 @@ test('handoff attribution survives queue, execution and history reload without r
   }
   const human = conversationView('worker', [{ ...run, agentHandoff: undefined, prompt: 'Agent message from Main', terminated: true }]);
   assert.equal(human.messages[0]?.agentHandoff, undefined);
+});
+
+test('manually steered agent messages retain their identity and display text across history versions', () => {
+  const agentHandoff = { sender: 'Desktop Chat', message: 'Review the shared task sidebar.',
+    sourceConversationId: '["code","repo","worker"]',
+    owner: { id: '01900000-0000-7000-8000-000000000003', name: 'Fixture owner', handle: 'fixture', avatarUrl: 'https://example.com/avatar.png' } };
+  const queued = { requestId: second, prompt: 'Canonical execution instructions', agentHandoff, terminated: true,
+    frames: [{ seq: 1, type: 'cancelled', queueAction: 'steer' }] };
+  const active = run([{ seq: 1, type: 'delta', text: 'Before' }, { seq: 2, type: 'done', text: 'After' }], true);
+  for (const savedMetadata of [false, true]) {
+    const current = { ...active, steering: [{ id: second, prompt: queued.prompt, afterSeq: 1,
+      ...(savedMetadata ? { agentHandoff } : {}) }] };
+    // New history is self-contained; older hosts still send the original queue record.
+    const view = conversationView('workspace', savedMetadata ? [current] : [current, queued]);
+    const message = view.messages.find(item => item.id === `${second}:user`)!;
+    assert.deepEqual(message.agentHandoff, agentHandoff);
+    assert.equal(message.text, agentHandoff.message);
+    assert.equal(view.messages.filter(item => item.id === message.id).length, 1);
+    assert.equal(view.messages.some(item => item.text === queued.prompt), false);
+  }
+  const human = conversationView('workspace', [{ ...active, steering: [{ id: second,
+    prompt: 'Agent message from Desktop Chat', afterSeq: 1 }] }]);
+  assert.equal(human.messages.find(item => item.id === `${second}:user`)?.agentHandoff, undefined);
 });
 
 
