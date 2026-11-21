@@ -165,7 +165,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       if (hold) await new Promise(resolve => { release = resolve; });
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
         { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
-          frames: [{ seq: 1, type: 'done', text: tableFixture }] }, ...queuedRuns,
+          frames: [{ seq: 1, type: 'done', text: tableFixture }, { seq: 2, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
       ] } };
     }
     return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
@@ -220,6 +220,11 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  await until(() => evaluate(`!!document.querySelector('.message-change-stat')`));
+  assert.deepEqual(await evaluate(`(() => {
+    const added = document.querySelector('.message-lines-added'), removed = document.querySelector('.message-lines-removed');
+    return [added.textContent, getComputedStyle(added).color, removed.textContent, getComputedStyle(removed).color];
+  })()`), ['+17', 'rgb(48, 209, 88)', '−4', 'rgb(255, 69, 58)']);
   assert.equal(await evaluate(`document.querySelectorAll('.message-entering').length`), 0, 'initial history stays still');
   await evaluate(`window.messageEntrances = 0; document.addEventListener('animationstart', event => { if (event.animationName === 'message-enter') window.messageEntrances++; });`);
   // A first-ever image-only Enter send must clear its inline decorator too.
@@ -372,12 +377,25 @@ try {
     for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
   };
   const geometry = async () => { const { top, height, sendTop } = await measure(); return { top, height, sendTop }; };
-  await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
-  await call('Input.insertText', {text:'Before after'});
-  await evaluate(`window.getSelection().collapse(document.querySelector('.composer-editor [data-lexical-text]').firstChild, 7)`);
-  await drop([screenshot]);
-  await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
-  assert.equal(await evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`), '[image] Before after', 'dropped attachments precede existing text');
+  const inlineDraft = () => evaluate(`[...document.querySelector('.composer-editor p').childNodes].map(n => n.querySelector?.('.composer-image') ? '[image]' : n.textContent).join('')`);
+  for (const { text, offset, count, blur } of [
+    { text: 'Beforeafter', offset: 6, count: 1 },
+    { text: 'Before after', offset: 6, count: 1 },
+    { text: 'Before after', offset: 7, count: 2 },
+    { text: 'Before after', offset: 7, count: 1, blur: true },
+  ]) {
+    await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
+    await call('Input.insertText', { text });
+    await evaluate(`window.getSelection().collapse(document.querySelector('.composer-editor [data-lexical-text]').firstChild, ${offset})`);
+    if (blur) await evaluate(`document.querySelector('.send-button').focus()`);
+    await drop(Array(count).fill(screenshot));
+    await until(() => evaluate(`document.querySelectorAll('.composer-image').length === ${count}`));
+    const chips = Array(count).fill('[image]').join(' ');
+    assert.equal(await inlineDraft(), `Before ${chips} after`, 'drop keeps the typing caret and adds only the missing spaces');
+    await call('Input.insertText', { text: 'typed ' });
+    assert.equal(await inlineDraft(), `Before ${chips} typed after`, 'typing resumes after the chip and its trailing space');
+  }
+  console.log('PASS: file drops retain the typing caret after blur, preserve surrounding text and separate multiple chips with spaces.');
   const hover = async selector => {
     const point = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
@@ -415,11 +433,11 @@ try {
   await call('Emulation.setEmulatedMedia', { features: [] });
   console.log('PASS: attachment hover previews fit the viewport, preserve focus, animate subtly, respect reduced motion and dismiss on exit, Escape or scroll.');
   await call('Input.insertText', {text:'new '});
-  assert.equal((await measure()).draft, ' new Before after');
+  assert.equal((await measure()).draft, 'Before  typed new after');
   await evaluate(`(() => { const node=document.querySelector('.composer-image-node'), parent=node.parentNode; window.getSelection().collapse(parent, [...parent.childNodes].indexOf(node)+1); })()`);
   await quickOpenKey('Backspace', 'Backspace', 8);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
-  assert.equal((await measure()).draft, ' new Before after', 'deleting a chip retains surrounding text');
+  assert.equal((await measure()).draft, 'Before  typed new after', 'deleting a chip retains surrounding text');
   await quickOpenKey('z', 'KeyZ', 90, 4);
   await until(() => evaluate(`document.querySelectorAll('.composer-image').length === 1`));
   await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
@@ -434,7 +452,7 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'T', code: 'KeyT', windowsVirtualKeyCode: 84 });
   await until(async () => (await measure()).draft === draft);
   await until(() => evaluate(`!document.querySelector('.composer-image')`));
-  console.log('PASS: screenshots insert at the start, text flows around them, and keyboard deletion/undo preserves text and image data.');
+  console.log('PASS: screenshots insert at the typing caret, text flows around them, and keyboard deletion/undo preserves text and image data.');
   const attachmentLayouts = [];
   for (const [width, height, zoom, sidebars] of [[1280, 800, 1, false], [1000, 680, 1.3, false], [1000, 680, 1.3, true]]) {
     await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(height / zoom), deviceScaleFactor: zoom, mobile: false });
@@ -544,9 +562,9 @@ try {
   const pdf = path.join(output, 'Report.pdf'); await writeFile(pdf, '%PDF-1.4\nfixture');
   await drop([pdf]);
   await until(() => evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"]')?.textContent.includes('Report.pdf')`));
-  assert.equal(await evaluate(`document.querySelector('.composer-editor p').firstChild.querySelector('[data-attachment-kind="file"] svg').classList.contains('lucide-file-text')`), true, 'PDF starts the draft with a document icon');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor [data-attachment-kind="file"] svg').classList.contains('lucide-file-text')`), true, 'PDF uses an inline document icon');
   await call('Input.insertText', { text: 'Read this report ' });
-  assert.equal((await measure()).draft, ' Read this report Existing text', 'typing follows an automatic space after the PDF chip');
+  assert.equal((await measure()).draft, 'Existing text  Read this report ', 'typing follows an automatic space after the PDF chip at the caret');
   assert.equal(await evaluate(`document.querySelector('.composer-files')`), null, 'documents have no separate attachment row');
   await evaluate(`document.querySelector('.composer-editor').focus(); window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
   await quickOpenKey('Backspace', 'Backspace', 8);
@@ -649,6 +667,15 @@ try {
   workbench.reconcile(); await workbench.refresh();
   const edit = `document.querySelector('[aria-label="Edit queued message"]')`;
   await until(() => evaluate(`Boolean(${edit})`));
+  await evaluate(`document.querySelector('[aria-label="Hide queued messages"]').click()`);
+  assert.equal(await evaluate(`document.querySelector('.queue-messages').getBoundingClientRect().height`), 0, 'collapsed messages leave only the header');
+  assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), 'Up next · 2');
+  assert.equal(await evaluate(`!!document.querySelector('.queue-header-controls [role="switch"]') && !!document.querySelector('[aria-label="Pause queue"]')`), true);
+  await evaluate(`document.querySelector('[aria-label="Show queued messages"]').focus()`);
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => evaluate(`document.querySelector('.queue-toggle').getAttribute('aria-expanded') === 'true'`));
+  assert.ok(await evaluate(`document.querySelector('.queue-messages').getBoundingClientRect().height`) > 0, 'keyboard activation expands the retained queue');
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), false, 'waiting follow-ups do not expose Stop');
   assert.equal(await evaluate(`!!document.querySelector('.send-button .lucide-arrow-up')`), true);
   queuedRuns.unshift({ requestId: '01900000-0000-7000-8000-000000000010', prompt: 'Current work', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'running' }] });
@@ -683,7 +710,7 @@ try {
   await evaluate(`${edit}.click()`);
   await until(() => finishWithdrawal);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('aria-readonly') === 'true'`), true);
-  assert.equal(await evaluate(`[...document.querySelectorAll('.queue button')].every(b => b.disabled)`), true);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.queue button:not(.queue-toggle)')].every(b => b.disabled)`), true);
   finishWithdrawal(); finishWithdrawal = undefined;
   await until(() => evaluate(`document.body.textContent.includes('Fixture withdrawal rejected')`));
   assert.equal((await measure()).draft, '');
@@ -780,7 +807,7 @@ try {
   await call('Input.insertText', { text: 'Newer draft' });
   holdSteer = false; confirmSteer();
   await until(() => evaluate(`!!document.querySelector('.composer-image')`));
-  assert.equal((await measure()).draft, ' Failed follow-up\n\nNewer draft', 'failure restores the sent text without replacing new typing');
+  assert.equal((await measure()).draft, 'Failed follow-up  \n\nNewer draft', 'failure restores the sent text without replacing new typing');
   assert.equal(await evaluate(`document.querySelectorAll('.composer-image').length`), 1, 'failure restores each image once');
   rejectSteer = false;
   await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
