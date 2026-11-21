@@ -32,11 +32,12 @@ import { developmentOrigin } from './development.js';
 import { browserLink } from './messageLinks.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
-app.setName('Lucidity Code');
+const applicationName = app.isPackaged && app.getName() === 'Lucidity Code Tester' ? 'Lucidity Code Tester' : 'Lucidity Code';
+app.setName(applicationName);
 if (process.env.LUCIDITY_CODE_DATA)
   app.setPath('userData', path.resolve(process.env.LUCIDITY_CODE_DATA));
 else
-  app.setPath('userData', path.join(app.getPath('appData'), 'Lucidity Code'));
+  app.setPath('userData', path.join(app.getPath('appData'), applicationName));
 if (!app.requestSingleInstanceLock()) app.exit(0);
 protocol.registerSchemesAsPrivileged([
   {
