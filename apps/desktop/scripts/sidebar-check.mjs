@@ -612,6 +612,28 @@ try {
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.activity-reveal')).animationName`), 'activity-reveal');
   console.log('PASS: Files waits for Activity, reveals it with reduced-motion support, expands the summary and stops polling when ready.');
+  const activityWorkspace = workbench.snapshot.activeId;
+  const otherActivityWorkspace = workbench.snapshot.workspaces.find(workspace => workspace.id !== activityWorkspace);
+  const beforeActivitySwitch = commands.filter(command => command.action === 'overview').length;
+  await workbench.call('activate', { workspaceId: otherActivityWorkspace.id });
+  await until(() => commands.filter(command => command.action === 'overview').length > beforeActivitySwitch);
+  await until(() => evaluate(`Boolean(document.querySelector('.activity-panel h2'))`));
+  holdActivityRead = true;
+  await workbench.call('activate', { workspaceId: activityWorkspace });
+  await until(() => finishHeldActivityRead);
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2')?.textContent`), overview.title, 'returning shows cached Activity before its refresh completes');
+  assert.equal(await evaluate(`document.querySelector('.explorer-heading button.active').textContent.trim()`), 'Activity');
+  assert.equal(await evaluate(`!!document.querySelector('.activity-status')`), false, 'background reads do not replace saved content with Loading');
+  const pendingActivityReads = commands.filter(command => command.action === 'overview').length;
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await click('[aria-label="Toggle files · ⌘⌥B"]');
+  await until(() => evaluate(`Boolean(document.querySelector('.activity-panel h2'))`));
+  assert.equal(commands.filter(command => command.action === 'overview').length, pendingActivityReads, 'remount shares the pending read');
+  assert.equal(await evaluate(`document.querySelector('.activity-panel h2').textContent`), overview.title);
+  overview.title = 'Refreshed sidebar activity';
+  holdActivityRead = false; finishHeldActivityRead(); finishHeldActivityRead = undefined;
+  await until(() => evaluate(`document.querySelector('.activity-panel h2')?.textContent === 'Refreshed sidebar activity'`));
+  console.log('PASS: Activity survives conversation switches and panel remounts while a shared background read is delayed.');
   activityRecovery = { id: 'repair', problem: 'source_validation', phase: 'waiting', attempts: 1,
     updatedAt: new Date().toISOString(), nextAttemptAt: new Date(Date.now() + 15000).toISOString(), retryAfter: new Date(Date.now() + 60000).toISOString() };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);

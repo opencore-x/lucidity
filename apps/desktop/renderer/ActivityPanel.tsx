@@ -4,9 +4,11 @@ import { activityRecoveryView, type ConversationOverviewState } from '@lucidity/
 import type { Workspace } from '../src/protocol';
 import { api } from './api';
 import { computerIssue, type WorkbenchNotices } from '../src/workbenchNotices';
+import { activityOverviews } from './activityResources';
 
 export function ActivityPanel({ workspace, enabled = true, onReady, notices }: { workspace: Workspace; enabled?: boolean; onReady?: () => void; notices: WorkbenchNotices }) {
-  const [state, setState] = useState<ConversationOverviewState>();
+  const key = `${workspace.id}:${workspace.conversationRevision ?? '0'}`;
+  const [state, setState] = useState<ConversationOverviewState | undefined>(() => activityOverviews.peek(key));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -29,7 +31,12 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
       setLoading(true);
       try {
         const retryGeneration = retry.current; retry.current = false;
-        const next = await api.request('conversationOverview', { workspaceId: workspace.id, retry: retryGeneration });
+        const next = await activityOverviews.load(key, async () => {
+          const next = await api.request('conversationOverview', { workspaceId: workspace.id, retry: retryGeneration });
+          const previous = activityOverviews.peek(key)?.overview;
+          return !next.overview && previous && (next.status === 'updating' || next.status === 'error')
+            ? { ...next, overview: previous } : next;
+        });
         if (stale) return;
         failures = 0;
         setState(next); setError('');
@@ -57,7 +64,7 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
       connected = next;
     });
     return () => { stale = true; clearTimeout(timer); unsubscribe(); document.removeEventListener('visibilitychange', visible); };
-  }, [workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled, notices]);
+  }, [key, workspace.id, workspace.hasActiveTurn, workspace.canSend, lastReply?.id, lastReply?.text, attempt, enabled, notices]);
   const overview = state?.overview;
   useEffect(() => { if (overview) onReady?.(); }, [overview, onReady]);
   const recovery = activityRecoveryView(state);
