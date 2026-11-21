@@ -1276,6 +1276,7 @@ kbd {
   font-weight: 500;
 }
 .queue-header-controls { display: inline-flex; align-items: center; gap: 10px; }
+.queue-heading-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-heading:only-child { border-bottom: 0; }
 .queue-batch-tooltip { position: fixed; z-index: 100; width: 280px; max-width: calc(100vw - 16px); transform: translateY(-100%); padding: 9px 11px; border: 1px solid var(--overlay-border); border-radius: 6px; background: var(--overlay-surface); box-shadow: var(--overlay-shadow); color: var(--text); font-size: 14px; line-height: 1.5; pointer-events: none; }
 .queue-batch-control { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; }

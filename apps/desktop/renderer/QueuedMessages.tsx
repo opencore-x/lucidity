@@ -73,9 +73,14 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     : 'Groups queued edits together. The last queued message runs checks and commits the combined changes.';
 
   if (!workspace.queue.length) return null;
+  const delivery = workspace.queue.find(prompt => prompt.delivery && !prompt.delivery.retryable)?.delivery;
+  const received = workspace.queue.filter(prompt => !prompt.pending && !prompt.delivery).length;
 
   return <div className="queue" aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
-    <div className="queue-heading">{workspace.queue.length > 0 && <span>{workspace.queueChecking ? <span role="status">Updating queue…</span> : workspace.queuePaused ? 'Paused queue' : 'Up next'} · {workspace.queue.length}</span>}
+    <div className="queue-heading"><span className="queue-heading-status" role="status">
+      {delivery ? delivery.label : workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next'}
+      {received > 0 && ` · ${received}`}
+    </span>
       <div className="queue-header-controls">
         <span className="queue-batch-control"
           onMouseEnter={event => showTooltip(event.currentTarget)} onMouseLeave={() => setTooltip(undefined)}
@@ -107,11 +112,11 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     {workspace.queue.map(prompt => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={prompt.pending || pending?.id === prompt.id}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
-        {prompt.delivery && <InlineNotice className="message-delivery" text={prompt.delivery.label} pending={!prompt.delivery.retryable}
-          actions={prompt.delivery.retryable ? <>
+        {prompt.delivery?.retryable && <InlineNotice className="message-delivery" text={prompt.delivery.label}
+          actions={<>
             <button disabled={!!pending || !workspace.writable} onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>
             <button disabled={!!pending || !workspace.writable} onClick={() => void run('discardDelivery', prompt.id)}>Remove</button>
-          </> : undefined} />}
+          </>} />}
         <div className="queue-message-preview"><QueueAttachments prompt={prompt} />
         {prompt.fileNames?.some(isPastedTextName) && ['Please read the attached files.', 'Please read my full message in the attached text file.'].includes(prompt.text) ? null : prompt.text}
         {prompt.agentHandoff?.kind !== 'team-request' && prompt.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage key={`${prompt.id}:${index}`}

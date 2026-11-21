@@ -747,8 +747,14 @@ try {
   await drop([screenshot]);
   await until(() => evaluate(`!!document.querySelector('.composer-image')`));
   holdAcceptance = true; confirmSend = undefined;
+  const previousStartupHold = holdStartup; holdStartup = true;
+  connection.view.presence.runtime.features.push('durable-delivery');
+  const receivedBefore = workbench.snapshot.workspaces.find(w => w.id === workbench.snapshot.activeId).queue.length;
   await enter(); await until(() => confirmSend);
   await until(() => evaluate(`[...document.querySelectorAll('.queue-message')].some(node => node.textContent.includes('Queued screenshot message'))`));
+  assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), `Sending to Mac mini…${receivedBefore ? ` · ${receivedBefore}` : ''}`);
+  assert.equal(await evaluate(`document.querySelectorAll('.queue-message .message-delivery').length`), 0, 'sending status appears once in the queue header');
+  await writeFile(path.join(output, 'queue-sending.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   assert.equal(await evaluate(`(() => {
     const row = [...document.querySelectorAll('.queue-message')].find(node => node.textContent.includes('Queued screenshot message'));
     return !!row.querySelector('.queue-attachments [aria-label="1 image"] svg');
@@ -758,6 +764,10 @@ try {
   await call('Input.insertText', { text: 'Next draft' });
   holdAcceptance = false; confirmSend();
   await until(() => evaluate(`!document.querySelector('.send-button').disabled`));
+  await until(() => evaluate(`document.querySelector('.queue-heading-status')?.textContent === 'Up next · ${receivedBefore + 1}'`));
+  await writeFile(path.join(output, 'queue-received.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  holdStartup = previousStartupHold; startSend();
+  connection.view.presence.runtime.features = connection.view.presence.runtime.features.filter(feature => feature !== 'durable-delivery');
   assert.equal((await measure()).draft, 'Next draft', 'acceptance cannot erase a newer draft');
   await evaluate(`window.getSelection().selectAllChildren(document.querySelector('.composer-editor'))`);
   await call('Input.insertText', { text: 'Failed follow-up' });
