@@ -12,6 +12,7 @@ import { NotesService } from '../src/notesService.ts';
 import { uuidv7 } from 'uuidv7';
 import { settingsFixture } from './settings-fixture.mjs';
 import { checkSettings } from './settings-check.mjs';
+import { checkOnboarding } from './onboarding-check.mjs';
 
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
@@ -20,7 +21,7 @@ await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(output, 'browser-'));
 const clients = new Set();
 let receive;
-let rejectSend = false;
+let rejectSend = false, folderCalls = 0;
 const sent = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer' } } },
@@ -110,7 +111,7 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
+      const result = method === 'addRepositoryFolders' ? (++folderCalls, [{ id: 'one/app', path: '/one/app' }, { id: 'two/app', path: '/two/app' }]) : method === 'connection' ? connection.view : method === 'takeControl' ? settings.takeControl()
         : settings.methods.has(method) ? await settings.service.call(method, input)
         : method.startsWith('chat') ? await chat.service.call(method, input)
         : method.startsWith('task') ? await taskService.call(method, input) : method.startsWith('note') ? await noteService.call(method, input) : await workbench.call(method, input);
@@ -157,13 +158,18 @@ try {
   const waitFor = selector => until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
   const screenshot = async name => { const result = await call('Page.captureScreenshot'); await writeFile(path.join(output, `${name}.png`), Buffer.from(result.data, 'base64')); };
   await call('Emulation.setDeviceMetricsOverride', { width: 1480, height: 960, deviceScaleFactor: 1, mobile: false });
-  await call('Page.navigate', { url: origin }); await waitFor('.welcome');
+  await call('Page.navigate', { url: origin });
+  await checkOnboarding({ call, evaluate, click, button, waitFor, until, screenshot, connection, settings, folderCalls: () => folderCalls });
+  await waitFor('.welcome');
   const leftToggle = '.editor-toolbar-actions [aria-label^="Toggle worktrees"]';
   const rightToggle = '.editor-toolbar-actions [aria-label^="Toggle files"]';
   await click(leftToggle); await until(() => evaluate(`!document.querySelector('.sidebar')`));
   await click(leftToggle); await waitFor('.sidebar');
   showWorkspace = true; await workbench.refresh(); await waitFor('.composer-editor');
   await text('.composer-editor', 'Keep this Code draft');
+  await click('.mode-more .popover-trigger'); await button('Set up a computer'); await waitFor('.onboarding');
+  await button('Explore first, set up later'); await waitFor('.composer-editor');
+  assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Keep this Code draft', 'setup preserves an unsent coding draft');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.mode-switcher button')].map(button => button.querySelector('span').textContent)`), ['Code', 'Tasks', 'Chat']);
   assert.equal(await evaluate(`!!document.querySelector('.titlebar .brand')`), false);
   await mode('Tasks'); await waitFor('.task-row');
@@ -256,7 +262,7 @@ try {
               return r.left >= toolbar.left && r.right <= toolbar.right && r.right <= innerWidth && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
             });
           })()`);
-          assert.deepEqual(controls, [true, true, true, true], 'middle toolbar controls remain visible with either sidebar hidden');
+          assert.deepEqual(controls, [true, true, true], 'Quick Open and both sidebar controls remain visible with either sidebar hidden');
           assert.equal(await evaluate(`document.querySelector('.conversation-tab-label > span:first-child').textContent`), 'repo');
           assert.equal(await evaluate(`document.querySelector('.conversation-tab-context').textContent`), 'Main·main');
           if (!left && !right) await screenshot(`focused-${width}-${zoom}`);

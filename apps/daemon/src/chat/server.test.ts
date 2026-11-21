@@ -48,6 +48,25 @@ test('local editor discovery and reads require the token, paired identity and re
   assert.equal(existsSync(file), false, 'stopped servers remove discovery');
 });
 
+test('local repository grants require the token, host identity and native origin', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucidity-repository-endpoint-'));
+  let grants = 0;
+  const admission = new WorkAdmission(); admission.resume();
+  const server = createChatServer({ token: 'private', config: { vaultPath: directory } as DaemonConfig, admission,
+    executor: { name: 'unused', run: async () => { throw Error('No inference'); } },
+    editor: { computerId: 'local', read: async () => ({}), addRepositories: input => { grants++; return input; } } });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); rmSync(directory, { recursive: true, force: true }); });
+  const send = (headers = {}) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/editor/repositories`, {
+    method: 'POST', headers: { Authorization: 'Bearer private', 'X-Lucidity-Computer': 'local', ...headers }, body: JSON.stringify({ paths: ['/selected/repo'] }) });
+  assert.equal((await send({ Authorization: 'Bearer bad' })).status, 401);
+  assert.equal((await send({ 'X-Lucidity-Computer': 'remote' })).status, 403);
+  assert.equal((await send({ Origin: 'https://untrusted.invalid' })).status, 403);
+  assert.equal(grants, 0);
+  assert.equal((await send()).status, 200); assert.equal(grants, 1);
+  await admission.pause(); assert.equal((await send()).status, 400); assert.equal(grants, 1);
+});
+
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => { resolve = done; });

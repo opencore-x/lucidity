@@ -10,6 +10,7 @@ import { useWorkspaceMotion } from './useWorkspaceMotion';
 import { WorktreeTitle } from './WorktreeTitle';
 import { api, errorText } from './api';
 import { orderedIds, useSidebarReorder } from './useSidebarReorder';
+import { RepositoryFoldersButton } from './RepositoryFoldersButton';
 
 export function repositoryId(workspace: Workspace) { return workspace.repoId || workspace.repoPath; }
 export function repositoryName(workspace: Workspace) { return repositoryId(workspace).split(/[\\/]/).filter(Boolean).at(-1) || 'Repository'; }
@@ -231,5 +232,6 @@ export function RepositoryPicker({ workspaces, onSelect, onClose }: {
       {repos.map(repo => <button key={repo.id} onClick={() => onSelect(repo)}><RepositoryAvatar repoUrl={repo.repoHtmlUrl} /><span className="repository-name">{repositoryName(repo)}<small>{repositoryId(repo)}</small></span><ChevronRight size={15} /></button>)}
       {!repos.length && <p className="sidebar-empty">{query ? 'No matching repositories.' : 'No repositories available. Check your paired computer connection.'}</p>}
     </div>
+    <RepositoryFoldersButton />
   </Modal>;
 }

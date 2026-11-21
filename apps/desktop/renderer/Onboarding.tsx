@@ -1,0 +1,92 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, ArrowRight, Check, FolderOpen, Laptop, Monitor, Network } from 'lucide-react';
+import type { ConnectionView } from '../src/protocol';
+import { needsOnboarding, onboardingComputer, type ComputerChoice } from '../src/onboarding';
+import { DesktopShell } from './DesktopShell';
+import { BrandMark } from './BrandMark';
+import { RepositoryFoldersButton } from './RepositoryFoldersButton';
+import { api, errorText } from './api';
+import './onboarding.css';
+
+export function DesktopEntry({ connection }: { connection: ConnectionView }) {
+  const account = connection.account!;
+  const [setup, setSetup] = useState(() => needsOnboarding(account.id, localStorage));
+  const finish = () => {
+    try { localStorage.setItem(`desktop-onboarding:${account.id}`, 'done'); } catch { /* current session can continue */ }
+    setSetup(false);
+  };
+  return setup ? <Onboarding connection={connection} onFinish={finish} />
+    : <DesktopShell accountId={account.id} onSetup={() => setSetup(true)} />;
+}
+
+export function Onboarding({ connection, onFinish }: { connection: ConnectionView; onFinish: () => void }) {
+  const [step, setStep] = useState(0), [choice, setChoice] = useState<ComputerChoice>('local');
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [selectedComputer, setSelectedComputer] = useState<string>();
+  const heading = useRef<HTMLHeadingElement>(null), alive = useRef(true);
+  const computer = onboardingComputer(connection, choice);
+  const sameComputer = connection.presence?.computer?.id === selectedComputer;
+  useEffect(() => { heading.current?.focus(); }, [step]);
+  useEffect(() => {
+    alive.current = true;
+    const unsubscribe = api.subscribe(event => { if (event.type === 'prepareClose') void api.request('confirmClose', { saved: true }); });
+    return () => { alive.current = false; unsubscribe(); };
+  }, []);
+  const control = async () => {
+    setBusy(true); setError('');
+    try { await api.request('takeControl', undefined); }
+    catch (cause) { if (alive.current) setError(errorText(cause)); }
+    finally { if (alive.current) setBusy(false); }
+  };
+  const next = () => { setSelectedComputer(connection.presence?.computer?.id); setStep(2); };
+  const actions = (primary: ReactNode) => <div className="onboarding-actions">{primary}<button className="quiet-button" disabled={busy} onClick={onFinish}>Set up later</button></div>;
+  return <main className="onboarding" aria-label="Welcome to Lucidity">
+    <aside className="onboarding-story">
+      <div className="onboarding-brand"><BrandMark size={32} /><span>Lucidity</span></div>
+      <div className="onboarding-promise"><span className="onboarding-eyebrow">A place for your work</span><h1>Pick up<br />where you left off.</h1><p>Your ideas, conversations and code.<br />Connected across your devices.</p></div>
+      <ol className="onboarding-progress" aria-label="Setup progress">{['Choose your computer', 'Connect your workspace', 'Bring your repositories'].map((label, index) => <li key={label} aria-current={step === index ? 'step' : undefined}><span>{index < step ? <Check size={13} /> : index + 1}</span>{label}</li>)}</ol>
+    </aside>
+    <section className="onboarding-panel">
+      <header>{step > 0 && <button className="quiet-button" disabled={busy} onClick={() => { setError(''); setStep(step - 1); }}><ArrowLeft size={15} /> Back</button>}<span>{connection.account?.name}</span></header>
+      <div className="onboarding-content">
+        <span className="onboarding-eyebrow">{step + 1} / 3</span>
+        <h2 tabIndex={-1} ref={heading}>{step === 0 ? 'Where will you work?' : step === 1 ? choice === 'local' ? 'Make this computer yours.' : 'Your work is already there.' : 'Keep your folders your way.'}</h2>
+        {step === 0 && <>
+          <p className="onboarding-lead">Choose the computer that holds your code and runs your agents.</p>
+          <div className="onboarding-options">
+            <button onClick={() => { setChoice('local'); setStep(1); }}>
+              <span className="onboarding-option-icon" aria-hidden="true"><Laptop size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+              <span><strong>This computer</strong><small>Work with local repositories. Continue from your phone anytime.</small></span>
+            </button>
+            <button onClick={() => { setChoice('remote'); setStep(1); }}>
+              <span className="onboarding-option-icon" aria-hidden="true"><Network size={38} strokeWidth={1.5} /><ArrowRight size={18} /></span>
+              <span><strong>Another computer</strong><small>Connect to a paired computer. Your code and agents stay there.</small></span>
+            </button>
+          </div>
+          <button className="onboarding-later" onClick={onFinish}>Explore first, set up later</button>
+        </>}
+        {step === 1 && <>
+          <p className="onboarding-lead">{choice === 'local' ? 'Lucidity uses a separate background agent, so closing the desktop app won’t interrupt work on a configured computer.' : 'Sign in with the same account on both devices. Your repositories and agents stay on the paired computer.'}</p>
+          <div className="onboarding-connection"><Monitor size={24} /><div><strong>{computer.matches ? computer.name : choice === 'local' ? 'This computer' : 'Paired computer'}</strong><span>{computer.ready ? 'Connected' : computer.matches ? 'Waiting for connection' : choice === 'local' ? 'Background agent not connected here' : 'No remote computer connected'}</span></div>{computer.ready && <Check size={20} />}</div>
+          {!computer.ready && <p className="onboarding-explanation" role="status">{connection.workReady === false && computer.matches ? connection.message || 'This computer needs a compatible Lucidity update.' : choice === 'local'
+            ? 'Automatic background-agent installation is not available in this beta yet. You can connect an existing computer, or explore Chat and Tasks while local setup is completed.'
+            : 'Open Lucidity’s agent on your paired computer and keep it online. It will appear here when connected.'}</p>}
+          {computer.ready && !computer.writable && <p className="onboarding-explanation">Another device currently controls this computer. Use it here to choose repositories.</p>}
+          {actions(computer.ready && !computer.writable
+            ? <button className="primary-button" disabled={busy} onClick={() => void control()}>{busy ? 'Connecting…' : 'Use on this device'}</button>
+            : <button className="primary-button" disabled={!computer.writable} onClick={next}>Continue <ArrowRight size={16} /></button>)}
+        </>}
+        {step === 2 && <>
+          <p className="onboarding-lead">Repositories can live in different folders or drives. There’s no need to move them into Projects.</p>
+          {computer.ready && sameComputer ? <>
+            <div className="onboarding-connection"><FolderOpen size={24} /><div><strong>{computer.name}</strong><span>{computer.local ? 'Add only the checkouts you want to use.' : 'Your paired computer supplies its repository list.'}</span></div></div>
+            {computer.local ? <RepositoryFoldersButton /> : <p className="onboarding-explanation">You can browse configured repositories after setup. To grant access to another folder, open Lucidity on {computer.name} and choose Add repository folders.</p>}
+          </> : <p className="onboarding-explanation" role="status">The computer connection changed. Go back to check it before adding repositories.</p>}
+          {actions(<button className="primary-button" disabled={!computer.ready || !sameComputer} onClick={onFinish}>Open Lucidity <ArrowRight size={16} /></button>)}
+          <p className="onboarding-footnote">You can add more repositories later.</p>
+        </>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+      </div>
+    </section>
+  </main>;
+}

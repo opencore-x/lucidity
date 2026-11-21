@@ -1,0 +1,13 @@
+:root[data-windows-chrome] { --windows-chrome-height: max(28px, env(titlebar-area-height, 36px)); }
+:root[data-windows-chrome] body { padding-top: var(--windows-chrome-height); }
+:root[data-windows-chrome] .workbench, :root[data-windows-chrome] .sign-in-screen { height: calc(100dvh - var(--windows-chrome-height)); }
+:root[data-windows-chrome] .onboarding { top: var(--windows-chrome-height); }
+:root[data-windows-chrome] .settings-page { padding-top: var(--windows-chrome-height); }
+.windows-titlebar { position: fixed; inset: 0 0 auto; height: var(--windows-chrome-height); z-index: 100; background: #202020; color: #ededed; user-select: none; -webkit-app-region: drag; }
+.windows-titlebar-content { height: 100%; width: env(titlebar-area-width, calc(100% - 150px)); display: flex; align-items: center; gap: 8px; padding: 0 10px; overflow: hidden; }
+.windows-titlebar-content > svg { flex-shrink: 0; }
+.windows-titlebar nav { display: flex; align-items: center; height: 100%; -webkit-app-region: no-drag; }
+.windows-titlebar nav button { padding: 4px 9px; border-radius: 4px; font-size: 12px; color: inherit; }
+.windows-titlebar nav button:hover { background: #ffffff12; }
+.windows-titlebar-name { color: #b0b0b0; font-size: 12px; margin-left: 8px; }
+.windows-menu-error { font-size: 11px; color: #ef9c96; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

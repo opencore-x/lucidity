@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { applicationMenu } from '../src/menu.ts';
+import { popupApplicationMenu, windowChrome } from '../src/windowsChrome.ts';
+import { checkWindowsChrome } from './windows-chrome-check.mjs';
 import { checkHandles } from './handle-check.mjs';
 import { chatFixture } from './chat-fixture.mjs';
 import { uuidv7 } from 'uuidv7';
@@ -46,6 +48,7 @@ async function run() {
         case 'repositoryPendingCount': return { pending: 0 };
         case 'conversationOverview': return { status: 'empty' };
         case 'windowState': return { fullscreen: false };
+        case 'applicationMenu': return popupApplicationMenu(window, Menu.getApplicationMenu(), input);
         case 'connection': return connection;
         case 'snapshot': return snapshot;
         case 'files': return { paths: [...files.keys()], truncated: false };
@@ -72,14 +75,18 @@ async function run() {
       } catch { response.writeHead(404); response.end(); }
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    window = new BrowserWindow({ width: 1280, height: 900, show: false,
+    window = new BrowserWindow({ width: 1280, height: 900, show: false, ...windowChrome(process.platform),
       webPreferences: { preload: path.join(root, 'dist-main/preload.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false } });
     window.on('close', event => { closed = true; event.preventDefault(); });
     Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(process.platform, command => {
       dispatched.push(command); window.webContents.send('code:event', { type: 'command', command });
     })));
+    if (process.platform === 'win32') window.setMenuBarVisibility(false);
     await window.loadURL(`http://127.0.0.1:${server.address().port}`);
+    await until(`!!document.querySelector('.onboarding')`);
+    await click('.onboarding-later');
     await until(`!!document.querySelector('.composer-editor')`);
+    if (process.env.LUCIDITY_WINDOWS_CHROME_ONLY) { await checkWindowsChrome({ window, root, evaluate, until, click, key, menu: Menu.getApplicationMenu() }); return; }
     if (process.env.LUCIDITY_HANDLES_ONLY) { await checkHandles({ window, chat, connection, root, evaluate, until, click, key, primary }); return; }
     await until(`!!document.querySelector('.file-tree') || document.body.textContent.includes('a.txt')`);
     await evaluate(`document.querySelector('.composer-editor').focus()`);

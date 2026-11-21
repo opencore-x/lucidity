@@ -56,6 +56,27 @@ not a live feed of messages typed or queued later.
 
 Before changing the desktop layout, inspect the [Conductor screenshot reference](../../docs/design-references/conductor.md) and [confirmed taste guidance](../../docs/taste.md#desktop-layout-8-november-2026). The reference records the desired minimal UI; it does not replace Lucidity's branding, terminology or paired-computer behavior.
 
+## First-run computer setup
+
+New profiles choose whether to work on this computer or control their already
+paired computer. The guided screens are separate from Settings and can be
+reopened through **More → Set up a computer**. Setup can be skipped; the existing
+optional handle offer follows it without adding a second handle form.
+
+On a connected local computer, **Add repository folders** opens the native
+multi-folder picker. Choose Git checkout roots wherever they live; they stay in
+place and are added to the daemon's explicit allowlist. This also remains
+available in **Open repository**. Remote clients cannot use this action to grant
+local paths. Both desktop and daemon need this endpoint; older daemons report
+that an update is required. No whole-drive discovery runs during setup.
+
+Automatic background-agent installation is still unavailable in this beta flow.
+A new local host needs the verified bootstrap/release feed and native installation
+acceptance before this can replace the daemon's existing guided setup. The screens
+do not claim that pairing or background installation has succeeded merely from
+account login. Lucidity coding sessions receive scoped MCP wiring from the daemon;
+independent Claude Code/Codex MCP registration remains an optional daemon setup choice.
+
 ## Development
 
 For a private Windows x64 trial, build the desktop installer with `package:installer win32 x64 --unsigned-test` and the daemon with `npm run pack:npm` from the same clean revision. Use a clean checkout so deleted compiler outputs cannot survive into a package. The daemon pack report records the source commit/tree and whether the checkout was dirty. Then assemble on Windows:

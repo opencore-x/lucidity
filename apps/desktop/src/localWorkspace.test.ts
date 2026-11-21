@@ -56,3 +56,21 @@ test('local reads authenticate the paired host, preserve file errors, and fall b
   assert.equal(await reader().read('paired', read), undefined, 'older hosts use the relay');
   assert.equal(await reader().computerId(), undefined, 'missing local identity cannot merge a same-named remote host');
 });
+
+test('repository additions reject remote identities and unavailable or mismatched local replies', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'lucidity-repository-client-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'editor-endpoint.json'), JSON.stringify({ version: 1, computerId: 'local', port: 4321 }));
+  await writeFile(join(directory, 'chat-token'), 'a'.repeat(48));
+  let status = 200, host = 'local', calls = 0;
+  const client = new LocalWorkspaceReader({ directory, fetch: async (url, options) => {
+    calls++; assert.equal(url, 'http://127.0.0.1:4321/editor/repositories');
+    assert.equal(options?.redirect, 'error');
+    assert.deepEqual(JSON.parse(options?.body as string), { paths: ['/chosen'] });
+    return new Response(JSON.stringify({ computerId: host, result: [{ id: 'repo', path: '/chosen' }] }), { status });
+  } });
+  await assert.rejects(client.addRepositories('remote', ['/chosen']), /computer running/); assert.equal(calls, 0);
+  assert.deepEqual(await client.addRepositories('local', ['/chosen']), [{ id: 'repo', path: '/chosen' }]);
+  status = 404; await assert.rejects(client.addRepositories('local', ['/chosen']), /Update the daemon/);
+  status = 200; host = 'other'; await assert.rejects(client.addRepositories('local', ['/chosen']));
+});

@@ -9,6 +9,7 @@ import { api } from './api';
 import { NotificationHealth } from './NotificationHealth';
 import type { NoticeDiagnostics } from '../src/noticeDiagnostics';
 import './settings.css';
+import { WindowsTitlebar } from './WindowsTitlebar';
 
 const pages = [
   ['profile', 'Profile', UserRound], ['appearance', 'Appearance', Palette], ['devices', 'Devices', Monitor], ['models', 'Default models', Cpu],
@@ -56,8 +57,9 @@ export function SettingsPage({ onClose, initialPage = 'appearance', diagnostics 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') { event.preventDefault(); event.stopPropagation(); }
     }}
     onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }}>
+    <WindowsTitlebar />
     <aside className="settings-sidebar">
-      <header><button className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
+      <header><button autoFocus className="settings-back" disabled={pending.busy || profileBusy} onClick={close}><ArrowLeft size={16} />Back</button></header>
       <h1>Settings</h1>
       <nav aria-label="Settings categories">
         <p className="settings-group-label">Personal</p>

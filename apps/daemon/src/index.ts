@@ -71,6 +71,7 @@ import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
 import { createAttentionPublisher } from './attention.js';
 import { installAgent, uninstallAgent, agentStatus } from './install.js';
 import { createChatServer } from './chat/server.js';
+import { addRepositories } from './coding/addRepositories.js';
 import { ensureChatToken } from './chat/token.js';
 import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
@@ -530,7 +531,8 @@ async function main(): Promise<void> {
     chatAgent,
     automations,
     workspaces,
-    editor: { computerId: computerId(), read: command => editor.command(command) },
+    editor: { computerId: computerId(), read: command => editor.command(command),
+      addRepositories: input => addRepositories(config, CONFIG_PATH, input) },
   });
   publishLocalEditor(chatServer, CONFIG_DIR, computerId());
   const chatListening = once(chatServer, 'listening');

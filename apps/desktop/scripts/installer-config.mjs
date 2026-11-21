@@ -2,16 +2,22 @@ import path from 'node:path';
 
 export const RELEASE_DOWNLOADS = 'https://github.com/opencore-x/lucidity-releases/releases/latest/download/';
 
-export function installerConfig({ desktop, application, output, electronVersion, platform, arch, unsignedTest = false, publisher, feed = RELEASE_DOWNLOADS }) {
+export const WINDOWS_TESTER_DOWNLOADS = 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/';
+
+export function installerConfig({ desktop, application, output, electronVersion, platform, arch, unsignedTest = false, windowsTester = false, publisher, feed = windowsTester ? WINDOWS_TESTER_DOWNLOADS : RELEASE_DOWNLOADS }) {
   if (!['darwin', 'win32'].includes(platform) || !['arm64', 'x64'].includes(arch)) throw Error('Unsupported installer target');
+  if (windowsTester && (!unsignedTest || platform !== 'win32' || arch !== 'x64' || feed !== WINDOWS_TESTER_DOWNLOADS))
+    throw Error('Windows testers require explicit unsigned Windows x64 packaging and the tester feed');
   const url = new URL(feed);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
     throw Error('The update feed must be HTTPS without credentials, query or fragment');
   if (!unsignedTest && feed !== RELEASE_DOWNLOADS) throw Error('Distribution builds must use the release repository');
   if (platform === 'win32' && !unsignedTest && !publisher?.trim()) throw Error('Set LUCIDITY_WINDOWS_PUBLISHER or use --unsigned-test for local acceptance');
-  const channel = `stable-${platform}-${arch}`;
+  const channel = `${windowsTester ? "tester" : "stable"}-${platform}-${arch}`;
   return {
-    appId: 'com.opencore.lucidity.code', productName: 'Lucidity Code', electronVersion,
+    appId: windowsTester ? 'com.opencore.lucidity.code.tester' : 'com.opencore.lucidity.code',
+    productName: windowsTester ? 'Lucidity . Beta' : 'Lucidity Code', electronVersion,
+    ...(windowsTester ? { executableName: 'Lucidity Code Tester' } : {}),
     directories: { app: application, output },
     files: ['dist/**/*', 'dist-main/**/*', 'assets/**/*', 'build.json', 'package.json', 'LICENSE', '!**/*.map', '!**/node_modules/**'],
     // All dependencies are bundled by Vite/esbuild. This hook tells the pinned
@@ -29,13 +35,14 @@ export function installerConfig({ desktop, application, output, electronVersion,
     },
     publish: [{ provider: 'generic', url: url.href, channel }],
     generateUpdatesFilesForAllChannels: false,
-    artifactName: `Lucidity-Code-\${version}-${platform}-\${arch}.\${ext}`,
+    artifactName: `Lucidity-Code-${windowsTester ? "Tester-" : ""}\${version}-${platform}-\${arch}.\${ext}`,
     win: {
       target: 'nsis', icon: path.join(desktop, 'assets/icon.ico'),
       verifyUpdateCodeSignature: !unsignedTest,
       ...(platform === 'win32' && !unsignedTest ? { signtoolOptions: { publisherName: publisher.trim() } } : {}),
     },
-    nsis: { oneClick: true, perMachine: false, allowElevation: false, deleteAppDataOnUninstall: false },
+    nsis: { oneClick: true, perMachine: false, allowElevation: false, deleteAppDataOnUninstall: false,
+      ...(windowsTester ? { shortcutName: 'Lucidity . Beta' } : {}) },
     mac: {
       target: ['dmg', 'zip'], icon: path.join(desktop, 'assets/icon.icns'),
       category: 'public.app-category.developer-tools', hardenedRuntime: true,
@@ -45,8 +52,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
   };
 }
 
-export function updateMetadataName(platform, arch) {
-  return `stable-${platform}-${arch}${platform === 'darwin' ? '-mac' : ''}.yml`;
+export function updateMetadataName(platform, arch, windowsTester = false) {
+  return `${windowsTester ? "tester" : "stable"}-${platform}-${arch}${platform === 'darwin' ? '-mac' : ''}.yml`;
 }
 
 // The pinned builder otherwise logs a warning and skips notarization when no

@@ -240,3 +240,7 @@ Messages sent while the conversation is idle go straight into chat, without brie
 ## Desktop interruption recovery, 11 November 2026
 
 Do not require a review popup or a special recovery instruction after a coding run is interrupted. Let the user send normally; attach the saved interruption context to the next turn and instruct the agent to check what already completed before acting. Keep one quiet history notice. Do not automatically replay the original request or release held follow-ups.
+
+## Desktop onboarding, 21 November 2026
+
+Prefer large square buttons with icons when onboarding offers two choices.
