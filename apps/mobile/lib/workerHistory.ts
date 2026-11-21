@@ -5,6 +5,7 @@ import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { PROVIDER_NAMES } from './providerHandoff';
 import { workingLogText } from './workingLog';
+import { anchorSteering } from './chat-transcript';
 
 /** Rebuild a turn from the same sequenced events used for live delivery. */
 export function workerRunMessages(
@@ -31,9 +32,28 @@ export function workerRunMessages(
     ...(run.agentHandoff ? { agentHandoff: run.agentHandoff } : {}),
     ...(previous?.submittedWhileIdle !== undefined ? { submittedWhileIdle: previous.submittedWhileIdle } : {}),
   };
+  const fallbackSeq = Number(run.frames.findLast(frame => !['done', 'error', 'cancelled'].includes(String(frame.type)))?.seq ?? 0);
+  const instructions = [...(run.steering ?? [])].sort((a, b) => (a.afterSeq ?? fallbackSeq) - (b.afterSeq ?? fallbackSeq));
+  const corrections: AskMessage[] = [];
+  const matched = new Set<string>();
+  let nextInstruction = 0;
+  const captureSteering = (seq: number) => {
+    while (nextInstruction < instructions.length && (instructions[nextInstruction].afterSeq ?? fallbackSeq) < seq) {
+      const instruction = instructions[nextInstruction++];
+      const local = cached.find(item => item.role === 'user' && item.requestId === instruction.id) ??
+        cached.find(item => !item.requestId && !matched.has(item.id) && item.steering?.targetId === run.requestId &&
+          item.text === instruction.prompt && item.steering.beforeText === message.text);
+      if (local) matched.add(local.id);
+      corrections.push(anchorSteering({ ...local, id: local?.id ?? `${instruction.id}:user`, requestId: instruction.id,
+        role: 'user', text: instruction.agentHandoff?.message ?? instruction.prompt,
+        ...(instruction.agentHandoff ? { agentHandoff: instruction.agentHandoff } : {}),
+      }, message));
+    }
+  };
   for (const frame of run.frames) {
     const seq = typeof frame.seq === 'number' ? frame.seq : 0;
     if (seq <= (message.lastSeq ?? 0)) continue;
+    captureSteering(seq);
     message.lastSeq = seq;
     message = applyTurnTiming(message, frame);
     if (frame.type === 'compaction') message.compacting = frame.phase === 'start';
@@ -104,6 +124,7 @@ export function workerRunMessages(
       message.approvals = undefined;
     }
   }
+  captureSteering(Infinity);
   if (previous && (previous.lastSeq ?? 0) > (message.lastSeq ?? 0))
     message = previous;
   if (run.agentHandoff) message = { ...message, agentHandoff: run.agentHandoff };
@@ -111,6 +132,7 @@ export function workerRunMessages(
     ...(run.handoff ? [{ id: `${run.requestId}:handoff`, role: 'notice' as const, text: `Continuing with ${PROVIDER_NAMES[run.handoff.to]}.`, handoff: run.handoff }] : []),
     question,
     message,
+    ...corrections,
   ];
 }
 
@@ -133,14 +155,15 @@ export function workerHistory(
   cached: AskMessage[],
 ): AskMessage[] {
   const runs = snapshot.runs ?? [];
-  const covered = new Set(runs.map((run) => run.requestId));
+  const anchored = new Set(runs.flatMap(run => (run.steering ?? []).map(instruction => instruction.id)));
+  const covered = new Set([...runs.map((run) => run.requestId), ...anchored]);
   const legacy = (snapshot.legacyMessages ?? []) as AskMessage[];
   const messages = legacy.filter(
     (m, i) =>
       !covered.has(m.requestId ?? '') &&
       !(m.role === 'user' && covered.has(legacy[i + 1]?.requestId ?? '')),
   );
-  messages.push(...runs.flatMap((run) => workerRunMessages(run, cached)));
+  messages.push(...runs.filter(run => !anchored.has(run.requestId)).flatMap((run) => workerRunMessages(run, cached)));
   const known = new Set(messages.map((m) => m.id));
   for (let i = 0; i < cached.length; i++) {
     const m = cached[i]!;

@@ -496,7 +496,10 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         };
     if (req.kind === 'steer' && result.accepted)
       deps.workspaces?.recordOverviewSteering(req.targetId, req.id, req.prompt, req.images, req.imageOnly);
-    send({ kind: 'control', requestId: req.id, ...result });
+    const target = req.kind === 'steer' && result.accepted && deps.workspaces
+      ? deps.turnLogs.runtime.command(req.targetId) : undefined;
+    send({ kind: 'control', requestId: req.id, ...result,
+      ...(target?.kind === 'code' ? { historyScope: { kind: 'code', repoId: target.repoId, workerId: target.workerId, mode: target.mode } } : {}) });
     return;
   }
   if (req.kind === 'file-upload') {

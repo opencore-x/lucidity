@@ -1508,7 +1508,13 @@ test('room cancellation remains available while an update waits for turn teardow
 
 
 test('image steering survives wire parsing and delivery retries without duplicate input', async () => {
-  const { deps, sent } = harness({});
+  const logs = tmpStore();
+  const { deps, sent } = harness({}, logs);
+  const target = { id: rid(1499), senderKind: 'human' as const, kind: 'code' as const, repoId: 'repo', workerId: rid(1498), mode: 'worktree' as const, prompt: 'Start', stream: true };
+  logs.runtime.accept(target);
+  let recorded = false;
+  deps.workspaces = { recordOverviewSteering: () => { recorded = true; } } as unknown as WorkspaceRegistry;
+  deps.send = frame => { if ((frame as any).historyScope) assert.ok(recorded, 'persist before notifying clients'); sent.push(frame); };
   const calls: unknown[] = [];
   deps.controls = new AgentControls([{ name: 'fixture', run: async () => assert.fail('Must steer the active turn'),
     steer: async (...args) => { calls.push(args); },
@@ -1519,8 +1525,10 @@ test('image steering survives wire parsing and delivery retries without duplicat
   await dispatchRequest(JSON.stringify(request), deps);
   assert.deepEqual(calls, [[request.targetId, request.prompt, images]]);
   assert.equal((sent.at(-1) as any).accepted, true);
+  assert.deepEqual((sent.at(-1) as any).historyScope, { kind: 'code', repoId: 'repo', workerId: target.workerId, mode: 'worktree' });
   await dispatchRequest(JSON.stringify({ ...request, images: [{ ...images[0], dataBase64: 'changed' }] }), deps);
   assert.equal((sent.at(-1) as any).accepted, false);
+  assert.equal((sent.at(-1) as any).historyScope, undefined);
   assert.equal(calls.length, 1);
 });
 

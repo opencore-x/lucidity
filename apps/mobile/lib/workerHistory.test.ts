@@ -292,3 +292,60 @@ test('handoffs replace cached wrappers while keeping their existing queue and re
   }
   assert.equal(workerRunMessages({ ...run, agentHandoff: undefined }, [])[0]?.agentHandoff, undefined);
 });
+
+test('remote live instructions replay at their saved boundaries with final output below them', () => {
+  const run = { requestId: 'run', prompt: 'Start', terminated: false, steering: [
+    { id: 'second', prompt: 'Second correction', afterSeq: 4 },
+    { id: 'first', prompt: 'First correction', afterSeq: 2 },
+  ], frames: [
+    { seq: 1, type: 'delta', text: 'Before' },
+    { seq: 2, type: 'tool_call', phase: 'start', name: 'Read' },
+    { seq: 3, type: 'delta', text: 'Between' },
+    { seq: 4, type: 'tool_call', phase: 'start', name: 'Write' },
+    { seq: 5, type: 'delta', text: 'After' },
+  ] };
+  let cached: AskMessage[] = [];
+  for (let refresh = 0; refresh < 3; refresh++) {
+    cached = workerHistory({ workers: [], runs: [run] }, cached);
+    const visible = transcriptMessages(cached);
+    assert.deepEqual(visible.map(m => m.text), ['Start', 'Before', 'First correction', 'Between', 'Second correction', 'After']);
+    assert.deepEqual(visible[1].tools, [{ name: 'Read', afterChars: 6 }]);
+    assert.deepEqual(visible[3].tools, [{ name: 'Write', afterChars: 7 }]);
+    assert.equal(cached.find(m => m.requestId === 'first')?.steering?.targetId, 'run');
+  }
+  const completed = workerHistory({ workers: [], runs: [{ ...run, terminated: true,
+    frames: [...run.frames, { seq: 6, type: 'done', text: 'Finished' }],
+  }] }, cached);
+  const visible = transcriptMessages(completed);
+  assert.equal(visible.at(-1)?.text, 'Finished');
+  assert.equal(visible.at(-1)?.log, 'After');
+});
+
+test('steering refresh preserves local images and removes the original queued copy', () => {
+  const run = { requestId: 'run', prompt: 'Start', terminated: false,
+    steering: [{ id: 'correction', prompt: 'Keep this', afterSeq: 1 }],
+    frames: [{ seq: 1, type: 'delta', text: 'Before' }, { seq: 2, type: 'delta', text: 'After' }] };
+  const queued = { requestId: 'correction', prompt: 'Keep this', terminated: true,
+    frames: [{ seq: 1, type: 'cancelled', queueAction: 'steer' }] };
+  for (const legacy of [false, true]) {
+    const local: AskMessage = { id: 'local', requestId: legacy ? undefined : 'correction', role: 'user', text: 'Keep this',
+      images: [{ uri: 'file:///kept.png' }], steering: { targetId: 'run', beforeText: 'Before', beforeTools: [] } };
+    const messages = workerHistory({ workers: [], runs: [run, queued] }, [...workerRunMessages({ ...run, steering: [] }), local]);
+    assert.deepEqual(transcriptMessages(messages).map(m => m.text), ['Start', 'Before', 'Keep this', 'After']);
+    assert.deepEqual(messages.find(m => m.id === 'local')?.images, local.images);
+    assert.deepEqual(workerHistory({ workers: [], runs: [run, queued] }, messages), messages);
+  }
+});
+
+test('a stale history read preserves newer live output and does not duplicate a local correction', () => {
+  const run = { requestId: 'run', prompt: 'Start', terminated: false,
+    steering: [{ id: 'correction', prompt: 'Change it', afterSeq: 1 }],
+    frames: [{ seq: 1, type: 'delta', text: 'Before' }] };
+  const cached: AskMessage[] = [
+    { id: 'question', requestId: 'run', role: 'user', text: 'Start' },
+    { id: 'reply', requestId: 'run', role: 'lucid', text: 'BeforeAfter', state: 'streaming', lastSeq: 2 },
+    { id: 'local', requestId: 'correction', role: 'user', text: 'Change it', steering: { targetId: 'run', beforeText: 'Before', beforeTools: [] } },
+  ];
+  assert.deepEqual(transcriptMessages(workerHistory({ workers: [], runs: [run] }, cached)).map(m => m.text),
+    ['Start', 'Before', 'Change it', 'After']);
+});
