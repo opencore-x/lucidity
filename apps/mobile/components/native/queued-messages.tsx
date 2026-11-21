@@ -104,8 +104,7 @@ export function QueueStrip({
           }),
         ]}>
           {queued.map((message, index) => {
-            const textOnly = canSteerQueued(messages, message.id);
-            const canSend = !!running && !running.observed && textOnly && pending === null;
+            const canSend = !!running && !running.observed && canSteerQueued(messages, message.id) && pending === null;
             return (
               <VStack key={message.id} spacing={4} modifiers={message.agentHandoff ? [padding({ all: 6 }), strokeBorder({ color: '#C7A33E', shape: 'roundedRectangle', cornerRadius: 10, style: { lineWidth: 1 } })] : []}>
                 {index > 0 ? <Divider /> : null}
@@ -176,9 +175,7 @@ export function QueueStrip({
                                 ? 'Review the interrupted turn before continuing'
                                 : message.state === 'sending'
                                   ? 'Waiting for the computer to receive this message'
-                                  : textOnly
-                                    ? 'Send this message into the current response now'
-                                    : 'Messages with photos wait for their own turn'
+                                  : 'Send this message into the current response now'
                             ),
                           ]}
                         />

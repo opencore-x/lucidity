@@ -357,7 +357,7 @@ test('a correction cannot consume the separate user message immediately before i
   const correction: AskMessage = { id: 'local', requestId: 'correction', role: 'user', text: 'Change it',
     steering: { targetId: 'run', beforeText: '', beforeTools: [] } };
   for (const legacy of [false, true]) {
-    const messages = workerHistory({ workers: [], runs: [run], legacyMessages: legacy ? [separate, correction] : [] },
+    const messages = workerHistory({ workers: [], runs: [run], legacyMessages: legacy ? [{ ...separate }, { ...correction }] : [] },
       legacy ? [] : [separate, correction]);
     assert.equal(messages.filter(m => m.id === 'separate').length, 1);
     assert.equal(messages.filter(m => m.text === 'Change it').length, 1);

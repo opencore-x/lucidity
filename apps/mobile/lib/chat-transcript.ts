@@ -44,6 +44,15 @@ export function isQueuedTurn(message: AskMessage | undefined): boolean {
   return isPendingTurn(message) && (!message?.submittedWhileIdle || !!message.blockedBy);
 }
 
+/** Queued attachments are already held by the computer and travel with the selected message. */
+export function canSteerQueued(messages: AskMessage[], lucidId: string): boolean {
+  const at = messages.findIndex((message) => message.id === lucidId && message.state === 'queued');
+  const queued = messages[at];
+  const user = at > 0 ? messages[at - 1] : undefined;
+  return queued?.agentHandoff?.kind !== 'team-request' && !queued?.blockedBy &&
+    user?.role === 'user' && (!!user.text.trim() || !!user.images?.length);
+}
+
 export function anchorSteering(user: AskMessage, active: AskMessage): AskMessage {
   return { ...user, steering: {
     targetId: active.requestId!, beforeText: active.text, beforeTools: [...(active.tools ?? [])],
