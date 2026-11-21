@@ -349,3 +349,17 @@ test('a stale history read preserves newer live output and does not duplicate a 
   assert.deepEqual(transcriptMessages(workerHistory({ workers: [], runs: [run] }, cached)).map(m => m.text),
     ['Start', 'Before', 'Change it', 'After']);
 });
+
+test('a correction cannot consume the separate user message immediately before it', () => {
+  const run = { requestId: 'run', prompt: 'Start', terminated: false,
+    steering: [{ id: 'correction', prompt: 'Change it', afterSeq: 0 }], frames: [] };
+  const separate: AskMessage = { id: 'separate', role: 'user', text: 'Keep my other message' };
+  const correction: AskMessage = { id: 'local', requestId: 'correction', role: 'user', text: 'Change it',
+    steering: { targetId: 'run', beforeText: '', beforeTools: [] } };
+  for (const legacy of [false, true]) {
+    const messages = workerHistory({ workers: [], runs: [run], legacyMessages: legacy ? [separate, correction] : [] },
+      legacy ? [] : [separate, correction]);
+    assert.equal(messages.filter(m => m.id === 'separate').length, 1);
+    assert.equal(messages.filter(m => m.text === 'Change it').length, 1);
+  }
+});

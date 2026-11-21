@@ -161,7 +161,7 @@ export function workerHistory(
   const messages = legacy.filter(
     (m, i) =>
       !covered.has(m.requestId ?? '') &&
-      !(m.role === 'user' && covered.has(legacy[i + 1]?.requestId ?? '')),
+      !(m.role === 'user' && legacy[i + 1]?.role === 'lucid' && covered.has(legacy[i + 1]?.requestId ?? '')),
   );
   messages.push(...runs.filter(run => !anchored.has(run.requestId)).flatMap((run) => workerRunMessages(run, cached)));
   const known = new Set(messages.map((m) => m.id));
@@ -171,7 +171,7 @@ export function workerHistory(
     if ((nextRequest && covered.has(nextRequest)) ||
       known.has(m.id) ||
       covered.has(m.requestId ?? '') ||
-      (m.role === 'user' && covered.has(cached[i + 1]?.requestId ?? ''))
+      (m.role === 'user' && cached[i + 1]?.role === 'lucid' && covered.has(cached[i + 1]?.requestId ?? ''))
     )
       continue;
     // Rejected sends have no daemon run. Appending them after all durable runs makes
