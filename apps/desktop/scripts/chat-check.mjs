@@ -105,7 +105,7 @@ const linkedComment = { id: uuidv7(), taskId: rows[0].id, userId: owner, source:
 comments.push(linkedComment);
 chat.history.push({ ...chat.quoted, id: uuidv7(), content: 'Please check the navigation task.', taskId: rows[0].id, commentId: linkedComment.id });
 // These fixtures exercise an existing account; onboarding has its own acceptance check.
-const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
+const bridge = `localStorage.setItem('desktop-onboarding:${owner}', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { platform: 'darwin', subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
 async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
 const result = await response.json(); if (!response.ok) throw Error(result.error); return result; } };`;
