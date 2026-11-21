@@ -8,9 +8,9 @@ import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import {
   $createParagraphNode, $createTextNode, $getRoot, $getNodeByKey,
-  $isElementNode, $insertNodes, DecoratorNode,
+  $isElementNode, $isTextNode, $insertNodes, $getSelection, $setSelection, $isRangeSelection, $getAdjacentNode, DecoratorNode,
   CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, HISTORY_PUSH_TAG, KEY_ENTER_COMMAND, PASTE_COMMAND,
-  type EditorState, type LexicalNode, type NodeKey, type SerializedLexicalNode,
+  type EditorState, type LexicalNode, type NodeKey, type SerializedLexicalNode, type RangeSelection, type PointType,
 } from 'lexical';
 import { FileImage, FileText, X } from 'lucide-react';
 import { isComposerDocument, type ComposerAttachment } from './composerFiles';
@@ -134,6 +134,36 @@ function replaceDraft(text: string, images: ImageWithPosition[], tag?: MessageTa
   $getRoot().clear().append(paragraph);
 }
 
+function characterBeside(point: PointType, before: boolean): string {
+  if (point.type === 'text') {
+    const text = point.getNode().getTextContent();
+    const at = point.offset + (before ? -1 : 0);
+    if (at >= 0 && at < text.length) return text[at];
+  }
+  const adjacent = $getAdjacentNode(point, before);
+  return $isTextNode(adjacent) ? adjacent.getTextContent().slice(before ? -1 : 0, before ? undefined : 1) : '';
+}
+
+function insertAttachments(images: ImageWithPosition[], previous: RangeSelection | null) {
+  if (previous && $getNodeByKey(previous.focus.key)?.isAttached()) {
+    const selection = previous.clone();
+    // A file drop inserts at the caret without deleting highlighted draft text.
+    selection.anchor.set(selection.focus.key, selection.focus.offset, selection.focus.type);
+    $setSelection(selection);
+  } else $getRoot().selectEnd();
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return;
+  const leading = /\s/.test(characterBeside(selection.anchor, true)) ? [] : [$createTextNode(' ')];
+  const reuseSpace = /\s/.test(characterBeside(selection.focus, false));
+  const nodes = images.map(image => new ImageNode(image));
+  $insertNodes([...leading, ...nodes.flatMap((node, index) =>
+    index < nodes.length - 1 || !reuseSpace ? [node, $createTextNode(' ')] : [node])]);
+  if (reuseSpace) {
+    const next = nodes.at(-1)?.getNextSibling();
+    if ($isTextNode(next)) next.select(1, 1);
+  }
+}
+
 interface Props {
   workspaceId?: string;
   filesAvailable?: boolean;
@@ -152,9 +182,16 @@ interface Props {
 
 function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onError }: Props) {
   const [editor] = useLexicalComposerContext();
+  const lastSelection = useRef<RangeSelection | null>(null);
   const latest = useRef({ onChange, onSend }); latest.current = { onChange, onSend };
   useImperativeHandle(ref, () => ({ focus: () => editor.focus() }), [editor]);
   useEffect(() => { editor.setEditable(!readOnly); }, [editor, readOnly]);
+  useEffect(() => editor.registerUpdateListener(({ editorState }) => {
+    editorState.read(() => {
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) lastSelection.current = selection.clone();
+    });
+  }), [editor]);
   useEffect(() => editor.registerCommand(PASTE_COMMAND, event => {
     if (!(event instanceof ClipboardEvent) || !editor.isEditable()) return false;
     const text = event.clipboardData?.getData('text/plain');
@@ -185,6 +222,7 @@ function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onErr
     const removed = current.images.some(image => !images.some(next => next.id === image.id)) || (!!current.tag && !tag);
     editor.update(() => {
       if (replace) {
+        lastSelection.current = null;
         replaceDraft(value, images, tag);
         if (editor.getRootElement()?.contains(document.activeElement)) $getRoot().selectEnd();
       } else {
@@ -199,10 +237,7 @@ function Sync({ ref, value, images, tag, readOnly, busy, onChange, onSend, onErr
         const existing = nodes.filter((node): node is ImageNode => node instanceof ImageNode);
         existing.filter(node => !images.some(image => image.id === node.__image.id)).forEach(node => node.remove());
         const added = images.filter(image => !existing.some(node => node.__image.id === image.id));
-        if (added.length) {
-          $getRoot().selectStart();
-          $insertNodes(added.flatMap(image => [new ImageNode(image), $createTextNode(' ')]));
-        }
+        if (added.length) insertAttachments(added, lastSelection.current);
       }
     }, { tag: replace || removed ? SYNC_DRAFT : HISTORY_PUSH_TAG, discrete: true });
     if (replace || removed) editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);

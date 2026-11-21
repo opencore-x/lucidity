@@ -798,7 +798,6 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
       if (photos.length) void api.request('prepareImages', { workspaceId: id, images: photos }).catch(() => {
         // Keep original bytes in the composer; Send can use the ordinary delivery path.
       });
-      if (activeWorkspace.current === id) textarea.current?.focus();
     } catch (cause) { setError(errorText(cause)); }
     finally {
       preparing.current.delete(id);
