@@ -1307,11 +1307,15 @@ try {
   await until(() => evaluate(`[...document.querySelectorAll('.tree-row.folder')].some(b=>b.textContent==='nested')`));
   assert.equal(await evaluate(`!!document.querySelector('.explorer-actions')`), false, 'no duplicate toolbar');
   assert.equal(await evaluate(`document.querySelector('.git-status-detail').textContent`), 'Unknown', 'older computers never imply zero outgoing commits');
+  await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.sidebar')`));
   fixtureChanges = { ...fixtureChanges, branch: 'feature/long-branch-for-sidebar-layout', upstream: 'origin/main', ahead: 3, behind: 2 };
   const readsBeforeRefresh = gitReads;
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`!!document.querySelector('[aria-label="3 unpushed commits"]') && !!document.querySelector('[aria-label="2 incoming commits"]')`));
   assert.ok(gitReads > readsBeforeRefresh, 'returning to the app rereads Git status');
+  await until(() => evaluate(`document.querySelector('.workspace-row.selected .main-branch')?.textContent === 'feature/long-branch-for-sidebar-layout'`));
+  assert.ok(await evaluate(`document.querySelector('.workspace-row.selected .workspace-select').getAttribute('aria-label').includes('branch feature/long-branch-for-sidebar-layout')`));
   assert.equal(await evaluate(`document.querySelector('.git-status-footer button')`), null, 'status footer has no misleading sync action');
   for (const width of [230, 440]) {
     await evaluate(`document.querySelector('.explorer-sidebar').style.width='${width}px'`);
@@ -1320,6 +1324,8 @@ try {
   fixtureChanges = { branch: 'main', head: 'fixture', files: [], upstream: null };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(() => evaluate(`document.querySelector('.git-status-detail')?.textContent==='No upstream'`));
+  await until(() => evaluate(`document.querySelector('.workspace-row.selected .main-branch')?.textContent === 'main'`));
+  await evaluate(`document.querySelector('[aria-label^="Toggle worktrees"]').click()`);
   assert.equal(await evaluate(`!!document.querySelector('.git-status-counts')`), false);
   fixtureChanges = { ...fixtureChanges, upstream: 'origin/main', ahead: 3, behind: 2 };
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);

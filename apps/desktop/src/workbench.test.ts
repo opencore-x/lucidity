@@ -49,7 +49,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   };
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
-  let fileText = 'Shared source', runCommand = '';
+  let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
   const file = () => ({ path: 'file.txt', text: fileText, version: createHash('sha256').update(fileText).digest('hex') });
   let holdHistory: ((release: () => void) => void) | undefined;
   let historyHandler: ((command: any, release: (error?: string) => void) => void) | undefined;
@@ -194,6 +194,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         const op = request.command.operation;
         if (op.action.startsWith('shell') && shellHandler) { reply({ kind: 'workspace-io', result: shellHandler(op) }); return; }
         if (op.action === 'info') reply({ kind: 'workspace-io', result: { path: '/fixture/repo', runCommand } });
+        else if (op.action === 'changes') reply({ kind: 'workspace-io', result: { branch: gitBranch, head: 'fixture', files: [] } });
         else if (op.action === 'shellList') reply({ kind: 'workspace-io', result: shellCommands });
         else if (op.action === 'shellReceipt') {
           const saved = shellCommands.find(item => item.id === op.id);
@@ -266,6 +267,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     return { client, workbench, events, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
   return { desktop, requests, runs, append, accept, initial, workers, shellCommands,
+    setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
     setQueuePauseAvailable(value: boolean) { queuePauseAvailable = value; broadcast(presence(false)); },
@@ -335,6 +337,33 @@ test('file reads prefer the local host, fall back remotely, and discard a change
     f.switchComputer(); await until(() => d.current()?.id !== input.workspaceId);
     release!(); await pending;
   } finally { await f.close(); }
+});
+
+test('Git status updates the sidebar branch through local and relay reads without changing another repository', async () => {
+  for (const local of [false, true]) {
+    const f = await fixture(true);
+    try {
+      let branch = 'feature/checkout';
+      const d = f.desktop('owner', local ? async (_computer, command) => command.operation.action === 'changes'
+        ? { result: { branch, head: 'fixture', files: [] } } : undefined : undefined);
+      await until(() => !!d.current() && !d.current().historyLoading);
+      const workspaceId = d.current().id;
+      assert.equal(d.current().branch, 'main');
+      for (const next of ['feature/checkout', 'main', 'HEAD']) {
+        branch = next; f.setGitBranch(next);
+        await d.workbench.call('changes', { workspaceId });
+        assert.equal(d.current().branch, next);
+        assert.equal(d.workbench.snapshot.workspaces.find(item => item.repoId === 'unused')?.branch, 'main');
+      }
+      // A later worktree list must not restore the startup repository branch.
+      const snapshots = () => d.events.filter(event => event.type === 'snapshot').length;
+      const before = snapshots();
+      f.workspaceUpdate({ workers: [], scope: { repoIds: ['repo'], revision: 1 } });
+      await until(() => snapshots() > before);
+      assert.equal(d.current().branch, 'HEAD');
+      assert.equal(f.requests.some(r => r.kind === 'workspace-io' && (r.command as any).operation.action === 'changes'), !local);
+    } finally { await f.close(); }
+  }
 });
 
 test('file reads retry a lost response once with a fresh ID, but preserve persistent and ordinary errors', async () => {

@@ -1436,7 +1436,17 @@ export class RemoteWorkbench {
         : method === 'terminalOpen' && this.connection.view.presence?.readOnly !== false ? 'terminalRead' : method;
       const command = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { ...args, action, ...(method === 'imagePreview' ? { format: 'image' } : {}) } });
       if (!WORKSPACE_IO_READ_ACTIONS.has(action)) this.requireControl(entry);
-      return this.io(entry, command.operation);
+      const result = await this.io(entry, command.operation);
+      if (method === 'changes' && result && typeof result === 'object' && 'branch' in result && typeof result.branch === 'string' &&
+          entry.workspace.branch !== result.branch && this.entries.get(entry.workspace.id) === entry) {
+        entry.workspace.branch = result.branch;
+        if (!entry.workspace.isolated) {
+          const repo = this.repos.find(repo => repo.id === entry.workspace.repoId);
+          if (repo) repo.branch = result.branch;
+        }
+        this.publish();
+      }
+      return result;
     }
     this.publish(); return this.snapshot;
   }
