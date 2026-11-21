@@ -872,6 +872,9 @@ kbd {
 .inline-notice-actions button:hover:not(:disabled) { background: var(--surface-raised); }
 .inline-notice-actions button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
 .message-delivery { margin-bottom: 10px; }
+.message-change-stat { display: flex; gap: 8px; margin-top: 8px; font-family: var(--font-code); font-size: 13px; }
+.message-lines-added { color: #30d158; }
+.message-lines-removed { color: #ff453a; }
 .message-delivery.inline-notice-pending {
   padding: 0;
   border: 0;

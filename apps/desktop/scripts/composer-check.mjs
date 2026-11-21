@@ -165,7 +165,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       if (hold) await new Promise(resolve => { release = resolve; });
       return { kind: 'workspaces', snapshot: { workers: [], checkout: { revision: '0' }, runs: [
         { requestId: '01900000-0000-7000-8000-000000000001', prompt: 'Earlier message', terminated: true,
-          frames: [{ seq: 1, type: 'done', text: tableFixture }] }, ...queuedRuns,
+          frames: [{ seq: 1, type: 'done', text: tableFixture }, { seq: 2, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
       ] } };
     }
     return { kind: 'workspaces', snapshot: { workers: [], openedCheckouts: ['fixture/repo'] } };
@@ -220,6 +220,11 @@ try {
   const evaluate = async expression => { const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails)); return result.result.value; };
   await call('Page.navigate', { url: origin });
   await until(() => evaluate(`Boolean(document.querySelector('.composer-editor'))`));
+  await until(() => evaluate(`!!document.querySelector('.message-change-stat')`));
+  assert.deepEqual(await evaluate(`(() => {
+    const added = document.querySelector('.message-lines-added'), removed = document.querySelector('.message-lines-removed');
+    return [added.textContent, getComputedStyle(added).color, removed.textContent, getComputedStyle(removed).color];
+  })()`), ['+17', 'rgb(48, 209, 88)', '−4', 'rgb(255, 69, 58)']);
   assert.equal(await evaluate(`document.querySelectorAll('.message-entering').length`), 0, 'initial history stays still');
   await evaluate(`window.messageEntrances = 0; document.addEventListener('animationstart', event => { if (event.animationName === 'message-enter') window.messageEntrances++; });`);
   // A first-ever image-only Enter send must clear its inline decorator too.

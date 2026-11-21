@@ -1405,6 +1405,10 @@ export function App({ active = true, modeSwitcher, personalContent, onActivateCo
                         {message.live && content === 'conversation' && <ChatActivity startedAt={message.startedAt} compacting={message.compacting} tools={message.tools || []} hasText={!!message.text} paused={ws.status === 'needs-approval'} />}
                         {!message.live && !!message.tools?.length && <div className="tool-summary">{toolLineLabel(message.tools, false)}</div>}
                         {!message.live && message.startedAt !== undefined && message.finishedAt !== undefined && <div className="tool-summary">{formatElapsed(turnElapsedSeconds(message)!)}</div>}
+                        {message.changes && <div className="message-change-stat" role="group" aria-label="Code changes">
+                          <span className="message-lines-added" aria-label={`${message.changes.added} lines added`}>+{message.changes.added}</span>
+                          <span className="message-lines-removed" aria-label={`${message.changes.removed} lines removed`}>−{message.changes.removed}</span>
+                        </div>}
                         {message.canReply && !message.delivery && <div className="message-tag-action">
                           <button type="button" aria-label="Tag this message" disabled={busy || editingQueueWorkspace === ws.id} onClick={() => {
                             setUI(current => ({ ...current, messageTags: { ...current.messageTags, [ws.id]: {
