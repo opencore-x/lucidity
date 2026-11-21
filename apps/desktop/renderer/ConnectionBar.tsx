@@ -49,7 +49,9 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
   const controller = view.presence?.devices?.find(device => device.id === view.presence?.controllerId);
   const remoteControl = view.connected && (view.presence?.automaticControl
     ? !!view.presence.controllerId && view.presence.controllerId !== view.presence.deviceId : !!view.presence?.readOnly);
-  const ControllerIcon = controller?.kind === 'phone' ? Smartphone : controller?.kind === 'tablet' ? Tablet : Monitor;
+  const activeDevice = view.connected ? controller : undefined;
+  const activeName = activeDevice?.id === view.device?.id ? view.device?.name : activeDevice?.name;
+  const ActiveIcon = activeDevice?.kind === 'phone' ? Smartphone : activeDevice?.kind === 'tablet' ? Tablet : Monitor;
   const title = view.auth === 'signed-out' ? 'Continue your work on any device'
     : view.auth === 'waiting' ? 'Approve sign-in in your browser'
       : !view.connected ? 'Connecting to your computer…'
@@ -110,8 +112,7 @@ export function ConnectionBar({ compact = false, profile, onSettings }: {
     finally { setBusy(false); }
   };
   return <Popover label="Connected computer" className={`computer-badge${attention ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
-    trigger={<><span className="computer-badge-icon"><Monitor size={15} aria-hidden="true" /></span><span className="computer-badge-name">{moved ? 'Control moved here' : computer}</span>
-      {remoteControl && <span className="computer-controller"><ControllerIcon size={13} aria-hidden="true" /><span>{controller?.name ?? 'Another device'}</span></span>}
+    trigger={<><span className="computer-badge-icon"><ActiveIcon size={15} aria-hidden="true" /></span><span className="computer-badge-name">{activeName ?? computer}</span>
       <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `${view.presence?.automaticControl ? 'Active on' : 'Controlled from'} ${controller?.name ?? 'another device'}` : ''}</span></>}>
     <div className="computer-devices" aria-label={title} ref={deviceMenu}>
       <div className="coding-computer-card"><Monitor size={18} aria-hidden="true" /><div>
