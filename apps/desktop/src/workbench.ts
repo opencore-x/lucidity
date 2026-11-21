@@ -157,7 +157,7 @@ export class RemoteWorkbench {
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
         canSteerQueued: !!(this.ready && control && entry.workspace.writable && this.steeringAvailable &&
-          view.activeId && !view.queuePaused && !view.reviewRequestId),
+          view.activeId && !view.queueBlocked && !view.reviewRequestId),
         composerNotice: !this.online
           ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
           : !this.ready ? connection.message ?? 'Checking computer compatibility…'
@@ -1341,8 +1341,7 @@ export class RemoteWorkbench {
       if (this.receipts.has(String(args.promptId)) || this.deliveries.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
       if (method === 'steerQueued') {
         if (!this.ready || !this.steeringAvailable) throw new Error('Steering is unavailable on your paired computer.');
-        if (view.queueManuallyPaused) throw new Error('Resume the queue before sending this message to the current turn.');
-        if (view.queuePaused || view.reviewRequestId) throw new Error('Review the interrupted turn before using this follow-up.');
+        if (view.queueBlocked || view.reviewRequestId) throw new Error('Review the interrupted turn before using this follow-up.');
         if (!view.activeId) throw new Error('This conversation has no running turn. The message is still queued.');
       }
       this.queueControls.add(entry);

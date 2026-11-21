@@ -374,7 +374,6 @@ export class DurableTurnQueue {
     if (action === 'steer') {
       if (entry.request.kind === 'code' && entry.request.teamRequest)
         throw new Error('Approved teammate requests must run as a separate turn.');
-      if (this.paused(entry.request)) throw new Error('Resume the queue before sending this message to the current turn.');
       if (entry.request.kind === 'code' && entry.request.replyTo)
         throw new Error('Replies to earlier messages must run as a separate turn.');
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');

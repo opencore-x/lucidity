@@ -57,9 +57,9 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   };
   const steerShortcut = typeof window !== 'undefined' && window.lucidityCode?.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter';
   const steerHint = !workspace.writable ? 'Use on this device to send to the current turn.'
-    : workspace.queueManuallyPaused ? 'Resume the queue before sending to the current turn.'
-    : workspace.queuePaused || workspace.reviewRequestId ? 'Send a new message to continue after the interruption.'
+    : workspace.queueBlocked || workspace.reviewRequestId ? 'Send a new message to continue after the interruption.'
     : !workspace.canSteerQueued ? 'Steering needs a running turn and support from your paired computer.'
+    : workspace.queueManuallyPaused ? 'Send this message to the current turn. The queue stays paused.'
     : `Send to current turn · ${steerShortcut} in the composer`;
 
   const finishingBatch = workspace.queue.some(prompt => prompt.text === BATCH_OFF);
@@ -137,7 +137,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         </span>
         <span className="queue-send">
           <IconButton label="Send to current turn" title={prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
-            disabled={workspace.queueChecking || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || workspace.queuePaused || !!workspace.reviewRequestId}
+            disabled={workspace.queueChecking || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || prompt.text === BATCH_OFF || !workspace.writable || !workspace.canSteerQueued || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={15} className="queue-action-spinner" /> : <ArrowUp size={15} />}

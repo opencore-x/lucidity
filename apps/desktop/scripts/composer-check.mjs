@@ -113,6 +113,15 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
       return { kind: 'control', accepted: true };
     }
     if (request.action === 'draft') return { kind: 'control', accepted: true, queuedDraft: { text: run.prompt, images: queuedImages } };
+    if (request.action === 'steer') {
+      const active = queuedRuns.find(item => item.requestId === request.activeId);
+      assert.ok(active && !active.terminated);
+      active.steering = [...(active.steering ?? []), { id: run.requestId, prompt: run.prompt }];
+      run.terminated = true;
+      const frame = { requestId: run.requestId, seq: run.frames.length + 1, type: 'cancelled', queueAction: 'steer' };
+      run.frames.push(frame); receive({ type: 'frame', frame });
+      return { kind: 'control', accepted: true };
+    }
     await new Promise(resolve => { finishWithdrawal = resolve; });
     if (rejectWithdrawal) return { kind: 'control', accepted: false, message: 'Fixture withdrawal rejected' };
     run.terminated = true;
@@ -628,6 +637,7 @@ try {
   queuedImages = [{ mediaType: 'image/png', dataBase64: fixturePng }];
   queuedRuns = [
     { requestId: '01900000-0000-7000-8000-000000000011', prompt: 'Edit this follow-up with its image', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
+    { requestId: '01900000-0000-7000-8000-000000000012', prompt: 'Send this while paused', terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
   ];
   connection.view.presence.runtime = { protocol: 1, features: ['code', 'models', 'queue-control', 'queue-draft', 'queue-pause', 'steer', 'steer-images'],
     permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' }, providers: {
@@ -648,6 +658,13 @@ try {
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Stop agent"]')`), true, 'pausing leaves the active turn running');
   assert.equal(await evaluate(`!!document.querySelector('.queue-header-controls [role="switch"]') && !!document.querySelector('.queue-header-controls .lucide-play')`), true);
   await writeFile(path.join(output, 'queue-paused.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  const sendPaused = `[...document.querySelectorAll('.queue-message')].find(row => row.textContent.includes('Send this while paused')).querySelector('[aria-label="Send to current turn"]')`;
+  assert.equal(await evaluate(`${sendPaused}.disabled`), false, 'manual send is enabled while the queue is paused');
+  await evaluate(`${sendPaused}.click()`);
+  await until(() => evaluate(`document.querySelectorAll('.queue-message').length === 1 && !!document.querySelector('[aria-label="Resume queue"]:not(:disabled)')`));
+  assert.equal(await evaluate(`document.querySelector('.queue-message').textContent.includes('Edit this follow-up')`), true);
+  assert.equal(await evaluate(`document.querySelector('.queue-heading').textContent.includes('Paused queue')`), true, 'manual send leaves the remaining queue paused');
+  assert.equal(queuedRuns[0].steering.at(-1).prompt, 'Send this while paused');
   await evaluate(`document.querySelector('[aria-label="Resume queue"]').click()`);
   await until(() => evaluate(`!!document.querySelector('[aria-label="Pause queue"]:not(:disabled)')`));
   assert.equal(await evaluate(`document.querySelector('.queue-heading').textContent.includes('Up next')`), true);
@@ -676,7 +693,7 @@ try {
   assert.equal((await measure()).focused, true);
   assert.equal(await evaluate(`document.querySelector('.composer-image > span').textContent`), 'Image 1');
   assert.equal(await evaluate(`document.querySelectorAll('.queue-message').length`), 0);
-  assert.deepEqual(queueActions, ['pause', 'resume', 'draft', 'cancel', 'draft', 'cancel']);
+  assert.deepEqual(queueActions, ['pause', 'steer', 'resume', 'draft', 'cancel', 'draft', 'cancel']);
   assert.equal(sent.length, beforeQueueEdits, 'editing cannot submit a turn');
   const enter = async (modifiers = 0) => {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers });
