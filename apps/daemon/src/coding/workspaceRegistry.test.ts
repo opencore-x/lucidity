@@ -783,6 +783,21 @@ test('steering history retains acknowledgement boundaries across later output an
   } finally { f.close(); }
 });
 
+test('history retains uploaded document names without their bytes or temporary paths', async () => {
+  const f = fixture();
+  try {
+    const file = { fileId: uuidv7(), name: 'Models.ppt', mediaType: 'application/vnd.ms-powerpoint', size: 11 * 1024 * 1024, md5: 'a'.repeat(32) };
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const,
+      repoId: 'repo', prompt: 'Read the presentation', uploadedFiles: [file.fileId], stream: true };
+    f.store.accept(request, undefined, undefined, [file]);
+    f.store.append(request.id, { type: 'done', requestId: request.id, text: 'Read.' });
+    const history = await f.registry.command({ action: 'history', repoId: 'repo', checkout: true });
+    assert.deepEqual(history.runs?.[0]?.fileNames, ['Models.ppt']);
+    assert.ok(!JSON.stringify(history).includes(file.fileId));
+    assert.ok(!JSON.stringify(history).includes(file.md5));
+  } finally { f.close(); }
+});
+
 for (const uploaded of [false, true]) test(`${uploaded ? 'Uploaded' : 'Inline'} message images survive history and steering without embedding bytes in history or crossing scope`, async () => {
   const f = fixture();
   try {

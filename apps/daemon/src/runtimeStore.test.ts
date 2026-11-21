@@ -75,6 +75,26 @@ test('a committed terminal cannot be replaced or followed by ordinary output', (
   } finally { f.close(); }
 });
 
+test('uploaded document metadata rolls back with acceptance and persists across restart', () => {
+  const f = fixture();
+  try {
+    const file = { fileId: uuidv7(), name: 'Models.ppt', mediaType: 'application/vnd.ms-powerpoint', size: 11 * 1024 * 1024, md5: 'a'.repeat(32) };
+    const request = { ...f.request, uploadedFiles: [file.fileId] } as HarnessRequest;
+    assert.throws(() => f.store.accept(request, undefined, undefined, [{ ...file, fileId: uuidv7() }]), /Finish uploading/);
+    assert.equal(f.store.read(request.id).exists, false);
+    const cycle: any = {}; cycle.self = cycle;
+    assert.throws(() => f.store.accept(request, cycle, undefined, [file]));
+    assert.equal(f.store.get('request-files', request.id), undefined);
+    f.store.accept(request, { request, state: 'queued' }, undefined, [file]);
+    const reopened = new RuntimeStore(join(f.dir, 'runtime.sqlite'));
+    try {
+      assert.deepEqual(reopened.fileNames(request), [file.name]);
+      assert.equal(reopened.accept(request).duplicate, true);
+      assert.deepEqual(reopened.command(request.id), request);
+    } finally { reopened.close(); }
+  } finally { f.close(); }
+});
+
 test('recovery records unknown outcomes without replaying commands or failing queued work', () => {
   const f = fixture();
   try {
