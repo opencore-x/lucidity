@@ -752,8 +752,9 @@ export const LucidComposer = React.forwardRef<
               disabledModifier(disabled),
               // Reserve two lines; larger text uses fewer visible lines before scrolling.
               role === 'code' ? lineLimit({ min: 2, max: codeDraftLines }) : lineLimit(),
-              ...(role === 'code' ? [fixedSize({ horizontal: false, vertical: true })] : []),
               frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+              // Size the outer frame too; an inner fixedSize can still overflow a compressed frame.
+              ...(role === 'code' ? [fixedSize({ horizontal: false, vertical: true })] : []),
               padding({ all: 4 }),
               // Handle hardware Return natively so Shift+Return cannot also submit the draft.
               composerKeyboard(() => submit(), () => submit('steer'), keepKeyboardFocus),
